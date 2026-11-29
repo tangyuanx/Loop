@@ -109,6 +109,7 @@ function shellCloseOverlay({ restoreFocus = true } = {}) {
   const commandOrigin = overlay.querySelector(".command-backdrop") ? shellCommandOrigin : null;
   if (commandOrigin) shellCommandOrigin = null;
   overlay.innerHTML = "";
+  document.querySelector(".sb-btn")?.setAttribute("aria-expanded", "false");
   if (typeof knowledgeQueueConflictPrompt === "function") knowledgeQueueConflictPrompt();
   if (commandOrigin) {
     const trigger = document.querySelector(".tb-cmdk");

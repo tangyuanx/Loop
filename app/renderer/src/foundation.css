@@ -426,7 +426,6 @@ body :is(
   .flow-title-input,
   .nav-group-editor input,
   #group-title,
-  .brief21-input,
   .brief-value,
   .title-edit,
   .control22-inline,
@@ -456,7 +455,6 @@ body :is(
   .flow-title-input,
   .nav-group-editor input,
   #group-title,
-  .brief21-input,
   .brief-value,
   .title-edit,
   .control22-inline,
@@ -601,11 +599,17 @@ body[data-foundation-enabled] [data-widget-lane="quick"] .widget-capture:focus-w
 body[data-foundation-enabled] [data-widget-lane="quick"] .widget-capture:has(textarea:not(:placeholder-shown)) { background: var(--list); }
 body[data-foundation-enabled] [data-widget-lane="quick"] .widget-capture textarea:focus { box-shadow: none; }
 
-body[data-foundation-enabled][data-brief21-enabled] .brief21-input:is(:focus, :focus-visible) {
+body[data-foundation-enabled][data-brief21-enabled] .brief21-input {
   background: transparent;
+}
+body[data-foundation-enabled][data-brief21-enabled] .brief21-input:hover {
+  background: var(--hover);
+}
+body[data-foundation-enabled][data-brief21-enabled] .brief21-input:is(:focus, :focus-visible) {
+  background: var(--field-on, var(--input-surface));
   border: 0;
   outline: none;
-  box-shadow: inset 0 -1px 0 var(--focus-line);
+  box-shadow: inset 0 -1px 0 var(--focus, var(--focus-line));
 }
 
 body[data-foundation-enabled] .window25-caption button:focus-visible,

@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
     importUpgrade: (forDowngrade) => ipcRenderer.invoke("data-backup:import", { selectionType: "upgrade", forDowngrade }),
     upgradeAction: (action) => ipcRenderer.invoke("data-backup:upgrade-action", action),
     overview: () => ipcRenderer.invoke("data-backup:overview"),
+    createSnapshot: () => ipcRenderer.invoke("data-backup:create-snapshot"),
     reveal: () => ipcRenderer.invoke("data-backup:reveal"),
     setAutomatic: enabled => ipcRenderer.invoke("data-backup:automatic", enabled),
   },

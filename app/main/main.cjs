@@ -570,13 +570,24 @@ function registerStorageHandlers() {
       path.join(workspaceBackupAppDataPath(), "Personal Task Track Upgrade Backups"));
     const upgrade = workspaceUpgradeResult;
     return { automatic: automaticBackupController ? { ...automaticBackupController.status(), enabled: automaticBackupEnabled } : null,
-      snapshots: snapshots.map(snapshot => ({ id: path.basename(snapshot.path), at: snapshot.at, bytes: snapshot.bytes })),
+      snapshots: snapshots.map(snapshot => ({ id: path.basename(snapshot.path), at: snapshot.at, bytes: snapshot.bytes, kind: snapshot.kind })),
       usage, directory: app.getPath("userData"), upgrade: upgrade ? {
       status: upgrade.status,
       message: upgrade.message,
       canRestore: Boolean(upgrade.source),
       canRetry: upgrade.status === "failed",
     } : null };
+  });
+  ipcMain.handle("data-backup:create-snapshot", async event => {
+    if (BrowserWindow.fromWebContents(event.sender) !== mainWindow || !automaticBackupController || dataMaintenance.isActive()) {
+      return { success: false, message: "当前工作区无法创建保护快照。" };
+    }
+    try {
+      return { success: true, id: await automaticBackupController.createManual() };
+    } catch (error) {
+      console.warn("Loop manual backup failed", error?.code || error?.name);
+      return { success: false, message: error?.code === "ENOSPC" ? "磁盘空间不足，无法创建保护快照。" : "保护快照创建失败，请检查工作区和磁盘后重试。" };
+    }
   });
   ipcMain.handle("data-backup:automatic", async (event, enabled) => {
     if (BrowserWindow.fromWebContents(event.sender) !== mainWindow || workspaceProtection || typeof enabled !== "boolean") return { enabled: automaticBackupEnabled };
@@ -665,7 +676,7 @@ function registerStorageHandlers() {
     if (localRestore) {
       const snapshots = await automaticBackupController?.refresh() || [];
       recentPath = (value.snapshotId
-        ? snapshots.find(snapshot => path.basename(snapshot.path) === value.snapshotId) : snapshots[0])?.path || "";
+        ? snapshots.find(snapshot => path.basename(snapshot.path) === value.snapshotId) : snapshots.find(snapshot => snapshot.kind === "auto"))?.path || "";
       if (!recentPath) throw new Error("当前没有可用的本机自动备份。");
     }
     if (upgradeRestore) {
@@ -882,17 +893,18 @@ function registerStorageHandlers() {
   ipcMain.handle("app:confirm-destructive", async (event, value) => {
     const reloadKnowledge = value?.operation === "reload-knowledge";
     const restoreHistory = value?.operation === "restore-task-history";
+    const overwriteKnowledge = value?.operation === "overwrite-knowledge";
     const message = reloadKnowledge
       ? "将放弃当前未保存的修改，并读取磁盘上的最新内容。此操作不会删除笔记或文件。"
       : String(value?.message || "确定删除所选内容？").slice(0, 500);
     const parent = BrowserWindow.fromWebContents(event.sender);
     const options = {
       type: "warning",
-      buttons: ["取消", reloadKnowledge ? "放弃修改并重新加载" : restoreHistory ? "恢复版本" : "删除"],
+      buttons: ["取消", reloadKnowledge ? "放弃修改并重新加载" : restoreHistory ? "恢复版本" : overwriteKnowledge ? "覆盖磁盘版本" : "删除"],
       defaultId: 0,
       cancelId: 0,
       noLink: true,
-      title: reloadKnowledge ? "重新加载笔记" : restoreHistory ? "恢复历史版本" : "确认删除",
+      title: reloadKnowledge ? "重新加载笔记" : restoreHistory ? "恢复历史版本" : overwriteKnowledge ? "保留本机笔记" : "确认删除",
       message,
     };
     const result = parent && !parent.isDestroyed()

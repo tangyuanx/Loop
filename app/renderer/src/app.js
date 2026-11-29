@@ -409,6 +409,8 @@ let pendingPersistedRevision = "";
 let saveInFlight = false;
 let saveInFlightPromise = null;
 let localSaveOutcome = "ready";
+let localSavedAt = 0;
+let localSaveError = "";
 let taskDragState = null;
 let flowNodeDragState = null;
 let suppressTaskClickUntil = 0;
@@ -1283,6 +1285,7 @@ function persistKnowledgeRecoveryRecord(record, { strict = false } = {}) {
     });
   knowledgeRecoveryWriteQueue = writePromise.catch((error) => {
     knowledgeRecoveryWriteErrors.set(record.noteId, error);
+    if (typeof updateSaveStatusbar === "function") updateSaveStatusbar();
     console.error("Failed to persist knowledge note recovery data.", error);
   });
   return strict ? writePromise : knowledgeRecoveryWriteQueue;
@@ -1311,14 +1314,21 @@ function flushKnowledgeRecovery(noteId, { strict = false } = {}) {
         throw Object.assign(new Error("Knowledge recovery asset staging failed."), { code: stagedAssets.code || "RECOVERY_ASSET_STAGE_FAILED" });
       }
     } catch (error) {
-      if (!wasDiscarded() && !knowledgeRecoveryTimers.has(noteId)) knowledgeRecoveryTimers.set(noteId, pending);
+      if (!wasDiscarded()) {
+        if (!knowledgeRecoveryTimers.has(noteId)) knowledgeRecoveryTimers.set(noteId, pending);
+        knowledgeRecoveryWriteErrors.set(noteId, error);
+      }
       throw error;
     }
     if (!wasDiscarded()) {
       await persistKnowledgeRecoveryRecord(recoveryRecordForTask(task, pending.content, stagedAssets?.assets), { strict: true });
     }
-  })().finally(() => knowledgeRecoveryInFlight.delete(noteId));
+  })().finally(() => {
+    knowledgeRecoveryInFlight.delete(noteId);
+    if (typeof updateSaveStatusbar === "function") updateSaveStatusbar();
+  });
   knowledgeRecoveryInFlight.set(noteId, operation);
+  if (typeof updateSaveStatusbar === "function") updateSaveStatusbar();
   return strict ? operation : operation.catch((error) => {
     console.error("Failed to persist the recovery draft.", error);
     showWorkspaceError("笔记恢复草稿尚未保存。请检查磁盘空间和权限，重试保存。");
@@ -1432,6 +1442,7 @@ async function clearKnowledgeRecoveryRecord(noteId) {
   if (!noteId) return;
   discardPendingKnowledgeRecovery(noteId);
   await knowledgeRecoveryWriteQueue;
+  knowledgeRecoveryWriteErrors.delete(noteId);
   delete state.knowledgeRecovery.records[noteId];
   try {
     if (desktopKnowledgeRecovery?.delete) {
@@ -1463,7 +1474,7 @@ function syncKnowledgeFileWatcher(task) {
   });
 }
 
-async function verifyKnowledgeFileBeforeSave(task, { saveAs = false, allowExternalOverwrite = false } = {}) {
+async function verifyKnowledgeFileBeforeSave(task, { saveAs = false, allowExternalOverwrite = false, confirmedExternalHash = "" } = {}) {
   const note = task?.knowledgeNote;
   if (saveAs || allowExternalOverwrite) return null;
   const wasMissing = note?.documentState === "FILE_MISSING";
@@ -1485,7 +1496,8 @@ async function verifyKnowledgeFileBeforeSave(task, { saveAs = false, allowExtern
     return currentFile || { success: false, code: "FILE_READ_FAILED" };
   }
 
-  if (!note.lastSavedHash || currentFile.lastSavedHash !== note.lastSavedHash) {
+  const expectedHash = confirmedExternalHash || note.lastSavedHash;
+  if (!expectedHash || currentFile.lastSavedHash !== expectedHash) {
     await handleKnowledgeFileChange({ ...currentFile, type: "external-changed", noteId: note.noteId }, { duringSave: true });
     return {
       success: false,
@@ -1753,7 +1765,7 @@ async function handleKnowledgeFileChange(event, { duringSave = false } = {}) {
   render();
 }
 
-async function saveKnowledgeTask(taskId, { saveAs = false, allowExternalOverwrite = false } = {}) {
+async function saveKnowledgeTask(taskId, { saveAs = false, allowExternalOverwrite = false, confirmedExternalHash = "" } = {}) {
   const task = knowledgeAllDocuments().find((item) => item.id === taskId);
   if (!task) return { canceled: true };
   if (!desktopKnowledgeFile?.save) {
@@ -1767,7 +1779,10 @@ async function saveKnowledgeTask(taskId, { saveAs = false, allowExternalOverwrit
   const overwriteConfirmed = allowExternalOverwrite && note.documentState !== "FILE_MISSING";
   const saveDirectoryOwnerId = typeof knowledgeSaveOwner === 'function' ? knowledgeSaveOwner(task)?.id : '';
   const defaultSaveDirectory = typeof knowledgeSaveDirectory === 'function' ? knowledgeSaveDirectory(task, saveDirectoryOwnerId) : '';
-  if (note.documentState === "EXTERNAL_CHANGED" && !saveAs && !overwriteConfirmed) {
+  if (confirmedExternalHash && (note.documentState !== "EXTERNAL_CHANGED" || knowledgeExternalSnapshots.get(note.noteId)?.lastSavedHash !== confirmedExternalHash)) {
+    return { success: false, code: "EXTERNAL_CHANGE_REQUIRES_CONFIRMATION", message: "磁盘版本再次变化，请核对后重新选择。" };
+  }
+  if (note.documentState === "EXTERNAL_CHANGED" && !saveAs && !overwriteConfirmed && !confirmedExternalHash) {
     const result = {
       success: false,
       code: "EXTERNAL_CHANGE_REQUIRES_CONFIRMATION",
@@ -1786,7 +1801,7 @@ async function saveKnowledgeTask(taskId, { saveAs = false, allowExternalOverwrit
   const conflictBeforeSave = knowledgeExternalSnapshots.get(note.noteId);
   const taskUpdatedAtBeforeSave = task.updatedAt;
   try {
-    const fileCheck = await verifyKnowledgeFileBeforeSave(task, { saveAs, allowExternalOverwrite: overwriteConfirmed });
+    const fileCheck = await verifyKnowledgeFileBeforeSave(task, { saveAs, allowExternalOverwrite: overwriteConfirmed, confirmedExternalHash });
     if (fileCheck) {
       if (fileCheck.code === "EXTERNAL_CHANGE_REQUIRES_CONFIRMATION") {
         showWorkspaceError(fileCheck.message);
@@ -1812,7 +1827,7 @@ async function saveKnowledgeTask(taskId, { saveAs = false, allowExternalOverwrit
       sourceFilePath: saveAs ? (note.filePath || "") : "",
       content: contentToSave,
       assets: stagedAssets.assets,
-      expectedLastSavedHash: saveAs ? null : sessionBeforeSave.lastSavedHash,
+      expectedLastSavedHash: saveAs ? null : confirmedExternalHash || sessionBeforeSave.lastSavedHash,
       allowExternalOverwrite: overwriteConfirmed,
       boundPaths: boundKnowledgeFilePaths(task.id),
     });
@@ -1913,6 +1928,7 @@ async function loadAppData() {
       const stored = await desktopStorage.read();
       if (stored?.workspaceProtection) return protectWorkspaceAtStartup(stored.workspaceProtection);
       taskShareRevision = stored?.shareRevision ?? 0;
+      localSavedAt = stored ? Date.parse(stored.updatedAt) || 0 : 0;
       const tasks = stored && Array.isArray(stored.tasks) ? normalizeTasks(stored.tasks, stored.knowledgeDocuments) : [];
       const nodeStates = LoopNodeStates.normalizeDefinitions(stored?.nodeStates);
       const taskGroups = normalizeTaskGroups(stored?.taskGroups, tasks);
@@ -2060,27 +2076,27 @@ function showWorkspaceError(message) {
   showWorkspaceFeedback(message, "", { source: "error" });
 }
 
-function renderWorkspaceStatus() {
+function renderWorkspaceStatus({ feedbackOnly = false } = {}) {
   const local = localSaveReceipt();
   if (!workspaceFeedback || workspaceFeedback.expiresAt <= Date.now()
       || (["failed", "protected", "transferring"].includes(local.state)
-        && workspaceFeedback.source !== "error")) return renderLocalSaveReceipt();
+        && workspaceFeedback.source !== "error")) return feedbackOnly ? "" : renderLocalSaveReceipt();
   const content = workspaceFeedback.source === "journey"
     ? renderShellJourneyReceipt()
     : `<span class="workspace-feedback-message" title="${escAttr(workspaceFeedback.message)}"><i class="dot"></i><span>${esc(workspaceFeedback.message)}</span></span>${workspaceFeedback.actions ? `<div class="workspace-feedback-actions">${workspaceFeedback.actions}</div>` : ""}`;
-  if (!content) return renderLocalSaveReceipt();
+  if (!content) return feedbackOnly ? "" : renderLocalSaveReceipt();
   return `<div class="workspace-feedback" data-tone="${workspaceFeedback.source === "error" ? "error" : "notice"}" role="${workspaceFeedback.source === "error" ? "alert" : "status"}" aria-live="${workspaceFeedback.source === "error" ? "assertive" : "polite"}" aria-atomic="true">${content}<button class="workspace-feedback-dismiss" type="button" data-workspace-dismiss aria-label="关闭操作反馈">${shellIcon("close")}</button></div>`;
 }
 
 function updateLocalSaveReceipt() {
+  if (typeof updateSaveStatusbar === "function") updateSaveStatusbar();
   if (state.taskPane === "notes" && typeof knowledgeUpdateChrome === "function") {
     const task = state.tasks.find(item => item.id === state.activeTaskId);
     if (task) knowledgeUpdateChrome(task);
   }
   const status = document.querySelector("[data-workspace-status]");
   if (status) {
-    if(status.closest?.('.knowledge-footer, .kn-split-workspace'))status.hidden=!workspaceFeedback&&localSaveOutcome!=='failed';
-    const markup = renderWorkspaceStatus();
+    const markup = renderWorkspaceStatus({ feedbackOnly: status.hasAttribute?.("data-feedback-only") });
     if (status.workspaceStatusMarkup !== markup) {
       if (status.innerHTML !== markup) status.innerHTML = markup;
       status.workspaceStatusMarkup = markup;
@@ -2174,8 +2190,11 @@ function save() {
       localStorage.setItem(WORK_NAVIGATION_KEY, JSON.stringify(state.workNavigation));
       localStorage.setItem(RECENTLY_DELETED_KEY, JSON.stringify(state.recentlyDeleted));
       localSaveOutcome = "saved";
+      localSavedAt = Date.now();
+      localSaveError = "";
     } catch (error) {
       localSaveOutcome = "failed";
+      localSaveError = error?.message || "";
       throw error;
     } finally {
       updateLocalSaveReceipt();
@@ -2298,6 +2317,8 @@ async function flushSave({ newTask = null } = {}) {
   saveInFlightPromise = (async () => {
     try {
       await desktopStorage.write(storedPayload, taskShareRevision);
+      localSavedAt = Date.now();
+      localSaveError = "";
       lastWrittenPayloadFingerprint = payloadFingerprintValue;
       lastWrittenPersistedRevision = payloadRevision;
       pendingPersistedRevision = payloadRevision;
@@ -2305,6 +2326,7 @@ async function flushSave({ newTask = null } = {}) {
       return true;
     } catch (error) {
       console.error("Failed to save local task data.", error);
+      localSaveError = error?.message || "";
       localSaveOutcome = "failed";
       if (!pendingPayload) {
         // Re-queueing the payload must leave the fingerprints consistent with
@@ -2646,7 +2668,7 @@ function render() {
   const visibleTasks = shellWide ? [] : filteredTasks();
   const listMarkup = shellWide ? "" : renderShellTaskList(visibleTasks);
   let workspaceBody = state.trashOpen ? renderShellTrash() : state.calendarOpen ? renderShellCalendar() : state.reviewOpen ? renderShellReview() : state.settingsOpen ? renderShellSettings() : renderShellWorkspace(task, visibleTasks.length);
-  if (!workspaceBody.includes("data-workspace-status")) workspaceBody += renderShellWorkspaceFooter();
+  if (!workspaceBody.includes("data-save-statusbar")) workspaceBody += renderShellWorkspaceFooter();
   const workspaceMarkup = `<section data-region="workspace" class="workspace ${shellWide ? "workspace-wide" : ""}${!shellWide && task && state.taskPane === "notes" && !shellTaskIsNote(task) ? " knowledge-workspace" : ""}" data-task-id="${escAttr(task?.id || "")}" aria-label="${shellWide ? "全屏页面" : "任务工作台"}">
     ${workspaceBody}
   </section>`;
@@ -2712,6 +2734,7 @@ function render() {
   if (typeof shellHelpFeedbackDialog === "function" && typeof shellOverlayIsOpen === "function" && shellOverlayIsOpen() && document.querySelector("#help14-form")) shellHelpFeedbackDialog();
   if (typeof shellBindRepository === "function") shellBindRepository();
   shellBindQuickWorkspace();
+  updateLocalSaveReceipt();
   if (typeof shellBindOverlay === "function") shellBindOverlay();
   if (typeof shellBindBulk === "function") shellBindBulk();
   settingsMotion = "none";
@@ -5639,8 +5662,9 @@ function formatBackupBytes(value) {
 }
 
 function refreshDataBackupOverview(force = false) {
-  if (!desktopDataBackup?.overview || !document.querySelector("[data-backup-overview]")) return;
-  if (dataBackupOverviewPending || (!force && Date.now() - dataBackupOverviewTime < 10000)) return;
+  if (!desktopDataBackup?.overview || !document.querySelector("[data-backup-overview], .sb-pop")) return;
+  if (dataBackupOverviewPending) return dataBackupOverviewPending;
+  if (!force && Date.now() - dataBackupOverviewTime < 10000) return;
   dataBackupOverviewPending = desktopDataBackup.overview().then(result => {
     dataBackupOverview = result;
     dataBackupOverviewTime = Date.now();
@@ -5649,9 +5673,11 @@ function refreshDataBackupOverview(force = false) {
   }).finally(() => {
     dataBackupOverviewPending = null;
     syncDataBackupControls();
+    updateSaveStatusbar();
     window.clearTimeout(dataBackupOverviewTimer);
     dataBackupOverviewTimer = window.setTimeout(() => refreshDataBackupOverview(), 15000);
   });
+  return dataBackupOverviewPending;
 }
 
 function bindDataBackupControls() {
@@ -5778,7 +5804,7 @@ function syncDataBackupControls() {
     const snapshots = document.querySelector("[data-verified-snapshots]");
     if (snapshots) {
       const markup = verified.map(snapshot =>
-        `<div class="snap"><time class="mono">${esc(r26Stamp(snapshot.at))}</time><span class="snap-tag">自动快照</span><span class="spacer"></span><span class="mono">${esc(formatBackupBytes(snapshot.bytes))}</span><button class="set-btn ghost" type="button" data-action="restore-auto-snapshot" data-id="${escAttr(snapshot.id)}" ${dataBackupOperation.busy || dataTransferInProgress ? "disabled" : ""}>恢复…</button></div>`).join("");
+        `<div class="snap"><time class="mono">${esc(r26Stamp(snapshot.at))}</time><span class="snap-tag">${snapshot.kind === "manual" ? "保护快照" : "自动快照"}</span><span class="spacer"></span><span class="mono">${esc(formatBackupBytes(snapshot.bytes))}</span><button class="set-btn ghost" type="button" data-action="restore-auto-snapshot" data-id="${escAttr(snapshot.id)}" ${dataBackupOperation.busy || dataTransferInProgress ? "disabled" : ""}>恢复…</button></div>`).join("");
       if (snapshots.dataset.markup !== markup) {
         snapshots.dataset.markup = markup;
         snapshots.innerHTML = markup;

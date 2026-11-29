@@ -25,9 +25,6 @@ body .workspace .knowledge-header .tabs-bar{border:0;padding:0;gap:22px;min-heig
 .knowledge-pane .knowledge-page{margin-inline:auto}
 .knowledge-pane .knowledge-footer{min-height:36px;font-size:var(--type-11)}
 .knowledge-footer [data-note-save][hidden]{display:none!important}
-.knowledge-footer .wb-global-status{display:none}
-.knowledge-footer .wb-global-status:has([data-state=failed],[data-state=protected],[data-state=transferring],.workspace-feedback){display:flex;min-width:0}
-.knowledge-footer:has(.wb-global-status [data-state=failed],.wb-global-status [data-state=protected],.wb-global-status [data-state=transferring],.workspace-feedback) [data-kn-receipt]{display:none}
 .wb-more-menu{max-height:calc(100vh - 24px);overflow:auto}
 .wb-more-menu>.note-width-button{width:100%;min-height:30px;justify-content:flex-start;padding:6px 10px;font-size:var(--type-12)}
 .wb-more-menu>.note-width-button svg:last-child{margin-left:auto}

@@ -1423,10 +1423,7 @@ function renderShellQuickWorkspace(task) {
     </header>
     <div class="note-ws-field"><textarea id="quickBody" data-task-id="${taskId}" aria-label="速记内容" placeholder="随手记录，稍后整理">${esc(text)}</textarea></div>
   </section>
-  <footer class="workspace-foot quick-workspace-foot">
-    <div data-workspace-status>${renderWorkspaceStatus()}</div>
-    <span class="foot-shortcut"><span class="mono" data-quick-word-count>${text.length} 字</span><span>可升级为新任务，或归入已有任务</span></span>
-  </footer>`;
+  ${renderStatusbar(`<span class="mono" data-quick-word-count>${text.length} 字</span><span>可升级为新任务，或归入已有任务</span>`)}`;
 }
 
 function shellBindQuickWorkspace() {
@@ -1472,17 +1469,16 @@ function renderShellWorkspace(task, visibleTaskCount) {
       </div>
       ${renderShellTaskInfo(task)}
     </section>
-    ${pane === "notes" ? "" : renderShellWorkspaceFooter(flow && !task.nodes.length ? "" : pane)}`;
+    ${renderShellWorkspaceFooter(flow && !task.nodes.length ? "" : pane)}`;
 }
 
 function renderShellWorkspaceFooter(pane = "") {
-  const task=shellActiveTask();
-  const shortcut=pane==='notes' && task && typeof knowledgeSavePresentation==='function'
-    ? knowledgeSavePresentation(task).shortcut : '⌘ / Ctrl + S 保存笔记';
-  return `<footer class="workspace-foot">
-    <div data-workspace-status>${renderWorkspaceStatus()}</div>
-    ${pane === "flow" ? `<span class="foot-shortcut"><span><kbd>↵</kbd> 同级</span><span><kbd>⇧↵</kbd> 下级</span><span><kbd>Space</kbd> 状态</span><span><kbd>N</kbd> 结论</span><span><kbd>${desktopPlatform === "darwin" ? "⌥↑↓" : "Alt ↑↓"}</kbd> 移动</span></span>` : pane === "notes" ? `<span class="foot-shortcut">${shortcut}</span>` : ""}
-  </footer>`;
+  const keys = pane === "flow" ? `<span><kbd>↵</kbd> 同级</span><span><kbd>⇧↵</kbd> 下级</span><span><kbd>Space</kbd> 状态</span><span><kbd>N</kbd> 结论</span><span><kbd>${desktopPlatform === "darwin" ? "⌥↑↓" : "Alt ↑↓"}</kbd> 移动</span>`
+    : pane === "notes" ? "<span data-sb-note-shortcut></span>"
+    : pane === "history" ? "<span>恢复会保留当前版本</span>"
+    : pane === "empty" ? `<span><kbd>${desktopPlatform === "darwin" ? "⌘N" : "Ctrl+N"}</kbd> 新建</span><span><kbd>${desktopPlatform === "darwin" ? "⌘K" : "Ctrl+K"}</kbd> 命令面板</span>`
+    : "";
+  return renderStatusbar(keys);
 }
 
 function renderShellEmptyPrompt(icon, kicker, title, description, actions = "", extra = "") {
@@ -1553,7 +1549,7 @@ function renderShellEmptyWorkspace(visibleTaskCount) {
   } else {
     prompt = renderShellEmptyPrompt("tasks", "WORKSPACE", "开始一项新任务", "新建任务后，可以拆分步骤、记录进展。", create);
   }
-  return `<div class="workspace-empty">${prompt}</div>`;
+  return `<div class="workspace-empty">${prompt}</div>${renderShellWorkspaceFooter("empty")}`;
 }
 
 // The knowledge pane still runs on the project's own renderer: the Demo's

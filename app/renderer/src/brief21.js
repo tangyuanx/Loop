@@ -56,12 +56,20 @@ function brief21SetOpen(taskId, open) {
   else brief21OtherPane = { taskId, pane: state.taskPane, open };
 }
 
+function brief21FoldedPreview(task) {
+  const conclusion = String(task.conclusion || "").trim();
+  return conclusion
+    ? `<button class="brief-preview" type="button" data-act="focus-concl" title="点击展开并编辑结论"><b>结论</b>${esc(conclusion.split(/\r?\n/)[0])}</button>`
+    : '<button class="bwarn" type="button" data-act="focus-concl" title="点击展开并补充任务结论">缺结论 · 去补写</button>';
+}
+
 renderShellBrief = function brief21Brief(task, { dock = false } = {}) {
   const fields = shellBriefFields(task);
   const rows = fields.map(({ field, label, placeholder, value }) => `
     <div class="brief-row" data-brief-field="${field}" data-brief-filled="${value.trim() ? "1" : "0"}">
       <label for="brief21-${escAttr(task.id)}-${field}">${label}</label>
       <textarea id="brief21-${escAttr(task.id)}-${field}" class="brief21-input" rows="1" wrap="soft"
+        data-edit="brief" data-k="${{ description: "bg", hypothesis: "judge", conclusion: "concl" }[field]}"
         data-brief21-key="${escAttr(`${task.id}:${field}`)}" data-edit-key="${escAttr(`${task.id}:${field}`)}"
         aria-label="${label}" placeholder="${placeholder}">${esc(value)}</textarea>
     </div>`).join("");
@@ -72,7 +80,7 @@ renderShellBrief = function brief21Brief(task, { dock = false } = {}) {
     <div class="brief-h">
       <button id="brief21-flow-toggle" class="brief21-toggle" type="button" data-brief21-toggle aria-expanded="${Boolean(open)}" aria-controls="${rowsId}">${shellIcon("down")}<span>任务简报</span></button>
       <span class="brief21-meter" title="背景、进展、结论的填写情况">${fields.filter(({ value }) => value.trim()).length}/3</span>
-      <span class="bwarn" ${open || fields[2].value.trim() ? "hidden" : ""}>缺结论</span>
+      ${open ? "" : brief21FoldedPreview(task)}
       ${renderTaskPropertyDock(task)}
     </div>
     <div class="brief-rows" id="${rowsId}" ${open ? "" : "hidden"}>${rows}</div>
@@ -131,7 +139,13 @@ function brief21SetupFlowBrief() {
     live.classList.toggle("is-folded", !open);
     live.querySelector(".brief-rows").hidden = !open;
     live.querySelector(".brief21-toggle").setAttribute("aria-expanded", String(Boolean(open)));
-    live.querySelector(".bwarn").hidden = open || Boolean(String(task.conclusion || "").trim());
+    const preview = live.querySelector('[data-act="focus-concl"]');
+    const markup = open ? "" : brief21FoldedPreview(task);
+    if (live.briefPreviewMarkup !== markup) {
+      preview?.remove();
+      if (markup) live.querySelector(".pdock").insertAdjacentHTML("beforebegin", markup);
+      live.briefPreviewMarkup = markup;
+    }
     live.closest(".task-work-main")?.querySelector(".tabs-bar")?.classList.toggle("compact-top", !open);
     return;
   }
@@ -252,7 +266,16 @@ window.addEventListener("keydown", (event) => {
     event.stopImmediatePropagation();   // never let a commit shortcut cut composition
     return;
   }
-  if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey && !event.altKey)) {
+  if (event.key === "Tab") {
+    const inputs = [...el.closest(".brief").querySelectorAll(".brief21-input")];
+    const next = inputs[inputs.indexOf(el) + (event.shiftKey ? -1 : 1)];
+    if (!next) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    next.focus();
+    return;
+  }
+  if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey)) {
     event.preventDefault();
     event.stopImmediatePropagation();
     if (event.key === "Enter") {
@@ -276,17 +299,19 @@ window.addEventListener("keydown", (event) => {
 }, true);
 
 window.addEventListener("click", (event) => {
-  const toggle = event.target.closest?.("button[data-brief21-toggle]");
+  const toggle = event.target.closest?.('button[data-brief21-toggle], button[data-act="focus-concl"]');
   if (!toggle) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  brief21SetOpen(state.activeTaskId, toggle.getAttribute("aria-expanded") !== "true");
+  const focusConclusion = toggle.dataset.act === "focus-concl";
+  brief21SetOpen(state.activeTaskId, focusConclusion || toggle.getAttribute("aria-expanded") !== "true");
   // Folding only changes geometry. Keep the live brief and processing tree,
   // including native textarea undo and any open node record, in place.
   brief21SetupFlowBrief();
   brief21ResizeAll();
   if (typeof shellFitTaskInfoToFlow === "function") shellFitTaskInfoToFlow();
-  document.querySelector("#brief21-flow-toggle")?.focus({ preventScroll: true });
+  if (focusConclusion) brief21BeginEdit(`${state.activeTaskId}:conclusion`);
+  else document.querySelector("#brief21-flow-toggle")?.focus({ preventScroll: true });
 }, true);
 
 window.addEventListener("resize", () => {

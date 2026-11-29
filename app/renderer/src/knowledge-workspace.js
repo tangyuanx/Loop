@@ -1224,6 +1224,7 @@ function knowledgeReceiptState(task) {
   return {text:note.filePath ? '已保存到文件' : '草稿已保留 · 尚未保存为文件',state:note.filePath?'saved':'draft'};
 }
 function knowledgeUpdateChrome(task) {
+  updateSaveStatusbar();
   const pane = knowledgePane(task?.id);
   if (!pane || pane.dataset.taskId !== task?.id) return;
   const noteState=shellKnowledgeState(task);
@@ -1236,7 +1237,7 @@ function knowledgeUpdateChrome(task) {
     if(close){close.title='关闭笔记：'+title;close.toggleAttribute('data-unsaved',knowledgeHasUnsavedContent(task));}
   });
   const receipt = knowledgeReceipt(task), target = pane.querySelector('[data-kn-receipt]');
-  if (target) {target.textContent = receipt.text;target.dataset.state=receipt.state;target.title=knowledgeSaveStatus(task)?.error||receipt.text;target.hidden=!['failed','conflict'].includes(receipt.state);}
+  if (target) {target.textContent = receipt.text;target.dataset.state=receipt.state;target.title=knowledgeSaveStatus(task)?.error||receipt.text;target.hidden=receipt.state!=='conflict' && (receipt.state!=='failed' || (localSaveOutcome==='failed' && !knowledgeSaveStatus(task)?.error && !state.knowledgeFileIssues?.[task.knowledgeNote.noteId]));}
   const saveButton = pane.querySelector('[data-note-save]');
   if (saveButton) {saveButton.hidden=receipt.state==='saved';saveButton.disabled=knowledgeFileWriteBusy.has(task.id); saveButton.title=receipt.shortcut;saveButton.innerHTML=shellIcon('check')+(knowledgeFileWriteBusy.has(task.id)?'保存中…':'保存');}
   const metadata=pane.querySelector('[data-note-metadata]');

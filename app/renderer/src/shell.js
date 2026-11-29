@@ -784,3 +784,231 @@ function shellBindRepository() {
     rows[next]?.scrollIntoView({ block: "nearest" });
   });
 }
+
+// Workspace save status follows acknowledged writes and the active note's file state.
+const SAVE_STATUS_LABELS = {
+  saved: ["已保存到本机", "本机数据已同步保存"],
+  saving: ["正在保存到本机…", "正在写入本机工作区…"],
+  error: ["本机保存失败", "最近一次保存未能完成"],
+  conflict: ["检测到笔记外部修改", "检测到外部文件修改冲突"],
+  pending: ["笔记尚未同步到文件", "笔记文件尚未同步"],
+  protected: ["只读保护 · 未写入", "工作区处于只读保护"],
+  transferring: ["数据处理中…", "正在处理工作区数据"],
+};
+const SAVE_STATUS_CLOCK = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+let saveStatusAction = "";
+let saveStatusActionError = "";
+
+function workspaceSaveStatus() {
+  const session = state.knowledgeWorkspace;
+  const activeId = session?.taskId === state.activeTaskId ? session.activeId : session?.lastByTask?.[state.activeTaskId];
+  const note = activeId ? knowledgeFindDocument(activeId) : null;
+  const metadata = note?.knowledgeNote;
+  const receipt = metadata && !metadata.isDeleted && typeof knowledgeReceiptState === "function" ? knowledgeReceiptState(note) : null;
+  const issue = metadata && state.knowledgeFileIssues?.[metadata.noteId];
+  const knowledgeError = receipt?.state === "failed"
+    ? knowledgeSaveStatus(note)?.error || issue?.message || "" : "";
+  const recoveryError = knowledgeRecoveryWriteErrors.values().next().value;
+  const time = localSavedAt ? SAVE_STATUS_CLOCK.format(localSavedAt) : "";
+  let kind = "saved";
+  if (dataProtectionMessage) kind = "protected";
+  else if (dataTransferInProgress) kind = "transferring";
+  else if (receipt?.state === "saving") kind = "saving";
+  else if (receipt && metadata.documentState === "EXTERNAL_CHANGED") kind = "conflict";
+  else if (localSaveOutcome === "failed" || recoveryError || receipt?.state === "failed" || receipt?.state === "conflict") kind = "error";
+  else if (saveInFlight || pendingPayload || nodeNoteDrafts.size || knowledgeRecoveryInFlight.size || knowledgeRecoveryTimers.size || (note && typeof knowledgeAutosaveTimers !== "undefined" && knowledgeAutosaveTimers.has(note.id))) kind = "saving";
+  else if (receipt?.state === "pending") kind = "pending";
+  return { kind, note, time, knowledgeError, recoveryError, fileUnavailable: receipt?.state === "conflict" && kind === "error" };
+}
+
+function renderStatusbar(keysHtml = "") {
+  return `<footer class="workspace-foot statusbar" data-save-statusbar>
+    <button class="sb-btn" type="button" title="查看本机保存与快照状态" aria-haspopup="dialog" aria-expanded="false">
+      <span role="status" aria-live="polite" aria-atomic="true"></span><span class="sb-time" hidden></span>
+    </button>
+    <button class="sb-act" type="button" hidden></button>
+    <div data-workspace-status data-feedback-only></div>
+    ${keysHtml ? `<span class="foot-shortcut keys">${keysHtml}</span>` : ""}
+  </footer>`;
+}
+
+function updateSaveStatusbar() {
+  const bar = document.querySelector("[data-save-statusbar]");
+  if (!bar?.querySelector) return;
+  const status = workspaceSaveStatus();
+  const { kind, note, time, fileUnavailable } = status;
+  const anchor = bar.querySelector(".sb-btn");
+  const [label] = SAVE_STATUS_LABELS[kind];
+  const title = anchor.querySelector('[role="status"]');
+  const stamp = anchor.querySelector(".sb-time");
+  const action = bar.querySelector(".sb-act");
+  const pop = shellOverlay()?.querySelector(".sb-pop");
+  anchor.className = `sb-btn ${kind}`;
+  if (title.textContent !== label) title.textContent = label;
+  if (stamp.textContent !== time) stamp.textContent = time;
+  stamp.hidden = kind !== "saved" || !time;
+  anchor.setAttribute("aria-expanded", String(Boolean(pop)));
+  action.hidden = kind !== "error" && kind !== "conflict";
+  action.className = `sb-act ${kind === "error" ? "err" : "warn"}`;
+  const actionText = kind === "conflict" ? "查看冲突" : "重试保存";
+  if (action.textContent !== actionText) action.textContent = actionText;
+  action.disabled = Boolean(saveStatusAction) || (kind === "error" && fileUnavailable && !status.recoveryError && localSaveOutcome !== "failed");
+  const shortcut = bar.querySelector("[data-sb-note-shortcut]");
+  if (shortcut) {
+    const text = note && typeof knowledgeSavePresentation === "function" && !knowledgeActiveResource() ? knowledgeSavePresentation(note).shortcut : "";
+    if (shortcut.textContent !== text) shortcut.textContent = text;
+  }
+  if (pop) drawSaveStatusPopover(pop, status, anchor);
+}
+
+function drawSaveStatusPopover(pop, { kind, note, time, knowledgeError, recoveryError, fileUnavailable }, anchor) {
+  const metadata = note?.knowledgeNote;
+  const fileName = metadata?.filePath?.split(/[\\\\/]/).at(-1);
+  const writeError = localSaveError.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "");
+  const explanations = {
+    saved: "任务、处理流、简报与当前知识笔记已保存在本机目录。",
+    saving: "正在将刚刚的修改安全落盘至本机存储目录…",
+    error: [writeError, knowledgeError, recoveryError?.message, fileUnavailable ? `「${fileName}」无法写入，请在笔记中检查文件位置或权限。` : "", "退出应用前请先重试保存或导出备份。"].filter(Boolean).join(" "),
+    conflict: `「${fileName || note?.title || "当前笔记"}」在外部编辑器被修改。你可以保留当前 Loop 版本覆盖，或重新载入磁盘版本。`,
+    pending: "草稿保留在本机工作区，笔记文件仍待同步。",
+    protected: dataProtectionMessage,
+    transferring: "正在处理备份或恢复，请等待操作完成。",
+  };
+  const latest = safeDate(dataBackupOverview?.automatic?.latestAt);
+  const snapshotTime = latest
+    ? `${latest.toDateString() === new Date().toDateString() ? "今天" : `${latest.getMonth() + 1} 月 ${latest.getDate()} 日`} ${SAVE_STATUS_CLOCK.format(latest)}`
+    : "暂无";
+  const overview = dataBackupOverview
+    ? `${snapshotTime} · ${dataBackupOverview.snapshots?.length || 0} 份`
+    : dataBackupOverviewPending ? "正在读取…" : "暂时无法读取";
+  const blocked = Boolean(saveStatusAction || dataTransferInProgress);
+  const backupDisabled = blocked || dataBackupOperation.busy || !desktopDataBackup;
+  const button = (label, action, classes, disabled) =>
+    `<button class="${classes}" type="button" data-sb="${action}" ${disabled ? "disabled" : ""}>${label}</button>`;
+  const controls = kind === "error"
+    ? button("立即重试保存", "retry", "sb-pop-button primary", blocked || (fileUnavailable && !recoveryError && localSaveOutcome !== "failed"))
+      + button("导出备份", "backup", "sb-pop-button", backupDisabled)
+    : kind === "conflict"
+      ? button("保留本机版本", "keep-local", "sb-pop-button primary", blocked || !knowledgeExternalSnapshots.get(metadata.noteId)?.lastSavedHash)
+        + button("载入磁盘版本", "load-disk", "sb-pop-button", blocked)
+      : "";
+  const markup = `<div class="sb-pop-h"><span class="sb-pop-dot ${kind}"></span><b id="sb-pop-title">${SAVE_STATUS_LABELS[kind][1]}</b><span class="sb-time">${esc(time)}</span></div>
+    <p class="sb-pop-desc">${esc(explanations[kind])}</p>
+    <div class="sb-pop-meta"><span>最近自动快照</span><span class="mono">${esc(overview)}</span></div>
+    ${controls ? `<div class="sb-pop-options">${controls}</div>` : ""}
+    ${saveStatusActionError ? `<p class="sb-pop-error" role="alert">${esc(saveStatusActionError)}</p>` : ""}
+    <div class="sb-pop-acts">
+      ${button(shellIcon("clock") + "<span>立即创建保护快照</span>", "snap", "mi", backupDisabled || !desktopDataBackup?.createSnapshot || Boolean(dataProtectionMessage))}
+      ${button(shellIcon("lock") + "<span>导出加密备份…</span>", "backup", "mi", backupDisabled)}
+      ${button(shellIcon("settings") + "<span>打开数据与备份设置</span>", "data-set", "mi", blocked)}
+    </div>`;
+  if (pop.saveStatusMarkup !== markup) {
+    const focus = pop.contains(document.activeElement) ? document.activeElement : null;
+    const focusAction = focus?.dataset.sb ? [...pop.querySelectorAll("[data-sb]")].indexOf(focus) : -1;
+    pop.innerHTML = markup;
+    pop.saveStatusMarkup = markup;
+    if (focus) {
+      const buttons = [...pop.querySelectorAll("[data-sb]")];
+      const replacement = buttons[focusAction];
+      if (replacement && replacement.dataset.sb === focus.dataset.sb && !replacement.disabled) replacement.focus({ preventScroll: true });
+      else pop.focus({ preventScroll: true });
+    }
+  }
+  const rect = anchor.getBoundingClientRect();
+  pop.style.left = `${Math.max(12, Math.min(window.innerWidth - pop.offsetWidth - 12, rect.left))}px`;
+  pop.style.bottom = Math.max(12, window.innerHeight - rect.top + 8) + "px";
+}
+
+function openSaveStatusPopover() {
+  if (shellOverlay()?.querySelector(".sb-pop")) {
+    shellCloseOverlay();
+    return;
+  }
+  if (shellOverlayDismissBlocked()) return;
+  shellCloseOverlay({ restoreFocus: false });
+  saveStatusActionError = "";
+  const pop = document.createElement("div");
+  pop.className = "sb-pop";
+  pop.tabIndex = -1;
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-labelledby", "sb-pop-title");
+  pop.dataset.lightDismiss = "";
+  pop.dataset.returnFocus = ".sb-btn, .sb-act";
+  pop.addEventListener("click", event => {
+    event.stopPropagation();
+    const button = event.target.closest("[data-sb]");
+    if (button && !button.disabled) void runSaveStatusAction(button.dataset.sb, pop);
+  });
+  shellOverlay().append(pop);
+  updateSaveStatusbar();
+  pop.focus({ preventScroll: true });
+  void refreshDataBackupOverview(true);
+}
+
+async function runSaveStatusAction(action, pop = null) {
+  if (saveStatusAction) return;
+  const { note, kind, knowledgeError } = workspaceSaveStatus();
+  if (action === "backup" || action === "data-set") {
+    shellCloseOverlay({ restoreFocus: false });
+    if (action === "backup") shellOpenEncryptedBackup();
+    else {
+      state.settingsOpen = true;
+      state.calendarOpen = state.reviewOpen = state.trashOpen = state.feedbackOpen = false;
+      state.globalListReturn = null;
+      activeSettingsPage = "data";
+      settingsMotion = "page";
+      render();
+    }
+    return;
+  }
+
+  saveStatusAction = action;
+  saveStatusActionError = "";
+  const feedbackBefore = workspaceFeedback;
+  updateSaveStatusbar();
+  try {
+    if (action === "retry") {
+      if (!await flushSave()) throw new Error("本机保存仍未完成，请检查工作区和磁盘后重试。");
+      await flushPendingKnowledgeRecoveries({ strict: true });
+      if (note && knowledgeError) {
+        const result = note.knowledgeNote.filePath
+          ? await saveKnowledgeTask(note.id) : await knowledgeAutoSave(note.id);
+        if (!result?.success) throw new Error(result?.message || "笔记保存仍未完成。");
+      }
+      if (workspaceFeedback === feedbackBefore && feedbackBefore?.source === "error") clearWorkspaceFeedback();
+      shellToast("本机保存已恢复正常");
+    } else if (action === "snap") {
+      await flushAllDataForTransfer();
+      const result = await desktopDataBackup.createSnapshot();
+      if (!result.success) throw new Error(result.message);
+      await dataBackupOverviewPending;
+      await refreshDataBackupOverview(true);
+      shellToast("已创建一份本机保护快照");
+    } else if (kind === "conflict") {
+      const hash = knowledgeExternalSnapshots.get(note.knowledgeNote.noteId)?.lastSavedHash;
+      if (action === "keep-local" && (!hash || !await confirmDestructiveAction("用当前 Loop 笔记覆盖磁盘上的外部修改？", "overwrite-knowledge"))) return;
+      const result = action === "keep-local" ? await saveKnowledgeTask(note.id, { confirmedExternalHash: hash }) : await reloadKnowledgeTask(note.id);
+      if (result?.canceled) return;
+      if (!result?.success) throw new Error(result?.message || "冲突处理未完成，请重试。");
+      if (pop?.isConnected) shellCloseOverlay();
+      render();
+      shellToast(action === "keep-local" ? "已保留 Loop 当前版本" : "已载入磁盘版本");
+    }
+  } catch (error) {
+    if (pop?.isConnected) saveStatusActionError = error.message;
+    else showWorkspaceError(error.message);
+  } finally {
+    saveStatusAction = "";
+    updateSaveStatusbar();
+  }
+}
+
+document.addEventListener("click", event => {
+  const button = event.target.closest?.(".statusbar :is(.sb-btn, .sb-act)");
+  if (!button || button.disabled) return;
+  if (button.matches(".sb-act.err")) void runSaveStatusAction("retry", shellOverlay()?.querySelector(".sb-pop"));
+  else openSaveStatusPopover();
+});
+window.addEventListener("resize", () => {
+  if (document.querySelector(".sb-pop")) updateSaveStatusbar();
+});

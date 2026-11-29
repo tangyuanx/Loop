@@ -10,7 +10,7 @@ const { exportWorkspaceBackup, verifyWorkspaceBackup } = require("./workspace-ba
 const SNAPSHOT_DIRECTORY = "workspace-snapshots";
 const SNAPSHOT_LIMIT = 3;
 const SNAPSHOT_BUDGET = 512 * 1024 * 1024;
-const SNAPSHOT_NAME = /^loop-auto-(\d{4}-\d{2}-\d{2})-(\d{8}T\d{9}Z)-[a-f0-9-]{36}\.loopbackup$/;
+const SNAPSHOT_NAME = /^loop-(auto|manual)-(\d{4}-\d{2}-\d{2})-(\d{8}T\d{9}Z)-[a-f0-9-]{36}\.loopbackup$/;
 const CHECK_INTERVAL = 15 * 60 * 1000;
 const FIRST_CHECK_DELAY = 10 * 1000;
 const CACHE_DIRECTORIES = new Set([
@@ -34,9 +34,9 @@ function localDay(now) {
   return `${year}-${month}-${day}`;
 }
 
-function snapshotName(now) {
+function snapshotName(now, kind) {
   const timestamp = now.toISOString().replace(/[-:.]/g, "");
-  return `loop-auto-${localDay(now)}-${timestamp}-${randomUUID()}.loopbackup`;
+  return `loop-${kind}-${localDay(now)}-${timestamp}-${randomUUID()}.loopbackup`;
 }
 
 async function listSnapshots(directory) {
@@ -50,9 +50,9 @@ async function listSnapshots(directory) {
     const filePath = path.join(directory, name);
     const file = await optionalStats(filePath);
     if (!file?.isFile()) continue;
-    const [, day, timestamp] = parts;
+    const [, kind, day, timestamp] = parts;
     const at = `${timestamp.slice(0, 4)}-${timestamp.slice(4, 6)}-${timestamp.slice(6, 11)}:${timestamp.slice(11, 13)}:${timestamp.slice(13, 15)}.${timestamp.slice(15)}`;
-    snapshots.push({ path: filePath, day, at, bytes: file.size });
+    snapshots.push({ path: filePath, kind, day, at, bytes: file.size });
   }
   return snapshots.sort((left, right) => right.at.localeCompare(left.at) || right.path.localeCompare(left.path));
 }
@@ -92,6 +92,7 @@ function createAutomaticBackupController({
   let started = false;
   let scheduleId = 0;
   let pending = null;
+  let manual = null;
   const state = { latestPath: "", latestAt: "", count: 0, bytes: 0, busy: false, error: "" };
 
   function update(snapshots) {
@@ -112,18 +113,21 @@ function createAutomaticBackupController({
         unavailable++;
       }
     }
-    update(verified);
+    update(verified.filter(snapshot => snapshot.kind === "auto"));
     if (unavailable) state.error = "部分本机备份未通过校验，已保留原文件。";
     return verified;
   }
 
-  async function checkSnapshot() {
+  async function createSnapshot(kind) {
     const time = now();
     const current = await refresh();
-    if (current.some(snapshot => snapshot.day === localDay(time))) return;
-    if (!(await optionalStats(path.join(userDataPath, DATA_FILE)))) return;
+    if (kind === "auto" && current.some(snapshot => snapshot.kind === kind && snapshot.day === localDay(time))) return;
+    if (!(await optionalStats(path.join(userDataPath, DATA_FILE)))) {
+      if (kind === "manual") throw new Error("请先保存工作区，再创建保护快照。");
+      return;
+    }
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-    const destinationPath = path.join(directory, snapshotName(time));
+    const destinationPath = path.join(directory, snapshotName(time, kind));
     await exportBackup({
       userDataPath, destinationPath, appVersion, includeBoundNotes: false, now: () => time,
       captureSnapshot: operation => runExclusive(async () => {
@@ -136,8 +140,16 @@ function createAutomaticBackupController({
     await syncDirectory(directory);
     await syncDirectory(userDataPath);
     const snapshots = await refresh();
-    await pruneSnapshots(snapshots, destinationPath, Math.max(1, snapshotLimit), byteBudget);
+    await pruneSnapshots(snapshots.filter(snapshot => snapshot.kind === kind), destinationPath, Math.max(1, snapshotLimit), byteBudget);
     await refresh();
+    return path.basename(destinationPath);
+  }
+
+  function createManual() {
+    if (!manual) {
+      manual = Promise.resolve(pending).then(() => createSnapshot("manual")).finally(() => { manual = null; });
+    }
+    return manual;
   }
 
   function status() { return { ...state }; }
@@ -146,7 +158,7 @@ function createAutomaticBackupController({
     if (pending) return pending;
     state.busy = true;
     state.error = "";
-    pending = checkSnapshot().catch(error => {
+    pending = Promise.resolve(manual).catch(() => {}).then(() => createSnapshot("auto")).catch(error => {
       state.error = error?.code === "ENOSPC" ? "自动备份失败，磁盘空间不足。" : "自动备份未完成，请检查工作区和磁盘。";
       console.warn("Loop automatic backup failed", error?.code || error?.name);
     }).finally(() => {
@@ -178,7 +190,7 @@ function createAutomaticBackupController({
     timer = null;
   }
 
-  return { start, stop, check, status, refresh };
+  return { start, stop, check, createManual, status, refresh };
 }
 
 async function sizeOf(file) {

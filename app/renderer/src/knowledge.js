@@ -185,7 +185,7 @@ function renderShellKnowledge(task) {
   const split = typeof knowledgeSplitLayout === 'function' ? knowledgeSplitLayout(owner) : null;
   if (split && !knowledgeActiveResource(owner)) {
     const pane = side => `<div class="kn-split-pane" data-kn-side="${side}" data-active="${split.active === side}" role="group" aria-label="${side==='left'?'左':'右'}侧笔记：${escAttr(LoopKnowledgeCore.noteTitle(knowledgeFindDocument(split[side+'Id'])))}">${renderKnowledgeTabs(owner,side)}${renderKnowledgeDocument(knowledgeFindDocument(split[side+'Id']), owner, false)}</div>`;
-    return `<div class="kn-split-workspace"><div class="kn-split" style="--kn-left:${split.ratio*100}%" data-kn-focus="${Workbench.focus ? split.active : ''}">${pane('left')}<div class="kn-split-divider" role="separator" tabindex="0" aria-label="调整左右笔记宽度" aria-orientation="vertical" aria-valuemin="26" aria-valuemax="74" aria-valuenow="${Math.round(split.ratio*100)}" title="拖动调整分栏宽度 · 双击复位 50/50"></div>${pane('right')}</div><span class="wb-global-status" data-workspace-status ${!workspaceFeedback&&localSaveOutcome!=='failed'?'hidden':''}>${renderWorkspaceStatus()}</span></div>`;
+    return `<div class="kn-split-workspace"><div class="kn-split" style="--kn-left:${split.ratio*100}%" data-kn-focus="${Workbench.focus ? split.active : ''}">${pane('left')}<div class="kn-split-divider" role="separator" tabindex="0" aria-label="调整左右笔记宽度" aria-orientation="vertical" aria-valuemin="26" aria-valuemax="74" aria-valuenow="${Math.round(split.ratio*100)}" title="拖动调整分栏宽度 · 双击复位 50/50"></div>${pane('right')}</div></div>`;
   }
   return renderKnowledgeDocument(task, owner);
 }
@@ -215,7 +215,6 @@ function renderKnowledgeDocument(task, owner, tabs = true) {
         <div class="knowledge-footer-meta">
           <span data-kn-mode-status></span>
         </div>
-        ${tabs ? `<span class="wb-global-status" data-workspace-status ${!workspaceFeedback&&localSaveOutcome!=='failed'?'hidden':''}>${renderWorkspaceStatus()}</span>` : ''}
         <button class="button" type="button" data-note-save data-action="save-knowledge" data-task-id="${escAttr(task.id)}" title="保存笔记">${shellIcon("check")}保存</button>
       </footer>
       </div>

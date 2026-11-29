@@ -56,6 +56,22 @@ async function fixture(t) {
 
 function day(number) { return new Date(2026, 10, number, 12); }
 
+test("manual snapshots work on the same day and retain the automatic receipt", async t => {
+  const userDataPath = await fixture(t);
+  const controller = createAutomaticBackupController({ userDataPath, appVersion: "0.2.42", now: () => day(10) });
+  await writeTaskData(userDataPath, { tasks: [{ id: "task_fixture", title: "Keeps the verified state" }] });
+  const automatic = await controller.check();
+  const [first, joined] = await Promise.all([controller.createManual(), controller.createManual()]);
+  assert.equal(first, joined);
+  const second = await controller.createManual();
+  assert.notEqual(first, second);
+  const snapshots = await controller.refresh();
+  assert.equal(snapshots.filter(snapshot => snapshot.kind === "manual").length, 2);
+  assert.equal(controller.status().latestPath, automatic.latestPath);
+  assert.equal(controller.status().count, 1);
+  assert.equal((await controller.check()).latestPath, automatic.latestPath);
+});
+
 test("automatic backups wait for real task data and retain three verified daily archives", async t => {
   const userDataPath = await fixture(t);
   const directory = path.join(userDataPath, SNAPSHOT_DIRECTORY);

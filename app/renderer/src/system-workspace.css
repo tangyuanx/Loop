@@ -631,12 +631,12 @@ body .set-card .work15-time-grid {
 }
 
 /* Settings and Recently Deleted use the v2 palette locally. */
-body :is(.set[data-current-settings], .tr-wrap, .settings-backup-modal, .recovery26-confirm.compact-modal, .prefs-menu) {
+body :is(.set[data-current-settings], .tr-wrap, .settings-backup-modal, .recovery26-confirm.compact-modal, .prefs-menu, .statusbar, .sb-pop, .brief21-docked) {
   --bg: #fff; --side: #f7f7f8; --list-bg: #fbfbfc; --surface: #fff;
   --hover: rgba(24,26,32,.04); --active: rgba(24,26,32,.065);
   --line: #ececef; --line-2: #dfe0e5; --ink: #1b1c20; --ink-2: #44454b; --muted: #76777e; --faint: #a4a5ab;
   --accent: #3651d4; --accent-soft: rgba(54,81,212,.08);
-  --review-ink: #8d7423; --review-soft: rgba(216,187,82,.15);
+  --review: #d8bb52; --review-ink: #8d7423; --review-soft: rgba(216,187,82,.15);
   --done: #3b7a60; --done-soft: rgba(59,122,96,.11);
   --block: #b6402e; --block-soft: rgba(182,64,46,.09);
   --focus: #8e8f95; --field: rgba(24,26,32,.04); --field-on: rgba(24,26,32,.065);
@@ -645,12 +645,12 @@ body :is(.set[data-current-settings], .tr-wrap, .settings-backup-modal, .recover
   --serif: "Songti SC", "Noto Serif SC", "Source Han Serif SC", STSong, SimSun, serif;
   color: var(--ink);
 }
-[data-theme="dark"] body :is(.set[data-current-settings], .tr-wrap, .settings-backup-modal, .recovery26-confirm.compact-modal, .prefs-menu) {
+[data-theme="dark"] body :is(.set[data-current-settings], .tr-wrap, .settings-backup-modal, .recovery26-confirm.compact-modal, .prefs-menu, .statusbar, .sb-pop, .brief21-docked) {
   --bg: #18191c; --side: #1d1e21; --list-bg: #1a1b1e; --surface: #232428;
   --hover: rgba(255,255,255,.045); --active: rgba(255,255,255,.08);
   --line: #2a2b30; --line-2: #37383e; --ink: #e7e7ea; --ink-2: #bebfc5; --muted: #8c8d94; --faint: #5e5f66;
   --accent: #8395f3; --accent-soft: rgba(131,149,243,.13);
-  --review-ink: #dec66b; --review-soft: rgba(222,198,107,.14);
+  --review: #dec66b; --review-ink: #dec66b; --review-soft: rgba(222,198,107,.14);
   --done: #6fb393; --done-soft: rgba(111,179,147,.13);
   --block: #e2735f; --block-soft: rgba(226,115,95,.12);
   --focus: #8c8d94; --field: rgba(255,255,255,.05); --field-on: rgba(255,255,255,.085);

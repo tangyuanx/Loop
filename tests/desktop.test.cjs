@@ -5096,7 +5096,6 @@ test("the frozen Demo baseline is the renderer stylesheet authority", async () =
   const phase18Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase18-frozen");
   const phase19Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase19-frozen");
   const phase20Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase20-frozen");
-  const phase21Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase21-frozen");
   const phase22Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase22-frozen");
   const phase23Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase23-frozen");
   const phase24Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase24-frozen");
@@ -5124,7 +5123,6 @@ test("the frozen Demo baseline is the renderer stylesheet authority", async () =
     ["time.css", "loop-time-phase18.css"],
     ["desktop.css", "loop-desktop-phase19.css"],
     ["scale.css", "loop-scale-phase20.css"],
-    ["brief21.css", "loop-brief-phase21.css"],
     ["controls22.css", "loop-controls-phase22.css"],
     ["notebook23.css", "loop-notebook-phase23.css"],
     ["management24.css", "loop-management-phase24.css"],
@@ -5133,7 +5131,7 @@ test("the frozen Demo baseline is the renderer stylesheet authority", async () =
   for (const [target, source] of copied) {
     const [a, b] = await Promise.all([
       fs.readFile(path.join(rendererDir, "src", target), "utf8"),
-      fs.readFile(path.join(source === "loop-time-phase18.css" ? phase18Dir : source === "loop-desktop-phase19.css" ? phase19Dir : source === "loop-scale-phase20.css" ? phase20Dir : source === "loop-brief-phase21.css" ? phase21Dir : source === "loop-controls-phase22.css" ? phase22Dir : source === "loop-notebook-phase23.css" ? phase23Dir : source === "loop-management-phase24.css" ? phase24Dir : source === "loop-window-phase25.css" ? phase25Dir : frozenDir, source), "utf8"),
+      fs.readFile(path.join(source === "loop-time-phase18.css" ? phase18Dir : source === "loop-desktop-phase19.css" ? phase19Dir : source === "loop-scale-phase20.css" ? phase20Dir : source === "loop-controls-phase22.css" ? phase22Dir : source === "loop-notebook-phase23.css" ? phase23Dir : source === "loop-management-phase24.css" ? phase24Dir : source === "loop-window-phase25.css" ? phase25Dir : frozenDir, source), "utf8"),
     ]);
     assert.equal(a, b, `src/${target} must stay byte-identical to the frozen ${source}`);
   }
@@ -7204,19 +7202,16 @@ test("batch import appends selected tasks and immediately reconciles the growth 
 // Phase21 · task brief direct input
 // ------------------------------------------------------------
 
-test("the phase21 brief layer is gated, ordered and built on the frozen sheet", async () => {
+test("the task brief layer is gated, ordered and owns the current desktop brief", async () => {
   const rendererDir = path.join(__dirname, "..", "app", "renderer");
-  const frozenDir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase21-frozen");
-  const [html, sheet, frozenSheet, script] = await Promise.all([
+  const [html, sheet, script] = await Promise.all([
     fs.readFile(path.join(rendererDir, "index.html"), "utf8"),
     fs.readFile(path.join(rendererDir, "src", "brief21.css"), "utf8"),
-    fs.readFile(path.join(frozenDir, "loop-brief-phase21.css"), "utf8"),
     fs.readFile(path.join(rendererDir, "src", "brief21.js"), "utf8"),
   ]);
 
   // The gate is a body attribute, exactly like the Demo's data-brief21-enabled.
   assert.match(html, /<body[^>]*data-scale20-enabled[^>]*data-brief21-enabled/);
-  assert.equal(sheet, frozenSheet, "src/brief21.css must stay byte-identical to the frozen phase 21 sheet");
 
   const order = ["scale.css", "brief21.css", "bridge.css"];
   const positions = order.map((name) => html.indexOf(`src/${name}`));
@@ -7227,9 +7222,8 @@ test("the phase21 brief layer is gated, ordered and built on the frozen sheet", 
   assert.ok(html.indexOf("src/brief21.js") > html.indexOf("src/scale.js"), "brief21.js must load after scale.js");
   assert.ok(html.indexOf("src/brief21.js") > html.indexOf("src/app.js"), "brief21.js must load after app.js");
 
-  // The frozen sheet owns the look; the script owns the behaviour.
   for (const marker of ["body[data-brief21-enabled] .workspace > .brief", "brief21-input", "brief21-toggle", "min(280px,36dvh)", "max-width:1100px"]) {
-    assert.ok(frozenSheet.includes(marker), `the frozen phase 21 sheet must keep ${marker}`);
+    assert.ok(sheet.includes(marker), `the desktop brief sheet must keep ${marker}`);
   }
   assert.match(script, /renderShellBrief = function brief21Brief/);
   assert.match(script, /document\.querySelector\("\.scale20-brief-toggle"\)\?\.remove\(\)/);

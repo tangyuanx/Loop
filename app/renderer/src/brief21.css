@@ -28,7 +28,7 @@ body[data-brief21-enabled] .brief-row label {
   min-height:32px;
   padding:5px 8px;
   border:0;
-  border-radius:0;
+  border-radius:5px;
   outline:none;
   box-shadow:none;
   background:transparent;
@@ -39,20 +39,7 @@ body[data-brief21-enabled] .brief-row label {
   overflow-y:auto;
   white-space:pre-wrap;
   overflow-wrap:anywhere;
-  caret-color:var(--green);
-}
-body[data-brief21-enabled] .brief21-input:hover,
-body[data-brief21-enabled] .brief21-input:focus,
-body[data-brief21-enabled] .brief21-input:focus-visible {
-  background:transparent;
-  border:0;
-  outline:none;
-  box-shadow:none;
-}
-body[data-brief21-enabled] .brief-row:focus-within label {color:var(--green)}
-body[data-brief21-enabled] .brief-row:has(.brief21-input:focus-visible) label {
-  text-decoration:underline;
-  text-underline-offset:4px;
+  caret-color:var(--text);
 }
 .brief21-input::placeholder {color:var(--secondary);opacity:1}
 body[data-brief21-enabled] .brief21-toggle {
