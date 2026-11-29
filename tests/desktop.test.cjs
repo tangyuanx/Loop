@@ -3760,7 +3760,11 @@ test("release configuration uses deterministic updater artifacts and excludes de
   assert.match(buildScript, /new Set\(\["latest\.yml", "latest-mac\.yml"\]\)/);
   assert.doesNotMatch(branchWorkflow, /tags:|npm run dist:/, "branch checks must not duplicate release packaging");
   assert.match(workflow, /tags: \["v\*"\]/);
-  assert.match(workflow, /needs:\s*\[prepare, build, cross-platform-task-share\]/);
+  const publishJob = workflow.split(/^  publish:\r?$/m)[1];
+  const publishDependencies = publishJob?.match(/^    needs: \[([^\]]+)\]/m)?.[1].split(/,\s*/);
+  assert.deepEqual(new Set(publishDependencies), new Set([
+    "prepare", "native", "build", "packaged-knowledge", "windows-upgrade", "cross-platform-task-share",
+  ]), "publication must require every parallel verification job");
   assert.match(workflow, /task-share-packaged\.ui\.cjs produce/);
   assert.match(workflow, /task-share-packaged\.ui\.cjs consume/);
   assert.match(workflow, /actions\/upload-artifact@v4/);
