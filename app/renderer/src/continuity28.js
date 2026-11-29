@@ -37,7 +37,10 @@
   }
   function cancelMotion() { epoch++; for (const a of animations) a.cancel(); animations.clear(); if (typeof shellCancelBranchMotion === 'function') shellCancelBranchMotion(); }
   function enabled() { return available && preferences.follow && preferences.continuous && !reduced.matches; }
-  function applyPreferences() { bridge?.setEnabled(enabled()); }
+  function applyPreferences() {
+    bridge?.setEnabled(enabled());
+    document.documentElement?.setAttribute?.("data-reduced-settings-motion", String(!preferences.continuous || reduced.matches));
+  }
   function setPreference(key, value) {
     preferences[key] = value === true;
     globalThis.LoopUiPreferences?.update({ [key]: value === true });
@@ -158,6 +161,7 @@
     event.preventDefault(); event.stopImmediatePropagation();
     const value = control.dataset.continuity28;
     if (value === 'follow') setPreference('follow', !preferences.follow);
+    else if (value === 'motion') setPreference('continuous', !preferences.continuous);
     else setPreference('continuous', value === 'continuous');
     render();
   }, true);
@@ -169,8 +173,8 @@
       cancelMotion(); applyPreferences();
     },
     settings() {
-      return shellSettingsRow('切换方式', '', `<div role="group" aria-label="切换方式"><button class="text-button" type="button" data-continuity28="continuous" aria-pressed="${preferences.continuous}">连续切换</button><button class="text-button" type="button" data-continuity28="original" aria-pressed="${!preferences.continuous}">原有切换</button></div>`) +
-        shellSettingsToggle('操作组移动时跟随鼠标', available ? '主动移动鼠标即可接管。' : '当前平台不可用。', preferences.follow && available, `data-continuity28="follow" ${available ? '' : 'disabled'}`);
+      return shellSettingsToggle('减少界面切换动效', '降低面板切换动效，减少视觉干扰', !preferences.continuous || reduced.matches, 'data-continuity28="motion"', reduced.matches) +
+        shellSettingsToggle('操作组移动时跟随鼠标', available ? '主动移动鼠标即可接管。' : '当前平台不可用。', preferences.follow && available, 'data-continuity28="follow"', !available || !preferences.continuous || reduced.matches);
     },
     preferences: () => ({ ...preferences, available, reduced: reduced.matches }),
   };

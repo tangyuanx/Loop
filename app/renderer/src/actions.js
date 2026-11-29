@@ -44,8 +44,8 @@ function shellPanelFinish(form) {
   return form;
 }
 
-function shellSurfaceHeader(title) {
-  return `<header class="dialog-head"><h2>${esc(title)}</h2><button type="button" class="icon-button" data-action="close-dialog" aria-label="关闭">${shellIcon("close")}</button></header>`;
+function shellSurfaceHeader(title, icon = "") {
+  return `<header class="dialog-head">${icon ? shellIcon(icon, "i") : ""}<h2>${esc(title)}</h2><button type="button" class="icon-button" data-action="close-dialog" aria-label="关闭">${shellIcon("close")}</button></header>`;
 }
 
 function shellMountSurface(markup, trigger, width = 320) {
@@ -155,7 +155,7 @@ function shellCreateDraftFresh() {
     today: route === "today",
     deadline: "",
     deadlineTime: "18:00",
-    reminder: "60",
+    reminder: String(state.uiPreferences?.deadlineReminderLead ?? defaultDeadlineReminderMinutes),
     recurrence: { frequency: "none", time: "09:00", weekdays: [1, 2, 3, 4, 5], lastCompletedOccurrence: "" },
     sectionOpen: "",
   };
@@ -2657,25 +2657,54 @@ async function shellAction(data, event) {
     case "open-settings-choice":
       shellSettingsChoiceMenu(trigger, data.key);
       return true;
-    case "set-settings-choice":
-      if (data.key === "recently-deleted-retention") {
+    case "set-settings-choice": {
+      const key = data.key;
+      if (key === "recently-deleted-retention") {
         shellCloseOverlay();
         await runRecentlyDeletedRetention("set", Number(data.value));
         return true;
       }
-      // Changing a default inside Settings keeps the same page visible.
-      const settingsWasOpen = state.settingsOpen;
-      applySetting(data.key, data.value);
-      if (settingsWasOpen) state.settingsOpen = true;
-      save();
-      shellCloseOverlay({ restoreFocus: false });
+      if (!Object.hasOwn(shellSettingsChoiceOptions(key), data.value)) return true;
+      shellCloseOverlay();
+      if (key === "recovery-target") {
+        recovery26Targets.set(recovery26Active, data.value);
+      } else if (key === "new-task-group") {
+        LoopUiPreferences.update({ newTaskGroup: data.value });
+      } else if (key === "reminder-lead") {
+        LoopUiPreferences.update({ deadlineReminderLead: Number(data.value) });
+      } else {
+        const settingsWasOpen = state.settingsOpen;
+        applySetting(key, data.value);
+        if (settingsWasOpen) state.settingsOpen = true;
+        save();
+      }
+      return true;
+    }
+    case "toggle-deadline-reminders":
+      LoopUiPreferences.update({ deadlineReminders: !state.uiPreferences.deadlineReminders });
+      publishDeadlineReminderSnapshot();
+      return true;
+    case "restore-auto-snapshot":
+    case "restore-latest-snapshot": {
+      const snapshotId = data.id || dataBackupOverview?.snapshots?.[0]?.id;
+      const selector = `[data-action="${data.action}"]${data.id ? `[data-id="${CSS.escape(data.id)}"]` : ""}`;
+      shellOpenSnapshotRestore(snapshotId, selector);
+      return true;
+    }
+    case "load-classic-example":
+      await shellLoadClassicExample();
       return true;
     case "reset-appearance":
       state.theme = "light";
-      state.fontScale = "large";
+      state.fontScale = "larger";
       state.zhFont = "system";
       state.enFont = "system";
-      save();
+      state.knowledgeWidth = "default";
+      state.markdownMode = "edit";
+      state.knowledgeWorkspace.resourceOpenMode = "internal";
+      LoopUiPreferences.update({ briefSerif: true, knowledgeAutoSpacing: false, continuous: true, follow: true });
+      window.LoopContinuity28?.restorePreferences(state.uiPreferences);
+      showWorkspaceFeedback("已恢复默认外观", "", { source: "appearance" });
       return true;
     case "toggle-today-widget-always-on-top": {
       if (!desktopTodayWidget) return true;

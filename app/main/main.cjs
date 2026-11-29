@@ -562,7 +562,7 @@ function registerStorageHandlers() {
     const upgrade = workspaceUpgradeResult;
     return { automatic: automaticBackupController ? { ...automaticBackupController.status(), enabled: automaticBackupEnabled } : null,
       snapshots: snapshots.map(snapshot => ({ id: path.basename(snapshot.path), at: snapshot.at, bytes: snapshot.bytes })),
-      usage, upgrade: upgrade ? {
+      usage, directory: app.getPath("userData"), upgrade: upgrade ? {
       status: upgrade.status,
       message: upgrade.message,
       canRestore: Boolean(upgrade.source),

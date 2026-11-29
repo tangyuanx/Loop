@@ -1,29 +1,10 @@
 // ============================================================
 // Loop -- Phase26 · 删除与恢复 (Recently Deleted)
 //
-// Ported from the frozen Demo baseline:
-//   prototypes/baseline/loop-plane-phase26-frozen/loop-plane-phase26.js
-//   prototypes/baseline/loop-plane-phase26-frozen/loop-recovery-phase26.css
-//
-// The markup, class names, copy, sizes and interaction vocabulary are the
-// Demo's, byte for byte. What is NOT the Demo's:
-//
-//   * the archive lives in the product's own store (`state.recentlyDeleted`,
-//     persisted inside task-data.json) instead of a page-memory array;
-//   * every object is addressed by its stable id (task / group / node /
-//     noteId), never by title, and grouping uses `groupId`;
-//   * a delete is one transaction: the archive entry and the removal of the
-//     live object are written by the same atomic save, and both are rolled
-//     back if that write fails;
-//   * the Demo's review scaffolding (page-memory seed examples, "本 Demo
-//     仅操作页面示例", the review bar) stays out.
-//
-// Entry points wired here: the task more-menu, the group menu, batch delete,
-// the node-operations menu, the knowledge file menu, Settings → 数据, the
-// empty task list, and the Today widget's quick-capture delete.
-// ============================================================
+// The archive and confirmation dialogs use the existing atomic write path.
+// The v2 Recently Deleted workspace reads the same records and restore rules.
 
-const RECOVERY26_TYPES = { task: "任务", quick: "速记", group: "分组", node: "处理流节点", note: "知识笔记" };
+const RECOVERY26_TYPES = { task: "任务", quick: "速记", group: "分组", node: "节点", note: "知识笔记" };
 const RECOVERY26_TITLE_MAX = 80;
 
 let recovery26Active = "";
@@ -34,7 +15,6 @@ let recovery26Pending = null;
 let recovery26Undo = null;
 let recovery26ReturnFocus = null;
 let recovery26ReturnSelector = "";
-let recovery26ConfirmReturnToManager = false;
 let recovery26Busy = false;
 let recovery26LastGroupChoice = "";
 let recovery26LastSourceChoice = "";
@@ -49,9 +29,9 @@ const r26Task = (taskId) => state.tasks.find((task) => task.id === taskId) || nu
 const r26Group = (groupId) => state.taskGroups.find((group) => group.id === groupId) || null;
 const r26IsQuick = (task) => shellTaskIsNote(task);
 const r26Kind = (task) => (r26IsQuick(task) ? "quick" : "task");
-const r26Flatten = (nodes) => flatten(nodes || []);
+const r26Flatten = nodes => Array.isArray(nodes) ? nodes.flatMap(node => [node, ...r26Flatten(node.children)]) : [];
 const r26GroupTitle = (groupId) => (groupId && r26Group(groupId) ? r26Group(groupId).title : "未分组");
-const r26Icon = (entry) => shellIcon(entry.kind === "group" ? "folder" : entry.kind === "note" ? "note" : "tasks");
+const r26Icon = entry => shellIcon(({ group: "folder", note: "note", node: "archiveNode", task: "archiveTask", quick: "archiveTask" })[entry.kind], "i xs");
 const r26TransactionId = () => `rd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const r26Escape = (value) => esc(value);
 
@@ -92,12 +72,12 @@ function r26TaskSummary(record) {
 /** The Demo's excerpt source per kind. */
 function r26Excerpt(entry) {
   if (entry.kind === "note") return entry.body || "";
-  if (entry.kind === "node") return entry.record?.note || "";
+  if (entry.kind === "node") return [entry.record?.conclusion, entry.record?.note].filter(Boolean).join("\n\n");
   if (entry.kind === "group") {
-    return entry.policy === "delete" ? entry.members.map((member) => member.record.title).join("\n") : "";
+    return entry.policy === "delete" ? entry.members.map(member => member.record.title).join("\n") : entry.migrated.map(item => r26Task(item.taskId)?.title).filter(Boolean).join("\n");
   }
   const record = entry.record || {};
-  return record.description || record.hypothesis || record.notes || "";
+  return [record.description, record.hypothesis, record.conclusion].filter(Boolean).join("\n\n") || record.notes || "";
 }
 
 // ------------------------------------------------------------
@@ -118,7 +98,7 @@ async function recovery26Persist() {
   save();
   if (typeof flushSave !== "function") return true;
   Recovery26Persisting = true;
-  const dialog = r26("#overlay .recovery26-manager, #overlay .recovery26-confirm");
+  const dialog = r26("#overlay .recovery26-confirm");
   const controls = [...(dialog?.querySelectorAll?.("button, input, select, textarea") || [])].map(control => [control, control.disabled]);
   dialog?.setAttribute?.("aria-busy", "true");
   controls.forEach(([control]) => { control.disabled = true; });
@@ -180,6 +160,7 @@ function snapshotRecovery26State() {
     knowledgeWorkspace: structuredClone(state.knowledgeWorkspace),
     taskGroups: structuredClone(state.taskGroups),
     recentlyDeleted: structuredClone(state.recentlyDeleted || []),
+    picked: new Set(recovery26Picked),
     workNavigation: structuredClone(state.workNavigation),
     activeTaskId: state.activeTaskId,
     selectedNodeId: state.selectedNodeId,
@@ -197,6 +178,7 @@ function restoreRecovery26State(before) {
   state.knowledgeWorkspace = before.knowledgeWorkspace;
   state.taskGroups = before.taskGroups;
   state.recentlyDeleted = before.recentlyDeleted;
+  recovery26Picked = before.picked;
   state.workNavigation = before.workNavigation;
   state.activeTaskId = before.activeTaskId;
   state.selectedNodeId = before.selectedNodeId;
@@ -243,16 +225,15 @@ function recovery26Receipt(message, entries = [], action = null) {
 // Unified confirmation surface (the Demo's `.recovery26-confirm`)
 // ------------------------------------------------------------
 
-function recovery26OpenConfirm(title, body, footer, { form = false } = {}) {
+function recovery26OpenConfirm(title, body, footer, { form = false, compact = false, icon = "" } = {}) {
   recovery26RememberReturnFocus();
-  recovery26ConfirmReturnToManager = Boolean(r26("#overlay .recovery26-manager"));
   if (typeof shellCloseOverlay === "function") shellCloseOverlay({ restoreFocus: false });
   state.taskMenuOpen = false;
   state.contextMenu = null;
   const tag = form ? "form" : "section";
   const overlay = r26("#overlay");
   if (!overlay) return;
-  overlay.innerHTML = `<div class="dialog-backdrop"><${tag} class="dialog recovery26-confirm" ${form ? 'id="recovery26-delete-form"' : ""} role="dialog" aria-modal="true" aria-label="${r26Escape(title)}">${shellSurfaceHeader(title)}${body}<p id="recovery26-confirm-error" class="recovery26-error" role="alert"></p><footer>${footer}</footer></${tag}></div>`;
+  overlay.innerHTML = `<div class="dialog-backdrop"><${tag} class="dialog recovery26-confirm${compact ? " compact-modal" : ""}" ${form ? 'id="recovery26-delete-form"' : ""} role="dialog" aria-modal="true" aria-label="${r26Escape(title)}">${shellSurfaceHeader(title, icon)}${body}<p id="recovery26-confirm-error" class="recovery26-error" role="alert"></p><footer>${footer}</footer></${tag}></div>`;
   const focus = r26("#overlay .recovery26-confirm [autofocus]") || r26("#overlay .recovery26-confirm button, #overlay .recovery26-confirm input, #overlay .recovery26-confirm select");
   focus?.focus({ preventScroll: true });
 }
@@ -261,7 +242,7 @@ function recovery26RememberReturnFocus() {
   const active = document.activeElement;
   if (!active || active === document.body || active.closest?.("#overlay")) return;
   recovery26ReturnFocus = active;
-  const names = ["data-action", "data-recovery26", "data-task-id", "data-node-id", "data-group-id"];
+  const names = ["data-action", "data-recovery26", "data-task-id", "data-node-id", "data-group-id", "data-id"];
   recovery26ReturnSelector = names.filter(name => active.hasAttribute?.(name))
     .map(name => `[${name}="${CSS.escape(active.getAttribute(name))}"]`).join("");
 }
@@ -902,14 +883,15 @@ function recovery26NewNoteTask(entry) {
  * path: only then may content that the delete moved away be moved back, and
  * only while it is provably unchanged.
  */
-function recovery26RestoreEntry(entry, { target = "", name = "", restoreMoved = false } = {}) {
+function recovery26RestoreEntry(entry, { target, name, restoreMoved = false } = {}) {
   const problem = recovery26RestoreProblem(entry);
   if (problem) return { ok: false, title: entry.title, message: problem };
   let message = "已恢复";
+  let destination;
   if (entry.kind === "task" || entry.kind === "quick") {
     const record = normalizeTasks([structuredClone(entry.record)], state.knowledgeDocuments)[0];
     if (typeof knowledgeRejoinTaskNote === 'function') knowledgeRejoinTaskNote(record);
-    const resolved = (target && r26Group(target)) ? target : recovery26RestoreTarget(entry);
+    const resolved = target === "" || (target && r26Group(target)) ? target : recovery26RestoreTarget(entry);
     record.groupId = resolved;
     record.updatedAt = now();
     state.tasks.splice(Math.min(Math.max(0, (entry.position || 1) - 1), state.tasks.length), 0, record);
@@ -917,6 +899,7 @@ function recovery26RestoreEntry(entry, { target = "", name = "", restoreMoved = 
     if (String(record.notes || "").trim() && record.knowledgeNote?.documentState === "DRAFT") {
       try { scheduleKnowledgeRecovery(record.id, record.notes); } catch (error) { /* optional */ }
     }
+    destination = { taskId: record.id };
     message = resolved === (entry.groupId || "") ? "已恢复到原分组" : `已恢复到 ${r26GroupTitle(resolved)}`;
   } else if (entry.kind === "node") {
     const task = r26Task(entry.ownerTaskId);
@@ -927,19 +910,16 @@ function recovery26RestoreEntry(entry, { target = "", name = "", restoreMoved = 
     siblings.splice(Math.min(Math.max(0, (entry.position || 1) - 1), siblings.length), 0, record);
     reorder(siblings);
     task.updatedAt = now();
+    destination = { taskId: task.id, nodeId: record.id };
     if (entry.parentNodeId && !parent) {
       message = "原父节点已不存在，已恢复到处理流根层";
     } else {
       message = "节点已恢复";
     }
   } else if (entry.kind === "group") {
-    // An empty inline input falls back to the archived name; `??` would not,
-    // because an empty string is not nullish.
-    const title = String(name || entry.title || "").trim();
-    if (!title) return { ok: false, title: entry.title, message: "请输入分组名称" };
-    if (state.taskGroups.some((group) => group.title === title)) {
-      return { ok: false, title: entry.title, message: "分组名称已存在，请修改名称" };
-    }
+    const title = String(name ?? entry.title ?? "").trim();
+    const nameProblem = recovery26GroupNameProblem(title);
+    if (nameProblem) return { ok: false, title: entry.title, message: nameProblem };
     const group = { id: entry.groupId || id("group"), title, order: entry.groupOrder || state.taskGroups.length + 1 };
     state.taskGroups.splice(Math.min(Math.max(0, (entry.groupOrder || 1) - 1), state.taskGroups.length), 0, group);
     state.taskGroups = normalizeTaskGroups(state.taskGroups, state.tasks);
@@ -966,6 +946,7 @@ function recovery26RestoreEntry(entry, { target = "", name = "", restoreMoved = 
         returned += 1;
       }
     }
+    destination = { groupId: group.id };
     // 恢复分组 does not restart growth and does not reselect a source.
     message = restored
       ? `已恢复分组及 ${restored} 项内容`
@@ -976,11 +957,13 @@ function recovery26RestoreEntry(entry, { target = "", name = "", restoreMoved = 
     const task = knowledgeFindDocument(entry.ownerTaskId);
     if (!task || String(task.notes || "").trim()) {
       const created = recovery26NewNoteTask(entry);
+      destination = { taskId: created.id, noteId: created.id };
       message = `已恢复为新任务中的笔记副本：${created.title}`;
     } else {
       task.notes = entry.body || "";
       task.knowledgeNote = knowledgeDocument.normalizeKnowledgeNote({
         ...(entry.knowledgeNote || task.knowledgeNote || {}),
+        isDeleted: false,
         filePath: null,
         documentState: "DRAFT",
         dirty: false,
@@ -990,17 +973,18 @@ function recovery26RestoreEntry(entry, { target = "", name = "", restoreMoved = 
       }, { taskId: task.id, title: task.title });
       task.updatedAt = now();
       try { scheduleKnowledgeRecovery(task.id, task.notes); } catch (error) { /* optional */ }
+      destination = { taskId: task.creatorTaskId || task.id, noteId: task.id };
       message = "笔记已恢复为草稿";
     }
   } else {
     return { ok: false, title: entry.title, message: "未知的归档类型" };
   }
   recovery26RemoveArchive(entry);
-  return { ok: true, title: entry.title, message };
+  return { ok: true, title: entry.title, message, destination };
 }
 
 /** Restore several entries, dependencies first, each one transactionally. */
-async function recovery26RestoreMany(ids, { restoreMoved = false } = {}) {
+async function recovery26RestoreMany(ids, { restoreMoved = false, useDrafts = false } = {}) {
   recovery26Capture();
   const order = ["group", "task", "quick", "note", "node"];
   const entries = ids
@@ -1011,8 +995,14 @@ async function recovery26RestoreMany(ids, { restoreMoved = false } = {}) {
   for (const original of entries) {
     const entry = r26Archive().find((item) => item.id === original.id);
     if (!entry) continue;
-    const outcome = await recovery26Transaction(() => recovery26RestoreEntry(entry, { restoreMoved }));
-    results.push({ ok: outcome.ok, title: entry.title, message: outcome.message || "已恢复" });
+    const target = useDrafts ? recovery26Targets.get(entry.id) : undefined;
+    const name = useDrafts ? recovery26Names.get(entry.id) : undefined;
+    const outcome = await recovery26Transaction(() => recovery26RestoreEntry(entry, { restoreMoved, target, name }));
+    if (outcome.ok) {
+      recovery26Targets.delete(entry.id);
+      recovery26Names.delete(entry.id);
+    }
+    results.push({ ok: outcome.ok, title: entry.title, message: outcome.message || "已恢复", destination: outcome.destination });
   }
   // Dependency order is group -> task/quick -> note -> node, so a restored task
   // is already present by the time its archived node is put back.
@@ -1023,120 +1013,230 @@ async function recovery26RestoreMany(ids, { restoreMoved = false } = {}) {
 // Recently Deleted manager (the Demo's `.recovery26-manager`)
 // ------------------------------------------------------------
 
+const RECOVERY26_FILTERS = [["all", "全部"], ["task", "任务"], ["group", "分组"], ["node", "节点"], ["note", "笔记"]];
+const recovery26Targets = new Map();
+const recovery26Names = new Map();
+const recovery26Scroll = [0, 0];
+let recovery26Composing = false;
+let recovery26DeferredRender = false;
+
+function recovery26Type(entry) {
+  return entry.kind === "quick" ? "task" : entry.kind;
+}
+
+function recovery26Source(entry) {
+  if (entry.kind === "group") return entry.title || "未命名分组";
+  if (entry.kind === "node") return [entry.ownerTaskTitle, entry.parentNodeTitle].filter(Boolean).join(" / ") || "原所属任务";
+  return entry.ownerTaskTitle || entry.groupTitle || entry.sourcePath || "未分组";
+}
+
 function recovery26Visible() {
   const query = recovery26Query.trim().toLowerCase();
-  return r26Archive().filter((entry) => {
-    if (recovery26Filter !== "all" && entry.kind !== recovery26Filter) return false;
-    if (!query) return true;
-    const haystack = `${entry.title || ""} ${entry.groupTitle || ""} ${entry.ownerTaskTitle || ""}`.toLowerCase();
-    return haystack.includes(query);
+  return r26Archive().filter(entry => {
+    if (recovery26Filter !== "all" && recovery26Type(entry) !== recovery26Filter) return false;
+    return !query || [entry.title, recovery26Source(entry), entry.sourcePath, r26Excerpt(entry)]
+      .some(value => String(value || "").toLowerCase().includes(query));
   });
 }
 
-function recovery26ManagerMarkup() {
-  const filters = Object.entries(RECOVERY26_TYPES)
-    .map(([value, label]) => `<option value="${value}" ${recovery26Filter === value ? "selected" : ""}>${label}</option>`)
-    .join("");
-  return `<div class="dialog-backdrop"><section class="dialog recovery26-manager" role="dialog" aria-modal="true" aria-label="最近删除">${shellSurfaceHeader("最近删除")}
-    <div class="recovery26-toolbar"><label class="recovery26-search">${shellIcon("search")}<input id="recovery26-search" class="control22-field" aria-label="搜索最近删除" placeholder="搜索名称、分组或所属任务" value="${r26Escape(recovery26Query)}"></label><select id="recovery26-filter" aria-label="内容类型"><option value="all">全部类型</option>${filters}</select></div>
-    <div class="recovery26-main"><div class="recovery26-list" aria-label="最近删除内容"></div><div class="recovery26-detail"></div></div>
-    <footer><span class="recovery26-footer-count"></span>${r26Button("purge-selected", "清空…", "text-button danger-action")}${r26Button("restore-selected", "恢复所选", "button")}</footer>
-  </section></div>`;
+function recovery26Remaining(entry) {
+  if (recentlyDeletedRetentionDays === null) return "—";
+  if (recentlyDeletedRetentionDays === 0) return "永久";
+  const remaining = Math.ceil((Date.parse(entry.deletedAt) + recentlyDeletedRetentionDays * 86400000 - Date.now()) / 86400000);
+  return Number.isFinite(remaining) ? `剩 ${Math.max(0, remaining)} 天` : "—";
 }
 
-function recovery26Manager() {
-  recovery26Capture();
-  recovery26RememberReturnFocus();
-  if (typeof shellCloseOverlay === "function") shellCloseOverlay({ restoreFocus: false });
-  state.taskMenuOpen = false;
-  state.contextMenu = null;
-  const overlay = r26("#overlay");
-  if (!overlay) return;
-  overlay.innerHTML = recovery26ManagerMarkup();
-  recovery26DrawList();
-  r26("#recovery26-search")?.focus({ preventScroll: true });
+function recovery26RetentionLabel() {
+  return recentlyDeletedRetentionDays === null ? "保留策略"
+    : recentlyDeletedRetentionDays ? `保留 ${recentlyDeletedRetentionDays} 天后自动清除` : "当前设为永久保留";
+}
+
+function recovery26TargetValue(entry = r26Archive().find(item => item.id === recovery26Active)) {
+  if (!entry) return "";
+  const target = recovery26Targets.get(entry.id);
+  if (target === "" || (target && r26Group(target))) return target;
+  return recovery26RestoreTarget(entry);
+}
+
+function recovery26Notice(message, tone = "", attrs = "") {
+  return `<p class="tr-notice ${tone}" ${attrs}>${shellIcon("info", "i xs")}<span>${esc(message)}</span></p>`;
+}
+
+function recovery26GroupNameProblem(name) {
+  const title = String(name ?? "").trim();
+  if (!title) return "分组名称不能为空";
+  if (state.taskGroups.some(group => group.title.trim().toLowerCase() === title.toLowerCase())) {
+    return `已存在同名分组「${title}」，请修改名称后再恢复。`;
+  }
+  return "";
 }
 
 function recovery26DetailsMarkup(entry) {
-  if (!entry) return '<p class="recovery26-empty">选择一项查看内容与恢复位置</p>';
-  const error = recovery26RestoreProblem(entry);
-  const owner = entry.ownerTaskId ? r26Task(entry.ownerTaskId) : null;
-  const summary = entry.kind === "group"
-    ? (entry.policy === "delete" ? `包含 ${entry.members.length} 项记录` : `${entry.migrated.length} 项内容保留在 ${r26GroupTitle(entry.targetGroupId)}`)
-    : entry.kind === "node"
-      ? `${r26Flatten([entry.record]).length} 个节点及处理记录`
-      : entry.kind === "note"
-        ? `${String(entry.body || "").length} 字符 · 正文快照`
-        : r26TaskSummary(entry.record);
-  const groupExists = entry.groupId && r26Group(entry.groupId);
-  const target = groupExists ? entry.groupId : "";
-  const missingGroup = Boolean(entry.groupId) && !groupExists;
-  const options = (current) => `<option value="" ${current === "" ? "selected" : ""}>未分组</option>${state.taskGroups.map((group) => `<option value="${r26Escape(group.id)}" ${group.id === current ? "selected" : ""}>${r26Escape(group.title)}</option>`).join("")}`;
-  let recovery = "";
-  if (entry.kind === "task" || entry.kind === "quick") {
-    recovery = `<div class="recovery26-field"><label for="recovery26-restore-target">恢复到分组</label><select id="recovery26-restore-target">${options(target)}</select></div>${missingGroup ? '<p class="recovery26-hint">原分组已不存在，默认恢复到未分组。</p>' : ""}`;
+  if (!entry) return '<div class="tr-empty-detail">选择左侧条目查看归档详情与恢复位置</div>';
+  const kind = entry.kind;
+  const owner = entry.ownerTaskId ? (kind === "note" ? knowledgeFindDocument(entry.ownerTaskId) : r26Task(entry.ownerTaskId)) : null;
+  const copy = kind === "note" && (!owner || String(owner.notes || "").trim());
+  const name = recovery26Names.get(entry.id) ?? entry.title;
+  const problem = recovery26RestoreProblem(entry);
+  const nameError = kind === "group" ? recovery26GroupNameProblem(name) : "";
+  const summary = kind === "group" ? (entry.policy === "delete" ? `包含 ${entry.members.length} 项记录` : `${entry.migrated.length} 项内容保留在 ${r26GroupTitle(entry.targetGroupId)}`)
+    : kind === "node" ? `${r26Flatten([entry.record]).length} 个节点及处理记录`
+      : kind === "note" ? `${String(entry.body || "").length} 字符 · 正文快照` : r26TaskSummary(entry.record);
+  let config = "";
+  if (kind === "task" || kind === "quick") {
+    const options = shellSettingsChoiceOptions("recovery-target");
+    config = `<div class="tr-restore-row"><span>恢复到分组</span>${shellSettingsChoiceControl("recovery-target", "恢复到分组", options[recovery26TargetValue(entry)])}</div>
+      ${entry.groupId && !r26Group(entry.groupId) ? recovery26Notice("原分组已不存在，默认恢复到「未分组」，也可改选其他分组。", "warn") : ""}`;
   }
-  if (entry.kind === "group") {
-    recovery = `<div class="recovery26-field"><label for="recovery26-group-name">分组名称</label><input id="recovery26-group-name" class="control22-field" maxlength="${RECOVERY26_TITLE_MAX}" value="${r26Escape(entry.title)}"></div>
-      <p class="recovery26-hint">${entry.policy === "keep" ? "仅恢复分组；保留的内容维持当前位置。" : "同时恢复归档的任务与速记。"}${entry.wasGrowthSource ? "增长来源需另行选择，不会自动启动。" : ""}</p>`;
+  if (kind === "group") {
+    config = `<div class="tr-restore-row"><label for="trGrpNameIn">恢复后的分组名称</label><div class="field"><input id="trGrpNameIn" maxlength="${RECOVERY26_TITLE_MAX}" value="${escAttr(name)}" placeholder="输入分组名称" aria-invalid="${Boolean(nameError)}" aria-describedby="tr-group-notice"></div></div>
+      ${recovery26Notice(nameError || recovery26GroupPolicy(entry), nameError ? "err" : "", 'id="tr-group-notice" role="status"')}`;
   }
-  if (entry.kind === "node" && owner && entry.parentNodeId && !findNode(owner.nodes, entry.parentNodeId)) {
-    recovery = '<p class="recovery26-notice">原父节点已不存在，将恢复到所属任务的处理流根层。</p>';
+  if (kind === "node" && owner) {
+    const missingParent = entry.parentNodeId && !findNode(owner.nodes, entry.parentNodeId);
+    config = recovery26Notice(missingParent
+      ? `原父节点已不存在，将恢复到所属任务「${owner.title}」的处理流根层。`
+      : `将恢复到所属任务「${owner.title}」的处理流中。`, missingParent ? "warn" : "");
   }
-  if (entry.kind === "note") {
-    recovery = `<p class="recovery26-hint">${!owner ? "所属任务已删除，将恢复为新任务中的笔记副本。" : String(owner.notes || "").trim() ? "所属任务已有笔记，将恢复为新任务中的副本，保留现有正文。" : "恢复为未落盘草稿。"}原文件关联需重新选择。</p>`;
+  if (kind === "note") {
+    config = recovery26Notice(!owner ? "原所属任务已删除，将自动新建任务承载该笔记副本。"
+      : copy ? "原任务已有正文，将恢复为新任务中的笔记副本，保留现有正文。"
+        : "恢复到原任务并作为草稿保留。原外部文件关联需重新选择。", copy ? "warn" : "");
   }
-  const ownerEntry = entry.kind === "node" && !owner
-    ? r26Archive().find((item) => (item.kind === "task" || item.kind === "quick") && item.record?.id === entry.ownerTaskId)
+  const ownerEntry = kind === "node" && !owner
+    ? r26Archive().find(item => recovery26Type(item) === "task" && item.record?.id === entry.ownerTaskId)
     : null;
-  const restoreLabel = entry.kind === "note" && (!owner || String(owner.notes || "").trim()) ? "恢复为副本" : "恢复";
   const excerpt = r26Excerpt(entry);
-  return `<div class="recovery26-detailbody">
-    <div class="recovery26-kind">${r26Icon(entry)}${RECOVERY26_TYPES[entry.kind]}</div>
-    <h3>${r26Escape(entry.title)}</h3>
-    <dl class="recovery26-meta"><dt>删除时间</dt><dd>${r26Escape(r26Stamp(entry.deletedAt))}</dd><dt>${entry.ownerTaskId ? "所属任务" : "原分组"}</dt><dd>${r26Escape(entry.ownerTaskTitle || entry.groupTitle || "未分组")}</dd><dt>包含内容</dt><dd>${r26Escape(summary)}</dd>${entry.sourcePath ? `<dt>原文件</dt><dd>${r26Escape(entry.sourcePath)}</dd>` : ""}</dl>
-    ${excerpt ? `<div class="recovery26-excerpt">${r26Escape(String(excerpt).slice(0, 1200))}</div>` : ""}
-    ${recovery}
-  </div>
-  <div class="recovery26-actions"><div class="recovery26-action-feedback">${error ? `<p class="recovery26-notice" role="status">${r26Escape(error)}</p>` : ""}<p class="recovery26-error" id="recovery26-restore-error" role="alert"></p></div>${r26Button("restore", restoreLabel, "button primary", error ? "disabled" : "")}${ownerEntry ? r26Button("owner", "先查看所属任务", "text-button", `data-id="${ownerEntry.id}"`) : ""}${r26Button("purge", "永久移除…", "text-button danger-action")}</div>`;
+  const cells = [["删除时间", r26Stamp(entry.deletedAt), true], ["保留状态", recovery26Remaining(entry), true],
+    [entry.ownerTaskId ? "所属任务" : "原来源", recovery26Source(entry)], ["包含内容", summary]];
+  const restore = kind !== "note" ? "恢复" : copy ? "恢复为新任务副本" : "恢复到原任务";
+  return `<div class="tr-detail-scroll"><div class="tr-detail-doc">
+    <div class="tr-d-kicker">${r26Icon(entry)}<span>${RECOVERY26_TYPES[kind]}</span></div>
+    <h3>${esc(entry.title)}</h3>
+    <div class="tr-meta">${cells.map(([label, value, mono]) => `<div class="tr-meta-cell"><div class="k">${label}</div><div class="v${mono ? " mono" : ""}">${esc(value)}</div></div>`).join("")}</div>
+    ${excerpt ? `<div class="tr-excerpt-box"><div class="tr-sec-lbl">归档内容预览</div><div class="tr-excerpt">${esc(excerpt.slice(0, 8000))}</div></div>` : ""}
+    <div class="tr-restore-box">${config}${problem ? recovery26Notice(problem, "err") : ""}
+      ${ownerEntry ? r26Button("owner", "先查看所属任务", "set-btn ghost", `data-id="${escAttr(ownerEntry.id)}"`) : ""}
+      <p class="tr-notice err" id="recovery26-restore-error" role="alert" hidden></p>
+    </div>
+  </div></div>
+  <div class="tr-detail-foot">${r26Button("restore", shellIcon("restoreRecord", "i sm") + restore, "set-btn primary", problem || nameError ? "disabled" : "")}
+    ${r26Button("purge", shellIcon("trash", "i sm") + "永久移除…", "set-btn ghost danger")}<span class="tr-safe-note">仅影响应用内归档</span>
+  </div>`;
 }
 
-function recovery26DrawList() {
-  const list = recovery26Visible();
-  if (!list.some((entry) => entry.id === recovery26Active)) recovery26Active = list[0]?.id || "";
-  const host = r26(".recovery26-list");
+function recovery26GroupPolicy(entry) {
+  const policy = entry.policy === "delete" ? "将同时恢复随分组一并归档的任务与速记。" : "仅恢复分组本身，原保留的任务维持当前位置。";
+  return entry.wasGrowthSource ? `${policy}增长来源需另行选择。` : policy;
+}
+
+function recovery26ValidateGroupInput(input) {
+  const entry = r26Archive().find(item => item.id === recovery26Active);
+  if (!entry || entry.kind !== "group") return;
+  recovery26Names.set(entry.id, input.value);
+  const problem = recovery26GroupNameProblem(input.value);
+  input.setAttribute("aria-invalid", String(Boolean(problem)));
+  const notice = r26("#tr-group-notice");
+  notice.classList.toggle("err", Boolean(problem));
+  notice.querySelector("span").textContent = problem || recovery26GroupPolicy(entry);
+  r26('[data-recovery26="restore"]').disabled = Boolean(problem || recovery26RestoreProblem(entry));
+  r26("#recovery26-restore-error").hidden = true;
+}
+
+function recovery26ListMarkup(list) {
+  return list.length ? list.map(entry => `<div class="tr-item ${entry.id === recovery26Active ? "on" : ""}">
+    <input type="checkbox" data-recovery26-check="${escAttr(entry.id)}" aria-label="选择 ${escAttr(entry.title)}" ${recovery26Picked.has(entry.id) ? "checked" : ""}>
+    <button class="tr-item-body" type="button" data-recovery26="select" data-id="${escAttr(entry.id)}" aria-pressed="${entry.id === recovery26Active}">
+      <span class="tr-item-top"><span class="tr-kind-pill">${RECOVERY26_TYPES[entry.kind]}</span><span class="tr-item-title">${esc(entry.title)}</span></span>
+      <span class="tr-item-sub"><span class="tr-item-from">${esc(recovery26Source(entry))}</span><span class="tr-item-left">${esc(recovery26Remaining(entry))}</span></span>
+    </button>
+  </div>`).join("") : `<div class="tr-list-empty"><p>没有匹配的内容</p>${r26Button("clear-search", "清除筛选", "set-btn ghost")}</div>`;
+}
+
+function recovery26DrawList({ refreshDetails = true } = {}) {
+  const host = r26(".tr-list-scroll");
   if (!host) return;
-  const archive = r26Archive();
-  const all = list.length > 0 && list.every((entry) => recovery26Picked.has(entry.id));
-  host.innerHTML = `<div class="recovery26-listhead"><input type="checkbox" id="recovery26-all" aria-label="选择当前结果" ${all ? "checked" : ""} ${list.length ? "" : "disabled"}><span>${list.length} 项</span></div>${list.length
-    ? list.map((entry) => `<div class="recovery26-item" data-selected="${entry.id === recovery26Active}"><input type="checkbox" data-recovery26-check="${entry.id}" aria-label="选择 ${r26Escape(entry.title)}" ${recovery26Picked.has(entry.id) ? "checked" : ""}><button class="recovery26-record" type="button" data-recovery26="select" data-id="${entry.id}" aria-pressed="${entry.id === recovery26Active}">${r26Icon(entry)}<span><strong>${r26Escape(entry.title)}</strong><small>${RECOVERY26_TYPES[entry.kind]} · ${r26Escape(r26Stamp(entry.deletedAt))}</small></span></button></div>`).join("")
-    : `<div class="recovery26-empty">${archive.length ? "没有匹配的内容" : "最近删除为空"}${archive.length ? `<div>${r26Button("clear-search", "清除筛选", "text-button")}</div>` : ""}</div>`}`;
-  recovery26DrawDetail();
+  const list = recovery26Visible();
+  const previous = recovery26Active;
+  if (!list.some(entry => entry.id === recovery26Active)) recovery26Active = list[0]?.id || "";
+  const scroll = host.scrollTop;
+  host.innerHTML = recovery26ListMarkup(list);
+  host.scrollTop = scroll;
+  if (previous !== recovery26Active || refreshDetails) recovery26DrawDetail();
   recovery26UpdateFooter();
 }
 
 function recovery26DrawDetail() {
-  const host = r26(".recovery26-detail");
+  const host = r26(".tr-detail-col");
   if (!host) return;
-  const entry = r26Archive().find((item) => item.id === recovery26Active);
-  host.innerHTML = recovery26DetailsMarkup(entry);
+  host.innerHTML = recovery26DetailsMarkup(r26Archive().find(item => item.id === recovery26Active));
 }
 
 function recovery26UpdateFooter() {
-  const count = recovery26Picked.size;
-  const countHost = r26(".recovery26-footer-count");
-  if (countHost) countHost.textContent = count ? `已选 ${count} 项`
-    : recentlyDeletedRetentionDays ? `归档保留 ${recentlyDeletedRetentionDays} 天` : "内容保留至手动移除";
-  const restore = r26('[data-recovery26="restore-selected"]');
-  const remove = r26('[data-recovery26="purge-selected"]');
-  if (restore) {
-    restore.disabled = !count;
-    restore.textContent = `恢复所选${count ? ` ${count} 项` : ""}`;
+  const selected = recovery26Picked.size;
+  const list = recovery26Visible();
+  const visibleSelected = list.filter(entry => recovery26Picked.has(entry.id)).length;
+  const all = r26("#recovery26-all");
+  if (all) {
+    all.checked = list.length > 0 && visibleSelected === list.length;
+    all.indeterminate = visibleSelected > 0 && visibleSelected < list.length;
+    all.disabled = list.length === 0;
   }
-  if (remove) {
-    remove.disabled = r26Archive().length === 0;
-    remove.textContent = count ? "永久移除所选…" : "清空…";
+  const count = r26(".recovery26-footer-count");
+  if (count) count.textContent = selected ? `已选 ${selected} 项` : `共 ${list.length} 项`;
+  const actions = r26(".tr-batch-acts");
+  if (actions) actions.hidden = !selected;
+  const clear = r26('[data-recovery26="clear-query"]');
+  if (clear) clear.hidden = !recovery26Query;
+}
+
+function recovery26CaptureView() {
+  const view = r26(".tr-wrap");
+  if (!view) return null;
+  recovery26Scroll[0] = view.querySelector(".tr-list-scroll")?.scrollTop || 0;
+  recovery26Scroll[1] = view.querySelector(".tr-detail-scroll")?.scrollTop || 0;
+  const input = document.activeElement;
+  if (!view.contains(input) || !["trashSearch", "trGrpNameIn"].includes(input.id)) return null;
+  return { id: input.id, start: input.selectionStart, end: input.selectionEnd, direction: input.selectionDirection };
+}
+
+function recovery26RestoreView(focus) {
+  const list = r26(".tr-list-scroll");
+  const details = r26(".tr-detail-scroll");
+  if (list) list.scrollTop = recovery26Scroll[0];
+  if (details) details.scrollTop = recovery26Scroll[1];
+  if (focus && !shellOverlayIsOpen()) {
+    const input = document.getElementById(focus.id);
+    input?.focus({ preventScroll: true });
+    input?.setSelectionRange(focus.start, focus.end, focus.direction);
   }
+  recovery26UpdateFooter();
+}
+
+function renderShellTrash() {
+  const archive = r26Archive();
+  const counts = new Map(RECOVERY26_FILTERS.map(([key]) => [key, 0]));
+  counts.set("all", archive.length);
+  for (const entry of archive) counts.set(recovery26Type(entry), (counts.get(recovery26Type(entry)) || 0) + 1);
+  const list = recovery26Visible();
+  if (!list.some(entry => entry.id === recovery26Active)) recovery26Active = list[0]?.id || "";
+  const head = `<header class="tr-head"><div class="tr-head-title"><h2>最近删除</h2><button class="tr-ret-link" type="button" data-recovery26="retention">${recovery26RetentionLabel()}</button></div>
+    <div class="tr-tools"><div class="set-seg" role="group" aria-label="内容类型">${RECOVERY26_FILTERS.map(([value, label]) => `<button type="button" data-recovery26="filter" data-value="${value}" aria-pressed="${value === recovery26Filter}">${label}${counts.get(value) ? `<span class="tr-count">${counts.get(value)}</span>` : ""}</button>`).join("")}</div>
+      <div class="field tr-search">${shellIcon("search", "i sm")}<input id="trashSearch" aria-label="搜索最近删除" placeholder="搜索名称或来源" value="${escAttr(recovery26Query)}" autocomplete="off">${r26Button("clear-query", shellIcon("close", "i xs"), "tr-clear", `aria-label="清除搜索" ${recovery26Query ? "" : "hidden"}`)}</div>
+      ${archive.length ? r26Button("purge-all", "清空…", "set-btn ghost danger") : ""}
+    </div></header>`;
+  if (!archive.length) {
+    return `<section class="tr-wrap" aria-label="最近删除">${head}<div class="ws-empty"><div class="ws-empty-card">
+      <div class="ws-empty-head"><span class="ws-empty-mark">${shellIcon("trash", "i")}</span><span class="ws-empty-kicker">RECENTLY DELETED</span></div>
+      <h2>最近没有删除的内容</h2><p class="ws-empty-desc">删除的任务、分组、节点与知识笔记会先保留在这里，随时可以查看内容并无损恢复。</p>
+    </div></div></section>`;
+  }
+  return `<section class="tr-wrap" aria-label="最近删除">${head}<div class="tr-main">
+    <div class="tr-list-col"><div class="tr-list-bar"><label><input type="checkbox" id="recovery26-all" aria-label="选择当前结果"><span class="recovery26-footer-count"></span></label>
+      <div class="tr-batch-acts" hidden>${r26Button("restore-selected", "恢复所选", "set-btn")}${r26Button("purge-selected", "永久移除…", "set-btn ghost danger", 'aria-label="永久移除所选…"')}</div></div>
+      <div class="tr-list-scroll" aria-label="最近删除内容">${recovery26ListMarkup(list)}</div>
+    </div><div class="tr-detail-col">${recovery26DetailsMarkup(list.find(entry => entry.id === recovery26Active))}</div>
+  </div></section>`;
 }
 
 /** The Demo's restore-results dialog, used whenever something needs attention. */
@@ -1150,32 +1250,42 @@ function recovery26ShowResults(results) {
     );
     return;
   }
-  recovery26Manager();
-  recovery26Receipt(results.length === 1 ? results[0].message : `已恢复 ${ok} 项`);
+  recovery26RestoreReceipt(results.length === 1 ? results[0].message : `已恢复 ${ok} 项`, results.length === 1 ? results[0].destination : null);
 }
 
-function recovery26RestoreActive() {
-  const entry = r26Archive().find((item) => item.id === recovery26Active);
+function recovery26RestoreReceipt(message, destination) {
+  if (!destination) {
+    recovery26Receipt(message);
+    return;
+  }
+  const attributes = Object.entries(destination).map(([key, value]) => {
+    const name = key.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
+    return `data-${name}="${escAttr(value)}"`;
+  }).join(" ");
+  showWorkspaceFeedback(message, r26Button("view-restored", "前往查看", "text-button", attributes), { source: "recovery" });
+}
+
+async function recovery26RestoreActive() {
+  const entry = r26Archive().find(item => item.id === recovery26Active);
   if (!entry || recovery26Busy) return;
   recovery26Capture();
-  const target = r26("#recovery26-restore-target")?.value || "";
-  const name = r26("#recovery26-group-name")?.value ?? "";
+  const target = recovery26Targets.get(entry.id);
+  const name = recovery26Names.get(entry.id);
   recovery26Busy = true;
-  recovery26Transaction(() => recovery26RestoreEntry(entry, { target, name })).then((outcome) => {
-    recovery26Busy = false;
-    if (!outcome.ok) {
-      const errorHost = r26("#recovery26-restore-error");
-      if (errorHost) errorHost.textContent = outcome.message;
-      const nameInput = r26("#recovery26-group-name");
-      if (nameInput && entry.kind === "group") nameInput.setAttribute("aria-invalid", "true");
-      const hasInlineError = Boolean(r26("#recovery26-restore-error") || r26("#recovery26-group-name"));
-      if (!hasInlineError) recovery26Receipt(outcome.message);
-      return;
-    }
-    render();
-    recovery26Manager();
-    recovery26Receipt(outcome.message);
-  });
+  const outcome = await recovery26Transaction(() => recovery26RestoreEntry(entry, { target, name }));
+  recovery26Busy = false;
+  if (!outcome.ok) {
+    const errorHost = r26("#recovery26-restore-error");
+    if (errorHost && entry.id === recovery26Active) {
+      errorHost.textContent = outcome.message;
+      errorHost.hidden = false;
+    } else recovery26Receipt(outcome.message);
+    return;
+  }
+  recovery26Targets.delete(entry.id);
+  recovery26Names.delete(entry.id);
+  render();
+  recovery26RestoreReceipt(outcome.message, outcome.destination);
 }
 
 function recovery26PurgeReview(ids) {
@@ -1184,12 +1294,12 @@ function recovery26PurgeReview(ids) {
   recovery26Pending = { mode: "purge", ids: list.map((entry) => entry.id) };
   const scope = list.length === 1 ? r26Escape(list[0].title) : `${list.length} 项内容`;
   recovery26OpenConfirm(
-    "永久移除？",
-    `<p>${scope}将从最近删除中移除。</p>
-     <p class="recovery26-hint">此后无法通过最近删除恢复。任务历史、磁盘文件、附件和已有备份仍可能包含相关内容。</p>
-     <label class="recovery26-option"><input id="recovery26-purge-agree" type="checkbox"><span>我确认永久移除这些软件内内容</span></label>
-     <p class="recovery26-demo-note">仅清理 Loop 内的归档快照；磁盘文件、附件与已有备份会保留。</p>`,
-    r26Button("cancel", "取消") + r26Button("purge-confirm", "永久移除", "button danger-action", "disabled"),
+    "永久移除",
+    `<p>确定永久移除${list.length === 1 ? `「${scope}」` : `这 ${scope}`}吗？</p>
+     <p class="recovery26-hint">移除后将无法通过「最近删除」找回。此操作仅清理应用内归档，已有加密备份、本机快照和磁盘外部文件会保留。</p>
+     <label class="purge-check"><input id="recovery26-purge-agree" type="checkbox"><span>我确认永久移除${list.length === 1 ? "该归档内容" : `这 ${list.length} 项归档内容`}，且了解不可撤销</span></label>`,
+    r26Button("cancel", "取消", "set-btn ghost") + r26Button("purge-confirm", shellIcon("trash", "i sm") + "永久移除", "set-btn danger", "disabled"),
+    { compact: true, icon: "trash" },
   );
 }
 
@@ -1198,23 +1308,31 @@ async function recovery26PurgeConfirm() {
   if (!pending || pending.mode !== "purge" || recovery26Busy) return;
   if (!r26("#recovery26-purge-agree")?.checked) return;
   const ids = new Set(pending.ids);
+  const confirm = r26('[data-recovery26="purge-confirm"]');
+  const dialog = confirm?.closest(".recovery26-confirm");
   recovery26Busy = true;
+  if (confirm) confirm.disabled = true;
+  dialog?.setAttribute("aria-busy", "true");
   const outcome = await recovery26Transaction(() => {
     state.recentlyDeleted = r26Archive().filter((entry) => !ids.has(entry.id));
     for (const entryId of ids) recovery26Picked.delete(entryId);
     return { ok: true };
   });
   recovery26Busy = false;
+  dialog?.removeAttribute("aria-busy");
   if (!outcome.ok) {
+    if (confirm) confirm.disabled = !r26("#recovery26-purge-agree")?.checked;
     recovery26ShowConfirmError(outcome.message);
     return;
   }
   recovery26Pending = null;
   recovery26Undo = null;
-  if (state.trashOpen) {
-    shellCloseOverlay({ restoreFocus: false });
-    render();
-  } else recovery26Manager();
+  for (const id of ids) {
+    recovery26Targets.delete(id);
+    recovery26Names.delete(id);
+  }
+  shellCloseOverlay({ restoreFocus: false });
+  render();
   recovery26Receipt(ids.size === 1 ? "所选归档已永久移除" : `已永久移除 ${ids.size} 项归档`);
 }
 
@@ -1223,6 +1341,7 @@ async function recovery26PurgeConfirm() {
 // ------------------------------------------------------------
 
 function recovery26Open() {
+  recovery26Capture();
   shellCloseOverlay({ restoreFocus: false });
   state.taskMenuOpen = false;
   state.contextMenu = null;
@@ -1231,28 +1350,8 @@ function recovery26Open() {
   render();
 }
 
-function renderShellTrash() {
-  const retention = recentlyDeletedRetentionDays;
-  const entries = r26Archive();
-  return `<section class="trash-page" aria-label="最近删除">
-    <header><h1>最近删除</h1><span>${retention ? `保留 ${retention} 天后自动清除` : "保留至手动删除"}</span>
-      ${r26Button("purge-page-all", "清空", "button danger-action", entries.length ? "" : "disabled")}</header>
-    <div class="trash-page-rows">${entries.length ? entries.map(entry => {
-      const remaining = Math.max(0, Math.ceil((Date.parse(entry.deletedAt) + retention * 86400000 - Date.now()) / 86400000));
-      const expires = retention && Number.isFinite(remaining) ? `剩 ${remaining} 天` : r26Stamp(entry.deletedAt);
-      return `<article class="trash-page-row">
-        <span class="trash-page-kind">${r26Escape(RECOVERY26_TYPES[entry.kind])} · ${r26Escape(expires)}</span>
-        <div><strong>${r26Escape(entry.title)}</strong><small>${r26Escape(entry.ownerTaskTitle || entry.groupTitle || "未分组")}</small></div>
-        ${r26Button("restore-page", "恢复", "button", `data-id="${escAttr(entry.id)}"`)}
-        ${r26Button("purge-page", "永久删除", "button danger-action", `data-id="${escAttr(entry.id)}"`)}
-      </article>`;
-    }).join("") : "<p>最近删除为空</p>"}</div>
-  </section>`;
-}
-
 function recovery26OpenFromTaskMenu() {
-  state.taskMenuOpen = false;
-  recovery26Manager();
+  recovery26Open();
 }
 
 function recovery26ReviewDeleteTask(taskId) {
@@ -1280,13 +1379,8 @@ function recovery26DeleteQuickFromWidget(taskId) {
 // ------------------------------------------------------------
 
 function recovery26OnClick(event) {
-  // While the manager is mounted, a click inside #overlay that is not one of its
-  // own controls belongs to the shared layer (a menu, a control22 listbox, a
-  // dialog); re-mounting the list here would tear that surface down.
   const overlay = r26("#overlay");
-  const target = event.target;
-  if (overlay?.querySelector(".recovery26-manager") && !target.closest?.(".recovery26-manager")) return;
-  if (overlay?.querySelector(".recovery26-confirm") && !target.closest?.(".recovery26-confirm")) return;
+  if (overlay?.querySelector(".recovery26-confirm") && !event.target.closest?.(".recovery26-confirm")) return;
   const notebook = event.target.closest?.('[data-knowledge-action="remove-binding"]');
   if (notebook) {
     if (!r26Task(event.target.closest?.("[data-task-id]")?.dataset.taskId || state.activeTaskId)) return;
@@ -1299,41 +1393,52 @@ function recovery26OnClick(event) {
   if (!button || button.disabled) return;
   if (recovery26Busy) { event.preventDefault(); event.stopImmediatePropagation(); return; }
   const action = button.dataset.recovery26;
-  if (action === "restore-page" || action === "purge-page" || action === "purge-page-all") {
+  if (["retention", "filter", "select", "owner", "clear-query", "purge-all", "view-restored"].includes(action)) {
     event.preventDefault();
     event.stopImmediatePropagation();
-    const entry = r26Archive().find(item => item.id === button.dataset.id);
-    if (action === "purge-page-all" || action === "purge-page" && entry) {
-      recovery26PurgeReview(entry ? [entry.id] : r26Archive().map(item => item.id));
-    } else if (entry) {
-      recovery26Busy = true;
-      button.disabled = true;
-      recovery26Transaction(() => recovery26RestoreEntry(entry)).then(outcome => {
-        recovery26Busy = false;
-        if (!outcome.ok) {
-          recovery26Active = entry.id;
-          recovery26Manager();
+    if (action === "retention") {
+      state.trashOpen = false;
+      state.settingsOpen = true;
+      activeSettingsPage = "data";
+      render();
+    } else if (action === "filter") {
+      recovery26Filter = button.dataset.value;
+      button.closest(".set-seg").querySelectorAll("button").forEach(item => item.setAttribute("aria-pressed", String(item === button)));
+      recovery26DrawList({ refreshDetails: false });
+    } else if (action === "select" || action === "owner") {
+      if (action === "owner") {
+        recovery26Query = "";
+        recovery26Filter = "all";
+      }
+      recovery26Active = button.dataset.id;
+      if (action === "owner") render();
+      else recovery26DrawList({ refreshDetails: true });
+      r26(`[data-recovery26="select"][data-id="${CSS.escape(recovery26Active)}"]`)?.focus({ preventScroll: true });
+    } else if (action === "clear-query") {
+      const input = r26("#trashSearch");
+      input.value = recovery26Query = "";
+      recovery26DrawList({ refreshDetails: false });
+      input.focus();
+    } else if (action === "purge-all") {
+      recovery26PurgeReview(r26Archive().map(entry => entry.id));
+    } else {
+      const { taskId, groupId, nodeId, noteId } = button.dataset;
+      const owner = r26Task(taskId) || (noteId && state.tasks.find(task => task.knowledgeNoteIds?.includes(noteId)));
+      if (groupId && r26Group(groupId)) {
+        state.trashOpen = false;
+        state.taskFilter = state.priorityFilter = state.captureSourceFilter = "all";
+        selectGroup(groupId);
+      } else if (owner) {
+        state.taskPane = "flow";
+        openTaskFromGlobalList(owner.id, nodeId || "");
+        const note = noteId && knowledgeFindDocument(noteId);
+        if (note && typeof knowledgeAttach === "function") {
+          knowledgeAttach(note);
+          return;
         }
-        render();
-        recovery26Receipt(outcome.message);
-      });
+      }
+      render();
     }
-    return;
-  }
-  if (action === "owner") {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    recovery26Active = button.dataset.id;
-    recovery26DrawList();
-    r26(`[data-recovery26="select"][data-id="${CSS.escape(recovery26Active)}"]`)?.focus({ preventScroll: true });
-    return;
-  }
-  if (action === "select") {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    recovery26Active = button.dataset.id;
-    recovery26DrawList();
-    r26(`[data-recovery26="select"][data-id="${CSS.escape(recovery26Active)}"]`)?.focus({ preventScroll: true });
     return;
   }
   if (action === "undo") {
@@ -1356,14 +1461,14 @@ function recovery26OnClick(event) {
   }
   if (action === "cancel") {
     recovery26Pending = null;
-    if (typeof shellCloseOverlay === "function") shellCloseOverlay();
-    render();
+    shellCloseOverlay();
     return;
   }
   if (action === "clear-search") {
     recovery26Query = "";
     recovery26Filter = "all";
-    recovery26Manager();
+    render();
+    r26("#trashSearch")?.focus();
     return;
   }
   if (action === "commit-delete") {
@@ -1388,14 +1493,14 @@ function recovery26OnClick(event) {
     return;
   }
   if (action === "restore") {
-    recovery26RestoreActive();
+    void recovery26RestoreActive();
     return;
   }
   if (action === "restore-selected") {
     const ids = [...recovery26Picked];
     if (!ids.length) return;
     recovery26Busy = true;
-    recovery26RestoreMany(ids).then((results) => {
+    recovery26RestoreMany(ids, { useDrafts: true }).then((results) => {
       recovery26Busy = false;
       render();
       recovery26ShowResults(results);
@@ -1411,7 +1516,7 @@ function recovery26OnClick(event) {
     return;
   }
   if (action === "purge-selected") {
-    recovery26PurgeReview(recovery26Picked.size ? [...recovery26Picked] : r26Archive().map((entry) => entry.id));
+    recovery26PurgeReview([...recovery26Picked]);
     return;
   }
   if (action === "purge-confirm") {
@@ -1460,30 +1565,30 @@ function recovery26OnClick(event) {
 }
 
 function recovery26OnInput(event) {
-  if (event.target.id !== "recovery26-search") return;
-  recovery26Query = event.target.value;
-  recovery26DrawList();
+  const target = event.target;
+  if (!["trashSearch", "trGrpNameIn"].includes(target.id) || recovery26Composing || event.isComposing || event.keyCode === 229) return;
+  if (target.id === "trGrpNameIn") {
+    recovery26ValidateGroupInput(target);
+  } else {
+    recovery26Query = target.value;
+    recovery26DrawList({ refreshDetails: false });
+  }
 }
 
 function recovery26OnChange(event) {
   const target = event.target;
-  if (target.id === "recovery26-filter") {
-    recovery26Filter = target.value;
-    // A filter never silently drops the checkbox selection.
-    recovery26DrawList();
-    return;
-  }
   if (target.id === "recovery26-all") {
     for (const entry of recovery26Visible()) {
       if (target.checked) recovery26Picked.add(entry.id);
       else recovery26Picked.delete(entry.id);
     }
-    recovery26DrawList();
+    r26(".tr-list-scroll").querySelectorAll("[data-recovery26-check]").forEach(input => { input.checked = target.checked; });
+    recovery26UpdateFooter();
     return;
   }
   if (target.id === "recovery26-purge-agree") {
     const confirm = r26('[data-recovery26="purge-confirm"]');
-    if (confirm) confirm.disabled = !target.checked;
+    if (confirm) confirm.disabled = recovery26Busy || !target.checked;
     return;
   }
   if (target.name === "groupPolicy26") {
@@ -1508,6 +1613,18 @@ function recovery26Bind() {
   window.addEventListener("click", recovery26OnClick, true);
   document.addEventListener("input", recovery26OnInput);
   document.addEventListener("change", recovery26OnChange);
+  document.addEventListener("compositionstart", event => {
+    if (["trashSearch", "trGrpNameIn"].includes(event.target.id)) recovery26Composing = true;
+  });
+  document.addEventListener("compositionend", event => {
+    if (!["trashSearch", "trGrpNameIn"].includes(event.target.id)) return;
+    recovery26Composing = false;
+    recovery26OnInput(event);
+    if (recovery26DeferredRender) {
+      recovery26DeferredRender = false;
+      queueMicrotask(render);
+    }
+  });
 }
 
 recovery26Bind();
@@ -1517,17 +1634,10 @@ recovery26Bind();
 // selector for the many task, group, note and settings entry points.
 const recovery26PreviousCloseOverlay = shellCloseOverlay;
 shellCloseOverlay = function recovery26CloseOverlay(options = {}) {
-  const isRecovery = Boolean(r26("#overlay .recovery26-manager, #overlay .recovery26-confirm"));
+  const isRecovery = Boolean(r26("#overlay .recovery26-confirm"));
   if (isRecovery && recovery26Busy) return;
-  const returnToManager = recovery26ConfirmReturnToManager && Boolean(r26("#overlay .recovery26-confirm")) && options.restoreFocus !== false;
   const trigger = recovery26ReturnFocus;
   recovery26PreviousCloseOverlay(options);
-  if (returnToManager) {
-    recovery26ConfirmReturnToManager = false;
-    recovery26Pending = null;
-    recovery26Manager();
-    return;
-  }
   if (isRecovery && options.restoreFocus !== false) {
     const target = trigger?.isConnected ? trigger : recovery26ReturnSelector ? r26(recovery26ReturnSelector) : null;
     target?.focus({ preventScroll: true });

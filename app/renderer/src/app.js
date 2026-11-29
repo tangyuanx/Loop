@@ -1066,6 +1066,8 @@ function normalizeUiPreferences(value) {
   return { continuous: value?.continuous !== false, follow: value?.follow !== false,
     workNavigationEnabled: value?.workNavigationEnabled === true, nodeConclusionHintSeen: value?.nodeConclusionHintSeen === true,
     knowledgeAutoSpacing: value?.knowledgeAutoSpacing === true, briefSerif: value?.briefSerif !== false,
+    deadlineReminders: value?.deadlineReminders !== false,
+    deadlineReminderLead: [15, 30, 60].includes(value?.deadlineReminderLead) ? value.deadlineReminderLead : defaultDeadlineReminderMinutes,
     newTaskGroup: typeof value?.newTaskGroup === "string" ? value.newTaskGroup.slice(0, 128) : "" };
 }
 
@@ -2558,6 +2560,12 @@ function canRetainRegion(name, markup) {
  * This is called after every state change.
  */
 function render() {
+  if (state.trashOpen && typeof recovery26Composing !== "undefined" && recovery26Composing) {
+    recovery26DeferredRender = true;
+    return;
+  }
+  const trashFocus = typeof recovery26CaptureView === "function" ? recovery26CaptureView() : null;
+  const settingsFocus = typeof shellSettingsCaptureView === "function" ? shellSettingsCaptureView() : null;
   if (protectedWorkspaceAtStartup) return renderProtectedWorkspace();
   const viewportRevision = ++renderViewportEpoch;
   clearFilteredTasksCache();
@@ -2657,6 +2665,8 @@ function render() {
   retainRegion("topbar", topbarMarkup);
   retainRegion("task-list", listMarkup);
   retainRegion("workspace", workspaceMarkup);
+  if (typeof shellSettingsRestoreView === "function") shellSettingsRestoreView(settingsFocus);
+  if (state.trashOpen && typeof recovery26RestoreView === "function") recovery26RestoreView(trashFocus);
   // Preserve the shared pane controls across content-only redraws.
   if (regionReuse.get("workspace") !== "reused") {
     const tabs = document.querySelector(".workspace .pane-tabs");
@@ -4639,7 +4649,7 @@ function makeImportedTask(item, groupId, order) {
     estimateMinutes: item.estimateMinutes,
     origin: workNavigationModel.normalizeOrigin(item.origin),
     deadlineAt: "",
-    deadlineReminderMinutes: defaultDeadlineReminderMinutes,
+    deadlineReminderMinutes: state.uiPreferences?.deadlineReminderLead ?? defaultDeadlineReminderMinutes,
     notes: "",
     knowledgeNote: knowledgeDocument.createKnowledgeNoteMetadata({
       noteId: id("note"), taskId, title: item.title, createdAt, updatedAt: createdAt,
@@ -5175,11 +5185,11 @@ function normalizeAppUpdateState(value) {
 
 const UPDATE_SAME_VERSION_MESSAGE = "已重新检查，可用版本未变化。";
 
-function renderUpdateCheckButton(update, { primary = false } = {}) {
+function renderUpdateCheckButton(update, { primary = false, settings = false } = {}) {
   const disabled = !update.supported || ["checking", "downloading", "downloaded", "preparing", "installing"].includes(update.status);
   const label = update.status === "checking" ? "检查中…"
-    : update.status === "error" && update.retryAction === "check" ? "重新检查" : "检查更新";
-  return `<button class="button${primary ? " primary" : ""}" type="button" data-update-action="check" ${disabled ? "disabled" : ""}>${label}</button>`;
+    : update.status === "error" && update.retryAction === "check" ? (settings ? "重试检查" : "重新检查") : "检查更新";
+  return `<button class="${settings ? "set-btn" : "button"}${primary ? " primary" : ""}" type="button" data-update-action="check" ${disabled ? "disabled" : ""}>${settings ? shellIcon("settingsRefresh", "i sm") : ""}${label}</button>`;
 }
 
 function renderUpdateReleaseNotes(update = appUpdateState) {
@@ -5719,7 +5729,8 @@ function syncDataBackupControls() {
   });
   const overview = document.querySelector("[data-backup-overview]");
   if (overview && dataBackupOverview) {
-    const { automatic, usage, upgrade } = dataBackupOverview;
+    const { automatic, usage, upgrade, directory } = dataBackupOverview;
+    const verified = dataBackupOverview.snapshots || [];
     const automaticSwitch = document.querySelector("[data-backup-automatic]");
     if (automaticSwitch) {
       automaticSwitch.disabled = !desktopDataBackup?.setAutomatic || !automatic || Boolean(dataProtectionMessage) || dataBackupOperation.busy;
@@ -5727,16 +5738,22 @@ function syncDataBackupControls() {
     }
     const snapshots = document.querySelector("[data-verified-snapshots]");
     if (snapshots) {
-      const markup = (dataBackupOverview.snapshots || []).map(snapshot =>
-        `<div class="prefs-snapshot"><time>${esc(r26Stamp(snapshot.at))}</time><span>自动</span><small>${esc(formatBackupBytes(snapshot.bytes))}</small><button class="button" data-action="restore-auto-snapshot" data-id="${escAttr(snapshot.id)}" ${dataBackupOperation.busy || dataTransferInProgress ? "disabled" : ""}>恢复</button></div>`).join("");
+      const markup = verified.map(snapshot =>
+        `<div class="snap"><time class="mono">${esc(r26Stamp(snapshot.at))}</time><span class="snap-tag">自动快照</span><span class="spacer"></span><span class="mono">${esc(formatBackupBytes(snapshot.bytes))}</span><button class="set-btn ghost" type="button" data-action="restore-auto-snapshot" data-id="${escAttr(snapshot.id)}" ${dataBackupOperation.busy || dataTransferInProgress ? "disabled" : ""}>恢复…</button></div>`).join("");
       if (snapshots.dataset.markup !== markup) {
         snapshots.dataset.markup = markup;
         snapshots.innerHTML = markup;
-        snapshots.querySelectorAll("button").forEach(button => {
-          button.onclick = () => void runDataBackupAction("import-recent", { snapshotId: button.dataset.id });
-        });
       }
     }
+    const recent = document.querySelector('[data-action="restore-latest-snapshot"]');
+    if (recent) {
+      recent.disabled = !verified.length || dataBackupOperation.busy || dataTransferInProgress;
+      recent.closest(".srow").classList.toggle("is-disabled", recent.disabled);
+    }
+    const pathLabel = document.querySelector("[data-backup-directory]");
+    if (pathLabel) pathLabel.textContent = directory || "暂时无法读取数据目录";
+    const snapshotCount = document.querySelector("[data-backup-count]");
+    if (snapshotCount) snapshotCount.textContent = `${verified.length} 份本地快照`;
     const upgradePanel = document.querySelector("[data-upgrade-verification]");
     if (upgradePanel && upgrade) {
       upgradePanel.hidden = false;
@@ -5757,8 +5774,15 @@ function syncDataBackupControls() {
       ? `任务数据 ${formatBackupBytes(usage.taskDataBytes)} · 笔记与附件 ${formatBackupBytes(usage.recoveryBytes + usage.imageBytes + usage.sharedAssetBytes + usage.restoredNoteBytes)} · 备份 ${formatBackupBytes(usage.backupBytes)}`
       : "";
     const usageDisplay = document.querySelector("[data-backup-usage]");
-    if (usageDisplay) usageDisplay.textContent = space || "暂时无法统计本机用量。";
-    overview.textContent = [usageDisplay ? "" : space, backup, automatic?.error].filter(Boolean).join(" ");
+    if (usageDisplay && snapshotCount) {
+      usageDisplay.textContent = usage ? formatBackupBytes(Object.values(usage).reduce((total, bytes) => total + bytes, 0)) : "未知";
+      usageDisplay.title = space;
+      overview.textContent = `${verified.length} 份可用`;
+      overview.title = [backup, automatic?.error].filter(Boolean).join(" ");
+    } else {
+      if (usageDisplay) usageDisplay.textContent = space || "暂时无法统计本机用量。";
+      overview.textContent = [usageDisplay ? "" : space, backup, automatic?.error].filter(Boolean).join(" ");
+    }
   }
 }
 
@@ -7492,7 +7516,7 @@ function bindTaskRepositoryRows(scope = document) {
     app.addEventListener("pointerdown", (event) => {
       let needsRender = false;
       document.querySelectorAll("details[open]").forEach((details) => {
-        if (!details.contains(event.target)) details.removeAttribute("open");
+        if (!details.classList.contains("set-adv") && !details.contains(event.target)) details.removeAttribute("open");
       });
       const keepNodeDetail = event.target.closest(".node-record-window, .node-detail, .node-detail-page, .flow-row:not(.flow-header), .context-menu, [data-action], [data-edit-key], button, input, textarea, select");
       const keepSettings = event.target.closest(".settings-overlay, .settings-trigger, .theme-toggle");
@@ -9390,7 +9414,7 @@ function makeTask(title) {
     estimateMinutes: 0,
     origin: null,
     deadlineAt: "",
-    deadlineReminderMinutes: defaultDeadlineReminderMinutes,
+    deadlineReminderMinutes: state.uiPreferences?.deadlineReminderLead ?? defaultDeadlineReminderMinutes,
     notes: "",
     knowledgeNote: knowledgeDocument.createKnowledgeNoteMetadata({
       noteId: id("note"),
@@ -10921,6 +10945,7 @@ function deadlineReminderTargetId(id) {
 }
 
 function deadlineReminderSnapshot(at = new Date()) {
+  if (state.uiPreferences?.deadlineReminders === false) return [];
   const today = new Date(at);
   today.setHours(0, 0, 0, 0);
   return state.tasks.flatMap((task) => {

@@ -149,11 +149,15 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   await page.locator('[data-action="toggle-settings"]').click();
   const openNoteSettings=async()=>{
     await page.locator('[data-action="set-settings-page"][data-page="appearance"]').click();
-    const advanced=page.locator('.settings-document .prefs-advanced');
+    const advanced=page.locator('.set-doc .set-adv');
     if(!await advanced.evaluate(el=>el.open))await advanced.locator('summary').click();
   };
   await openNoteSettings();
   const setting=async(key,value)=>{
+    if(key==='knowledge-width'){
+      await page.locator(`[data-setting-button="knowledge-width"][data-value="${value}"]`).click();
+      return;
+    }
     if(key==='knowledge-mode'&&!await page.locator('[data-key="knowledge-mode"]').isVisible())await openNoteSettings();
     await page.locator(`[data-action="open-settings-choice"][data-key="${key}"]`).click();
     await page.locator(`[data-action="set-settings-choice"][data-key="${key}"][data-value="${value}"]`).click();
@@ -175,11 +179,11 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   await wb.width(page,'default');await mode('edit');
   await wb.more(page);await page.locator('[data-action="open-knowledge-settings"]').click();
   await openNoteSettings();
-  assert.equal(await page.locator('[data-key="knowledge-width"] span').first().innerText(),'标准');
+  assert.equal(await page.locator('[data-setting-button="knowledge-width"][aria-pressed="true"]').innerText(),'标准');
   assert.equal(await page.locator('[data-key="knowledge-mode"] span').first().innerText(),'编辑');
   await page.locator('[data-action="set-settings-page"][data-page="tasks"]').click();
   await openNoteSettings();
-  assert.equal(await page.locator('.settings-document h2').innerText(),'外观');
+  assert.equal(await page.locator('.set-doc h2').innerText(),'外观');
   await page.locator('[data-action="toggle-settings"]').click();
   if(!await page.locator('.kn-outline').count())await wb.panels(page);
   assert.equal(await page.locator('.kn-side-panel').count(),1);
