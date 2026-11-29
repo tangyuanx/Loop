@@ -1,13 +1,44 @@
 // Real creation dialog and Today BrowserWindow; no replacement UI or bridge mocks.
 const assert = require('node:assert/strict');
+const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { promisify } = require('node:util');
 const { launchRepository, task } = require('./electron-ui-helpers.cjs');
+const { todayWidgetBackdropKind } = require('../app/main/today-widget.cjs');
 const evidence = path.resolve(process.env.LOOP_STAGE3_QA_DIR || '.local-review/memo-20261111/stage3/ui');
-const report = { checks: [], layouts: [], limitations: ['Physical native title-bar dragging and cross-monitor/DPI', 'native Windows', 'human IME acceptance'] };
+const report = { checks: [], layouts: [], limitations: ['Physical native title-bar dragging and cross-monitor/DPI', 'human IME acceptance'] };
+
+async function readWindowsBackdrop(hwnd) {
+  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = `
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class LoopTestDwm {
+  public const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+  [DllImport("dwmapi.dll")]
+  public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+}
+'@
+$material = [int]0
+$window = [IntPtr]::new([long]$env:LOOP_WIDGET_TEST_HWND)
+$result = [LoopTestDwm]::DwmGetWindowAttribute($window, [LoopTestDwm]::DWMWA_SYSTEMBACKDROP_TYPE, [ref]$material, 4)
+if ($result -ne 0) { throw "DwmGetWindowAttribute failed: $result" }
+[Console]::WriteLine($material)
+`;
+  const { stdout } = await promisify(execFile)(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+    env: { ...process.env, LOOP_WIDGET_TEST_HWND: hwnd },
+    windowsHide: true,
+    timeout: 15000,
+  });
+  return Number(stdout.trim());
+}
+
 (async () => {
   await fs.mkdir(evidence, { recursive: true });
-  const run = await launchRepository({ tasks: [task('today', { title: '保留真实任务与处理流', tags: { today: true } })], activeTaskId: 'today', taskGroups: [{ id: 'work', title: '工作', order: 1 }] }, 'stage3-create-widget');
+  const run = await launchRepository({ tasks: [task('today', { title: '保留真实任务与处理流', tags: { today: true } }), task('quick', { captureSource: 'today-widget' })], activeTaskId: 'today', taskGroups: [{ id: 'work', title: '工作', order: 1 }] }, 'stage3-create-widget');
   const { app, page, errors, profile } = run;
   const form = page.locator('#create-form');
   const attribute = name => form.locator(`[data-entry16="${name}"]`);
@@ -73,7 +104,7 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
       el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }));
       el.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
     });
-    assert.equal(await page.evaluate(() => state.tasks.length), 1);
+    assert.equal(await page.evaluate(() => state.tasks.length), 2);
     await page.locator('#create-form button[type="submit"]').focus(); await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.composerType), 'task');
     await page.keyboard.press('Shift+Tab');
@@ -131,15 +162,37 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
     widget.setDefaultTimeout(10000); widget.on('pageerror', e => errors.push(e.message));
     await widget.locator('.today-widget').waitFor();
     await page.evaluate(() => { state.theme = 'light'; state.fontScale = 'normal'; render(); });
-    await widget.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ position: 'top-left', compact: false }));
+    await widget.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ position: 'top-left', docked: false }));
     await native('show'); await settle(widget);
-    await widget.evaluate(() => { window.__stage3Header = document.querySelector('.widget-header'); window.__stage3Panel = document.querySelector('.today-widget'); window.__stage3Tabs = document.querySelector('.widget-tabs'); });
+    if (todayWidgetBackdropKind() === 'acrylic' && await app.evaluate(({ nativeTheme }) => !nativeTheme.prefersReducedTransparency)) {
+      const backdrop = () => app.evaluate(({ BaseWindow }) => {
+        const layer = BaseWindow.getAllWindows().find(window => window.getTitle() === '今日浮窗背景');
+        if (!layer) return null;
+        const handle = layer.getNativeWindowHandle();
+        const hwnd = handle.length === 8 ? String(handle.readBigUInt64LE()) : String(handle.readUInt32LE());
+        return { hwnd, visible: layer.isVisible(), focusable: layer.isFocusable(), topmost: layer.isAlwaysOnTop() };
+      });
+      for (const fadeMode of ['soft', 'ultra']) {
+        await widget.evaluate(fadeMode => personalTaskTrack.todayWidget.setPreferences({ fadeMode }), fadeMode);
+        await widget.waitForFunction(() => document.documentElement.dataset.widgetBackdrop !== '');
+        const layer = await backdrop();
+        assert.equal(layer.visible, true);
+        assert.equal(layer.focusable, false);
+        assert.equal(layer.topmost, true);
+        // DWMSBT_TRANSIENTWINDOW is the Windows compositor's Desktop Acrylic.
+        assert.equal(await readWindowsBackdrop(layer.hwnd), 3);
+      }
+      await widget.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ clickThrough: true }));
+      assert.equal((await backdrop()).visible, false);
+      await widget.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ clickThrough: false, fadeMode: 'soft' }));
+      assert.equal((await backdrop()).visible, true);
+      check('Windows DWM reports Desktop Acrylic in both fade modes and removes its window during passthrough');
+    }
+    await widget.evaluate(() => { window.__stage3Header = document.querySelector('.wg-bar'); window.__stage3Panel = document.querySelector('.today-widget'); window.__stage3Tabs = document.querySelector('.wg-bar-left'); });
     for (let i = 0; i < 3; i++) await page.evaluate(i => { state.tasks.find(t => t.id === 'today').title = '后台更新 ' + i; render(); }, i);
     await widget.getByText('后台更新 2', { exact: true }).waitFor();
-    assert.equal(await widget.evaluate(() => __stage3Header === document.querySelector('.widget-header') && __stage3Panel === document.querySelector('.today-widget') && __stage3Tabs === document.querySelector('.widget-tabs')), true);
-    const regions = await widget.evaluate(() => ['.widget-header', '.widget-tabs', '.widget-tabs button', '.widget-header button', '[data-widget-resize]'].map(selector => [selector, getComputedStyle(document.querySelector(selector)).webkitAppRegion]));
-    assert.deepEqual(regions.map(v => v[1]), ['drag', 'drag', 'no-drag', 'no-drag', 'no-drag']);
-    check('background snapshots retain the live native drag header; blank tabs drag while controls opt out');
+    assert.equal(await widget.evaluate(() => __stage3Header === document.querySelector('.wg-bar') && __stage3Panel === document.querySelector('.today-widget') && __stage3Tabs === document.querySelector('.wg-bar-left')), true);
+    check('background snapshots retain the title bar while updating the task list');
 
     // A genuine native move immediately after fit must not be lost to the old
     // 350 ms blanket suppression (setBounds here simulates the OS move event).
@@ -147,11 +200,75 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
     const beforeMove = await native('bounds');
     const moved = await native('set', { ...beforeMove, x: beforeMove.x + 70, y: beforeMove.y + 45 });
     await widget.waitForFunction(({ x, y }) => personalTaskTrack.todayWidget.getState().then(s => s.position === 'custom' && s.customBounds.x === x && s.customBounds.y === y), moved);
-    await widget.locator('[data-action="compact-widget"]').click(); await widget.locator('.today-widget.compact').waitFor();
-    await widget.locator('[data-action="compact-widget"]').click(); await widget.locator('.today-widget:not(.compact)').waitFor();
+    await widget.locator('.wg-acts [data-action="dock-widget"]').click();
+    const panel = widget.locator('.today-widget.is-docked');
+    await panel.waitFor();
+    const docked = await native('bounds');
+    const workArea = await app.evaluate(({ screen }, bounds) => screen.getDisplayMatching(bounds).workArea, docked);
+    assert.equal(docked.x + 22 + 268, workArea.x + workArea.width);
+    assert.equal(docked.y, moved.y);
+    await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/today-widget.html'));
+      const ignoreMouse = window.setIgnoreMouseEvents.bind(window);
+      window.setIgnoreMouseEvents = (ignore, options) => {
+        globalThis.lastWidgetIgnore = ignore;
+        return ignoreMouse(ignore, options);
+      };
+    });
+    await page.evaluate(() => personalTaskTrack.todayWidget.hide());
+    await page.evaluate(() => personalTaskTrack.todayWidget.show());
+    const dockState = await widget.evaluate(() => personalTaskTrack.todayWidget.getState());
+    assert.equal(dockState.docked, true, JSON.stringify(dockState));
+    assert.equal(await app.evaluate(() => globalThis.lastWidgetIgnore), true, JSON.stringify({
+      bounds: await native('bounds'),
+      cursor: await app.evaluate(({ screen }) => screen.getCursorScreenPoint()),
+      panel: await panel.getAttribute('class'),
+    }));
+    assert.deepEqual(await native('bounds'), docked);
+    await widget.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector('.today-widget')).transform).m41 === 242);
+    const ear = await widget.locator('.wg-dock-tab').boundingBox();
+    assert.equal(ear.width, 26);
+    await widget.mouse.move(ear.x - 20, ear.y + 20);
+    assert.equal(await panel.evaluate(el => el.classList.contains('is-dock-open')), false);
+    await widget.mouse.move(ear.x + 10, ear.y + 20);
+    await widget.waitForFunction(() => document.querySelector('.today-widget').classList.contains('is-dock-open'));
+    await widget.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector('.today-widget')).transform).m41 === 0);
+    assert.equal(await widget.locator('.wg-dock-tab').evaluate(el => getComputedStyle(el).visibility), 'hidden');
+    await widget.mouse.move(0, 0);
+    await widget.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector('.today-widget')).transform).m41 === 242);
+    await widget.mouse.move(ear.x + 10, ear.y + 20);
+    await widget.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector('.today-widget')).transform).m41 === 0);
+    await widget.locator('.wg-acts [data-action="dock-widget"]').click();
+    await widget.locator('.today-widget:not(.is-docked)').waitFor();
     const restored = await native('bounds');
-    assert.ok(restored.x > 50 && restored.y > 50, 'expand must not snap back to the preset corner');
-    check('native move directly after resizing persists a custom position through compact/expand');
+    assert.deepEqual(restored, moved);
+    check('26px edge docking slides out on hover, clears its ear, and restores the native custom position');
+
+    await widget.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ position: 'top-left' }));
+    await widget.waitForFunction(() => document.querySelector('.today-widget').dataset.position === 'top-left');
+    const beforeHeaderDrag = await native('bounds');
+    const header = await widget.locator('.wg-bar').boundingBox();
+    const middle = { x: header.x + header.width / 2, y: header.y + 3 };
+    await widget.mouse.move(0, 0);
+    await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '0');
+    await widget.mouse.move(middle.x, middle.y);
+    await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '1');
+    assert.equal(await app.evaluate(() => globalThis.lastWidgetIgnore), false);
+    await widget.mouse.down();
+    await widget.mouse.move(middle.x + 52, middle.y + 36);
+    await widget.waitForFunction(() => document.querySelector('.today-widget').classList.contains('wg-moving'));
+    await widget.mouse.up();
+    await widget.waitForFunction(() => personalTaskTrack.todayWidget.getState().then(state => state.position === 'custom'));
+    const afterHeaderDrag = await native('bounds');
+    assert.equal(afterHeaderDrag.x, beforeHeaderDrag.x + 52);
+    assert.equal(afterHeaderDrag.y, beforeHeaderDrag.y + 36);
+    const heightBeforeLaneClick = afterHeaderDrag.height;
+    await widget.waitForTimeout(420);
+    await widget.locator('.wg-qswitch').click();
+    await widget.waitForFunction(() => document.querySelector('.today-widget').dataset.widgetLane === 'quick');
+    assert.deepEqual(await native('bounds'), { ...afterHeaderDrag, height: heightBeforeLaneClick });
+    await widget.locator('.wg-lane-btn').click();
+    check('moving from the shadow ring into the top middle restores hover and drags the actual window; buttons still click normally');
 
     await widget.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ position: 'top-left', autoHeight: false, height: 300 }));
     await settle(widget);
@@ -162,7 +279,7 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
       await widget.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await widget.mouse.down();
       const sign = edge === 'top' ? -1 : 1;
       await widget.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + sign * 24, { steps: 3 });
-      await widget.waitForFunction(() => document.querySelector('.widget13-resizing'));
+      await widget.waitForFunction(() => document.querySelector('.wg-resizing'));
       await settle(widget);
       const middle = await native('bounds'); assert.ok(middle.height >= initial.height + 15, JSON.stringify({ edge, initial, middle }));
       await page.evaluate(() => { state.tasks.find(t => t.id === 'today').title += ' · 调整中更新'; render(); });
@@ -177,7 +294,7 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
       assert.ok(final.height > middle.height + 12, JSON.stringify({ edge, initial, middle, final }));
       if (edge === 'bottom') assert.equal(final.y, initial.y);
       else assert.equal(final.y + final.height, initial.y + initial.height);
-      assert.equal(await widget.locator('.widget13-resizing').count(), 0);
+      assert.equal(await widget.locator('.wg-resizing').count(), 0);
     }
     check('continuous real top/bottom resize survives multiple native bounds changes and keeps the opposite edge fixed');
     await widget.waitForTimeout(450);
@@ -188,11 +305,13 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
     await cancelHandle.evaluate(el => el.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerId: 1 })));
     await widget.mouse.up();
     await widget.getByText('取消后立即显示后台更新', { exact: true }).waitFor();
-    assert.equal(await widget.locator('.widget13-resizing').count(), 0);
+    assert.equal(await widget.locator('.wg-resizing').count(), 0);
     check('cancelled pointer gestures immediately flush queued background updates');
     // A completed drag suppresses its trailing click for 400 ms; this is a new
     // intentional tab action, rather than that synthetic trailing click.
     await widget.waitForTimeout(450);
+    const min = await widget.evaluate(() => personalTaskTrack.todayWidget.resize({ height: 100, edge: 'bottom' }));
+    assert.equal(min.height, 150);
     await widget.locator('[data-widget-type="quick"]').click();
     await widget.locator('#widget-capture').fill('速记草稿与选区');
     await widget.locator('#widget-capture').evaluate(el => { window.__stage3Capture = el; el.setSelectionRange(2, 5); });

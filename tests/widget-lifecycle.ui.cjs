@@ -13,6 +13,19 @@ const evidence = path.resolve(process.env.LOOP_WIDGET_LIFECYCLE_QA_DIR || '.loca
   try {
     const widget = run.app.windows().find(p => p.url().endsWith('/today-widget.html')) || await run.app.waitForEvent('window');
     await widget.locator('.today-widget').waitFor();
+    const nativeState = instance => instance.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/today-widget.html'));
+      return { visible: window.isVisible(), topmost: window.isAlwaysOnTop() };
+    });
+    await run.page.evaluate(async () => {
+      await personalTaskTrack.todayWidget.hide();
+    });
+    assert.equal((await nativeState(run.app)).visible, false);
+    await run.page.evaluate(async () => {
+      await personalTaskTrack.todayWidget.show();
+      await personalTaskTrack.todayWidget.setPreferences({ fadeMode: 'ultra' });
+    });
+    assert.deepEqual(await nativeState(run.app), { visible: true, topmost: true });
     await widget.locator('[data-widget-type="quick"]').click();
     await widget.locator('#widget-capture').fill('主窗关闭后仍保留的速记\n完整详情');
     await widget.locator('[data-widget12="edit"]').focus();
@@ -37,6 +50,8 @@ const evidence = path.resolve(process.env.LOOP_WIDGET_LIFECYCLE_QA_DIR || '.loca
     }
     assert.ok(restored, 'the real widget reopens after restarting this profile');
     await restored.locator('#widget-title-input').waitFor();
+    await restored.locator('.today-widget.fade-ultra').waitFor();
+    assert.deepEqual(await nativeState(second), { visible: true, topmost: true });
     assert.equal(await restored.locator('#widget-title-input').inputValue(), '退出后待确认的改名草稿');
     assert.equal(await restored.locator('#widget-capture').inputValue(), '主窗关闭后仍保留的速记\n完整详情');
     await restored.locator('#widget-title-input').focus();

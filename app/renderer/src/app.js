@@ -460,6 +460,7 @@ let unsubscribeTodayWidgetPromote = null;
 let unsubscribeTodayWidgetDeleteQuickCapture = null;
 let unsubscribeTodayWidgetMoveItem = null;
 let unsubscribeTodayWidgetReorder = null;
+let unsubscribeTodayWidgetSchedule = null;
 let unsubscribeDeadlineReminderTask = null;
 let unsubscribeDeadlineReminderCalendar = null;
 let unsubscribeKnowledgeFileChanges = null;
@@ -4334,11 +4335,11 @@ function renderTaskGroupSelect(task) {
   `;
 }
 
-function todayFocusItems() {
+function todayFocusItems(at = loopNow(), includeOverdue = false) {
   const items = state.tasks
     .filter((task) => task.status !== "done")
     .filter((task) => task.captureSource !== "today-widget")
-    .filter((task) => isTaskScheduledForToday(task))
+    .filter((task) => includeOverdue ? isTaskInTodayList(task, at) : isTaskScheduledForToday(task, at))
     .map((task) => {
       const tags = normalizeTaskTags(task.tags);
       const nodes = flatten(task.nodes);
@@ -4874,6 +4875,16 @@ function todayDeadlineSection(task, todayKey) {
   const key = localDateKey(deadline);
   if (key < todayKey) return "overdue";
   return key === todayKey ? "dueToday" : "";
+}
+
+function deferTaskDeadlineToToday(task, at) {
+  const before = task.deadlineAt;
+  const deadline = safeDate(before);
+  deadline.setFullYear(at.getFullYear(), at.getMonth(), at.getDate());
+  const after = deadline.toISOString();
+  task.deadlineAt = after;
+  task.updatedAt = at.toISOString();
+  return { id: task.id, before, after };
 }
 
 function isTaskInTodayList(task, at = loopNow()) {
@@ -10686,7 +10697,7 @@ function todayQuickCaptureItems() {
 }
 
 function todayWidgetLaneTaskIds(lane) {
-  if (lane === "task") return todayFocusItems().map((item) => item.task.id);
+  if (lane === "task") return todayWidgetTaskItems().map((item) => item.task.id);
   if (lane === "quick") return todayQuickCaptureItems().filter((item) => item.status !== "done").map((item) => item.taskId);
   return [];
 }
@@ -10759,13 +10770,19 @@ function reorderTodayWidgetItem(taskId, lane, direction) {
   if (!orderKey) return { success: false, code: "INVALID_LANE", taskId };
   const delta = Number(direction) < 0 ? -1 : Number(direction) > 0 ? 1 : 0;
   if (!delta) return { success: false, code: "INVALID_DIRECTION", taskId };
-  const taskIds = lane === "task"
-    ? todayFocusItems().map((item) => item.task.id)
-    : todayQuickCaptureItems().filter((item) => item.status !== "done").map((item) => item.taskId);
+  const taskIds = todayWidgetLaneTaskIds(lane);
   const index = taskIds.indexOf(taskId);
   const targetIndex = index + delta;
   if (index < 0) return { success: false, code: "TASK_NOT_FOUND", taskId };
   if (targetIndex < 0 || targetIndex >= taskIds.length) return { success: false, code: "BOUNDARY", taskId };
+  if (lane === "task") {
+    const today = loopTodayKey();
+    const task = state.tasks.find((item) => item.id === taskId);
+    const target = state.tasks.find((item) => item.id === taskIds[targetIndex]);
+    if (todayDeadlineSection(task, today) !== todayDeadlineSection(target, today)) {
+      return { success: false, code: "BOUNDARY", taskId };
+    }
+  }
   [taskIds[index], taskIds[targetIndex]] = [taskIds[targetIndex], taskIds[index]];
   state.tasks.forEach((task) => { task[orderKey] = 0; });
   taskIds.forEach((id, orderIndex) => {
@@ -10840,9 +10857,18 @@ function todayWidgetSignature() {
   ].join("\u0003");
 }
 
+function todayWidgetTaskItems(at = loopNow()) {
+  const today = localDateKey(at);
+  const order = { overdue: 0, dueToday: 1, "": 2 };
+  return todayFocusItems(at, true)
+    .map((item) => ({ ...item, deadlineSection: todayDeadlineSection(item.task, today) }))
+    .sort((a, b) => order[a.deadlineSection] - order[b.deadlineSection]);
+}
+
 function todayWidgetSnapshot(appearance = todayWidgetAppearance()) {
+  const at = loopNow();
   const quickCaptures = todayQuickCaptureItems().filter((item) => item.status !== "done");
-  const completed = shellCompletedToday();
+  const completed = shellCompletedToday(at);
   return {
     date: loopTodayKey(),
     // Phase18: "今日任务已完成" instead of "暂无今日任务" once today's work is done.
@@ -10856,11 +10882,14 @@ function todayWidgetSnapshot(appearance = todayWidgetAppearance()) {
     // row highlighted while the main window is in the background: only publish
     // it while that window is actually in front.
     activeTaskId: mainWindowShowsSelection() ? state.activeTaskId || "" : "",
-    items: todayFocusItems().map(({ task, kind, nextText }) => ({
+    items: todayWidgetTaskItems(at).map(({ task, kind, nextText, deadlineSection }) => ({
       taskId: task.id,
       title: task.title || "未命名任务",
       nextText,
       deadline: task.deadlineAt ? shellTimeLabel(task.deadlineAt) : "",
+      deadlineDate: task.deadlineAt ? localDateKey(task.deadlineAt) : "",
+      deadlineSection,
+      canUnpin: canUnpinTaskToday(task, at),
       kind,
     })),
     quickCaptures,
@@ -10967,6 +10996,35 @@ function syncTodayWidgetRestoreButton() {
 // Share the in-flight result and replay it, rather than applying the mutation
 // twice. This cache is renderer-local; it is not a second task store.
 const todayWidgetRequests = new Map();
+async function updateTodayWidgetSchedule(taskId, action) {
+  const task = state.tasks.find((item) => item.id === taskId && item.status !== "done" && !shellTaskIsNote(item));
+  if (!task) return { success: false, code: "TASK_NOT_FOUND" };
+  const at = loopNow();
+  const previousUpdatedAt = task.updatedAt;
+  let rollback;
+  if (action === "defer" && todayDeadlineSection(task, localDateKey(at)) === "overdue") {
+    const { before, after } = deferTaskDeadlineToToday(task, at);
+    rollback = () => { if (task.deadlineAt === after) task.deadlineAt = before; };
+  } else if (action === "unpin-today" && canUnpinTaskToday(task, at)) {
+    toggleTaskTag(taskId, "today");
+    const changedTags = task.tags;
+    rollback = () => { if (task.tags === changedTags && !task.tags.today) task.tags.today = true; };
+  } else {
+    return { success: false, code: "BOUNDARY", taskId };
+  }
+  const updatedAt = task.updatedAt;
+  save();
+  if (!await flushSave()) {
+    rollback();
+    if (task.updatedAt === updatedAt) task.updatedAt = previousUpdatedAt;
+    save();
+    render();
+    return { success: false, code: "SAVE_FAILED", taskId };
+  }
+  render();
+  return { success: true, code: "UPDATED", taskId };
+}
+
 async function respondToWidgetRequest(requestId, respond, mutate) {
   if (!requestId) return;
   let request = todayWidgetRequests.get(requestId);
@@ -10995,6 +11053,7 @@ async function initializeTodayWidgetBridge() {
   unsubscribeTodayWidgetDeleteQuickCapture?.();
   unsubscribeTodayWidgetMoveItem?.();
   unsubscribeTodayWidgetReorder?.();
+  unsubscribeTodayWidgetSchedule?.();
   unsubscribeTodayWidgetState = desktopTodayWidget.onState((nextState) => {
     todayWidgetWindowState = nextState && typeof nextState === "object" ? nextState : { visible: false };
     syncTodayWidgetRestoreButton();
@@ -11006,13 +11065,14 @@ async function initializeTodayWidgetBridge() {
     openTaskFromGlobalList(taskId);
     render();
   });
-  unsubscribeTodayWidgetCompletion = desktopTodayWidget.onCompleteRequest(({ requestId, taskId } = {}) => {
+  unsubscribeTodayWidgetCompletion = desktopTodayWidget.onCompleteRequest(({ requestId, taskId, reopen } = {}) => {
     void respondToWidgetRequest(requestId, desktopTodayWidget.respondCompletion, () => {
       const task = state.tasks.find((item) => item.id === taskId);
       if (!task) {
         return { success: false, code: "TASK_NOT_FOUND" };
       }
       const wasDone = task.status === "done";
+      if (wasDone !== (reopen === true)) return { success: false, code: "TASK_NOT_FOUND" };
       let completion = null;
       if (task.captureSource === "today-widget" && task.status !== "done" && !task.conclusion.trim()) {
         task.status = "done";
@@ -11024,13 +11084,12 @@ async function initializeTodayWidgetBridge() {
         openTaskFromGlobalList(taskId);
         completion = toggleTaskDone(taskId);
       }
-      const success = task.status === "done";
-      if (!wasDone && success) advanceNavigationAfterCompletion(taskId);
+      if (completion?.success) {
+        save();
+        if (!wasDone) advanceNavigationAfterCompletion(taskId);
+      }
       render();
-      return {
-        success,
-        code: success ? "COMPLETED" : completion?.code || "CONCLUSION_REQUIRED",
-      };
+      return completion;
     });
   });
   unsubscribeTodayWidgetCreateTask = desktopTodayWidget.onCreateTaskRequest?.(({ requestId, title, description, addToToday } = {}) => {
@@ -11051,6 +11110,9 @@ async function initializeTodayWidgetBridge() {
   });
   unsubscribeTodayWidgetReorder = desktopTodayWidget.onReorderRequest?.(({ requestId, taskId, lane, direction } = {}) => {
     void respondToWidgetRequest(requestId, desktopTodayWidget.respondMutation, () => reorderTodayWidgetItem(taskId, lane, direction));
+  });
+  unsubscribeTodayWidgetSchedule = desktopTodayWidget.onScheduleRequest?.(({ requestId, taskId, action } = {}) => {
+    void respondToWidgetRequest(requestId, desktopTodayWidget.respondMutation, () => updateTodayWidgetSchedule(taskId, action));
   });
   try {
     todayWidgetWindowState = await desktopTodayWidget.getState();

@@ -3,15 +3,25 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { launchRepository, task } = require('./electron-ui-helpers.cjs');
+const { todayWidgetBackdropKind } = require('../app/main/today-widget.cjs');
 const evidence = path.resolve(process.env.LOOP_WIDGET_QA_DIR || '.local-review/frontend-remediation/stage-07/ui');
-const report = { checks: [], layouts: [], inputs: [], errors: [], limitations: ['native Windows', 'physical cross-monitor/DPI', 'human IME and pointer feel'] };
+const report = { checks: [], layouts: [], inputs: [], errors: [], limitations: ['physical cross-monitor/DPI', 'human IME and pointer feel'] };
+const dueAt = days => {
+  const date = new Date();
+  date.setDate(date.getDate() + days);
+  date.setHours(18, 0, 0, 0);
+  return date.toISOString();
+};
 const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 
 (async () => {
   await fs.mkdir(evidence, { recursive: true });
   const run = await launchRepository({ tasks: [
-    task('today-a', { title: '核对独立窗口与真实操作', tags: { today: true }, conclusion: '已完成真实验证' }),
+    task('overdue', { title: '浮窗逾期任务', deadlineAt: dueAt(-1) }),
+    task('due', { title: '今天有截止时间', deadlineAt: dueAt(0) }),
+    task('today-a', { title: '核对独立窗口与真实操作', tags: { today: true }, conclusion: '已完成真实验证', todayTaskOrder: 1 }),
     task('today-b', { title: '需要保留的长任务标题与处理内容'.repeat(12), order: 2, tags: { today: true } }),
+    task('unpinnable', { title: '移出后保留记录', tags: { today: true } }),
     task('quick-a', { title: '速记中的想法', captureSource: 'today-widget', description: '这里保留补充内容。', todayQuickCaptureOrder: 1 }),
     task('quick-b', { title: '等待整理的另一条速记', captureSource: 'today-widget', todayQuickCaptureOrder: 2 }),
     task('quick-c', { title: '删除与恢复保护', captureSource: 'today-widget', todayQuickCaptureOrder: 3 }),
@@ -20,20 +30,36 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
   let widget, surface;
   const check = text => { report.checks.push(text); console.log('PASS ' + text); };
   const shot = async (p, name) => { if (!process.env.LOOP_WIDGET_FUNCTIONAL_ONLY) { await settle(p); await p.screenshot({ path: path.join(evidence, name + '.png') }); } };
-  const native = async (which, action, value) => app.evaluate(({ app, BrowserWindow }, { which, action, value }) => {
+  const native = async (which, action, value) => app.evaluate(async ({ app, BrowserWindow }, { which, action, value }) => {
     const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith(`/app/renderer/${which}.html`));
     if (action === 'bounds') return win.getBounds();
     if (action === 'hide') win.hide();
     if (action === 'show') { app.focus({steal:true}); win.show(); win.focus(); }
     if (action === 'size') win.setSize(...value);
+    if (action === 'wait-topmost') {
+      for (let attempt = 0; win.isAlwaysOnTop() !== value && attempt < 50; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 30));
+      }
+      return win.isAlwaysOnTop();
+    }
     if (action === 'front') return { topmost: win.isAlwaysOnTop(), visible: win.isVisible(), focused: win.isFocused() };
     return true;
   }, { which, action, value });
+  const backdrop = () => app.evaluate(({ BaseWindow }) => {
+    const window = BaseWindow.getAllWindows().find(w => w.getTitle() === '今日浮窗背景');
+    return window ? {
+      bounds: window.getBounds(),
+      visible: window.isVisible(),
+      focusable: window.isFocusable(),
+      topmost: window.isAlwaysOnTop(),
+      shadow: window.hasShadow(),
+    } : null;
+  });
   const open = async (kind, id = '') => {
     const result = await widget.evaluate(async ({ kind, id }) => {
       const panel = document.querySelector('.today-widget').getBoundingClientRect();
       const button = document.querySelector(id ? `[data-widget12="row-menu"][data-widget-id="${id}"]` : '[data-action="widget-preferences"]');
-      const rect = (button || document.querySelector('.widget-header')).getBoundingClientRect();
+      const rect = (button || document.querySelector('.wg-bar')).getBoundingClientRect();
       const value = { kind, taskId: id, anchor: { x: rect.x, y: rect.y, w: rect.width, h: rect.height }, panel: { x: panel.x, y: panel.y, w: panel.width, h: panel.height } };
       let result;
       for (let i = 0; i < 20; i++) {
@@ -53,12 +79,22 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     return surface;
   };
   const close = async () => { await surface.evaluate(() => personalTaskTrack.widgetSurface.close({ reason: 'escape' })); await settle(widget); };
-  const lane = async value => { await widget.locator(`[data-widget-type="${value}"]`).click(); await settle(widget); };
+  const lane = async value => {
+    if (await widget.locator('.today-widget').getAttribute('data-widget-lane') !== value) {
+      await widget.locator(`[data-widget-type="${value}"]`).click();
+      await settle(widget);
+    }
+  };
   const audit = async (p, selector, label) => {
     const field = p.locator(selector); if (!await field.count()) return;
     for (const state of ['default', 'hover', 'focus']) {
       if (state === 'hover') await field.hover();
-      if (state === 'focus') await field.focus();
+      if (state === 'focus') {
+        await field.focus();
+        if (selector === '#widget-capture') {
+          await p.waitForFunction(() => /0px -1px 0px 0px inset/.test(getComputedStyle(document.querySelector('.wg-capture')).boxShadow));
+        }
+      }
       const styles = await field.evaluate(el => [el, el.parentElement, el.parentElement.parentElement].map(n => { const s = getComputedStyle(n); return { tag: n.tagName, id: n.id, background: s.backgroundColor, border: s.borderColor, borderWidth: s.borderWidth, outline: s.outline, shadow: s.boxShadow }; }));
       for (const s of styles) {
         assert.ok(s.shadow === 'none' || s.shadow.includes('inset'), JSON.stringify(s));
@@ -81,6 +117,41 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     widget = app.windows().find(p => p.url().endsWith('/today-widget.html')) || await app.waitForEvent('window');
     widget.setDefaultTimeout(10000); widget.on('pageerror', e => report.errors.push(e.message));
     await widget.locator('.today-widget').waitFor();
+    await widget.locator('[data-widget-row="overdue"]').waitFor();
+    const systemTheme = await app.evaluate(({ nativeTheme }) => ({
+      reducedTransparency: nativeTheme.prefersReducedTransparency,
+      dark: nativeTheme.shouldUseDarkColors,
+    }));
+    const backdropKind = todayWidgetBackdropKind();
+    const expectBackdrop = Boolean(backdropKind) && !systemTheme.reducedTransparency;
+    const nativeInset = backdropKind === 'acrylic' ? 4 : 1;
+    assert.equal((await widget.locator('.today-widget').boundingBox()).width, 268);
+    assert.deepEqual(await widget.locator('[data-widget-row]').evaluateAll(rows => rows.slice(0, 2).map(row => row.dataset.widgetRow)), ['overdue', 'due']);
+    assert.equal((await widget.locator('[data-widget-row="overdue"]').boundingBox()).height, 28);
+    assert.equal(await widget.locator('[data-widget-row="overdue"] .wg-due').evaluate(el => getComputedStyle(el).color),
+      await widget.locator('.today-widget').evaluate(el => getComputedStyle(el).getPropertyValue('--status-danger').trim()).then(hex => {
+        const number = Number.parseInt(hex.slice(1), 16);
+        return `rgb(${number >> 16}, ${number >> 8 & 255}, ${number & 255})`;
+      }));
+    assert.equal(await widget.locator('[data-widget-row="due"] .wg-due').innerText(), '18:00');
+    assert.equal(await widget.locator('[data-widget-row="today-a"] .wg-due').count(), 0);
+    assert.equal(await widget.getByText('已逾期', { exact: true }).count(), 0);
+    assert.equal((await widget.locator('.wg-prog').boundingBox()).height, 2);
+    await widget.locator('[data-widget-row="overdue"]').hover();
+    await widget.locator('[data-widget12="defer"][data-widget-id="overdue"]').click();
+    await page.waitForFunction(() => localDateKey(state.tasks.find(t => t.id === 'overdue').deadlineAt) === loopTodayKey());
+    await open('row-menu', 'unpinnable');
+    await surface.locator('[data-widget12="unpin-today"]').click();
+    await widget.locator('[data-widget-row="unpinnable"]').waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'unpinnable').tags.today), false);
+    const title = widget.locator('[data-widget12="edit"][data-widget-id="today-a"]');
+    await title.click();
+    await widget.locator('#widget-title-input').waitFor();
+    await widget.locator('#widget-title-input').press('Escape');
+    await title.dblclick();
+    await page.waitForFunction(() => state.activeTaskId === 'today-a');
+    assert.equal(await widget.locator('#widget-title-input').count(), 0);
+    check('268px panel, 28px rows, overdue ordering and real deferral and removal from Today');
     await app.evaluate(({ BrowserWindow }) => {
       global.__s7Levels = [];
       const original = BrowserWindow.prototype.setAlwaysOnTop;
@@ -88,6 +159,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     });
     for (const theme of ['light', 'dark']) {
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
+      await widget.locator('[data-widget-row="today-b"]').hover();
       await widget.locator('[data-widget12="row-menu"][data-widget-id="today-b"]').click();
       surface = app.windows().find(p => p.url().endsWith('/widget-surface.html')) || await app.waitForEvent('window');
       await surface.locator('.widget13-menu').waitFor();
@@ -103,7 +175,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       assert.ok(levels[0].url.endsWith('/today-widget.html'));
       assert.ok(levels[1].url.endsWith('/widget-surface.html'));
       if (process.platform === 'darwin') assert.ok(levels[1].args[2] > levels[0].args[2]);
-      assert.match(await widget.locator('[data-widget-id="today-b"].widget13-more path').getAttribute('d'), /^M12 5h/);
+      assert.match(await widget.locator('[data-widget12="row-menu"][data-widget-id="today-b"] path').getAttribute('d'), /^M5 12h/);
       await shot(surface, `native-row-menu-${theme}`);
       await widget.locator('[data-widget-type="quick"]').click();
       assert.equal(await widget.locator('[data-widget-type="quick"]').getAttribute('aria-pressed'), 'true', 'one click both closes the menu and changes lane');
@@ -134,12 +206,12 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     await settle(widget);
     assert.equal(await widget.evaluate(() => document.querySelector('#widget-capture') === __s7Composer), true);
     assert.equal(await widget.locator('#widget-capture').inputValue(), '尚未提交的草稿\n保留完整补充内容');
-    await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ opacity: 82 }));
+    await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ fadeMode: "ultra" }));
     assert.equal(await widget.evaluate(() => document.querySelector('#widget-capture') === __s7Composer), true);
     await page.evaluate(() => personalTaskTrack.todayWidget.hide());
     await page.evaluate(() => personalTaskTrack.todayWidget.show());
     assert.equal(await widget.locator('#widget-capture').inputValue(), '尚未提交的草稿\n保留完整补充内容');
-    check('draft, composer identity and selection survive hidden main window, snapshots, opacity and widget reopen');
+    check('draft, composer identity and selection survive hidden main window, snapshots, fade settings and widget reopen');
 
     // Actual request delivery twice must mutate main data once, including an
     // asynchronous deletion/response and reinitialized subscriptions.
@@ -172,16 +244,16 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       flushSave = () => writeResult;
     });
     await capture.fill(draft);
-    const beforeBusy = await widget.locator('.widget-compose').boundingBox();
+    const beforeBusy = await widget.locator('.wg-compose').boundingBox();
     await widget.evaluate(() => {
       const el = document.querySelector('#widget-capture');
       for (let i = 0; i < 3; i++) el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
-    await widget.locator('.widget-capture[aria-busy="true"]').waitFor();
+    await widget.locator('.wg-capture[aria-busy="true"]').waitFor();
     assert.equal(await send.isVisible(), true);
     assert.equal(await send.isDisabled(), true);
     assert.equal(await feedback.isVisible(), false);
-    assert.equal((await widget.locator('.widget-compose').boundingBox()).height, beforeBusy.height);
+    assert.equal((await widget.locator('.wg-compose').boundingBox()).height, beforeBusy.height);
     await page.waitForFunction(() => __s7CreateCalls === 1);
     await page.evaluate(() => __s7Release(false));
     await widget.getByText('速记保存失败，请稍后重试').waitFor();
@@ -192,7 +264,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     await shot(widget, 'capture-write-failure');
     await page.evaluate(() => { flushSave = __s7Flush; });
     await send.click();
-    await widget.locator('.widget-row').getByText('快速保存只产生一条').waitFor();
+    await widget.locator('.wg-row').getByText('快速保存只产生一条').waitFor();
     await widget.waitForFunction(() => !document.querySelector('#widget-capture').value);
     assert.equal(await feedback.isVisible(), false);
     const disk = JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8'));
@@ -204,16 +276,19 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     await widget.locator('[data-widget12="edit"][data-widget-id="quick-a"]').focus();
     await widget.keyboard.press('Enter');
     await widget.locator('#widget-title-input').fill('改名草稿需要保留');
+    assert.equal(await native('today-widget', 'wait-topmost', false), false);
     await native('index', 'show');
+    assert.equal(await native('today-widget', 'wait-topmost', true), true);
     await page.evaluate(() => { state.tasks.find(t => t.id === 'quick-b').title = '背景刷新后的速记'; save(); render(); });
     await settle(widget);
     assert.equal(await widget.locator('#widget-title-input').inputValue(), '改名草稿需要保留');
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'quick-a').title), '速记中的想法');
     await native('today-widget', 'show');
+    assert.equal(await native('today-widget', 'wait-topmost', false), false);
     await widget.locator('#widget-title-input').focus(); await widget.keyboard.press('Enter');
     await page.waitForFunction(() => state.tasks.find(t => t.id === 'quick-a').title === '改名草稿需要保留');
     await widget.waitForFunction(() => !document.querySelector('#widget-title-input'));
-    await widget.locator('[data-widget-id="quick-b"].widget-title').waitFor();
+    await widget.locator('[data-widget-id="quick-b"].wg-row-title').waitFor();
     check('rename draft survives native window blur and queued snapshot; Enter commits and applies latest rows');
 
     // Real auxiliary keyboard navigation, order, lane move, promote, delete.
@@ -257,7 +332,16 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
 
     await lane('task'); await widget.locator('[data-complete-task="today-a"]').click();
     await page.waitForFunction(() => state.tasks.find(t => t.id === 'today-a').status === 'done');
-    check('completion uses the main data model and updates the real floating list');
+    const done = widget.locator('.wg-done-bar');
+    await done.waitFor();
+    assert.equal(await done.getAttribute('aria-expanded'), 'false');
+    assert.equal(await widget.locator('.wg-prog').getAttribute('aria-valuenow'), '1');
+    await done.click();
+    await widget.locator('[data-reopen="true"][data-complete-task="today-a"]').click();
+    await page.waitForFunction(() => state.tasks.find(t => t.id === 'today-a').status === 'active');
+    await page.evaluate(() => flushSave());
+    assert.equal(JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8')).tasks.find(t => t.id === 'today-a').status, 'active');
+    check('completion progress, folded done list and reopening use the main data model');
 
     // Geometry on the attached physical display; no multi-monitor claim.
     for (const position of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) {
@@ -272,9 +356,27 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       report.layouts.push({ position, bounds, area, panel }); await close();
     }
     await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ position: 'top-left' }));
+    const settingsButton = widget.locator('[data-action="widget-preferences"]');
+    await settingsButton.click();
+    await widget.waitForFunction(() => document.querySelector('[data-action="widget-preferences"]').ariaExpanded === 'true');
+    assert.equal((await surface.locator('.wg-pop').boundingBox()).width, 264);
+    await surface.getByRole('button', { name: '极淡', exact: true }).click();
+    await surface.waitForFunction(() => document.querySelector('[data-widget12="fade"][data-value="ultra"]')?.ariaPressed === 'true');
+    await settingsButton.click();
+    await widget.waitForFunction(() => document.querySelector('[data-action="widget-preferences"]').ariaExpanded === 'false');
+    assert.equal((await native('widget-surface', 'front')).visible, false);
+    await settingsButton.click();
+    await surface.locator('.wg-pop:focus').waitFor();
+    const physical = surface.getByRole('button', { name: '实体', exact: true });
+    assert.equal(await physical.getAttribute('aria-pressed'), 'false');
+    assert.equal(await physical.evaluate(button => getComputedStyle(button).outlineStyle), 'none');
+    await surface.keyboard.press('Tab');
+    assert.equal(await physical.evaluate(button => document.activeElement === button && getComputedStyle(button).boxShadow.includes('inset')), true);
+    await surface.keyboard.press('Escape');
+    await widget.waitForFunction(() => document.querySelector('[data-action="widget-preferences"]').ariaExpanded === 'false');
     const bottomResize = await widget.evaluate(() => personalTaskTrack.todayWidget.resize({ height: 410, edge: 'bottom' }));
     await widget.waitForFunction(height => Math.abs(document.querySelector('.today-widget').offsetHeight - height) <= 1, bottomResize.height);
-    assert.equal(await widget.locator('.today-widget').evaluate(el => el.classList.contains('widget13-sized')), true);
+    assert.equal(await widget.locator('.today-widget').evaluate(el => el.classList.contains('is-sized')), true);
     const topResize = await widget.evaluate(() => personalTaskTrack.todayWidget.resize({ height: 300, edge: 'top' }));
     await widget.waitForFunction(height => Math.abs(document.querySelector('.today-widget').offsetHeight - height) <= 1, topResize.height);
     await lane('quick');
@@ -296,21 +398,26 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     await widget.evaluate(() => personalTaskTrack.todayWidget.resize({ reset: true }));
     await widget.waitForFunction(() => !document.querySelector('.today-widget').style.height);
     const before = await native('today-widget', 'bounds');
-    await widget.locator('.widget-header').focus(); await widget.keyboard.press('ArrowRight');
+    await widget.locator('.wg-bar').focus(); await widget.keyboard.press('ArrowRight');
     const after = await native('today-widget', 'bounds'); assert.ok(after.x >= before.x);
     check('actual display corner positioning, auxiliary clamping, top/bottom resize/reset and keyboard nudge');
 
     for (const theme of ['light', 'dark']) for (const scale of ['normal', 'largest']) {
       await page.evaluate(({ theme, scale }) => { state.theme = theme; state.fontScale = scale; state.zhFont = 'songti'; state.enFont = 'inter'; save(); render(); }, { theme, scale });
-      await lane('quick'); await widget.locator('#widget-capture').fill('保留输入的同一层背景');
+      await lane('quick'); await widget.locator('#widget-capture').fill('保留草稿并验证中性焦点');
       await audit(widget, '#widget-capture', `${theme}-${scale}-capture`);
-      const bgs = report.inputs.slice(-3).map(v => v.styles[1].background); assert.equal(new Set(bgs).size, 1);
+      const focused = report.inputs.at(-1).styles;
+      assert.equal(focused[0].borderWidth, '0px');
+      assert.match(focused[0].outline, /none/);
+      assert.match(focused[1].shadow, /0px -1px 0px 0px inset/);
       await shot(widget, `widget-${theme}-${scale}`);
       await open('settings');
-      const range = surface.locator('#widget12-opacity'); await range.focus();
-      const old = await range.inputValue(); await surface.keyboard.press('ArrowLeft'); await settle(surface);
-      assert.equal(await surface.evaluate(() => document.activeElement.id), 'widget12-opacity');
-      assert.equal(Number(await range.inputValue()), Math.max(70, Number(old) - 1));
+      for (const [mode, label] of [['off', '实体'], ['soft', '轻雾'], ['ultra', '极淡']]) {
+        const choice = surface.getByRole('button', { name: label, exact: true });
+        await choice.press('Enter');
+        await surface.waitForFunction(mode => document.querySelector(`[data-widget12="fade"][data-value="${mode}"]`)?.ariaPressed === 'true', mode);
+        assert.equal(await surface.evaluate(() => document.activeElement.dataset.value), mode);
+      }
       // Change appearance while the auxiliary window is already open.
       const nextTheme = theme === 'light' ? 'dark' : 'light';
       await page.evaluate(t => { state.theme = t; save(); render(); }, nextTheme);
@@ -322,7 +429,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       await shot(surface, `settings-${theme}-${scale}`); await close();
       await native('today-widget', 'show');
       await widget.waitForFunction(() => document.hasFocus());
-      await widget.locator('[data-widget-id="quick-b"].widget-title').focus(); await widget.keyboard.press('Enter');
+      await widget.locator('[data-widget-id="quick-b"].wg-row-title').focus(); await widget.keyboard.press('Enter');
       await audit(widget, '#widget-title-input', `${theme}-${scale}-rename`);
       assert.equal(await widget.locator('#widget-title-input').evaluate(n => getComputedStyle(n).backgroundColor), 'rgba(0, 0, 0, 0)');
       await widget.keyboard.press('Escape');
@@ -332,16 +439,97 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       report.layouts.push({ theme, scale, appearance });
     }
     check('light/dark, font scale/families, persistent input plane and all four auxiliary surfaces propagate live');
-    await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ alwaysOnTop: false, clickThrough: true, opacity: 70 }));
+    await app.evaluate(({ BrowserWindow }) => {
+      const native = BrowserWindow.prototype.setIgnoreMouseEvents;
+      globalThis.widgetIgnore = null;
+      BrowserWindow.prototype.setIgnoreMouseEvents = function (ignore, options) {
+        if (this.webContents.getURL().endsWith('/today-widget.html')) globalThis.widgetIgnore = { ignore, forward: options?.forward };
+        return native.call(this, ignore, options);
+      };
+    });
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(theme => { state.theme = theme; save(); render(); }, theme);
+      await widget.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
+      await widget.evaluate(() => document.activeElement?.blur());
+      await widget.mouse.move(0, 0);
+      await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '0');
+      const mixedThemes = expectBackdrop && systemTheme.dark !== (theme === 'dark');
+      const softAlpha = mixedThemes ? (theme === 'dark' ? .83 : .82) : .58;
+      const ultraAlpha = mixedThemes ? (theme === 'dark' ? .66 : .72) : (theme === 'dark' ? .24 : .22);
+      for (const [mode, alpha] of [['off', 1], ['soft', softAlpha], ['ultra', ultraAlpha]]) {
+        await widget.evaluate(fadeMode => personalTaskTrack.todayWidget.setPreferences({ fadeMode }), mode);
+        await widget.waitForFunction(alpha => {
+          const color = getComputedStyle(document.querySelector('.today-widget')).backgroundColor;
+          return alpha === 1 ? color.startsWith('rgb(') : color.endsWith(`, ${alpha})`);
+        }, alpha);
+        const expectedBlur = { off: 'none', soft: 'blur(10px)', ultra: 'blur(5px)' }[mode];
+        await widget.waitForFunction(blur => getComputedStyle(document.querySelector('.today-widget')).backdropFilter === blur, expectedBlur);
+        if (expectBackdrop && mode !== 'off') {
+          const bounds = await native('today-widget', 'bounds');
+          assert.deepEqual(await backdrop(), {
+            bounds: { x: bounds.x + 22 + nativeInset, y: bounds.y + 22 + nativeInset, width: 268 - 2 * nativeInset, height: bounds.height - 58 - 2 * nativeInset },
+            visible: true,
+            focusable: false,
+            topmost: true,
+            shadow: false,
+          });
+        } else assert.equal((await backdrop())?.visible ?? false, false);
+        const title = widget.locator('.wg-row-title').first();
+        const expectedTitleShadow = mode === 'ultra'
+          ? (theme === 'dark' ? 'rgba(0, 0, 0, 0.85)' : 'rgba(255, 255, 255, 0.75)')
+          : 'none';
+        assert.match(await title.evaluate(el => getComputedStyle(el).textShadow), new RegExp('^' + expectedTitleShadow.replace(/[()]/g, '\\$&')));
+        assert.equal(await widget.locator('.wg-acts').evaluate(el => getComputedStyle(el).opacity), '0');
+      }
+      await widget.locator('.wg-list').hover();
+      await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '1');
+      await widget.waitForFunction(() => getComputedStyle(document.querySelector('.today-widget')).backgroundColor.startsWith('rgb('));
+      await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-row-title')).textShadow === 'none');
+      await open('settings');
+      await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ clickThrough: true }));
+      await widget.locator('.wg-unlock').waitFor();
+      assert.equal((await native('widget-surface', 'front')).visible, false);
+      assert.equal((await backdrop())?.visible ?? false, false);
+      await widget.waitForFunction(() => {
+        const style = getComputedStyle(document.querySelector('.today-widget'));
+        return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.boxShadow === 'none';
+      });
+      const panelStyle = await widget.locator('.today-widget').evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.backgroundColor, style.boxShadow, style.backdropFilter];
+      });
+      assert.deepEqual(panelStyle, ['rgba(0, 0, 0, 0)', 'none', 'none']);
+      assert.equal(await widget.locator('.wg-row .tcheck').first().evaluate(el => el.offsetWidth), 5);
+      const body = await widget.locator('.wg-list').boundingBox();
+      await widget.mouse.move(body.x + 16, body.y + 20);
+      await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-list')).opacity === '0.13');
+      assert.deepEqual(await app.evaluate(() => globalThis.widgetIgnore), { ignore: true, forward: true });
+      await widget.mouse.move(0, 0);
+      await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-list')).opacity === '0.76');
+      await shot(widget, `hud-${theme}`);
+      await widget.locator('.wg-unlock').hover();
+      await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-unlock')).opacity === '1');
+      assert.equal((await app.evaluate(() => globalThis.widgetIgnore)).ignore, false);
+      await widget.locator('.wg-unlock').click();
+      await widget.locator('.today-widget:not(.is-through)').waitFor();
+    }
+    await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ alwaysOnTop: false }));
     assert.equal((await native('today-widget', 'front')).topmost, false);
-    assert.equal(await widget.locator('.today-widget').evaluate(n => getComputedStyle(n).opacity), '0.7');
-    await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ alwaysOnTop: true, clickThrough: false, opacity: 100 }));
-    const state = await page.evaluate(() => personalTaskTrack.todayWidget.getState());
-    assert.equal(state.alwaysOnTop, true); assert.equal(state.clickThrough, false);
+    if (expectBackdrop) assert.equal((await backdrop()).topmost, false);
+    await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ alwaysOnTop: true }));
+    assert.equal((await native('today-widget', 'front')).topmost, true);
+    await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ docked: true }));
+    assert.equal((await backdrop())?.visible ?? false, false);
+    await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ docked: false }));
+    if (expectBackdrop) assert.equal((await backdrop()).visible, true);
+    await page.evaluate(() => personalTaskTrack.todayWidget.hide());
+    assert.equal((await backdrop())?.visible ?? false, false);
+    await page.evaluate(() => personalTaskTrack.todayWidget.show());
+    if (expectBackdrop) assert.equal((await backdrop()).visible, true);
     await widget.evaluate(() => personalTaskTrack.todayWidget.openMain('quick-b'));
     await page.waitForFunction(() => state.activeTaskId === 'quick-b');
     assert.equal((await native('index', 'front')).visible, true);
-    check('topmost, opacity, passthrough preferences and main-window wake use native controller');
+    check('light and dark fades, transparent HUD, cursor avoidance, click-to-restore and native topmost');
     assert.deepEqual(report.errors, []); assert.deepEqual(run.errors, []);
     report.complete = true;
   } catch (error) { report.failure = error.stack; report.native = await app.evaluate(({ BrowserWindow }) => ({ windows: BrowserWindow.getAllWindows().map(w => ({ url: w.webContents.getURL(), visible: w.isVisible(), focused: w.isFocused(), bounds: w.getBounds() })), calls: global.__s7WindowCalls.slice(-24) })).catch(() => []); throw error; }

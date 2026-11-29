@@ -64,6 +64,7 @@ const {
   normalizeSnapshot,
   normalizeTodayWidgetAppearance,
   normalizeTodayWidgetPreferences,
+  todayWidgetBackdropKind,
   readTodayWidgetPreferences,
   writeTodayWidgetPreferences,
 } = require("../app/main/today-widget.cjs");
@@ -3488,21 +3489,18 @@ test("Chinese and English font settings stay isolated in the application font ch
   assert.doesNotMatch(app, /横向滚动\s*·\s*双击重命名/);
 });
 
-test("Today widget is rebuilt from the frozen phase 12/13 widget layers", async () => {
+test("Today widget loads the current workspace styles and preserves the frozen layers", async () => {
   const rendererDir = path.join(__dirname, "..", "app", "renderer");
   const frozenDir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase17-frozen");
-  const phase18Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase18-frozen");
-  const phase19Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase19-frozen");
-  const [widget, surface, bridge, widget12, widget13, base12, base13, runtime, surfaceRuntime, shell, typography, baseShell, fonts, baseFonts, refinement, baseRefinement] = await Promise.all([
+  const [widget, surface, bridge, workspace, widget12, widget13, base12, base13, shell, typography, baseShell, fonts, baseFonts, refinement, baseRefinement] = await Promise.all([
     fs.readFile(path.join(rendererDir, "today-widget.html"), "utf8"),
     fs.readFile(path.join(rendererDir, "widget-surface.html"), "utf8"),
     fs.readFile(path.join(rendererDir, "src", "widget-bridge.css"), "utf8"),
+    fs.readFile(path.join(rendererDir, "src", "widget-workspace.css"), "utf8"),
     fs.readFile(path.join(rendererDir, "src", "widget12.css"), "utf8"),
     fs.readFile(path.join(rendererDir, "src", "widget13.css"), "utf8"),
     fs.readFile(path.join(frozenDir, "loop-widget-phase12-refinement.css"), "utf8"),
     fs.readFile(path.join(frozenDir, "loop-widget-phase13.css"), "utf8"),
-    fs.readFile(path.join(rendererDir, "src", "today-widget-runtime.js"), "utf8"),
-    fs.readFile(path.join(rendererDir, "src", "widget-surface-runtime.js"), "utf8"),
     fs.readFile(path.join(rendererDir, "src", "shell.css"), "utf8"),
     fs.readFile(path.join(rendererDir, "src", "typography.css"), "utf8"),
     fs.readFile(path.join(frozenDir, "loop-plane-phase1.html"), "utf8").then((html) => html.match(/<style>([\s\S]*?)<\/style>/)[1]),
@@ -3512,72 +3510,27 @@ test("Today widget is rebuilt from the frozen phase 12/13 widget layers", async 
     fs.readFile(path.join(frozenDir, "loop-shell-refinement.css"), "utf8"),
   ]);
 
-  // Every layer the widget inherits from the Demo stays byte-identical to it.
+  // Historical assets remain available to the surfaces and reference demos.
   assert.equal(widget12, base12, "src/widget12.css must stay byte-identical to the frozen phase 12 refinement");
   assert.equal(widget13, base13, "src/widget13.css must stay byte-identical to the frozen phase 13 sheet");
   assert.equal(shell.trim(), baseShell.trim(), "src/shell.css must stay byte-identical to the Demo's inline stylesheet (tokens + base rules)");
   assert.equal(fonts, baseFonts, "src/fonts.css must stay byte-identical to the Demo's @font-face sheet");
   assert.equal(refinement, baseRefinement, "src/shell-refinement.css must stay byte-identical to the Demo's shell refinement");
 
-  // The windows are hosts: the Demo's markup lives in the renderers, uncluttered.
-  assert.doesNotMatch(widget, /--widget-focus:/);
-  assert.doesNotMatch(widget, /mock-sidebar|mock-app|mock-repository/);
-  for (const sheet of ["fonts.css", "shell.css", "typography.css", "widget12.css", "widget13.css", "shell-refinement.css", "widget-bridge.css"]) {
-    assert.match(widget, new RegExp(sheet.replace(".", "\\.") + "\\?v=[0-9.]+"), `today-widget.html must load ${sheet}`);
+  assert.doesNotMatch(widget, /--widget-focus:|mock-sidebar|mock-app|mock-repository/);
+  for (const sheet of ["fonts", "shell", "typography", "shell-refinement", "widget-bridge", "widget-workspace", "foundation"]) {
+    assert.ok(widget.includes(`${sheet}.css?v=`), `today-widget.html must load ${sheet}.css`);
   }
+  assert.doesNotMatch(widget, /widget1[23]\.css/);
   assert.match(widget, /id="widget-host"/);
   assert.match(surface, /id="surface-host"/);
-
-  // The bridge layer is the only deviation: the Demo's page-fixed panel becomes
-  // a window whose content box is the panel plus the ring carrying its shadow.
   assert.match(bridge, /--widget-pad-x: 22px/);
   assert.match(bridge, /--widget-pad-top: 22px/);
   assert.match(bridge, /--widget-pad-bottom: 36px/);
-  assert.match(bridge, /\.today-widget \{[\s\S]*position: relative;/);
-  assert.match(bridge, /max-height:\s*none;/);
-  assert.match(bridge, /-webkit-app-region: drag/);
-  assert.doesNotMatch(bridge, /#widget-menu/);
-
-  // The widget renderer carries the Demo's own template and interactions.
-  assert.match(runtime, /class="today-widget widget12 widget13 '/);
-  assert.match(runtime, /data-widget-lane="' \+ lane/);
-  assert.match(runtime, /data-action="widget-pin"/);
-  assert.match(runtime, /class="widget-tabs"/);
-  assert.match(runtime, /class="widget-compose"/);
-  assert.match(runtime, /class="widget-empty"/);
-  assert.match(runtime, /class="widget13-resize ' \+ edge/);
-  assert.match(runtime, /class="widget13-grip"/);
-  assert.match(runtime, /data-widget-drag=/);
-  assert.match(runtime, /data-widget-open=/);
-  assert.match(runtime, /widget13-more/);
-  assert.match(runtime, /data-action="compact-widget"/);
-  assert.match(runtime, /data-action="widget-preferences"/);
-  assert.match(runtime, /data-action="toggle-widget"/);
-  assert.match(runtime, /placeholder="速记，回车保存到收件箱"/);
-  assert.match(runtime, /data-widget12="submit"/);
-  assert.match(runtime, /id="widget-feedback"/);
-  // the Demo's own glyphs, not lookalikes
-  assert.match(runtime, /M19\.4 15a1\.65 1\.65 0 0 0 \.33 1\.82/);
-  assert.match(runtime, /M5 3h\.01M5 8h\.01M5 13h\.01M10 3h\.01M10 8h\.01M10 13h\.01/);
-  assert.match(runtime, /icon\("circle"\)/);
-  // the next-step line only exists when the record has one
-  assert.match(runtime, /next \? "<small>" \+ \(blocked \? icon\("blocked"\) : ""\)/);
-  assert.match(runtime, /t\.kind === "blocked"/);
-  assert.match(runtime, /isQuickLane\(\)/);
-  // popover surfaces keep the Demo's own classes, widths and markup
-  assert.match(surfaceRuntime, /surface-popover widget12-settings/);
-  assert.match(surfaceRuntime, /class="dialog-head"/);
-  assert.match(surfaceRuntime, /class="widget12-positions"/);
-  assert.match(surfaceRuntime, /aria-pressed="' \+ String\(settings\.position === value\)/);
-  assert.match(surfaceRuntime, /<output id="widget12-opacity-value"/);
-  assert.match(surfaceRuntime, /class="widget12-opacity" type="range"/);
-  assert.match(surfaceRuntime, /text-button widget13-reset/);
-  assert.match(surfaceRuntime, /text-button widget12-hide/);
-  assert.match(surfaceRuntime, /surface-popover widget13-menu/);
-  assert.match(surfaceRuntime, /widget13-menu-rule/);
-  assert.match(surfaceRuntime, /surface-popover widget13-promote/);
-  assert.match(surfaceRuntime, /class="dialog" role="dialog"/);
-  assert.match(surfaceRuntime, /danger-action/);
+  assert.match(workspace, /\.wg-bar\s*\{[^}]*cursor: grab/);
+  assert.match(workspace, /translateX\(calc\(100% - 26px\)\)/);
+  assert.match(workspace, /#widget-capture\s*\{/);
+  assert.match(workspace, /box-shadow: inset 0 -1px 0 var\(--focus-line\)/);
   assert.match(typography, /font-scale/);
 });
 
@@ -3964,14 +3917,24 @@ test("repository structure keeps production, tooling, documentation, and prototy
   ].map((entry) => assert.rejects(fs.access(path.join(root, entry)))));
 });
 
+test("Today widget selects native glass only on systems with a supported compositor API", () => {
+  assert.equal(todayWidgetBackdropKind("darwin", "25.0.0"), "vibrancy");
+  assert.equal(todayWidgetBackdropKind("win32", "10.0.19045"), "");
+  assert.equal(todayWidgetBackdropKind("win32", "10.0.22000"), "");
+  assert.equal(todayWidgetBackdropKind("win32", "10.0.22621"), "acrylic");
+  assert.equal(todayWidgetBackdropKind("win32", "10.0.26100.1"), "acrylic");
+  assert.equal(todayWidgetBackdropKind("linux", "6.8.0"), "");
+  assert.equal(todayWidgetBackdropKind("win32", "unknown"), "");
+});
+
 test("Today widget preferences normalize safely and retain an intentional custom position", () => {
   assert.deepEqual(normalizeTodayWidgetPreferences(null), {
     position: "top-right",
     alwaysOnTop: true,
     launchWithApp: true,
     visible: true,
-    compact: false,
-    opacity: 100,
+    fadeMode: "soft",
+    docked: false,
     height: 340,
     autoHeight: true,
     frameAnchor: { x: "right", y: "bottom" },
@@ -3993,8 +3956,8 @@ test("Today widget preferences normalize safely and retain an intentional custom
     alwaysOnTop: false,
     launchWithApp: false,
     visible: false,
-    compact: true,
-    opacity: 85,
+    fadeMode: "soft",
+    docked: false,
     height: 348,
     autoHeight: true,
     frameAnchor: { x: "right", y: "bottom" },
@@ -4003,10 +3966,12 @@ test("Today widget preferences normalize safely and retain an intentional custom
     quickCaptureDraft: "",
   });
   assert.equal(normalizeTodayWidgetPreferences({ position: "custom" }).position, "top-right");
-  assert.equal(normalizeTodayWidgetPreferences({ opacity: null }).opacity, 100);
-  assert.equal(normalizeTodayWidgetPreferences({ opacity: 12 }).opacity, 70);
-  assert.equal(normalizeTodayWidgetPreferences({ opacity: 120 }).opacity, 100);
-  assert.equal(normalizeTodayWidgetPreferences({ height: 90 }).height, 180);
+  assert.equal(normalizeTodayWidgetPreferences({ fadeMode: "off" }).fadeMode, "off");
+  assert.equal(normalizeTodayWidgetPreferences({ fadeMode: "ultra" }).fadeMode, "ultra");
+  assert.equal(normalizeTodayWidgetPreferences({ fadeMode: "unknown" }).fadeMode, "soft");
+  assert.equal(normalizeTodayWidgetPreferences({ docked: true }).docked, true);
+  assert.equal(normalizeTodayWidgetPreferences({ docked: true, clickThrough: true }).docked, false);
+  assert.equal(normalizeTodayWidgetPreferences({ height: 90 }).height, 150);
   assert.equal(normalizeTodayWidgetPreferences({ height: 900 }).height, 720);
   assert.equal(normalizeTodayWidgetPreferences({ clickThrough: true }).clickThrough, true);
   assert.equal(normalizeTodayWidgetPreferences({ clickThrough: "true" }).clickThrough, false);
@@ -4146,6 +4111,7 @@ test("Today widget restores topmost after app deactivation releases temporary ed
 
     getBounds() { return this.bounds; }
     isDestroyed() { return this.destroyed; }
+    isFocused() { return this.focused === true; }
     isVisible() { return this.visible; }
     loadFile() {}
     moveTop() { topmostCalls.push(["move-top"]); }
@@ -4193,24 +4159,43 @@ test("Today widget restores topmost after app deactivation releases temporary ed
   // The renderer reports the panel box; the window is that box plus the ring
   // that carries the Demo's shadow, and only then is it shown.
   const fitResult = await ipcHandlers.get("today-widget:fit")({ sender: widgetWindow.webContents }, { width: 360, height: 366 });
-  assert.deepEqual(fitResult.content, { width: 296, height: 366 });
+  assert.deepEqual(fitResult.content, { width: 268, height: 366 });
   assert.equal(widgetWindow.visible, true);
-  assert.deepEqual(widgetWindow.bounds.width, 296 + 22 * 2);
+  assert.deepEqual(widgetWindow.bounds.width, 268 + 22 * 2);
   assert.deepEqual(widgetWindow.bounds.height, 366 + 22 + 36);
 
+  widgetWindow.focused = true;
+  widgetWindow.emit("focus");
   await ipcHandlers.get("today-widget:set-editing")({ sender: widgetWindow.webContents }, true);
   assert.deepEqual(topmostCalls.at(-1), ["always-on-top", false, "normal", 0]);
+
+  widgetWindow.focused = false;
+  widgetWindow.emit("blur");
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.deepEqual(topmostCalls.at(-2), ["always-on-top", true, process.platform === "darwin" ? "screen-saver" : "floating", process.platform === "darwin" ? 1 : 0]);
+
+  widgetWindow.focused = true;
+  widgetWindow.emit("focus");
+  assert.deepEqual(topmostCalls.at(-1), ["always-on-top", false, "normal", 0]);
+
+  await ipcHandlers.get("today-widget:set-editing")({ sender: widgetWindow.webContents }, true, true);
+  widgetWindow.focused = false;
+  widgetWindow.emit("blur");
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  assert.deepEqual(topmostCalls.at(-1), ["always-on-top", false, "normal", 0], "IME composition still needs the normal window level");
 
   const unknownSender = { sender: { id: "not-a-loop-window" } };
   const widgetOnlyChannels = [
     "today-widget:resize",
     "today-widget:open-main",
     "today-widget:complete-task",
+    "today-widget:defer-task",
     "today-widget:create-task",
     "today-widget:update-task-title",
     "today-widget:promote-quick-capture",
     "today-widget:delete-quick-capture",
     "today-widget:move-item",
+    "today-widget:move",
     "today-widget:reorder-item",
   ];
   for (const channel of ["today-widget:get-state", "today-widget:show", "today-widget:hide", "today-widget:set-preferences", ...widgetOnlyChannels]) {
@@ -4235,15 +4220,16 @@ test("Today widget preferences persist atomically outside task data", async (t) 
     alwaysOnTop: false,
     launchWithApp: true,
     visible: true,
-    compact: true,
-    opacity: 82,
+    docked: true,
+    fadeMode: "ultra",
     height: 380,
   });
   const read = await readTodayWidgetPreferences(directory);
 
   assert.deepEqual(read, written);
   assert.equal(read.position, "bottom-left");
-  assert.equal(read.opacity, 82);
+  assert.equal(read.fadeMode, "ultra");
+  assert.equal(read.docked, true);
   assert.equal(read.height, 380);
   await assert.rejects(fs.access(path.join(directory, "today-widget-preferences.json.tmp")));
 });
@@ -4293,112 +4279,58 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "actions.js"), "utf8"),
   ]);
 
-  // The two windows are hosts; every Demo class lives in the renderers so the
-  // rendered DOM can be compared with loop-widget-phase13.js line by line.
   assert.match(demo, /id="widget-host"/);
-  assert.doesNotMatch(demo, /按优先级与阻塞状态排序|项待办|刚刚同步|在主窗口查看全部|corner-anchor/);
-  assert.match(demo, /widget12\.css\?v=[0-9.]+/);
-  assert.match(demo, /widget13\.css\?v=[0-9.]+/);
-  assert.match(demo, /shell-refinement\.css\?v=[0-9.]+/);
-  assert.match(demo, /widget-bridge\.css\?v=[0-9.]+/);
-
-  // Chrome, tabs, rows and the composer: the Demo's markup, icon for icon.
-  assert.match(runtime, /class="today-widget widget12 widget13 '/);
-  assert.match(runtime, /data-action="widget-pin"/);
-  assert.match(runtime, /<strong>今日<\/strong>/);
-  assert.match(runtime, /class="widget-date"/);
-  assert.match(runtime, /class="widget-count"/);
-  assert.match(runtime, /icon\(prefs\.compact \? "expandRecord" : "minus"\)/);
-  assert.match(runtime, /class="widget-tabs"/);
-  assert.match(runtime, /\["task", "今日任务", counts\[0\]\]/);
-  assert.doesNotMatch(runtime, /currentLane|function applyLane/);
-  assert.match(runtime, /class="widget-rows"/);
-  assert.match(runtime, /class="widget-empty"/);
-  assert.match(runtime, /class="widget13-grip"/);
-  assert.doesNotMatch(runtime, /LONG_PRESS_DELAY/);
-  assert.match(runtime, /data-widget-drag=/);
-  assert.match(runtime, /data-complete-task=/);
-  assert.match(runtime, /data-widget-open=/);
-  assert.match(runtime, /data-widget12="row-menu"/);
-  assert.match(runtime, /class="widget-title"/);
-  assert.match(runtime, /class="widget-title-input"/);
+  assert.match(demo, /widget-workspace\.css/);
+  assert.match(demo, /widget-bridge\.css/);
+  for (const name of ["wg-bar", "wg-qswitch", "wg-prog", "wg-list", "wg-compose", "wg-dock-tab", "wg-unlock", "wg-done-bar"]) {
+    assert.ok(runtime.includes(name), `Today renderer must provide ${name}`);
+  }
+  assert.doesNotMatch(runtime, /widget-tabs|compact-widget|--widget-opacity/);
   assert.match(runtime, /aria-label="修改记录标题"/);
   assert.match(runtime, /id="widget-capture"/);
-  assert.match(runtime, /data-widget12="submit"/);
   assert.match(runtime, /id="widget-feedback"/);
-  assert.doesNotMatch(runtime, /class="widget-shortcut"/);
-  assert.match(runtime, /data-widget-resize="' \+ edge/);
-  assert.doesNotMatch(runtime, /quick-capture-add-today/);
-  assert.doesNotMatch(runtime, /widget-menu|quick-capture-group-menu|today-context-menu/);
-
-  // Data + side effects come from the app bridge, not from page state.
-  assert.match(runtime, /bridge\.completeTask/);
-  assert.match(runtime, /bridge\.createTask/);
-  assert.match(runtime, /bridge\.updateTaskTitle/);
-  assert.match(runtime, /bridge\.promoteQuickCapture/);
-  assert.match(runtime, /bridge\.deleteQuickCapture/);
-  assert.match(runtime, /bridge\.moveItem/);
-  assert.match(runtime, /bridge\.reorderItem/);
-  assert.match(runtime, /bridge\.openMain/);
-  assert.match(runtime, /bridge\.setEditing/);
-  assert.match(runtime, /bridge\.openSurface/);
-  assert.match(runtime, /bridge\.closeSurface/);
-  assert.match(runtime, /bridge\.fit/);
-  assert.match(runtime, /bridge\.nudge/);
-  assert.match(runtime, /FLOW_INCOMPLETE/);
-  assert.match(runtime, /CONCLUSION_REQUIRED/);
-  assert.match(runtime, /bridge\.onSnapshot/);
-  assert.match(runtime, /bridge\.onState/);
-  assert.match(runtime, /bridge\.onBeginRename/);
   assert.match(runtime, /aria-keyshortcuts="Alt\+ArrowUp Alt\+ArrowDown"/);
   assert.match(runtime, /event\.altKey && \["ArrowUp", "ArrowDown"\]/);
   assert.match(runtime, /"ContextMenu"/);
   assert.match(runtime, /isComposing/);
-  assert.match(runtime, /compositionstart|event\.isComposing/);
-  assert.match(runtime, /widget13-drop-before/);
-  assert.match(runtime, /widget13-tab-drop/);
+  assert.match(runtime, /compositionstart/);
   assert.match(runtime, /function dropTarget/);
   assert.match(runtime, /window\.requestAnimationFrame\(autoScroll\)/);
-  assert.match(runtime, /bridge\.resize\(\{ height: pendingResizeHeight, edge \}\)/);
-  // The production bridge sizes the native window, including its shadow ring.
-  // Continuous pointer/bounds behavior is covered by create-widget-gestures.ui.
   assert.match(runtime, /start: \{ height: window\.innerHeight \}/);
-  assert.doesNotMatch(runtime, /ResizeObserver/);
   assert.match(runtime, /bridge\.fit\?\.\(\{ height: Math\.round\(panel\.offsetHeight\) \}\)/);
   assert.match(runtime, /appearance\.sans/);
-  assert.match(runtime, /--widget-opacity/);
-  assert.match(runtime, /const root = document\.documentElement/);
   assert.match(runtime, /root\.dataset\.zhFont/);
+  for (const method of ["completeTask", "createTask", "updateTaskTitle", "deferTask", "moveItem", "reorderItem", "openMain",
+    "setEditing", "openSurface", "closeSurface", "nudge", "onSnapshot", "onState", "onBeginRename"]) {
+    assert.ok(runtime.includes(`bridge.${method}`), `Today renderer must use ${method}`);
+  }
+  assert.match(runtime, /FLOW_INCOMPLETE/);
+  assert.match(runtime, /CONCLUSION_REQUIRED/);
 
-  // Popover surfaces: the Demo's markup, in their own window.
-  assert.match(surfaceRuntime, /surface-popover widget12-settings/);
-  assert.match(surfaceRuntime, /class="dialog-head"/);
-  assert.match(surfaceRuntime, /data-widget12="place"/);
-  assert.match(surfaceRuntime, /data-widget12-preference="' \+ key/);
-  assert.match(surfaceRuntime, /<output id="widget12-opacity-value"/);
-  assert.match(surfaceRuntime, /class="widget12-opacity" type="range"/);
-  assert.match(surfaceRuntime, /min="70" max="100"/);
-  assert.match(surfaceRuntime, /text-button widget13-reset/);
-  assert.match(surfaceRuntime, /text-button widget12-hide/);
+  assert.match(surfaceRuntime, /surface-popover wg-pop/);
+  assert.match(surfaceRuntime, /wg-fade-segment/);
+  assert.match(surfaceRuntime, /wg-pos-grid/);
+  assert.doesNotMatch(surfaceRuntime, /widget12-opacity|type="range"/);
+  assert.match(surfaceRuntime, /data-widget12="reset-frame"/);
+  assert.match(surfaceRuntime, /data-widget12="hide"/);
   assert.match(surfaceRuntime, /surface-popover widget13-menu/);
   assert.match(surfaceRuntime, /widget13-menu-rule/);
   assert.match(surfaceRuntime, /"Alt ↑"/);
   assert.match(surfaceRuntime, /surface-popover widget13-promote/);
   assert.match(surfaceRuntime, /class="dialog" role="dialog"/);
   assert.match(surfaceRuntime, /danger-action/);
-  assert.match(surfaceRuntime, /bridge\.close\("|bridge\.close\(\{/);
+  assert.match(surfaceRuntime, /bridge\.close\(\{/);
   assert.match(surfaceCss, /--surface-pad: 20px/);
   assert.match(surfaceCss, /position: static !important/);
-  // \r?\n: the Windows runner checks the repository out with CRLF.
-  assert.match(surfaceCss, /\.surface-popover,\r?\n\.widget12-settings,\r?\n\.dialog \{\r?\n  max-height: none !important;\r?\n\}/);
+  assert.match(surfaceCss, /\.surface-popover,[\s\S]*\.dialog \{\s*max-height: none !important;/);
 
   // Main process: content-driven window sizing, Demo placement maths, and the
   // surface window that lets a panel extend past the widget window.
   assert.match(widgetMain, /const WIDGET_PAD_X = 22/);
   assert.match(widgetMain, /const WIDGET_PAD_TOP = 22/);
   assert.match(widgetMain, /const WIDGET_PAD_BOTTOM = 36/);
-  assert.match(widgetMain, /const SURFACE_WIDTHS = \{ settings: 286, "row-menu": 224, promote: 244, delete: 440 \}/);
-  assert.match(widgetMain, /function windowSizeForContent\(content\)/);
+  assert.match(widgetMain, /const SURFACE_WIDTHS = \{ settings: 264, "row-menu": 224, promote: 244, delete: 440 \}/);
+  assert.match(widgetMain, /function windowSizeForContent\(content, docked = false\)/);
   assert.match(widgetMain, /function applyContentSize\(content, options = \{\}\)/);
   assert.match(widgetMain, /function widgetPanelScreenRect\(\)/);
   assert.match(widgetMain, /function surfaceBounds\(kind, size\)/);
@@ -4415,10 +4347,10 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
   assert.match(widgetMain, /bridge\.|today-widget:begin-rename/);
   // Mouse events must be ignored both for the explicit click-through mode and
   // while the pointer is on the transparent shadow ring.
-  assert.match(widgetMain, /setIgnoreMouseEvents\(preferences\.clickThrough === true \|\| widgetRingOutside === true, \{ forward: true \}\)/);
-  assert.match(widgetMain, /function applyRingRegion\(target, inside\)/);
+  assert.match(widgetMain, /preferences\.clickThrough \? !widgetUnlockHover : widgetRingOutside;\s*widgetWindow\.setIgnoreMouseEvents\(ignore, \{ forward: true \}\)/);
+  assert.match(widgetMain, /function applyRingRegion\(target, inside, unlockHover = false\)/);
   assert.match(widgetMain, /today-widget:ring/);
-  assert.match(runtime, /bridge\.setRingRegion\?\.\(\{ inside \}\)/);
+  assert.match(runtime, /bridge\.setRingRegion\?\.\(\{ inside, unlockHover \}\)/);
   assert.match(surfaceRuntime, /bridge\.setRingRegion\?\.\(\{ inside \}\)/);
   assert.match(widgetMain, /today-widget:create-task/);
   assert.match(widgetMain, /today-widget:update-task-title/);
@@ -4435,8 +4367,8 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
   assert.match(widgetMain, /hasShadow: false/);
   assert.match(widgetMain, /sandbox: true/);
   assert.match(widgetMain, /type: process\.platform === "darwin" \? "panel" : undefined/);
-  assert.match(widgetMain, /preferences\.alwaysOnTop && !editingText/);
-  assert.match(widgetMain, /function restoreAlwaysOnTopAfterAppDeactivation\(\)[\s\S]*editingText = false;[\s\S]*applyAlwaysOnTop\(\)/);
+  assert.match(widgetMain, /preferences\.alwaysOnTop && !hasActiveWidgetEditing\(\)/);
+  assert.match(widgetMain, /function restoreAlwaysOnTopAfterAppDeactivation\(\)[\s\S]*widgetBlurred = true;[\s\S]*applyAlwaysOnTop\(\)/);
   assert.match(widgetMain, /const level = topmost \? \(platform === "darwin" \? "screen-saver" : "floating"\) : "normal"/);
   assert.match(widgetMain, /visibleOnFullScreen: topmost/);
   assert.match(widgetMain, /skipTransformProcessType: true/);
@@ -4444,7 +4376,7 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
   assert.match(widgetMain, /setAlwaysOnTop\(topmost, level, topmost && platform === "darwin" \? relativeLevel : 0\)/);
   assert.match(widgetMain, /moveTop\(\)/);
   assert.match(widgetMain, /getDisplayMatching/);
-  assert.match(widgetMain, /if \(preferences\.compact\)[\s\S]*size\?\.transient !== true[\s\S]*Math\.max\(254, Math\.min\(480/);
+  assert.match(widgetMain, /preferences\.docked/);
   assert.match(widgetMain, /autoHeight: false[\s\S]*height: currentContent\.height[\s\S]*customBounds:/);
   assert.match(widgetMain, /function stop\(\)[\s\S]*widgetWindow\.destroy\(\)/);
   // The widget logo must point at the copy that ships inside build.files
@@ -4591,7 +4523,7 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
   assert.match(preload, /updateTaskTitle: \(payload\)/);
   assert.match(preload, /promoteQuickCapture: \(payload\)/);
   assert.match(preload, /reorderItem: \(payload\)/);
-  assert.match(preload, /setEditing: \(enabled\)/);
+  assert.match(preload, /setEditing: \(enabled, composing\)/);
   assert.match(preload, /widgetSurface: \{/);
   assert.match(preload, /fit: \(size\) => ipcRenderer\.invoke\("today-widget:fit", size\)/);
   assert.match(preload, /act: \(payload\) => ipcRenderer\.invoke\("widget-surface:act", payload\)/);
@@ -5512,7 +5444,7 @@ test("Today widget snapshot reuses the main Today ordering and next-step content
       { id: "blocked", title: "阻塞任务", priority: "medium", tags: { today: true, blocked: true }, nodes: [{ id: "blocked_node", title: "解除阻塞", status: "blocked", children: [] }] },
       { id: "fourth", title: "第四项", priority: "low", tags: { today: true }, nodes: [] }
     ]);
-    const focus = todayFocusItems().map(({ task, kind, nextText }) => ({ taskId: task.id, title: task.title, kind, nextText, deadline: "" }));
+    const focus = todayFocusItems().map(({ task, kind, nextText }) => ({ taskId: task.id, title: task.title, kind, nextText, deadline: "", deadlineDate: "", deadlineSection: "", canUnpin: true }));
     const snapshot = todayWidgetSnapshot();
     return { focus, snapshot };
   })()`);
@@ -6151,8 +6083,8 @@ test("Today widget manual size limits round-trip through panel preferences witho
   // need to move the opposite edge to keep its minimum panel on screen.
   const short = { x: 100, y: 16, width: 404, height: 217 };
   const minimum = resizedWidgetBounds(short, area, 1, "top");
-  assert.equal(minimum.y, 0);
-  assert.equal(minimum.height, 238);
+  assert.equal(minimum.y, short.y + short.height - 208);
+  assert.equal(minimum.height, 208);
 });
 
 test("Today surfaces keep every scheduled task and scroll within bounded content areas", async () => {

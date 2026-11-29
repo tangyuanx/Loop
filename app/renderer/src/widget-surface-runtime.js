@@ -1,14 +1,4 @@
-// ============================================================
-// Loop -- popover surface renderer (widget settings / row menu / promote /
-// delete confirmation).
-//
-// Markup is ported 1:1 from the frozen Demo baseline:
-//   settings   prototypes/demos/loop-widget-phase13.js showWidgetPreferences()
-//   row menu   prototypes/demos/loop-widget-phase13.js showRowMenu()
-//   promote    prototypes/demos/loop-widget-phase13.js showPromote()
-//   delete     prototypes/demos/loop-widget-phase13.js showDeleteQuick()
-// Only the data source and the side effects are wired to the app.
-// ============================================================
+// Native settings, row menu, promotion and deletion surfaces for Today.
 (() => {
   const bridge = window.personalTaskTrack?.widgetSurface;
   if (!bridge) return;
@@ -24,6 +14,7 @@
     edit: "m15 4 5 5M4 20l4-1L21 6l-4-4L4 15z",
     folder: "M3 7h7l2 2h9v11H3zM3 7V4h7l2 3",
     chevron: "m9 5 7 7-7 7",
+    clock: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 7v5l3 2",
     today: "m3 10 9-7 9 7M5 9v12h14V9M9 21v-8h6v8",
   };
   const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name] || paths.circle}"/></svg>`;
@@ -36,7 +27,6 @@
   let busy = false;
   let message = "";
   let renderedKind = "";
-  let settingsLayout = "";
 
   function esc(value) {
     return String(value == null ? "" : value)
@@ -53,25 +43,30 @@
 
   function settingsMarkup() {
     const settings = payload.settings || {};
+    const fades = [["off", "实体"], ["soft", "轻雾"], ["ultra", "极淡"]];
     const placements = [["top-left", "左上"], ["top-right", "右上"], ["bottom-left", "左下"], ["bottom-right", "右下"]];
-    const toggle = (key, label, checked) => '<label class="widget12-setting-row" for="widget12-' + key + '"><span>' + label + '</span><input id="widget12-' + key + '" type="checkbox" data-widget12-preference="' + key + '" ' + (checked ? "checked" : "") + "></label>";
-    return '<section class="surface-popover widget12-settings" role="dialog" aria-label="浮窗设置">'
-      + '<header class="dialog-head"><h2>浮窗设置</h2>' + closeButton() + "</header>"
-      + '<div class="widget12-settings-body">'
-      + '<p class="widget12-settings-label">窗口位置' + (settings.position === "custom" ? '<span class="widget13-custom">自定义</span>' : "") + "</p>"
-      + '<div class="widget12-positions" role="group" aria-label="窗口位置">'
-      + placements.map(([value, label]) => '<button data-widget12="place" data-value="' + value + '" aria-label="' + label + '角" aria-pressed="' + String(settings.position === value) + '">' + label + "</button>").join("")
-      + "</div>"
-      + toggle("widgetPinned", "始终置顶", settings.alwaysOnTop !== false)
-      + toggle("widgetThrough", "鼠标穿透", settings.clickThrough === true)
-      + (settings.clickThrough === true ? '<p class="widget12-settings-hint">点击会穿透浮窗，操作后面的窗口。</p>' : "")
-      + '<p class="widget12-settings-hint">⌘ / Ctrl + Shift + T 恢复浮窗操作</p>'
-      + toggle("widgetLaunch", "随应用启动", settings.launchWithApp !== false)
-      + '<label class="widget12-setting-row" for="widget12-opacity"><span>窗口透明度</span><output id="widget12-opacity-value" for="widget12-opacity">' + Math.round(Number(settings.opacity) || 100) + "%</output></label>"
-      + '<input id="widget12-opacity" class="widget12-opacity" type="range" min="70" max="100" step="1" value="' + Math.round(Number(settings.opacity) || 100) + '" aria-label="窗口透明度">'
-      + (settings.customFrame ? '<button class="text-button widget13-reset" type="button" data-widget12="reset-frame">恢复默认尺寸与位置</button>' : "")
-      + '<button class="text-button widget12-hide" type="button" data-widget12="hide">隐藏今日窗口</button>'
-      + "</div></section>";
+    const choices = (action, options, selected) => options.map(([value, label]) =>
+      `<button type="button" data-widget12="${action}" data-value="${value}" aria-pressed="${selected === value}">${label}</button>`).join("");
+    const toggle = (key, label, checked) => `<label class="wg-setting-switch"><span>${label}</span>
+      <input id="widget12-${key}" type="checkbox" role="switch" data-widget12-preference="${key}" ${checked ? "checked" : ""}>
+    </label>`;
+    return `<section class="surface-popover wg-pop" role="dialog" tabindex="0" aria-label="浮窗设置">
+      <div class="wg-setting-group">
+        <div class="wg-setting-head"><span>移开自动淡化</span><span class="wg-setting-note">${settings.fadeMode === "off" ? "关闭" : "悬停即清晰"}</span></div>
+        <div class="wg-fade-segment" role="group" aria-label="移开自动淡化">${choices("fade", fades, settings.fadeMode)}</div>
+      </div>
+      <div class="wg-setting-group">
+        <div class="wg-setting-head"><span>停靠位置</span><span class="wg-setting-note">${settings.docked ? "贴边中" : settings.position === "custom" ? "自定义" : ""}</span></div>
+        <div class="wg-pos-grid" role="group" aria-label="停靠位置">${choices("place", placements, settings.docked ? "" : settings.position)}</div>
+      </div>
+      ${toggle("widgetPinned", "始终置顶", settings.alwaysOnTop !== false)}
+      ${toggle("widgetLaunch", "随应用启动", settings.launchWithApp !== false)}
+      <p class="wg-pop-hint">穿透与贴边可直接点顶栏按钮切换，或按 ⌘ / Ctrl + Shift + T 开关穿透。</p>
+      <div class="wg-pop-foot">
+        ${settings.customFrame ? '<button type="button" data-widget12="reset-frame">恢复默认右上角位置</button>' : ""}
+        <button type="button" class="danger" data-widget12="hide">隐藏今日浮窗</button>
+      </div>
+    </section>`;
   }
 
   function rowMenuMarkup() {
@@ -82,6 +77,8 @@
       + menu("open-record", "在主窗口打开", "arrow")
       + menu("rename-record", "重命名", "edit")
       + rule
+      + (task.overdue ? menu("defer", "顺延到今天", "clock") : "")
+      + (task.canUnpin ? menu("unpin-today", "移出今日安排", "close") : "")
       + menu("move-up", "上移", "up", Number(task.index) <= 0, "Alt ↑")
       + menu("move-down", "下移", "down", Number(task.index) >= Number(task.count) - 1, "Alt ↓")
       + rule
@@ -139,46 +136,28 @@
       fitFrame = 0;
       const surface = host.firstElementChild;
       if (!surface) return;
-      void bridge.fit({ width: Math.ceil(surface.offsetWidth), height: Math.ceil(surface.offsetHeight) });
+      const { width, height } = surface.getBoundingClientRect();
+      void bridge.fit({ width: Math.ceil(width), height: Math.ceil(height) });
     });
   }
 
-  // mountSurface() gives each surface a fixed inline width (286 / 224 / 244).
-  const SURFACE_WIDTHS = { settings: 286, "row-menu": 224, promote: 244 };
+  const SURFACE_WIDTHS = { settings: 264, "row-menu": 224, promote: 244 };
 
   function render() {
     applyAppearance();
     if (busy) return;
-    // Settings broadcasts can arrive for every range step. Keep the actual
-    // slider and focused checkbox attached instead of interrupting the gesture.
-    const layout = payload?.kind === "settings" ? [payload.settings?.clickThrough, payload.settings?.customFrame, payload.settings?.position === "custom"].join("|") : "";
-    if (payload?.kind === "settings" && renderedKind === "settings" && settingsLayout === layout && host.querySelector(".widget12-settings")) {
-      const settings = payload.settings || {};
-      for (const [key, value] of Object.entries({ widgetPinned: settings.alwaysOnTop !== false, widgetThrough: settings.clickThrough === true, widgetLaunch: settings.launchWithApp !== false })) {
-        const input = host.querySelector('[data-widget12-preference="' + key + '"]');
-        if (input) input.checked = value;
-      }
-      host.querySelectorAll('[data-widget12="place"]').forEach(button => button.setAttribute("aria-pressed", String(button.dataset.value === settings.position)));
-      const range = host.querySelector("#widget12-opacity");
-      if (range && document.activeElement !== range) range.value = settings.opacity;
-      const output = host.querySelector("#widget12-opacity-value");
-      if (output) output.textContent = (range?.value || settings.opacity) + "%";
-      fit();
-      return;
-    }
     const active = document.activeElement;
-    const identity = renderedKind === payload?.kind ? { id: active?.id, action: active?.dataset.widget12, group: active?.dataset.groupValue } : null;
+    const identity = renderedKind === payload?.kind ? { id: active?.id, action: active?.dataset.widget12, group: active?.dataset.groupValue, value: active?.dataset.value } : null;
     host.innerHTML = markup();
     renderedKind = payload?.kind || "";
-    settingsLayout = layout;
     const surface = host.firstElementChild;
     if (surface) surface.insertAdjacentHTML("beforeend", '<p class="widget-surface-feedback" role="status" aria-live="polite"></p>');
     const width = payload ? SURFACE_WIDTHS[payload.kind] : 0;
     if (surface && width) surface.style.width = width + "px";
     fit();
     const restored = identity?.id ? document.getElementById(identity.id) : identity?.action
-      ? [...host.querySelectorAll("button")].find(button => button.dataset.widget12 === identity.action && button.dataset.groupValue === identity.group) : null;
-    const focus = restored || host.querySelector("[autofocus]") || host.querySelector("button:not(:disabled), input, select");
+      ? [...host.querySelectorAll("button")].find(button => button.dataset.widget12 === identity.action && button.dataset.groupValue === identity.group && button.dataset.value === identity.value) : null;
+    const focus = restored || host.querySelector(".wg-pop, [autofocus]") || host.querySelector("button:not(:disabled), input, select");
     focus?.focus({ preventScroll: true });
   }
 
@@ -198,7 +177,7 @@
   async function act(value) {
     if (busy) return;
     const submittedPayload = payload;
-    const mutation = ["move-up", "move-down", "to-today", "to-quick", "promote-group", "confirm-delete"].includes(value.action);
+    const mutation = ["move-up", "move-down", "to-today", "to-quick", "promote-group", "confirm-delete", "defer", "unpin-today"].includes(value.action);
     if (mutation) { message = ""; setBusy(true); }
     let result;
     try { result = await bridge.act(value); }
@@ -220,7 +199,7 @@
     const action = button.dataset.widget12;
     if (!action) return;
     const taskId = button.dataset.widgetId || "";
-    if (action === "place") { void bridge.act({ action: "place", value: button.dataset.value }); return; }
+    if (action === "place" || action === "fade") { void bridge.act({ action, value: button.dataset.value }); return; }
     if (action === "hide") { void bridge.act({ action: "hide" }); return; }
     if (action === "reset-frame") { void bridge.act({ action: "reset-frame" }); return; }
     void act({ action, taskId, groupId: button.dataset.groupValue || "" });
@@ -231,14 +210,6 @@
     if (!key) return;
     void bridge.act({ action: "preference", key, value: event.target.checked === true });
     event.target.focus({ preventScroll: true });
-  });
-
-  host.addEventListener("input", (event) => {
-    if (event.target.id !== "widget12-opacity") return;
-    const value = Math.max(70, Math.min(100, Number(event.target.value) || 100));
-    const output = host.querySelector("#widget12-opacity-value");
-    if (output) output.textContent = value + "%";
-    void bridge.act({ action: "opacity", value });
   });
 
   // Keep the transparent shadow ring click-through so it cannot swallow hover or

@@ -149,7 +149,7 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
     deleteQuickCapture: (payload) => ipcRenderer.invoke("today-widget:delete-quick-capture", payload),
     moveItem: (payload) => ipcRenderer.invoke("today-widget:move-item", payload),
     reorderItem: (payload) => ipcRenderer.invoke("today-widget:reorder-item", payload),
-    setEditing: (enabled) => ipcRenderer.invoke("today-widget:set-editing", enabled === true),
+    setEditing: (enabled, composing) => ipcRenderer.invoke("today-widget:set-editing", enabled === true, composing === true),
     publish: (snapshot) => ipcRenderer.send("today-widget:publish", snapshot),
     respondCompletion: (result) => ipcRenderer.send("today-widget:complete-result", result),
     onSnapshot: (callback) => subscribe("today-widget:snapshot", callback),
@@ -162,11 +162,14 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
     onDeleteQuickCaptureRequest: (callback) => subscribe("today-widget:delete-quick-capture", callback),
     onMoveItemRequest: (callback) => subscribe("today-widget:move-item", callback),
     onReorderRequest: (callback) => subscribe("today-widget:reorder-item", callback),
+    onScheduleRequest: (callback) => subscribe("today-widget:schedule-task", callback),
+    deferTask: (taskId) => ipcRenderer.invoke("today-widget:defer-task", taskId),
     respondMutation: (result) => ipcRenderer.send("today-widget:mutation-result", result),
     // The window is sized from the rendered panel plus the ring that carries the
     // Demo's own drop shadow, so the renderer reports its content box.
     fit: (size) => ipcRenderer.invoke("today-widget:fit", size),
     nudge: (delta) => ipcRenderer.invoke("today-widget:nudge", delta),
+    move: (point) => ipcRenderer.invoke("today-widget:move", point),
     openSurface: (payload) => ipcRenderer.invoke("today-widget:open-surface", payload),
     closeSurface: (payload) => ipcRenderer.invoke("today-widget:close-surface", payload),
     // The transparent ring that carries the panel's shadow must not swallow

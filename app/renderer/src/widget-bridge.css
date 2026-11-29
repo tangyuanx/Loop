@@ -1,14 +1,4 @@
-/* ============================================================
-   Loop -- today-widget bridge layer
-   The Demo renders the widget as a fixed-position panel inside the main
-   page; the product renders it in its own frameless transparent window.
-   This file is the only allowed deviation: it hosts the frozen Demo panel
-   inside a window whose content box is the panel plus the ring that carries
-   the Demo's own drop shadow, and it hands the header to the OS as a native
-   drag region. Everything above it (shell.css tokens + base rules,
-   widget12.css, widget13.css, shell-refinement.css) stays byte-identical to
-   the frozen baseline in prototypes/demos.
-   ============================================================ */
+/* Transparent frame around the native Today widget panel. */
 
 :root {
   /* The Demo's panel shadow is `0 12px 40px #0003`: it reaches ~20px to the
@@ -39,70 +29,6 @@ html, body {
   overflow: hidden;
 }
 
-/* shell.css carries the main window's minimum size and its own 100dvh clamps;
-   inside the widget window the panel is laid out by content instead. */
-/* .widget13-resize handles are absolutely positioned against the panel, so the
-   panel has to stay a containing block (the Demo's panel is position:fixed). */
-.today-widget {
-  position: relative;
-  right: auto;
-  bottom: auto;
-  width: 100%;
-  height: auto;
-  z-index: auto;
-}
-
-/* .widget12 sets width/max-height for the in-page preview (360px panel inside a
-   1440px page). The window is the container now, so the panel fills it. */
-.today-widget.widget12,
-.today-widget.widget13 {
-  width: 100%;
-  max-width: none;
-  max-height: none;
-}
-
-/* widget12.css gives every corner an in-page offset
-   (`.widget12[data-position="bottom-right"]{right:22px;bottom:58px}`), which on
-   a relatively positioned panel would shift it out of the window. The window is
-   the position now, so those offsets are neutralised at equal-or-higher
-   specificity. */
-.today-widget.widget12[data-position],
-.today-widget.widget13[data-position] {
-  left: auto;
-  right: auto;
-  top: auto;
-  bottom: auto;
-}
-
-/* The Demo fades the whole panel (shadow included) with
-   `widget.style.opacity = state.widgetOpacity / 100`. The window itself stays
-   fully opaque: opacity is applied exactly once, here. */
-.today-widget {
-  opacity: var(--widget-opacity, 1);
-}
-
-/* The Demo moves its in-page panel with pointer handlers. The product's widget
-   is a real frameless window, so the header is the native drag region and every
-   control inside it opts out (the old design had this rule in its inline
-   stylesheet; removing that sheet silently removed window dragging). */
-.widget-header {
-  user-select: none;
-  -webkit-app-region: drag;
-}
-
-.widget-header button,
-.widget-header input,
-.widget-header textarea,
-.widget-header a,
-.widget13-resize,
-.widget-compose,
-.widget-body,
-.widget-tabs {
-  -webkit-app-region: no-drag;
-}
-
-/* The Demo anchors its toast 4px below the panel's bottom edge, centred on the
-   page. In the window the same place is the 4px strip inside the shadow ring. */
 #toast {
   position: absolute;
   left: 50%;

@@ -8,7 +8,7 @@
  *   - Manage application menu
  */
 
-const { app, BrowserWindow, WebContentsView, Menu, Notification, clipboard, dialog, globalShortcut, ipcMain, nativeImage, net, screen, shell } = require("electron");
+const { app, BaseWindow, BrowserWindow, WebContentsView, Menu, Notification, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, net, screen, shell } = require("electron");
 const {registerKnowledgeResources}=require('./knowledge-resources.cjs');
 
 // Match the bundled Chinese outlines with grayscale coverage on Windows.
@@ -1269,9 +1269,11 @@ app.whenReady().then(async () => {
   await pointerContinuity.start();
   todayWidgetController = createTodayWidgetController({
     app,
+    BaseWindow,
     BrowserWindow,
     globalShortcut,
     ipcMain,
+    nativeTheme,
     screen,
     getMainWindow: () => mainWindow,
     ensureMainWindow: createWindow,

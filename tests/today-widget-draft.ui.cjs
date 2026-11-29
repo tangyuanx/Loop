@@ -8,7 +8,7 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
  * Regression for the today-widget quick-capture draft.
  *
  * The main process echoes the stored draft on every state broadcast (dragging,
- * resizing, opacity). That echo used to replace text the user had typed but not
+ * resizing, automatic fade). That echo used to replace text the user had typed but not
  * yet published, silently dropping the last keystrokes. A deliberate clear from
  * the main window (promote, delete) must still reach the widget.
  */
@@ -17,11 +17,11 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), "loop-widget-draft-ui-"));
   let app;
   try {
-    const env = { ...process.env, ELECTRON_DISABLE_SANDBOX: "1" };
+    const env = { ...process.env, LOOP_USER_DATA_DIR: profile };
     delete env.ELECTRON_RUN_AS_NODE;
     app = await electron.launch({
       executablePath: require("electron"),
-      args: ["--no-sandbox", `--user-data-dir=${profile}`, repository],
+      args: [repository],
       cwd: repository,
       env,
     });
@@ -40,10 +40,9 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
     // The main window's root is `.app` (the `.ops-app` class this test used to
     // wait for no longer exists anywhere in the rebuilt front end).
     await main.locator(".app").first().waitFor();
-    // The Demo only mounts the composer in the 速记 lane.
     await widget.locator(".today-widget").waitFor();
-    await widget.evaluate(() => document.querySelector('[data-widget-type="quick"]')?.click());
     await widget.locator("#widget-capture").waitFor();
+    assert.equal(await app.evaluate(({ app }) => app.getPath("userData")), profile);
 
     const readDraft = () => widget.evaluate(() => document.querySelector("#widget-capture").value);
     const storeDraft = (draft) => main.evaluate(
@@ -51,7 +50,7 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
       draft,
     );
     const broadcastState = () => main.evaluate(
-      () => window.personalTaskTrack.todayWidget.setPreferences({ opacity: 0.9 }),
+      () => window.personalTaskTrack.todayWidget.setPreferences({ fadeMode: "ultra" }),
     );
 
     await storeDraft("已恢复的草稿");
@@ -64,6 +63,18 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
       input.value = "已恢复的草稿 + 新输入";
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    await widget.locator(".wg-compose").evaluate(el => {
+      const input = el.querySelector("#widget-capture");
+      assertNeutral(input, el.querySelector(".wg-capture"));
+      function assertNeutral(field, wrapper) {
+        const inputStyle = getComputedStyle(field);
+        const wrapperStyle = getComputedStyle(wrapper);
+        if (inputStyle.borderTopWidth !== "0px" || inputStyle.outlineStyle !== "none" || inputStyle.boxShadow !== "none" || !wrapperStyle.boxShadow.includes("inset")) {
+          throw new Error("Expected only a neutral inset focus line on the capture wrapper");
+        }
+      }
+    });
+    assert.equal(await widget.locator(".today-widget.has-draft").count(), 1);
     await broadcastState();
     await new Promise((resolve) => setTimeout(resolve, 400));
     assert.equal(
@@ -89,12 +100,13 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
     assert.equal(await readDraft(), "", "an explicit clear must still reach the widget");
 
     const field = widget.getByRole("textbox", { name: "快速记录内容" });
-    assert.equal(await widget.getByText("暂无速记", { exact: true }).count(), 0);
+    assert.equal(await widget.locator(".wg-qswitch").count(), 0);
     await field.click();
     await widget.keyboard.insertText("点击提示直接输入");
     assert.equal(await readDraft(), "点击提示直接输入");
     await widget.keyboard.press("Enter");
-    await widget.locator(".widget-row").getByText("点击提示直接输入", { exact: true }).waitFor();
+    await widget.locator(".wg-qswitch").click();
+    await widget.locator(".wg-row").getByText("点击提示直接输入", { exact: true }).waitFor();
     await widget.waitForFunction(() => document.querySelector('.widget-compose-foot').hidden);
     assert.equal(await widget.locator('#widget-feedback').innerText(), '');
     console.log("PASS empty quick lane accepts and saves input after one click; draft continuity preserved");

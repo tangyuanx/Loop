@@ -2153,13 +2153,7 @@ function shellDeferTodayTasks(taskId, bulk) {
   const changes = [];
   for (const task of filteredTasks({ at })) {
     if ((!bulk && task.id !== taskId) || todayDeadlineSection(task, todayKey) !== "overdue") continue;
-    const before = task.deadlineAt;
-    const deadline = safeDate(before);
-    deadline.setFullYear(at.getFullYear(), at.getMonth(), at.getDate());
-    const after = deadline.toISOString();
-    task.deadlineAt = after;
-    task.updatedAt = at.toISOString();
-    changes.push({ id: task.id, before, after });
+    changes.push(deferTaskDeadlineToToday(task, at));
   }
   if (!changes.length) return;
   save();

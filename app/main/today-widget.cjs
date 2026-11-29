@@ -1,10 +1,11 @@
 const fs = require("node:fs/promises");
+const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
 const PREFERENCES_FILE = "today-widget-preferences.json";
 const WIDGET_GAP = 16;
-const WIDGET_MIN_HEIGHT = 180;
+const WIDGET_MIN_HEIGHT = 150;
 const WIDGET_MAX_HEIGHT = 720;
 const WIDGET_POSITIONS = new Set(["top-left", "top-right", "bottom-left", "bottom-right", "custom"]);
 const WIDGET_ZH_FONTS = new Set(["system", "noto", "yahei", "pingfang", "songti", "simsun", "fangsong", "heiti", "kaiti"]);
@@ -21,23 +22,18 @@ const SURFACE_PAD = 20;
 const SURFACE_PAD_BOTTOM = 26;
 // mountSurface()/showWidgetPreferences() widths from loop-widget-phase13.js.
 // mountSurface() widths plus the Demo's own `.dialog{width:440px}`.
-const SURFACE_WIDTHS = { settings: 286, "row-menu": 224, promote: 244, delete: 440 };
+const SURFACE_WIDTHS = { settings: 264, "row-menu": 224, promote: 244, delete: 440 };
 const SURFACE_KINDS = new Set(["settings", "row-menu", "promote", "delete"]);
-// The Demo's panel widths (widget12.css `.widget12{width:360px}` and
-// `.widget12.compact{width:254px}`). The renderer measures the panel height from
-// its content; the width is a function of the mode, so deriving it from a panel
-// that the window itself constrains would feed the window its own width back.
-const WIDGET_WIDTHS = { expanded: 296, compact: 254 };
+const WIDGET_WIDTHS = { expanded: 268 };
+const MAC_WIDGET_MATERIALS = { soft: "popover", ultra: "hud" };
 const SURFACE_FALLBACK_HEIGHTS = { settings: 430, "row-menu": 200, promote: 190, delete: 200 };
 const DEFAULT_PREFERENCES = Object.freeze({
   position: "top-right",
   alwaysOnTop: true,
   launchWithApp: true,
   visible: true,
-  compact: false,
-  opacity: 100,
-  // The phase-12/13 widget design needs room for the header (48) + tabs (35)
-  // + three rows (49 each) + the quick-capture composer.
+  fadeMode: "soft",
+  docked: false,
   height: 340,
   // The Demo sizes the panel from its own content (the list body is capped at
   // 296px and the window follows). A manual resize switches to `height`.
@@ -60,8 +56,8 @@ function normalizeTodayWidgetPreferences(value) {
     alwaysOnTop: raw.alwaysOnTop !== false,
     launchWithApp: raw.launchWithApp !== false,
     visible: raw.visible !== false,
-    compact: raw.compact === true,
-    opacity: normalizeOpacity(raw.opacity),
+    fadeMode: ["off", "soft", "ultra"].includes(raw.fadeMode) ? raw.fadeMode : DEFAULT_PREFERENCES.fadeMode,
+    docked: raw.docked === true && raw.clickThrough !== true,
     height: normalizeHeight(raw.height),
     autoHeight: raw.autoHeight !== false,
     frameAnchor: normalizeFrameAnchor(raw.frameAnchor),
@@ -73,11 +69,6 @@ function normalizeTodayWidgetPreferences(value) {
 
 function normalizeQuickCaptureDraft(value) {
   return String(value || "").slice(0, 4000);
-}
-
-function normalizeOpacity(value) {
-  const opacity = value == null || value === "" ? Number.NaN : Number(value);
-  return Number.isFinite(opacity) ? Math.max(70, Math.min(100, Math.round(opacity))) : DEFAULT_PREFERENCES.opacity;
 }
 
 function normalizeFrameAnchor(value) {
@@ -103,11 +94,13 @@ function normalizeCustomBounds(value) {
   return { x: Math.round(x), y: Math.round(y) };
 }
 
-function windowSizeForContent(content) {
+function windowSizeForContent(content, docked = false) {
   const raw = content && typeof content === "object" ? content : {};
   const width = Math.max(1, Math.round(Number(raw.width) || 360));
   const height = Math.max(1, Math.round(Number(raw.height) || DEFAULT_PREFERENCES.height));
-  return { width: width + WIDGET_PAD_X * 2, height: height + WIDGET_PAD_TOP + WIDGET_PAD_BOTTOM };
+  // A docked panel ends at the display edge. Eliminate its right shadow pad
+  // so the OS does not pull an off-screen native window inward on show.
+  return { width: width + WIDGET_PAD_X * (docked ? 1 : 2), height: height + WIDGET_PAD_TOP + WIDGET_PAD_BOTTOM };
 }
 
 function cornerWindowBounds(workArea, size, position, gap = WIDGET_GAP) {
@@ -131,7 +124,7 @@ function resizedWidgetBounds(bounds, workArea, requestedHeight, edge = "bottom")
   const safeArea = workArea && typeof workArea === "object" ? workArea : { x: 0, y: 0, width: 1280, height: 800 };
   const x = Math.round(Number(safeBounds.x) || 0);
   const y = Math.round(Number(safeBounds.y) || 0);
-  const width = Math.max(296, Math.round(Number(safeBounds.width) || 360));
+  const width = Math.max(1, Math.round(Number(safeBounds.width) || windowSizeForContent({ width: WIDGET_WIDTHS.expanded }).width));
   const currentHeight = Math.max(49, Math.round(Number(safeBounds.height) || DEFAULT_PREFERENCES.height));
   const areaTop = Math.round(Number(safeArea.y) || 0);
   const areaHeight = Math.max(1, Math.round(Number(safeArea.height) || 800));
@@ -169,6 +162,14 @@ function applyTodayWidgetTopmost(window, enabled, platform = process.platform, {
   if (raise && topmost && window.isVisible()) window.moveTop();
 }
 
+function todayWidgetBackdropKind(platform = process.platform, systemVersion = os.release()) {
+  if (platform === "darwin") return "vibrancy";
+  if (platform !== "win32") return "";
+  // Electron's DWM system backdrop requires Windows 11 22H2 (build 22621).
+  const [major, , build] = systemVersion.split(".").map(Number);
+  return major >= 10 && build >= 22621 ? "acrylic" : "";
+}
+
 async function readTodayWidgetPreferences(userDataPath) {
   try {
     const raw = await fs.readFile(path.join(userDataPath, PREFERENCES_FILE), "utf8");
@@ -189,18 +190,26 @@ async function writeTodayWidgetPreferences(userDataPath, value) {
   return preferences;
 }
 
-function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMain, screen, getMainWindow, ensureMainWindow }) {
+function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, getMainWindow, ensureMainWindow }) {
+  const backdropKind = todayWidgetBackdropKind();
+  const usesVibrancy = backdropKind === "vibrancy";
   let preferences = { ...DEFAULT_PREFERENCES };
   let widgetWindow = null;
+  let backdropWindow = null;
+  let backdropMaterial = "";
+  let backdropTopmost = null;
+  let backdropAppearance = "";
+  let backdropUnavailable = false;
   let surfaceWindow = null;
   let surfacePayload = null;
   let surfaceAnchor = null;
-  let surfaceContent = { width: 286, height: 425 };
+  let surfaceContent = { width: SURFACE_WIDTHS.settings, height: SURFACE_FALLBACK_HEIGHTS.settings };
   let surfacePanel = null;
   let openingSurface = false;
   // True while the pointer sits in the transparent shadow ring rather than on
   // the panel; the window then forwards mouse events to whatever is behind it.
   let widgetRingOutside = false;
+  let widgetUnlockHover = false;
   let surfaceRingOutside = false;
   let snapshot = { date: "", items: [] };
   // The window is the rendered panel plus the ring that carries the Demo's own
@@ -213,6 +222,9 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
   let resizeSaveTimer = null;
   let programmedPosition = null;
   let editingText = false;
+  let composingText = false;
+  let widgetBlurred = true;
+  let widgetBlurTimer = null;
   let preferenceWrite = Promise.resolve();
   let surfaceBusy = false;
   let surfaceGeneration = 0;
@@ -222,9 +234,9 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
   function widgetState() {
     return {
       ...preferences,
-      // The Demo offers "恢复默认尺寸与位置" once the panel has been framed by
-      // the user; a corner-placed auto-height panel is still the default frame.
-      customFrame: preferences.autoHeight === false || preferences.position === "custom",
+      backdropAppearance,
+      // Manual height and position can be reset from the settings surface.
+      customFrame: preferences.docked || !preferences.autoHeight || preferences.position === "custom",
       visible: Boolean(preferences.visible && widgetWindow && !widgetWindow.isDestroyed()),
     };
   }
@@ -272,37 +284,44 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
   // same way, growing away from the anchored edge).
   function applyContentSize(content, options = {}) {
     if (!widgetWindow || widgetWindow.isDestroyed()) return;
-    const measured = !preferences.compact && !preferences.autoHeight ? preferences.height : Number(content?.height) || currentContent.height;
-    const height = Math.max(40, Math.min(900, Math.round(measured)));
-    // Width follows the mode, never the measurement: the panel is `width:100%`
-    // of the window, so echoing its measured width back would freeze the window
-    // at whatever width it currently has.
-    const width = preferences.compact ? WIDGET_WIDTHS.compact : WIDGET_WIDTHS.expanded;
+    const measured = !preferences.autoHeight && !preferences.clickThrough ? preferences.height : Number(content?.height) || currentContent.height;
+    const height = Math.max(preferences.clickThrough ? 40 : WIDGET_MIN_HEIGHT, Math.min(WIDGET_MAX_HEIGHT, Math.round(measured)));
+    const width = WIDGET_WIDTHS.expanded;
     if (width === currentContent.width && height === currentContent.height && !options.force) return;
     currentContent = { width, height };
-    currentSize = windowSizeForContent(currentContent);
+    currentSize = windowSizeForContent(currentContent, preferences.docked);
     const bounds = widgetWindow.getBounds();
     const area = screen.getDisplayMatching(bounds).workArea;
     const anchor = preferences.position === "custom" ? normalizeFrameAnchor(preferences.frameAnchor) : frameAnchorForPosition(preferences.position, area, null);
     let x = bounds.x;
     let y = bounds.y;
     if (anchor.x === "right") x = bounds.x + bounds.width - currentSize.width;
-    if (anchor.y === "bottom") y = bounds.y + bounds.height - currentSize.height;
+    if (!preferences.docked && anchor.y === "bottom") y = bounds.y + bounds.height - currentSize.height;
     x = Math.max(area.x, Math.min(area.x + area.width - currentSize.width, x));
     y = Math.max(area.y, Math.min(area.y + area.height - currentSize.height, y));
     programmedPosition = { x, y };
     widgetWindow.setBounds({ x, y, ...currentSize }, false);
-    if (options.persist !== false && preferences.position === "custom") {
+    if (options.persist !== false && !preferences.docked && preferences.position === "custom") {
       preferences = { ...preferences, customBounds: { x, y } };
       void persistPreferences();
     }
   }
 
-  function positionWidget() {
+  function positionWidget(dockY) {
     if (!widgetWindow || widgetWindow.isDestroyed()) return;
     const display = activeDisplay();
     let bounds;
-    if (preferences.position === "custom" && preferences.customBounds) {
+    if (preferences.docked) {
+      const area = !widgetWindow.isVisible() && preferences.customBounds
+        ? screen.getDisplayNearestPoint(preferences.customBounds).workArea
+        : display.workArea;
+      const y = Number.isFinite(dockY) ? dockY : widgetWindow.isVisible() ? widgetWindow.getBounds().y : preferences.customBounds?.y ?? area.y + 88;
+      bounds = {
+        x: Math.max(area.x, area.x + area.width - currentSize.width),
+        y: Math.max(area.y, Math.min(area.y + area.height - currentSize.height, y)),
+        ...currentSize,
+      };
+    } else if (preferences.position === "custom" && preferences.customBounds) {
       const area = screen.getDisplayNearestPoint(preferences.customBounds).workArea;
       bounds = {
         x: Math.max(area.x, Math.min(area.x + area.width - currentSize.width, preferences.customBounds.x)),
@@ -316,28 +335,160 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     widgetWindow.setBounds(bounds, false);
   }
 
+  function rememberCustomPosition(bounds, area) {
+    const { x, y } = bounds;
+    const wasDocked = preferences.docked;
+    preferences = {
+      ...preferences,
+      docked: false,
+      position: "custom",
+      customBounds: { x, y },
+      frameAnchor: frameAnchorForPosition("custom", area, bounds),
+    };
+    if (wasDocked) {
+      currentSize = windowSizeForContent(currentContent);
+      broadcastState();
+    }
+    clearTimeout(moveSaveTimer);
+    moveSaveTimer = setTimeout(() => {
+      if (widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.getBounds().width !== currentSize.width) {
+        positionWidget();
+        const { x, y } = widgetWindow.getBounds();
+        preferences = { ...preferences, customBounds: { x, y } };
+      }
+      void persistPreferences();
+      broadcastState();
+    }, 180);
+  }
+
+  function moveWidgetTo(point, area) {
+    const size = windowSizeForContent(currentContent);
+    const x = Math.max(area.x, Math.min(area.x + area.width - size.width, point.x));
+    const y = Math.max(area.y, Math.min(area.y + area.height - size.height, point.y));
+    const bounds = { x, y, ...size };
+    programmedPosition = { x, y };
+    widgetWindow.setBounds(bounds, false);
+    rememberCustomPosition(bounds, area);
+    return { success: true, bounds: { x, y } };
+  }
+
   function applyAlwaysOnTop() {
     // A topmost or NSPanel-level widget can cover native IME candidates. While
     // text is being edited, keep this focused window at the normal OS level;
     // the system input-method panel can then render above it.
     const hasSurface = Boolean(surfacePayload && surfaceWindow && !surfaceWindow.isDestroyed());
-    applyTodayWidgetTopmost(widgetWindow, preferences.alwaysOnTop && !editingText, process.platform, { raise: !hasSurface });
+    applyTodayWidgetTopmost(widgetWindow, preferences.alwaysOnTop && !hasActiveWidgetEditing(), process.platform, { raise: !hasSurface });
+    syncWidgetBackdrop(true);
     if (hasSurface) {
       applyTodayWidgetTopmost(surfaceWindow, preferences.alwaysOnTop, process.platform, { relativeLevel: 2 });
     }
   }
 
+  function hasActiveWidgetEditing() {
+    return editingText && (!widgetBlurred || composingText);
+  }
+
+  function destroyWidgetBackdrop() {
+    if (backdropWindow && !backdropWindow.isDestroyed()) backdropWindow.destroy();
+    backdropWindow = null;
+    backdropMaterial = "";
+    backdropTopmost = null;
+    publishBackdropAppearance("");
+  }
+
+  function publishBackdropAppearance(appearance) {
+    if (appearance === backdropAppearance) return;
+    backdropAppearance = appearance;
+    if (widgetWindow && !widgetWindow.isDestroyed()) widgetWindow.webContents.send("today-widget:state", widgetState());
+  }
+
+  function syncWidgetBackdrop(restack = false) {
+    if (!backdropKind || !BaseWindow || backdropUnavailable) return;
+    const material = preferences.fadeMode === "off" ? "" : usesVibrancy ? MAC_WIDGET_MATERIALS[preferences.fadeMode] : "acrylic";
+    if (!material || !preferences.visible || preferences.clickThrough || preferences.docked || hasActiveWidgetEditing()
+      || !widgetWindow?.isVisible() || nativeTheme?.prefersReducedTransparency) {
+      if (backdropWindow?.isVisible()) backdropWindow.hide();
+      publishBackdropAppearance("");
+      return;
+    }
+
+    // CSS can blur a page backdrop but cannot see behind an independent
+    // window. Put the system material behind the panel, inside its rounded
+    // edge, with no renderer, shadow or mouse input of its own.
+    const panel = widgetPanelScreenRect();
+    // Windows can render a rectangular DWM surface for a transparent window.
+    // Keep its corners inside the 11px panel curve without altering the HWND region.
+    const inset = usesVibrancy ? 1 : 4;
+    const bounds = { x: panel.x + inset, y: panel.y + inset, width: panel.width - inset * 2, height: panel.height - inset * 2 };
+    try {
+      if (!backdropWindow || backdropWindow.isDestroyed()) {
+        backdropWindow = new BaseWindow({
+          ...bounds,
+          title: "今日浮窗背景",
+          frame: false,
+          transparent: true,
+          backgroundColor: "#00000000",
+          roundedCorners: true,
+          hasShadow: false,
+          focusable: false,
+          resizable: false,
+          fullscreenable: false,
+          skipTaskbar: true,
+          show: false,
+          ...(usesVibrancy
+            ? { type: "panel", visualEffectState: "active", vibrancy: material }
+            : { backgroundMaterial: material }),
+        });
+        backdropWindow.setIgnoreMouseEvents(true);
+        backdropMaterial = material;
+      }
+      if (backdropMaterial !== material) {
+        if (usesVibrancy) backdropWindow.setVibrancy(material);
+        backdropMaterial = material;
+      }
+      const current = backdropWindow.getBounds();
+      if (current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) {
+        backdropWindow.setBounds(bounds, false);
+      }
+      if (backdropTopmost !== preferences.alwaysOnTop) {
+        backdropTopmost = preferences.alwaysOnTop;
+        applyTodayWidgetTopmost(backdropWindow, backdropTopmost, process.platform, { relativeLevel: 0, raise: false });
+        if (usesVibrancy) backdropWindow.setHiddenInMissionControl(true);
+        restack = true;
+      }
+      if (!backdropWindow.isVisible()) {
+        backdropWindow.showInactive();
+        restack = true;
+      }
+      if (restack && (!backdropTopmost || !usesVibrancy)) {
+        // Windows uses the same z-order band for both topmost windows.
+        // Keep the surfaces adjacent when there is no distinct native level.
+        backdropWindow.moveAbove(widgetWindow.getMediaSourceId());
+        widgetWindow.moveAbove(backdropWindow.getMediaSourceId());
+      }
+      publishBackdropAppearance(nativeTheme?.shouldUseDarkColors ? "dark" : "light");
+    } catch (error) {
+      backdropUnavailable = true;
+      destroyWidgetBackdrop();
+      console.warn("Could not enable the Today widget backdrop.", error);
+    }
+  }
+
+  const refreshWidgetBackdrop = () => syncWidgetBackdrop();
+
   function restoreAlwaysOnTopAfterAppDeactivation() {
     // macOS keeps the DOM input focused when the user switches applications.
-    // Editing no longer needs the IME-safe normal window level once this app
-    // is inactive, so release that temporary override before refreshing z-order.
-    editingText = false;
+    // Keep the edit itself while releasing the temporary native window level.
+    clearTimeout(widgetBlurTimer);
+    widgetBlurred = true;
+    composingText = false;
     applyAlwaysOnTop();
   }
 
   function applyClickThrough() {
     if (!widgetWindow || widgetWindow.isDestroyed() || typeof widgetWindow.setIgnoreMouseEvents !== "function") return;
-    widgetWindow.setIgnoreMouseEvents(preferences.clickThrough === true || widgetRingOutside === true, { forward: true });
+    const ignore = preferences.clickThrough ? !widgetUnlockHover : widgetRingOutside;
+    widgetWindow.setIgnoreMouseEvents(ignore, { forward: true });
   }
 
   function applySurfacePassthrough() {
@@ -349,7 +500,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
   // frame that exists so the Demo's shadow is never clipped). Ignoring mouse
   // events there - with forwarding, so the pointer position keeps arriving -
   // lets hover and clicks reach the widget or the app behind it.
-  function applyRingRegion(target, inside) {
+  function applyRingRegion(target, inside, unlockHover = false) {
     const outside = inside !== true;
     if (target === "surface") {
       if (surfaceRingOutside === outside) return { success: true };
@@ -357,8 +508,9 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
       applySurfacePassthrough();
       return { success: true, outside };
     }
-    if (widgetRingOutside === outside) return { success: true };
+    if (widgetRingOutside === outside && widgetUnlockHover === unlockHover) return { success: true };
     widgetRingOutside = outside;
+    widgetUnlockHover = unlockHover;
     applyClickThrough();
     return { success: true, outside };
   }
@@ -396,6 +548,8 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
         backgroundThrottling: false,
       },
     });
+    widgetRingOutside = preferences.docked;
+    widgetUnlockHover = false;
     positionWidget();
     widgetWindow.loadFile(path.join(__dirname, "..", "renderer", "today-widget.html"));
     widgetWindow.once("ready-to-show", () => {
@@ -414,32 +568,38 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     });
     widgetWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     widgetWindow.on("show", applyAlwaysOnTop);
+    widgetWindow.on("hide", refreshWidgetBackdrop);
+    widgetWindow.on("resize", refreshWidgetBackdrop);
     widgetWindow.on("focus", () => {
+      clearTimeout(widgetBlurTimer);
+      widgetBlurred = false;
       applyAlwaysOnTop();
       applyClickThrough();
     });
+    widgetWindow.on("blur", () => {
+      clearTimeout(widgetBlurTimer);
+      widgetBlurTimer = setTimeout(() => {
+        if (!widgetWindow || widgetWindow.isDestroyed() || widgetWindow.isFocused()) return;
+        widgetBlurred = true;
+        if (editingText) applyAlwaysOnTop();
+      }, 320);
+    });
     widgetWindow.on("move", () => {
       if (!widgetWindow || widgetWindow.isDestroyed()) return;
-      const { x, y } = widgetWindow.getBounds();
+      syncWidgetBackdrop();
+      const bounds = widgetWindow.getBounds();
       // Ignore only the move we requested. A timed suppression also swallowed
       // a user's drag immediately after a fit/resize, then snapped back later.
-      if (programmedPosition?.x === x && programmedPosition?.y === y) return;
+      if (programmedPosition?.x === bounds.x && programmedPosition?.y === bounds.y) return;
       programmedPosition = null;
-      const area = screen.getDisplayMatching(widgetWindow.getBounds()).workArea;
-      preferences = {
-        ...preferences,
-        position: "custom",
-        customBounds: { x, y },
-        frameAnchor: frameAnchorForPosition("custom", area, { x, y, width: currentSize.width, height: currentSize.height }),
-      };
-      clearTimeout(moveSaveTimer);
-      moveSaveTimer = setTimeout(() => {
-        void persistPreferences();
-        broadcastState();
-      }, 180);
+      rememberCustomPosition(bounds, screen.getDisplayMatching(bounds).workArea);
     });
     widgetWindow.on("closed", () => {
+      clearTimeout(widgetBlurTimer);
+      destroyWidgetBackdrop();
       editingText = false;
+      composingText = false;
+      widgetBlurred = true;
       widgetWindow = null;
       broadcastState();
     });
@@ -450,8 +610,8 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     clearTimeout(showFallbackTimer);
     showFallbackTimer = null;
     firstFitPending = false;
-    widgetRingOutside = false;
     if (!widgetWindow || widgetWindow.isDestroyed() || !preferences.visible) return;
+    applyClickThrough();
     widgetWindow.showInactive();
     applyAlwaysOnTop();
   }
@@ -474,9 +634,14 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
 
   async function showWidget() {
     preferences = { ...preferences, visible: true };
+    const previousY = widgetWindow?.getBounds().y;
     const window = createWidgetWindow();
-    widgetRingOutside = false;
-    positionWidget();
+    if (!window.isVisible()) {
+      widgetRingOutside = preferences.docked;
+      widgetUnlockHover = false;
+    }
+    positionWidget(previousY);
+    applyClickThrough();
     if (firstFitPending) {
       clearTimeout(showFallbackTimer);
       showFallbackTimer = setTimeout(revealWidgetWindow, 600);
@@ -484,7 +649,6 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
       window.showInactive();
     }
     applyAlwaysOnTop();
-    applyClickThrough();
     await persistPreferences();
     broadcastState();
     return widgetState();
@@ -494,7 +658,10 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     closeSurface("hide");
     preferences = { ...preferences, visible: false };
     widgetRingOutside = false;
+    widgetUnlockHover = false;
     editingText = false;
+    composingText = false;
+    syncWidgetBackdrop();
     widgetWindow?.hide();
     await persistPreferences();
     broadcastState();
@@ -504,20 +671,40 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
   async function updatePreferences(patch) {
     const raw = patch && typeof patch === "object" ? patch : {};
     const resetFrame = raw.resetFrame === true;
+    const wasDocked = preferences.docked;
+    const wasThrough = preferences.clickThrough;
+    const wasTopmost = preferences.alwaysOnTop;
+    const oldBounds = widgetWindow?.getBounds();
     preferences = normalizeTodayWidgetPreferences({ ...preferences, ...raw });
-    if (resetFrame) preferences = { ...preferences, autoHeight: true, customBounds: null, height: DEFAULT_PREFERENCES.height };
-    if (raw.position && raw.position !== "custom") preferences.customBounds = null;
-    applyAlwaysOnTop();
-    applyClickThrough();
-    if (Object.hasOwn(raw, "compact")) {
-      currentContent = preferences.compact
-        ? { width: WIDGET_WIDTHS.compact, height: 48 }
-        : { width: WIDGET_WIDTHS.expanded, height: currentContent.height };
-      currentSize = windowSizeForContent(currentContent);
+    if (resetFrame) preferences = { ...preferences, position: "top-right", autoHeight: true, customBounds: null, height: DEFAULT_PREFERENCES.height };
+    if (resetFrame || (raw.position && raw.position !== "custom")) {
+      preferences = { ...preferences, docked: false, customBounds: null };
     }
-    if (raw.position || Object.hasOwn(raw, "compact") || resetFrame) positionWidget();
-    await persistPreferences();
+    if (preferences.clickThrough && !wasThrough) {
+      editingText = false;
+      composingText = false;
+      closeSurface("through");
+    }
+    if (wasDocked !== preferences.docked || wasThrough !== preferences.clickThrough) {
+      widgetUnlockHover = false;
+      widgetRingOutside = preferences.docked;
+    }
+    if (wasDocked !== preferences.docked) currentSize = windowSizeForContent(currentContent, preferences.docked);
+    if (raw.position || wasDocked !== preferences.docked || resetFrame) {
+      positionWidget(oldBounds?.y);
+      if (oldBounds && surfacePayload?.kind === "settings") {
+        const { x, y } = widgetWindow.getBounds();
+        for (const rect of [surfaceAnchor, surfacePanel]) {
+          if (rect) { rect.x += x - oldBounds.x; rect.y += y - oldBounds.y; }
+        }
+        surfaceWindow?.setBounds(surfaceBounds("settings", surfaceContent), false);
+      }
+    }
+    if (wasTopmost !== preferences.alwaysOnTop || wasThrough !== preferences.clickThrough) applyAlwaysOnTop();
+    else syncWidgetBackdrop();
+    if (wasDocked !== preferences.docked || wasThrough !== preferences.clickThrough) applyClickThrough();
     broadcastState();
+    await persistPreferences();
     if (surfacePayload?.kind === "settings") {
       const next = surfacePayloadFor("settings", "");
       if (JSON.stringify(next) !== JSON.stringify(surfacePayload)) { surfacePayload = next; sendSurfacePayload(); }
@@ -535,16 +722,6 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
       await persistPreferences();
       return widgetState();
     }
-    if (preferences.compact) {
-      if (size?.transient !== true) return widgetState();
-      currentContent = {
-        width: Math.max(254, Math.min(480, Math.round(Number(size?.width) || 254))),
-        height: Math.max(48, Math.min(420, Math.round(Number(size?.height) || 48))),
-      };
-      currentSize = windowSizeForContent(currentContent);
-      positionWidget();
-      return widgetState();
-    }
     const bounds = widgetWindow.getBounds();
     const workArea = screen.getDisplayMatching(bounds).workArea;
     const edge = size?.edge === "top" ? "top" : "bottom";
@@ -554,7 +731,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     const nextBounds = resizedWidgetBounds(bounds, workArea, size?.height, edge);
     currentSize = { width: nextBounds.width, height: nextBounds.height };
     currentContent = {
-      width: currentSize.width - WIDGET_PAD_X * 2,
+      width: WIDGET_WIDTHS.expanded,
       height: currentSize.height - WIDGET_PAD_TOP - WIDGET_PAD_BOTTOM,
     };
     preferences = normalizeTodayWidgetPreferences({
@@ -615,7 +792,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     });
   }
 
-  async function requestCompletion(taskId) {
+  async function requestCompletion(taskId, reopen = false) {
     const normalizedTaskId = normalizeTaskId(taskId);
     if (!normalizedTaskId) return { success: false, code: "TASK_NOT_FOUND" };
     const mainWindow = await waitForMainWindow();
@@ -626,7 +803,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
         resolve({ success: false, code: "TIMEOUT" });
       }, 5000);
       pendingCompletions.set(requestId, { resolve, timer });
-      mainWindow.webContents.send("today-widget:complete-request", { requestId, taskId: normalizedTaskId });
+      mainWindow.webContents.send("today-widget:complete-request", { requestId, taskId: normalizedTaskId, reopen });
     }).then(async (result) => {
       if (["CONCLUSION_REQUIRED", "FLOW_INCOMPLETE"].includes(result?.code)) await showMainWindow(normalizedTaskId);
       return result;
@@ -642,7 +819,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     pendingCompletions.delete(requestId);
     pending.resolve({
       success: value?.success === true,
-      code: ["COMPLETED", "CONCLUSION_REQUIRED", "FLOW_INCOMPLETE", "TASK_NOT_FOUND"].includes(value?.code) ? value.code : "TASK_NOT_FOUND",
+      code: ["COMPLETED", "REOPENED", "CONCLUSION_REQUIRED", "FLOW_INCOMPLETE", "TASK_NOT_FOUND"].includes(value?.code) ? value.code : "TASK_NOT_FOUND",
     });
   }
 
@@ -671,7 +848,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     return {
       x: bounds.x + WIDGET_PAD_X,
       y: bounds.y + WIDGET_PAD_TOP,
-      width: Math.max(1, bounds.width - WIDGET_PAD_X * 2),
+      width: WIDGET_WIDTHS.expanded,
       height: Math.max(1, bounds.height - WIDGET_PAD_TOP - WIDGET_PAD_BOTTOM),
     };
   }
@@ -683,7 +860,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     const area = activeDisplay().workArea;
     const panel = widgetPanelScreenRect();
     const declared = SURFACE_WIDTHS[kind];
-    const innerWidth = Math.max(120, Math.round(Number(size?.width) || declared || 286));
+    const innerWidth = Math.max(120, Math.round(Number(size?.width) || declared || SURFACE_WIDTHS.settings));
     const requestedHeight = Math.max(60, Math.round(Number(size?.height) || SURFACE_FALLBACK_HEIGHTS[kind] || 200));
     const innerHeight = Math.min(requestedHeight, Math.max(80, area.height - 24 - SURFACE_PAD - SURFACE_PAD_BOTTOM));
     const minLeft = area.x + 12;
@@ -696,18 +873,10 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     if (kind === "settings") {
       const gap = 10;
       const rect = surfacePanel || { x: panel.x, y: panel.y, w: panel.width, h: panel.height };
-      left = rect.x + rect.w - innerWidth;
-      top = rect.y - innerHeight - gap;
-      if (top < minTop) {
-        if (rect.y + rect.h + gap + innerHeight <= area.y + area.height - 12) {
-          top = rect.y + rect.h + gap;
-        } else {
-          left = rect.x - innerWidth - gap >= minLeft
-            ? rect.x - innerWidth - gap
-            : rect.x + rect.w + gap + innerWidth <= area.x + area.width - 12 ? rect.x + rect.w + gap : rect.x + rect.w - innerWidth;
-          top = rect.y;
-        }
-      }
+      left = rect.x - innerWidth - gap;
+      top = rect.y;
+      if (left < minLeft && rect.x + rect.w + gap <= maxLeft) left = rect.x + rect.w + gap;
+      else if (left < minLeft) { left = anchor.x + anchor.w - innerWidth; top = anchor.y + anchor.h + gap; }
     } else if (kind === "delete") {
       left = area.x + (area.width - innerWidth) / 2;
       top = area.y + (area.height - innerHeight) / 2;
@@ -742,16 +911,17 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
         appearance,
         settings: {
           position: preferences.position,
-          opacity: preferences.opacity,
+          fadeMode: preferences.fadeMode,
+          docked: preferences.docked,
           alwaysOnTop: preferences.alwaysOnTop,
-          clickThrough: preferences.clickThrough,
           launchWithApp: preferences.launchWithApp,
-          customFrame: preferences.autoHeight === false || preferences.position === "custom",
+          customFrame: preferences.docked || !preferences.autoHeight || preferences.position === "custom",
         },
       };
     }
     const quick = snapshot.quickCaptures.find((item) => item.taskId === taskId) || null;
-    const list = quick ? snapshot.quickCaptures : snapshot.items;
+    const task = snapshot.items.find((item) => item.taskId === taskId);
+    const list = quick ? snapshot.quickCaptures : snapshot.items.filter((item) => item.deadlineSection === task?.deadlineSection);
     const index = list.findIndex((item) => item.taskId === taskId);
     const entry = list[index] || null;
     return {
@@ -761,6 +931,8 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
         id: String(taskId || ""),
         title: String(entry?.title || ""),
         isQuick: Boolean(quick),
+        overdue: task?.deadlineSection === "overdue",
+        canUnpin: task?.canUnpin === true,
         index,
         count: list.length,
       },
@@ -824,6 +996,12 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
       // Ignore only the synchronous opening transition. A timed grace period
       // also swallowed a user's first outside click immediately after opening.
       if (openingSurface || !surfacePayload || surfaceWindow.isFocused()) return;
+      if (surfacePayload.kind === "settings" && surfaceAnchor && typeof screen.getCursorScreenPoint === "function") {
+        const { x, y } = screen.getCursorScreenPoint();
+        const { x: left, y: top, w, h } = surfaceAnchor;
+        // Let the widget's settings button complete its own toggle.
+        if (x >= left && x < left + w && y >= top && y < top + h) return;
+      }
       closeSurface("blur");
     });
     surfaceWindow.on("closed", () => {
@@ -836,7 +1014,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
   }
 
   function sendSurfacePayload() {
-    if (!surfaceWindow || surfaceWindow.isDestroyed() || !surfacePayload) return;
+    if (!surfaceWindow || surfaceWindow.isDestroyed()) return;
     surfaceWindow.webContents.send("widget-surface:payload", surfacePayload);
   }
 
@@ -844,6 +1022,8 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     if (surfaceBusy) return { success: false, code: "BUSY" };
     if (!SURFACE_KINDS.has(kind)) return { success: false, code: "INVALID_SURFACE" };
     if (!widgetWindow || widgetWindow.isDestroyed()) return { success: false, code: "NO_WIDGET" };
+    if (preferences.clickThrough) return { success: false, code: "CLICK_THROUGH" };
+    if (kind === "settings" && surfacePayload?.kind === kind) return closeSurface("toggle");
     const generation = ++surfaceGeneration;
     if (anchor && typeof anchor === "object") {
       const bounds = widgetWindow.getBounds();
@@ -891,7 +1071,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
   }
 
   function closeSurface(reason = "") {
-    if (surfaceBusy) return { success: false, code: "BUSY" };
+    if (surfaceBusy && reason !== "through" && reason !== "hide") return { success: false, code: "BUSY" };
     const payload = surfacePayload;
     // Native blur and the widget's pointerdown may close the same panel. A
     // second close must never steal focus from the clicked destination.
@@ -902,10 +1082,11 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
       notifyWidgetSurface("", payload ? { returnFocus: surfaceReturnFocusSelector(payload.kind, payload.task?.id) } : undefined);
       return { success: true };
     }
-    const restoreFocus = !["blur", "outside", "hide", "removed"].includes(reason);
+    const restoreFocus = !["blur", "outside", "hide", "removed", "through"].includes(reason);
     const returnFocus = restoreFocus ? surfaceReturnFocusSelector(payload.kind, payload.task?.id) : "";
     surfacePayload = null;
     surfaceWindow.hide();
+    sendSurfacePayload();
     // Hiding the panel hands activation back to the widget window; the focus
     // target is only meaningful once that window is key again.
     if (restoreFocus && widgetWindow && !widgetWindow.isDestroyed() && preferences.visible) {
@@ -923,27 +1104,19 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     if (action === "preference") {
       const key = payload?.key;
       if (key === "widgetPinned") await updatePreferences({ alwaysOnTop: payload.value === true });
-      else if (key === "widgetThrough") await updatePreferences({ clickThrough: payload.value === true });
       else if (key === "widgetLaunch") await updatePreferences({ launchWithApp: payload.value === true });
-      if (surfacePayload) surfacePayload = surfacePayloadFor(surfacePayload.kind, surfacePayload.task?.id);
-      sendSurfacePayload();
       return { success: true };
     }
     if (action === "place") {
-      await updatePreferences({ position: WIDGET_POSITIONS.has(payload?.value) ? payload.value : "top-right" });
-      if (surfacePayload) surfacePayload = surfacePayloadFor("settings", "");
-      sendSurfacePayload();
-      if (surfaceWindow && !surfaceWindow.isDestroyed()) surfaceWindow.setBounds(surfaceBounds("settings", surfaceContent), false);
+      await updatePreferences({ position: WIDGET_POSITIONS.has(payload?.value) && payload.value !== "custom" ? payload.value : "top-right" });
       return { success: true };
     }
-    if (action === "opacity") {
-      await updatePreferences({ opacity: payload?.value });
+    if (action === "fade") {
+      await updatePreferences({ fadeMode: payload?.value });
       return { success: true };
     }
     if (action === "reset-frame") {
       await updatePreferences({ resetFrame: true });
-      if (surfacePayload) surfacePayload = surfacePayloadFor("settings", "");
-      sendSurfacePayload();
       return { success: true };
     }
     if (action === "hide") {
@@ -976,6 +1149,14 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
       closeSurface("action");
       if (widgetWindow && !widgetWindow.isDestroyed() && taskId) widgetWindow.webContents.send("today-widget:begin-rename", { taskId });
       return { success: true };
+    }
+    if (action === "defer" || action === "unpin-today") {
+      const result = await requestMainMutation("today-widget:schedule-task", { taskId, action });
+      if (result?.success) {
+        closeSurface("action");
+        widgetToast(action === "defer" ? "已顺延到今天" : "已移出今日安排");
+      }
+      return result;
     }
     if (action === "move-up" || action === "move-down") {
       const result = await requestMainMutation("today-widget:reorder-item", { taskId, lane, direction: action === "move-up" ? -1 : 1 });
@@ -1030,11 +1211,13 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     ipcMain.handle("today-widget:set-preferences", (event, patch) => (isWidgetSender(event) || isMainWindowSender(event)
       ? updatePreferences(patch)
       : rejectUnknownSender("today-widget:set-preferences")));
-    ipcMain.handle("today-widget:set-editing", (event, enabled) => {
+    ipcMain.handle("today-widget:set-editing", (event, enabled, composing) => {
       if (!isWidgetSender(event)) {
         return { success: false, editing: editingText };
       }
       editingText = enabled === true;
+      composingText = editingText && composing === true;
+      if (widgetWindow.isFocused()) widgetBlurred = false;
       applyAlwaysOnTop();
       return { success: true, editing: editingText };
     });
@@ -1044,9 +1227,12 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     ipcMain.handle("today-widget:open-main", (event, taskId) => (isWidgetSender(event)
       ? showMainWindow(taskId)
       : rejectUnknownSender("today-widget:open-main")));
-    ipcMain.handle("today-widget:complete-task", (event, taskId) => (isWidgetSender(event)
-      ? requestCompletion(taskId)
+    ipcMain.handle("today-widget:complete-task", (event, value) => (isWidgetSender(event)
+      ? requestCompletion(value?.taskId ?? value, value?.reopen === true)
       : rejectUnknownSender("today-widget:complete-task")));
+    ipcMain.handle("today-widget:defer-task", (event, value) => (isWidgetSender(event)
+      ? requestMainMutation("today-widget:schedule-task", { taskId: normalizeTaskId(value), action: "defer" })
+      : rejectUnknownSender("today-widget:defer-task")));
     ipcMain.handle("today-widget:create-task", (event, payload) => {
       if (!isWidgetSender(event)) return rejectUnknownSender("today-widget:create-task");
       const raw = payload && typeof payload === "object" ? payload : {};
@@ -1122,27 +1308,23 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     });
     ipcMain.handle("today-widget:nudge", (event, delta) => {
       if (!isWidgetSender(event)) return rejectUnknownSender("today-widget:nudge");
-      if (!widgetWindow || widgetWindow.isDestroyed()) return { success: false };
+      if (preferences.clickThrough) return { success: false };
       const dx = Math.max(-80, Math.min(80, Math.round(Number(delta?.dx) || 0)));
       const dy = Math.max(-80, Math.min(80, Math.round(Number(delta?.dy) || 0)));
       const bounds = widgetWindow.getBounds();
-      const area = screen.getDisplayMatching(bounds).workArea;
-      const x = Math.max(area.x, Math.min(area.x + area.width - bounds.width, bounds.x + dx));
-      const y = Math.max(area.y, Math.min(area.y + area.height - bounds.height, bounds.y + dy));
-      preferences = normalizeTodayWidgetPreferences({ ...preferences, position: "custom", customBounds: { x, y } });
-      preferences = { ...preferences, frameAnchor: frameAnchorForPosition("custom", area, { x, y, width: bounds.width, height: bounds.height }) };
-      programmedPosition = { x, y };
-      widgetWindow.setBounds({ ...bounds, x, y }, false);
-      clearTimeout(moveSaveTimer);
-      moveSaveTimer = setTimeout(() => {
-        void persistPreferences();
-        broadcastState();
-      }, 180);
-      return { success: true, bounds: { x, y } };
+      return moveWidgetTo({ x: bounds.x + dx, y: bounds.y + dy }, screen.getDisplayMatching(bounds).workArea);
+    });
+    ipcMain.handle("today-widget:move", (event, request) => {
+      if (!isWidgetSender(event)) return rejectUnknownSender("today-widget:move");
+      if (preferences.clickThrough || !widgetWindow.isVisible()) return { success: false };
+      const { x, y, screenX, screenY } = request || {};
+      if (![x, y, screenX, screenY].every(Number.isSafeInteger)) return { success: false };
+      const { workArea } = screen.getDisplayNearestPoint({ x: screenX, y: screenY });
+      return moveWidgetTo({ x, y }, workArea);
     });
     ipcMain.handle("today-widget:ring", (event, payload) => {
       const inside = payload?.inside === true;
-      if (isWidgetSender(event)) return applyRingRegion("widget", inside);
+      if (isWidgetSender(event)) return applyRingRegion("widget", inside, preferences.clickThrough && payload?.unlockHover === true);
       if (isSurfaceSender(event)) return applyRingRegion("surface", inside);
       return rejectUnknownSender("today-widget:ring");
     });
@@ -1169,7 +1351,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     ipcMain.handle("widget-surface:act", async (event, payload) => {
       if (!isSurfaceSender(event)) return rejectUnknownSender("widget-surface:act");
       if (surfaceBusy) return { success: false, code: "BUSY" };
-      const mutation = ["move-up", "move-down", "to-today", "to-quick", "promote-group", "confirm-delete"].includes(payload?.action);
+      const mutation = ["move-up", "move-down", "to-today", "to-quick", "promote-group", "confirm-delete", "defer", "unpin-today"].includes(payload?.action);
       if (!mutation) return handleSurfaceAction(payload);
       surfaceBusy = true;
       try {
@@ -1192,10 +1374,8 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
 
   async function start() {
     preferences = await readTodayWidgetPreferences(app.getPath("userData"));
-    currentContent = preferences.compact
-      ? { width: WIDGET_WIDTHS.compact, height: 48 }
-      : { width: WIDGET_WIDTHS.expanded, height: preferences.autoHeight ? DEFAULT_PREFERENCES.height : preferences.height };
-    currentSize = windowSizeForContent(currentContent);
+    currentContent = { width: WIDGET_WIDTHS.expanded, height: preferences.autoHeight ? DEFAULT_PREFERENCES.height : preferences.height };
+    currentSize = windowSizeForContent(currentContent, preferences.docked);
     if (preferences.launchWithApp && preferences.visible) createWidgetWindow();
     if (globalShortcut?.register) {
       const registered = globalShortcut.register(CLICK_THROUGH_ACCELERATOR, () => {
@@ -1206,15 +1386,18 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     screen.on("display-added", positionWidget);
     screen.on("display-removed", positionWidget);
     screen.on("display-metrics-changed", positionWidget);
+    if (backdropKind) nativeTheme?.on("updated", refreshWidgetBackdrop);
     broadcastState();
   }
 
   function stop() {
+    clearTimeout(widgetBlurTimer);
     clearTimeout(moveSaveTimer);
     clearTimeout(resizeSaveTimer);
     screen.removeListener("display-added", positionWidget);
     screen.removeListener("display-removed", positionWidget);
     screen.removeListener("display-metrics-changed", positionWidget);
+    if (backdropKind) nativeTheme?.removeListener("updated", refreshWidgetBackdrop);
     globalShortcut?.unregister?.(CLICK_THROUGH_ACCELERATOR);
     pendingCompletions.forEach(({ resolve, timer }) => {
       clearTimeout(timer);
@@ -1230,6 +1413,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     if (surfaceWindow && !surfaceWindow.isDestroyed()) surfaceWindow.destroy();
     surfaceWindow = null;
     surfacePayload = null;
+    destroyWidgetBackdrop();
     if (widgetWindow && !widgetWindow.isDestroyed()) widgetWindow.destroy();
     widgetWindow = null;
   }
@@ -1264,6 +1448,9 @@ function normalizeSnapshot(value) {
       // record actually has one, which is what decides the row height.
       nextText: String(item?.nextText || "").slice(0, 500),
       deadline: /^\d{2}:\d{2}$/.test(item?.deadline || "") ? item.deadline : "",
+      deadlineDate: /^\d{4}-\d{2}-\d{2}$/.test(item?.deadlineDate || "") ? item.deadlineDate : "",
+      deadlineSection: ["overdue", "dueToday"].includes(item?.deadlineSection) ? item.deadlineSection : "",
+      canUnpin: item?.canUnpin === true,
       kind: ["normal", "high", "blocked"].includes(item?.kind) ? item.kind : "normal",
     })).filter((item) => item.taskId),
     quickCaptures: (Array.isArray(raw.quickCaptures) ? raw.quickCaptures : []).map((item) => ({
@@ -1320,6 +1507,7 @@ module.exports = {
   normalizeTodayWidgetAppearance,
   normalizeFrameAnchor,
   normalizeSnapshot,
+  todayWidgetBackdropKind,
   windowSizeForContent,
   readTodayWidgetPreferences,
   writeTodayWidgetPreferences,
