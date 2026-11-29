@@ -3,7 +3,7 @@ name: Release Desktop Apps
 on:
   push:
     tags: ["v*"]
-    branches: ["release/v*"]
+    branches: ["release/v*", "codex/release-validation/**"]
 
 permissions:
   contents: read
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   prepare:
-    name: Check source and prepare unpublished release
+    name: Check source and prepare draft (parallel gates)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -30,12 +30,64 @@ jobs:
             package-lock.json
             services/bug-report/package-lock.json
       - run: npm ci
-      - name: Check source once before platform builds
+      - name: Check release source
         run: npm run check
-      - run: node tools/release-draft.cjs prepare
+      - if: ${{ !startsWith(github.ref, 'refs/heads/codex/release-validation/') }}
+        run: node tools/release-draft.cjs prepare
         id: draft
         env:
           GH_TOKEN: ${{ github.token }}
+
+  native:
+    name: Native desktop checks (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS
+            os: macos-latest
+          - platform: Windows
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:milkdown
+      - run: npm run build:knowledge
+      - name: Check native widget focus, dragging and lifecycle
+        env:
+          LOOP_STAGE3_QA_DIR: ${{ runner.temp }}/native-evidence/gestures
+          LOOP_WIDGET_QA_DIR: ${{ runner.temp }}/native-evidence/widget
+          LOOP_WIDGET_LIFECYCLE_QA_DIR: ${{ runner.temp }}/native-evidence/lifecycle
+        run: npm run test:ui:widget
+      - name: Check native desktop storage, navigation and editing
+        shell: bash
+        env:
+          LOOP_SPLIT_TABS_QA_DIR: ${{ runner.temp }}/native-evidence/split-tabs
+          LOOP_OUTLINE_QA_DIR: ${{ runner.temp }}/native-evidence/outline
+        run: |
+          node --test tests/desktop.test.cjs
+          node tests/completion-readiness.ui.cjs
+          node tests/flow-outline.ui.cjs
+          npm run test:ui:flow-navigation
+          npm run test:ui:node-draft
+          npm run test:ui:knowledge-split-tabs
+          node tests/knowledge-outline-resize.ui.cjs
+          node tests/node-interactions.ui.cjs
+          node tests/flow-completed-filter.ui.cjs
+      - name: Preserve native desktop failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-desktop-evidence-${{ matrix.platform }}
+          path: ${{ runner.temp }}/native-evidence
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
 
   build:
     name: Release ${{ matrix.platform }}
@@ -92,87 +144,27 @@ jobs:
             ditto -x -k "release/Loop-$version-$arch.zip" "$target"
             codesign --verify --deep --strict --verbose=2 "$target/Loop.app"
           done
-      - name: Check native desktop behavior
-        # Keep OS-dependent storage and window checks without repeating the
-        # complete editor builds, service checks and source suite per platform.
-        # Explicit Bash propagates the first failure on Windows as well.
-        shell: bash
-        run: |
-          node --test tests/desktop.test.cjs
-          node tests/completion-readiness.ui.cjs
-          node tests/flow-outline.ui.cjs
-          npm run test:ui:flow-navigation
-          npm run test:ui:node-draft
-          npm run test:ui:knowledge-split-tabs
-          npm run test:ui:widget
-          node tests/knowledge-outline-resize.ui.cjs
-          node tests/node-interactions.ui.cjs
-          node tests/flow-completed-filter.ui.cjs
-      - name: Cache historical Windows upgrade installers
-        if: matrix.platform == 'Windows'
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/loop-upgrade-installer-fixture/installers
-          key: windows-upgrade-installers-151-152-153-v1
-      - name: Test Windows installer upgrade matrix
-        if: matrix.platform == 'Windows'
-        shell: pwsh
-        run: |
-          $candidate = Get-ChildItem release -Filter "Loop-*-x64-setup.exe" | Select-Object -First 1
-          if (-not $candidate) { throw "Windows installer was not produced." }
-          ./tests/windows-upgrade-installer.test.ps1 -CandidateInstaller $candidate.FullName
-      - name: Select packaged macOS app for knowledge regression
+      - name: Select the native macOS sender and receiver archive
+        id: mac-receiver
         if: matrix.platform == 'macOS'
         shell: bash
         run: |
-          executable="$PWD/release/mac-arm64/Loop.app/Contents/MacOS/Loop"
-          if [ ! -x "$executable" ]; then executable="$PWD/release/mac/Loop.app/Contents/MacOS/Loop"; fi
+          arch=$(node -p "process.arch")
+          if [ "$arch" = arm64 ]; then build_folder=mac-arm64; else build_folder=mac; fi
+          executable="$PWD/release/$build_folder/Loop.app/Contents/MacOS/Loop"
           test -x "$executable"
           echo "LOOP_APP_EXECUTABLE=$executable" >> "$GITHUB_ENV"
-      - name: Select packaged Windows app for knowledge regression
+          version=$(node -p "require('./package.json').version")
+          archive="release/Loop-$version-$arch.zip"
+          test -f "$archive"
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+      - name: Select the packaged Windows sender
         if: matrix.platform == 'Windows'
         shell: pwsh
         run: |
           $executable = Join-Path $PWD "release/win-unpacked/Loop.exe"
           if (-not (Test-Path -LiteralPath $executable)) { throw "Packaged Loop.exe is missing." }
           "LOOP_APP_EXECUTABLE=$executable" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Test packaged clipboard content and code caret geometry
-        run: node tests/knowledge-clipboard-caret.ui.cjs
-      - name: Test packaged task-note membership
-        run: npm run test:ui:knowledge-membership
-      - name: Test packaged knowledge editing scroll stability
-        run: npm run test:ui:knowledge-scroll
-      - name: Preserve task-note membership evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: knowledge-membership-${{ matrix.platform }}
-          path: .local-review/note-task-ownership-*
-          include-hidden-files: true
-          if-no-files-found: warn
-          retention-days: 7
-      - name: Test packaged knowledge notes before publishing
-        env:
-          LOOP_KNOWLEDGE_QA_DIR: ${{ runner.temp }}/knowledge-export
-          LOOP_CONFLICT_QA_DIR: ${{ runner.temp }}/knowledge-conflict
-          LOOP_FEEDBACK_QA_DIR: ${{ runner.temp }}/knowledge-feedback
-          LOOP_SEARCH_QA_DIR: ${{ runner.temp }}/knowledge-search
-        run: npm run test:ui:knowledge-release
-      - name: Preserve packaged knowledge regression evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: knowledge-evidence-${{ matrix.platform }}
-          path: |
-            .local-review/scroll-stability-120-*
-            .local-review/clipboard-caret-*
-            ${{ runner.temp }}/knowledge-export/evidence
-            ${{ runner.temp }}/knowledge-conflict/evidence
-            ${{ runner.temp }}/knowledge-feedback/evidence
-            ${{ runner.temp }}/knowledge-search/evidence
-          retention-days: 7
-          include-hidden-files: true
-          if-no-files-found: warn
       - name: Export sample with the packaged Loop application
         env:
           LOOP_TASK_SHARE_QA_DIR: ${{ runner.temp }}/task-share-evidence
@@ -185,31 +177,125 @@ jobs:
           path: ${{ runner.temp }}/task-share-evidence
           if-no-files-found: warn
           retention-days: 7
-      - name: Preserve the packaged candidate for cross-platform verification
-        uses: actions/upload-artifact@v4
-        with:
-          name: task-share-candidate-${{ matrix.platform }}
-          path: ${{ matrix.platform == 'macOS' && 'release/Loop-*.zip' || 'release/Loop-*-x64-setup.exe' }}
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 7
+          overwrite: true
       - name: Verify update metadata against real bytes
         run: node tools/verify-update-artifacts.cjs release
+      - name: Record platform manifest in validation runs
+        if: startsWith(github.ref, 'refs/heads/codex/release-validation/')
+        run: node tools/release-draft.cjs manifest
+        env:
+          RELEASE_PLATFORM: ${{ matrix.platform }}
       - name: Upload verified assets directly to draft
+        if: ${{ !startsWith(github.ref, 'refs/heads/codex/release-validation/') }}
         run: node tools/release-draft.cjs upload
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_PLATFORM: ${{ matrix.platform }}
           RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
-      # Only manifests travel to the final job. Installers, blockmaps,
-      # release/latest.yml and release/latest-mac.yml are already in the draft.
+      - name: Preserve the installer or archive and its verification manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate-${{ matrix.platform }}
+          path: |
+            ${{ matrix.platform == 'macOS' && steps.mac-receiver.outputs.archive || 'release/Loop-*-x64-setup.exe' }}
+            release-manifests/${{ matrix.platform }}.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
       - name: Stage platform verification manifest
         uses: actions/upload-artifact@v4
         with:
           name: release-manifest-${{ matrix.platform }}
-          path: release-manifests/*.json
+          path: release-manifests/${{ matrix.platform }}.json
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
+
+  packaged-knowledge:
+    name: Packaged knowledge (${{ matrix.platform }}, ${{ matrix.suite }})
+    needs: build
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [editing, documents]
+        platform: [macOS, Windows]
+        include:
+          - platform: macOS
+            os: macos-latest
+          - platform: Windows
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/prepare-release-app
+        with:
+          platform: ${{ matrix.platform }}
+      - name: Test packaged clipboard, caret geometry and editing scroll
+        if: matrix.suite == 'editing'
+        shell: bash
+        run: |
+          node tests/knowledge-clipboard-caret.ui.cjs
+          # The companion documents job already covers knowledge-table-headers.
+          node tests/knowledge-scroll-stability.ui.cjs
+      - name: Test packaged task-note membership
+        if: matrix.suite == 'documents'
+        run: npm run test:ui:knowledge-membership
+      - name: Test packaged knowledge documents
+        if: matrix.suite == 'documents'
+        env:
+          LOOP_KNOWLEDGE_QA_DIR: ${{ runner.temp }}/knowledge-export
+          LOOP_CONFLICT_QA_DIR: ${{ runner.temp }}/knowledge-conflict
+          LOOP_FEEDBACK_QA_DIR: ${{ runner.temp }}/knowledge-feedback
+          LOOP_SEARCH_QA_DIR: ${{ runner.temp }}/knowledge-search
+        run: npm run test:ui:knowledge-release
+      - name: Preserve packaged knowledge regression evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: knowledge-evidence-${{ matrix.platform }}-${{ matrix.suite }}
+          path: |
+            .local-review/note-task-ownership-*
+            .local-review/scroll-stability-120-*
+            .local-review/clipboard-caret-*
+            ${{ runner.temp }}/knowledge-export/evidence
+            ${{ runner.temp }}/knowledge-conflict/evidence
+            ${{ runner.temp }}/knowledge-feedback/evidence
+            ${{ runner.temp }}/knowledge-search/evidence
+          if-no-files-found: warn
+          retention-days: 7
+          include-hidden-files: true
+          overwrite: true
+
+  windows-upgrade:
+    name: Windows installer upgrade
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --omit=dev --ignore-scripts
+      - uses: ./.github/actions/prepare-release-app
+        with:
+          platform: Windows
+          install: 'false'
+      - name: Cache historical Windows upgrade installers
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/loop-upgrade-installer-fixture/installers
+          key: windows-upgrade-installers-151-152-153-v1
+      - name: Test Windows installer upgrade matrix
+        shell: pwsh
+        run: |
+          ./tests/windows-upgrade-installer.test.ps1 -CandidateInstaller $env:LOOP_CANDIDATE_INSTALLER
 
   cross-platform-task-share:
     name: Verify task package on ${{ matrix.platform }}
@@ -235,41 +321,14 @@ jobs:
             package-lock.json
             services/bug-report/package-lock.json
       - run: npm ci
-      - name: Download the packaged receiver
-        uses: actions/download-artifact@v4
+      - uses: ./.github/actions/prepare-release-app
         with:
-          name: task-share-candidate-${{ matrix.platform }}
-          path: ${{ runner.temp }}/task-share-candidate
+          platform: ${{ matrix.platform }}
       - name: Download the opposite-platform sample
         uses: actions/download-artifact@v4
         with:
           name: task-share-sender-${{ matrix.sender }}
           path: ${{ runner.temp }}/task-share-sender
-      - name: Launch the packaged macOS application
-        if: matrix.platform == 'macOS'
-        shell: bash
-        run: |
-          arch=$(uname -m)
-          if [ "$arch" = x86_64 ]; then arch=x64; fi
-          archive=("$RUNNER_TEMP"/task-share-candidate/Loop-*-"$arch".zip)
-          test "${#archive[@]}" -eq 1 && test -f "${archive[0]}"
-          mkdir "$RUNNER_TEMP/task-share-receiver"
-          ditto -x -k "${archive[0]}" "$RUNNER_TEMP/task-share-receiver"
-          executable="$RUNNER_TEMP/task-share-receiver/Loop.app/Contents/MacOS/Loop"
-          test -x "$executable"
-          echo "LOOP_APP_EXECUTABLE=$executable" >> "$GITHUB_ENV"
-      - name: Install the Windows receiver
-        if: matrix.platform == 'Windows'
-        shell: pwsh
-        run: |
-          $installers = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'task-share-candidate') -Filter 'Loop-*-x64-setup.exe')
-          if ($installers.Count -ne 1) { throw 'Expected a single Windows candidate installer.' }
-          $destination = Join-Path $env:RUNNER_TEMP 'task-share-receiver'
-          $process = Start-Process -FilePath $installers[0].FullName -ArgumentList @('/S', "/D=$destination") -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Windows installer failed: $($process.ExitCode)" }
-          $executable = Join-Path $destination 'Loop.exe'
-          if (-not (Test-Path -LiteralPath $executable)) { throw 'Packaged Loop.exe is missing.' }
-          "LOOP_APP_EXECUTABLE=$executable" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Import and first-save the opposite-platform sample
         env:
           LOOP_TASK_SHARE_QA_DIR: ${{ runner.temp }}/task-share-receiver-evidence
@@ -282,12 +341,13 @@ jobs:
           path: ${{ runner.temp }}/task-share-receiver-evidence
           if-no-files-found: warn
           retention-days: 7
+          overwrite: true
 
   publish:
-    name: Publish complete verified release
-    needs: [prepare, build, cross-platform-task-share]
+    name: ${{ startsWith(github.ref, 'refs/heads/codex/release-validation/') && 'Validate complete release without publishing' || 'Publish complete verified release' }}
+    needs: [prepare, native, build, packaged-knowledge, windows-upgrade, cross-platform-task-share]
     concurrency:
-      group: release-publication
+      group: ${{ startsWith(github.ref, 'refs/heads/codex/release-validation/') && github.ref || 'release-publication' }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
@@ -305,7 +365,11 @@ jobs:
           pattern: release-manifest-*
           path: release-manifests
           merge-multiple: true
+      - name: Verify complete cross-platform feed without publishing
+        if: startsWith(github.ref, 'refs/heads/codex/release-validation/')
+        run: node tools/release-draft.cjs verify
       - name: Verify complete cross-platform feed and publish draft
+        if: ${{ !startsWith(github.ref, 'refs/heads/codex/release-validation/') }}
         # Equivalent --require-all-platforms gate: verified local feed SHA-512
         # plus GitHub's server SHA-256 of every uploaded asset.
         run: node tools/release-draft.cjs publish

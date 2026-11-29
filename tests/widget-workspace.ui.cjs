@@ -536,6 +536,20 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     check('light and dark fades, transparent HUD, cursor avoidance, click-to-restore and native topmost');
     assert.deepEqual(report.errors, []); assert.deepEqual(run.errors, []);
     report.complete = true;
-  } catch (error) { report.failure = error.stack; report.native = await app.evaluate(({ BrowserWindow }) => ({ windows: BrowserWindow.getAllWindows().map(w => ({ url: w.webContents.getURL(), visible: w.isVisible(), focused: w.isFocused(), bounds: w.getBounds() })), calls: global.__s7WindowCalls.slice(-24) })).catch(() => []); throw error; }
+  } catch (error) {
+    report.failure = error.stack;
+    report.native = await app.evaluate(({ BrowserWindow }) => ({
+      windows: BrowserWindow.getAllWindows().map(window => ({
+        url: window.webContents.getURL(),
+        visible: window.isVisible(),
+        focused: window.isFocused(),
+        topmost: window.isAlwaysOnTop(),
+        bounds: window.getBounds(),
+      })),
+      calls: global.__s7WindowCalls?.slice(-24) || [],
+    })).catch(() => null);
+    console.error('Native widget state on failure:', JSON.stringify(report.native));
+    throw error;
+  }
   finally { await fs.writeFile(path.join(evidence, 'results.json'), JSON.stringify(report, null, 2)); await run.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
