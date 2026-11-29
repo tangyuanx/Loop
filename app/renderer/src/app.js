@@ -295,6 +295,7 @@ let state = {
   captureSourceFilter: "all",
   newTaskPriority: "medium",
   uiPreferences: loadBrowserUiPreferences(),
+  onboardingSeeded: false,
   markdownMode: "edit",
   theme: "light",
   zhFont: "heiti",
@@ -1070,7 +1071,9 @@ function normalizeUiPreferences(value) {
   return { continuous: value?.continuous !== false, follow: value?.follow !== false,
     workNavigationEnabled: value?.workNavigationEnabled === true, nodeConclusionHintSeen: value?.nodeConclusionHintSeen === true,
     knowledgeAutoSpacing: value?.knowledgeAutoSpacing === true, briefSerif: value?.briefSerif !== false,
-    newTaskGroup: typeof value?.newTaskGroup === "string" ? value.newTaskGroup.slice(0, 128) : "" };
+    newTaskGroup: typeof value?.newTaskGroup === "string" ? value.newTaskGroup.slice(0, 128) : "",
+    ...(Array.isArray(value?.dismissedExampleBanners)
+      ? { dismissedExampleBanners: value.dismissedExampleBanners.filter(id => typeof id === "string") } : {}) };
 }
 
 function loadBrowserUiPreferences() {
@@ -1936,7 +1939,7 @@ async function loadAppData() {
       const recentlyDeleted = normalizeRecentlyDeleted(stored?.recentlyDeleted);
       const knowledgeDocuments = knowledgeDocument.normalizeDocuments(stored?.knowledgeDocuments, tasks);
       const knowledgeWorkspace = knowledgeDocument.normalizeWorkspace(stored?.knowledgeWorkspace,tasks,knowledgeDocuments);
-      return { tasks, nodeStates, knowledgeDocuments, knowledgeWorkspace, taskGroups, activeGroupId, flowWidths, sidebarWidth, detailHeight, attachments, theme, zhFont, enFont, fontScale, taskFilter, priorityFilter, captureSourceFilter, newTaskPriority, knowledgeWidth, markdownMode, uiPreferences, installationId, workNavigation, recentlyDeleted };
+      return { tasks, nodeStates, knowledgeDocuments, knowledgeWorkspace, taskGroups, activeGroupId, flowWidths, sidebarWidth, detailHeight, attachments, theme, zhFont, enFont, fontScale, taskFilter, priorityFilter, captureSourceFilter, newTaskPriority, knowledgeWidth, markdownMode, uiPreferences, installationId, workNavigation, recentlyDeleted, onboardingSeeded: stored?.onboardingSeeded === true };
     } catch (error) {
       console.error("Failed to read local task data.", error);
       // Electron only forwards the message of an error thrown inside an
@@ -2111,6 +2114,7 @@ function save() {
   const payload = {
     version: DATA_VERSION,
     knowledgeSchemaVersion: KNOWLEDGE_MIGRATION_VERSION,
+    ...(state.onboardingSeeded ? { onboardingSeeded: true } : {}),
     tasks: tasksWithoutBlankNodeDraft(),
     knowledgeDocuments: state.knowledgeDocuments,
     knowledgeWorkspace: state.knowledgeWorkspace,
@@ -4041,6 +4045,7 @@ function renderContextMenu() {
     return `
       <div class="context-menu task-list-context-menu" role="menu" aria-label="任务列表更多操作" style="left:${menu.x}px; top:${menu.y}px">
         <button type="button" role="menuitem" data-action="import-task-share">导入任务包…</button>
+        ${window.personalTaskTrack?.taskShare?.importDefaultExample ? '<button type="button" role="menuitem" data-action="import-default-example">载入经典示例任务</button>' : ""}
       </div>
     `;
   }
@@ -8809,6 +8814,29 @@ async function action(data, event = null) {
     void openTaskPackageImport();
     return;
   }
+  if (data.action === "import-default-example") {
+    await importDefaultExampleTaskFromApp();
+    return;
+  }
+  if (data.action === "open-example-guide") {
+    const task = shellActiveTask();
+    if (task?.isExample === true && !task.knowledgeNote?.isDeleted) {
+      state.taskPane = "notes";
+      brief21SetOpen(task.id, false);
+      knowledgeAttach(task);
+    }
+    return;
+  }
+  if (data.action === "dismiss-example-banner") {
+    const task = shellActiveTask();
+    if (task?.isExample === true) {
+      const dismissed = state.uiPreferences.dismissedExampleBanners || [];
+      LoopUiPreferences.update({ dismissedExampleBanners: [...new Set([...dismissed, task.id])] });
+      render();
+      document.querySelector(".pane-tab.active")?.focus({ preventScroll: true });
+    }
+    return;
+  }
   if (data.action === "scroll-sheets") {
     scrollSheets(Number(data.direction || 1));
     return;
@@ -10210,6 +10238,9 @@ async function deleteNode(taskId, nodeId) {
 }
 
 function activeTask() {
+  // Empty-state navigation lets the user choose from the list. Other routes
+  // can still fall back to the first visible task when a selection disappears.
+  if (state.activeTaskId === null) return null;
   const scopedTasks = taskListScopeTasks();
   const selectedTask = scopedTasks.find((task) => task.id === state.activeTaskId);
   if (selectedTask) return selectedTask;
@@ -11223,6 +11254,7 @@ async function bootstrap() {
   state.knowledgeWidth = normalizeKnowledgeWidth(data.knowledgeWidth);
   state.markdownMode = normalizeKnowledgeMode(data.markdownMode);
   state.uiPreferences = normalizeUiPreferences(data.uiPreferences);
+  state.onboardingSeeded = data.onboardingSeeded === true;
   globalThis.LoopContinuity28?.restorePreferences?.(state.uiPreferences);
   globalThis.LoopWork?.restorePreferences?.(state.uiPreferences);
   state.knowledgeRecovery = recovery;

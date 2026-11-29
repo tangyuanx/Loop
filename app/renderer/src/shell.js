@@ -573,19 +573,25 @@ function renderShellTaskRows(list, todaySections, at) {
   if (todaySections && list.length) return renderShellTodayRows(todaySections, filtered, at);
   if (!list.length) {
     const today = Boolean(todaySections);
-    if (today && !filtered && state.todayFilter === "all") {
+    const example = !state.tasks.length && window.personalTaskTrack?.taskShare?.importDefaultExample
+      ? '<button class="text-button" type="button" data-action="import-default-example">载入示例任务</button>' : "";
+    const create = label => `<button class="button" type="button" data-action="add-task">${shellIcon("plus")}新建${label}</button>`;
+    if (today && !filtered && state.todayFilter !== "done") {
       return `<div class="repository-empty today-empty"><p role="status">今天还没有安排任务</p>
-        <div class="today-empty-actions"><button class="button" type="button" data-action="add-task">${shellIcon("plus")}新建任务</button><button class="text-button" type="button" data-action="select-nav-group" data-group-id="${ALL_TASKS_GROUP_ID}">去任务挑选</button></div>
+        <div class="repository-empty-actions">${create("任务")}${example || `<button class="text-button" type="button" data-action="select-nav-group" data-group-id="${ALL_TASKS_GROUP_ID}">去任务挑选</button>`}</div>
       </div>`;
     }
     const noun = state.captureSourceFilter === "quick" || shellShowsOnlyQuickInbox() ? "速记" : "任务";
     const message = filtered ? `没有匹配的${noun}` : today
       ? (state.todayFilter === "done" ? "今天暂无完成任务" : "暂无待办")
       : state.taskFilter === "done" ? `暂无已完成${noun}` : `这里还没有${noun}`;
-    const recovery = typeof recovery26Open === "function" && state.recentlyDeleted?.length && (!today || filtered)
+    const recovery = typeof recovery26Open === "function" && state.recentlyDeleted?.length && !today && !filtered
       ? '<button class="text-button" type="button" data-recovery26="open">最近删除</button>'
       : "";
-    return `<div class="repository-empty"><p role="status">${message}</p>${filtered ? '<button class="text-button" type="button" data-action="clear-list-filters">清除筛选</button>' : `<button class="button" type="button" data-action="add-task">${shellIcon("plus")}新建${noun}</button>`}${recovery}</div>`;
+    return `<div class="repository-empty"><p role="status">${message}</p>
+      <div class="repository-empty-actions">${filtered ? '<button class="text-button" type="button" data-action="clear-list-filters">清除筛选</button>'
+        : create(noun) + example + recovery}</div>
+    </div>`;
   }
   return `<ol class="task-rows" aria-label="任务列表">${list.map((task, index) => renderShellTaskRow(task, index + 1)).join("")}</ol>`;
 }

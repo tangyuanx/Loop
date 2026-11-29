@@ -239,6 +239,7 @@ function normalizeTaskData(data) {
     knowledgeSchemaVersion: KNOWLEDGE_MIGRATION_VERSION,
     recentlyDeletedSchemaVersion: RECENTLY_DELETED_SCHEMA_VERSION,
     recentlyDeleted,
+    ...(safeData.onboardingSeeded === true ? { onboardingSeeded: true } : {}),
     ...(taskActivity ? { taskActivity } : {}),
     tasks,
     nodeStates: nodeStates.normalizeDefinitions(safeData.nodeStates),
@@ -273,6 +274,8 @@ function normalizeTaskData(data) {
       knowledgeAutoSpacing: safeData.uiPreferences.knowledgeAutoSpacing === true,
       briefSerif: safeData.uiPreferences.briefSerif !== false,
       newTaskGroup: typeof safeData.uiPreferences.newTaskGroup === "string" ? safeData.uiPreferences.newTaskGroup.slice(0, 128) : "",
+      ...(Array.isArray(safeData.uiPreferences.dismissedExampleBanners)
+        ? { dismissedExampleBanners: safeData.uiPreferences.dismissedExampleBanners.filter(id => typeof id === "string") } : {}),
     } : null,
     workNavigation: workNavigationModel.normalizeWorkNavigation(safeData.workNavigation, {
       groupIds: taskGroups.map((group) => group.id),

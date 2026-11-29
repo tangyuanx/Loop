@@ -1013,6 +1013,8 @@ body .trash-page > header { display: flex; align-items: center; gap: 10px; margi
 body .trash-page h1 { font-size: 17px; margin: 0; }
 body .trash-page > header > span { color: var(--workspace-muted); font-size: 11.5px; }
 body .trash-page > header > button { margin-left: auto; }
+body .trash-page:has(> .workspace-empty) { display: flex; flex-direction: column; }
+body .trash-page > .workspace-empty { display: flex; flex: 1; padding: 24px 0; }
 body .trash-page-rows { max-width: 980px; }
 body .trash-page-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 11px 8px; border-bottom: 1px solid var(--line); }
 body .trash-page-row strong { font-size: 13.5px; font-weight: 560; overflow-wrap: anywhere; }

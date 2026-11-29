@@ -28,6 +28,7 @@ const dataMaintenance = require("./data-maintenance.cjs");
 const { registerTaskShare } = require("./task-share-service.cjs");
 const { taskShareStore } = require("./task-share-store.cjs");
 const { recoverAssetImports, managedAsset } = require("./task-share-assets.cjs");
+const { seedFreshWorkspaceIfNeeded, importDefaultExampleTask } = require("./default-task-seed.cjs");
 const { prepareManagedKnowledgeSave } = require("./task-share-first-save.cjs");
 const { atomicOutput, limits: taskShareLimits } = require("./task-share-archive.cjs");
 let taskStore;
@@ -536,6 +537,14 @@ function registerStorageHandlers() {
   const retention = createRecentlyDeletedRetention(app.getPath("userData"));
   registerRecentlyDeletedRetention(retention);
   registerTaskShare({ ipcMain, dialog, shell, app, getWindow: () => mainWindow, store: taskStore, exportDocument: exportTaskDocument });
+  ipcMain.handle("task-share:import-default-example", (event, { revision, groupId } = {}) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) {
+      throw new Error("无法从此窗口载入示例任务。");
+    }
+    return importDefaultExampleTask({
+      userDataPath: app.getPath("userData"), appPath: app.getAppPath(), store: taskStore, revision, groupId,
+    });
+  });
   const knowledgeGate = createKnowledgePathGate({
     userDataPath: app.getPath("userData"),
     dataFilePath: dataFilePath(app.getPath("userData")),
@@ -1211,8 +1220,10 @@ app.whenReady().then(async () => {
   const userDataPath = app.getPath("userData");
   await clearBackupStaging(userDataPath).catch(error =>
     console.error("Unable to remove interrupted backup staging.", error?.code || error));
+  let restoredWorkspace = false;
+  let migratedWorkspace = false;
   try {
-    await recoverInterruptedRestore({ userDataPath });
+    ({ recovered: restoredWorkspace } = await recoverInterruptedRestore({ userDataPath }));
   } catch (error) {
     console.error("Unable to finish the interrupted workspace restore.", error?.code || error);
     workspaceProtection = describeWorkspaceProtection(error, { restoreAllowed: false });
@@ -1221,10 +1232,10 @@ app.whenReady().then(async () => {
     // A caller-provided profile is isolated on purpose: never pull the machine's
     // real task database into it (and never write backups next to it).
     if (!workspaceProtection && !desktopIdentity.usesExplicitProfile) {
-      await recoverLegacyUserData({
+      ({ migrated: migratedWorkspace } = await recoverLegacyUserData({
         appDataPath: app.getPath("appData"),
         canonicalUserDataPath: userDataPath,
-      });
+      }));
     }
     if (!workspaceProtection) {
       workspaceUpgradeResult = await runUpgradeVerification(workspaceUpgradeOptions(), {
@@ -1233,9 +1244,14 @@ app.whenReady().then(async () => {
       if (workspaceUpgradeResult?.status === "failed") {
         workspaceProtection = { message: workspaceUpgradeResult.message, restoreAllowed: true, upgradeCheck: true };
       } else {
-        await verifyTaskWorkspace(userDataPath);
+        const existingWorkspace = await verifyTaskWorkspace(userDataPath);
         await readKnowledgeRecovery(userDataPath, { validateOnly: true });
         await recoverAssetImports(userDataPath);
+        if (!existingWorkspace && !restoredWorkspace && !migratedWorkspace && !workspaceUpgradeResult && !dataMaintenance.isActive()) {
+          await seedFreshWorkspaceIfNeeded({
+            userDataPath, appPath: app.getAppPath(), verifyTaskWorkspace, writeTaskData,
+          }).catch(error => console.error("Unable to seed the example task.", error?.code || error));
+        }
       }
     }
   } catch (error) {

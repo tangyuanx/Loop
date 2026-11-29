@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
     reveal: payload => ipcRenderer.invoke('task-share:reveal', payload),
     inspect: () => ipcRenderer.invoke('task-share:inspect'),
     commit: payload => ipcRenderer.invoke('task-share:commit', payload),
+    importDefaultExample: payload => ipcRenderer.invoke('task-share:import-default-example', payload),
     asset: payload => ipcRenderer.invoke('task-share:asset', payload),
     cancel: token => ipcRenderer.invoke('task-share:cancel', { token }),
   },

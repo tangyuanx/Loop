@@ -234,9 +234,15 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await bar.getByRole('button',{name:'专注分支'}).click();
     await p.evaluate(()=>{state.activeTaskId='empty';state.selectedNodeId='';render();});await settle();
     assert.equal(await p.evaluate(()=>state.flowFocusBranchNodeId),'');
-    assert.match(await nav.innerText(),/0\/0 完成/);
-    assert.equal(await nav.getAttribute('data-current-node'),'');
-    assert.equal(await nav.locator('button').count(),0);
+    assert.equal(await bar.count(),0,'an empty flow leaves the path bar hidden');
+    await p.getByRole('button',{name:'添加第一个节点',exact:true}).click();
+    const firstDraft=p.locator('[data-shell-node-draft]');
+    assert.equal(await bar.count(),0,'an unsaved first node leaves the path bar hidden');
+    await firstDraft.fill('新的起点');
+    await firstDraft.press('Enter');
+    await bar.waitFor();
+    await nav.getByRole('button',{name:/新的起点/}).waitFor();
+    assert.ok(await nav.getAttribute('data-current-node'));
     assert.deepEqual(errors,[]);
     console.log('PASS flow navigation: full conclusions; scroll paths/keyboard/overflow; live edits/tree changes; filtered ancestors; state records; draft and viewport continuity; 16 levels/1000 nodes; light/dark/minimum width/large type.');
   }catch(error){await shot('failure');throw error;}finally{await h.close();}

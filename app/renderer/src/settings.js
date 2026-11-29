@@ -471,6 +471,8 @@ const SHELL_HELP_TOPICS = [
 function shellSettingsHelp() {
   const open = Number(state.helpTopicOpen);
   const manual = globalThis.LoopManual27?.entry() || "";
+  const example = window.personalTaskTrack?.taskShare?.importDefaultExample
+    ? shellSettingsAction("经典示例任务（#127）", "", "载入示例任务", 'data-action="import-default-example"') : "";
   const topics = `<ul class="help14-topics">
     ${SHELL_HELP_TOPICS.map(([title, body], index) => `<li>
       <button type="button" data-action="toggle-help-topic" data-topic="${index}" aria-expanded="${index === open}">${esc(title)}${shellIcon(index === open ? "minus" : "plus")}</button>
@@ -478,7 +480,7 @@ function shellSettingsHelp() {
     </li>`).join("")}
   </ul>`;
   return `<h2>帮助与反馈</h2><div class="prefs-group-stack">
-    ${manual ? shellSettingsGroup("guide", "使用指南", manual) : ""}
+    ${manual || example ? shellSettingsGroup("guide", "使用指南", manual + example) : ""}
     ${shellSettingsGroup("feedback", "反馈", `<form class="prefs-feedback-form" data-issue-draft>
       <label>一句话描述<input name="title" maxlength="100" value="${escAttr(state.feedbackDraft.title)}" required></label>
       <label>类型<select name="category">${Object.entries(bugCategoryLabels).map(([value, label]) => shellOption(value, label, state.feedbackDraft.category)).join("")}</select></label>

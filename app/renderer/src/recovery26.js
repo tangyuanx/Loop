@@ -1236,8 +1236,8 @@ function renderShellTrash() {
   const entries = r26Archive();
   return `<section class="trash-page" aria-label="最近删除">
     <header><h1>最近删除</h1><span>${retention ? `保留 ${retention} 天后自动清除` : "保留至手动删除"}</span>
-      ${r26Button("purge-page-all", "清空", "button danger-action", entries.length ? "" : "disabled")}</header>
-    <div class="trash-page-rows">${entries.length ? entries.map(entry => {
+      ${entries.length ? r26Button("purge-page-all", "清空", "button danger-action") : ""}</header>
+    ${entries.length ? `<div class="trash-page-rows">${entries.map(entry => {
       const remaining = Math.max(0, Math.ceil((Date.parse(entry.deletedAt) + retention * 86400000 - Date.now()) / 86400000));
       const expires = retention && Number.isFinite(remaining) ? `剩 ${remaining} 天` : r26Stamp(entry.deletedAt);
       return `<article class="trash-page-row">
@@ -1246,7 +1246,9 @@ function renderShellTrash() {
         ${r26Button("restore-page", "恢复", "button", `data-id="${escAttr(entry.id)}"`)}
         ${r26Button("purge-page", "永久删除", "button danger-action", `data-id="${escAttr(entry.id)}"`)}
       </article>`;
-    }).join("") : "<p>最近删除为空</p>"}</div>
+    }).join("")}</div>` : `<div class="workspace-empty">${renderShellEmptyPrompt("trash", "TRASH", "最近没有删除的内容",
+      retention ? `删除的任务、分组、节点与笔记会先保留在这里 ${retention} 天，随时可以无损恢复。`
+        : "删除的任务、分组、节点与笔记会保留在这里，随时可以恢复。")}</div>`}
   </section>`;
 }
 
