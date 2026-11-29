@@ -1,5 +1,4 @@
 const fs = require("node:fs/promises");
-const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
@@ -162,12 +161,8 @@ function applyTodayWidgetTopmost(window, enabled, platform = process.platform, {
   if (raise && topmost && window.isVisible()) window.moveTop();
 }
 
-function todayWidgetBackdropKind(platform = process.platform, systemVersion = os.release()) {
-  if (platform === "darwin") return "vibrancy";
-  if (platform !== "win32") return "";
-  // Electron's DWM system backdrop requires Windows 11 22H2 (build 22621).
-  const [major, , build] = systemVersion.split(".").map(Number);
-  return major >= 10 && build >= 22621 ? "acrylic" : "";
+function todayWidgetBackdropKind(platform = process.platform) {
+  return platform === "darwin" ? "vibrancy" : "";
 }
 
 async function readTodayWidgetPreferences(userDataPath) {
@@ -192,7 +187,6 @@ async function writeTodayWidgetPreferences(userDataPath, value) {
 
 function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, getMainWindow, ensureMainWindow }) {
   const backdropKind = todayWidgetBackdropKind();
-  const usesVibrancy = backdropKind === "vibrancy";
   let preferences = { ...DEFAULT_PREFERENCES };
   let widgetWindow = null;
   let backdropWindow = null;
@@ -404,7 +398,7 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
 
   function syncWidgetBackdrop(restack = false) {
     if (!backdropKind || !BaseWindow || backdropUnavailable) return;
-    const material = preferences.fadeMode === "off" ? "" : usesVibrancy ? MAC_WIDGET_MATERIALS[preferences.fadeMode] : "acrylic";
+    const material = MAC_WIDGET_MATERIALS[preferences.fadeMode];
     if (!material || !preferences.visible || preferences.clickThrough || preferences.docked || hasActiveWidgetEditing()
       || !widgetWindow?.isVisible() || nativeTheme?.prefersReducedTransparency) {
       if (backdropWindow?.isVisible()) backdropWindow.hide();
@@ -416,9 +410,7 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
     // window. Put the system material behind the panel, inside its rounded
     // edge, with no renderer, shadow or mouse input of its own.
     const panel = widgetPanelScreenRect();
-    // Windows can render a rectangular DWM surface for a transparent window.
-    // Keep its corners inside the 11px panel curve without altering the HWND region.
-    const inset = usesVibrancy ? 1 : 4;
+    const inset = 1;
     const bounds = { x: panel.x + inset, y: panel.y + inset, width: panel.width - inset * 2, height: panel.height - inset * 2 };
     try {
       if (!backdropWindow || backdropWindow.isDestroyed()) {
@@ -435,15 +427,15 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
           fullscreenable: false,
           skipTaskbar: true,
           show: false,
-          ...(usesVibrancy
-            ? { type: "panel", visualEffectState: "active", vibrancy: material }
-            : { backgroundMaterial: material }),
+          type: "panel",
+          visualEffectState: "active",
+          vibrancy: material,
         });
         backdropWindow.setIgnoreMouseEvents(true);
         backdropMaterial = material;
       }
       if (backdropMaterial !== material) {
-        if (usesVibrancy) backdropWindow.setVibrancy(material);
+        backdropWindow.setVibrancy(material);
         backdropMaterial = material;
       }
       const current = backdropWindow.getBounds();
@@ -453,16 +445,14 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
       if (backdropTopmost !== preferences.alwaysOnTop) {
         backdropTopmost = preferences.alwaysOnTop;
         applyTodayWidgetTopmost(backdropWindow, backdropTopmost, process.platform, { relativeLevel: 0, raise: false });
-        if (usesVibrancy) backdropWindow.setHiddenInMissionControl(true);
+        backdropWindow.setHiddenInMissionControl(true);
         restack = true;
       }
       if (!backdropWindow.isVisible()) {
         backdropWindow.showInactive();
         restack = true;
       }
-      if (restack && (!backdropTopmost || !usesVibrancy)) {
-        // Windows uses the same z-order band for both topmost windows.
-        // Keep the surfaces adjacent when there is no distinct native level.
+      if (restack && !backdropTopmost) {
         backdropWindow.moveAbove(widgetWindow.getMediaSourceId());
         widgetWindow.moveAbove(backdropWindow.getMediaSourceId());
       }

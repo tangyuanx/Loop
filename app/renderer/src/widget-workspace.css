@@ -56,16 +56,19 @@ body .today-widget {
   --widget-ultra: rgba(255, 255, 255, .72);
 }
 
+/* Windows uses the panel's tint as its only background across the rounded surface. */
+html[data-os="windows"] body .today-widget { --widget-fade-filter: none; }
+
 body .today-widget.fade-soft:not(.is-through, :hover, .is-pinned-open, .is-dock-open, .wg-moving, :has(:focus-visible, :is(input, textarea):focus)) {
   background-color: var(--widget-mist);
   box-shadow: var(--widget-mist-shadow);
-  backdrop-filter: blur(10px);
+  backdrop-filter: var(--widget-fade-filter, blur(10px));
 }
 
 body .today-widget.fade-ultra:not(.is-through, :hover, .is-pinned-open, .is-dock-open, .wg-moving, :has(:focus-visible, :is(input, textarea):focus)) {
   background-color: var(--widget-ultra);
   box-shadow: var(--widget-ultra-shadow);
-  backdrop-filter: blur(5px);
+  backdrop-filter: var(--widget-fade-filter, blur(5px));
   & .wg-row-title { text-shadow: var(--widget-ultra-title-shadow); }
 }
 

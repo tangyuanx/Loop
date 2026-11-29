@@ -1,40 +1,10 @@
 // Real creation dialog and Today BrowserWindow; no replacement UI or bridge mocks.
 const assert = require('node:assert/strict');
-const { execFile } = require('node:child_process');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { promisify } = require('node:util');
 const { launchRepository, task } = require('./electron-ui-helpers.cjs');
-const { todayWidgetBackdropKind } = require('../app/main/today-widget.cjs');
 const evidence = path.resolve(process.env.LOOP_STAGE3_QA_DIR || '.local-review/memo-20261111/stage3/ui');
 const report = { checks: [], layouts: [], limitations: ['Physical native title-bar dragging and cross-monitor/DPI', 'human IME acceptance'] };
-
-async function readWindowsBackdrop(hwnd) {
-  const powershell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const script = `
-$ErrorActionPreference = 'Stop'
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class LoopTestDwm {
-  public const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
-  [DllImport("dwmapi.dll")]
-  public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
-}
-'@
-$material = [int]0
-$window = [IntPtr]::new([long]$env:LOOP_WIDGET_TEST_HWND)
-$result = [LoopTestDwm]::DwmGetWindowAttribute($window, [LoopTestDwm]::DWMWA_SYSTEMBACKDROP_TYPE, [ref]$material, 4)
-if ($result -ne 0) { throw "DwmGetWindowAttribute failed: $result" }
-[Console]::WriteLine($material)
-`;
-  const { stdout } = await promisify(execFile)(powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-    env: { ...process.env, LOOP_WIDGET_TEST_HWND: hwnd },
-    windowsHide: true,
-    timeout: 15000,
-  });
-  return Number(stdout.trim());
-}
 
 (async () => {
   await fs.mkdir(evidence, { recursive: true });
@@ -164,30 +134,6 @@ if ($result -ne 0) { throw "DwmGetWindowAttribute failed: $result" }
     await page.evaluate(() => { state.theme = 'light'; state.fontScale = 'normal'; render(); });
     await widget.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ position: 'top-left', docked: false }));
     await native('show'); await settle(widget);
-    if (todayWidgetBackdropKind() === 'acrylic' && await app.evaluate(({ nativeTheme }) => !nativeTheme.prefersReducedTransparency)) {
-      const backdrop = () => app.evaluate(({ BaseWindow }) => {
-        const layer = BaseWindow.getAllWindows().find(window => window.getTitle() === '今日浮窗背景');
-        if (!layer) return null;
-        const handle = layer.getNativeWindowHandle();
-        const hwnd = handle.length === 8 ? String(handle.readBigUInt64LE()) : String(handle.readUInt32LE());
-        return { hwnd, visible: layer.isVisible(), focusable: layer.isFocusable(), topmost: layer.isAlwaysOnTop() };
-      });
-      for (const fadeMode of ['soft', 'ultra']) {
-        await widget.evaluate(fadeMode => personalTaskTrack.todayWidget.setPreferences({ fadeMode }), fadeMode);
-        await widget.waitForFunction(() => document.documentElement.dataset.widgetBackdrop !== '');
-        const layer = await backdrop();
-        assert.equal(layer.visible, true);
-        assert.equal(layer.focusable, false);
-        assert.equal(layer.topmost, true);
-        // DWMSBT_TRANSIENTWINDOW is the Windows compositor's Desktop Acrylic.
-        assert.equal(await readWindowsBackdrop(layer.hwnd), 3);
-      }
-      await widget.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ clickThrough: true }));
-      assert.equal((await backdrop()).visible, false);
-      await widget.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ clickThrough: false, fadeMode: 'soft' }));
-      assert.equal((await backdrop()).visible, true);
-      check('Windows DWM reports Desktop Acrylic in both fade modes and removes its window during passthrough');
-    }
     await widget.evaluate(() => { window.__stage3Header = document.querySelector('.wg-bar'); window.__stage3Panel = document.querySelector('.today-widget'); window.__stage3Tabs = document.querySelector('.wg-bar-left'); });
     for (let i = 0; i < 3; i++) await page.evaluate(i => { state.tasks.find(t => t.id === 'today').title = '后台更新 ' + i; render(); }, i);
     await widget.getByText('后台更新 2', { exact: true }).waitFor();

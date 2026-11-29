@@ -124,7 +124,6 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     }));
     const backdropKind = todayWidgetBackdropKind();
     const expectBackdrop = Boolean(backdropKind) && !systemTheme.reducedTransparency;
-    const nativeInset = backdropKind === 'acrylic' ? 4 : 1;
     assert.equal((await widget.locator('.today-widget').boundingBox()).width, 268);
     assert.deepEqual(await widget.locator('[data-widget-row]').evaluateAll(rows => rows.slice(0, 2).map(row => row.dataset.widgetRow)), ['overdue', 'due']);
     assert.equal((await widget.locator('[data-widget-row="overdue"]').boundingBox()).height, 28);
@@ -466,29 +465,42 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
           const color = getComputedStyle(document.querySelector('.today-widget')).backgroundColor;
           return alpha === 1 ? color.startsWith('rgb(') : color.endsWith(`, ${alpha})`);
         }, alpha);
-        const expectedBlur = { off: 'none', soft: 'blur(10px)', ultra: 'blur(5px)' }[mode];
+        const windows = process.platform === 'win32';
+        const expectedBlur = windows ? 'none' : { off: 'none', soft: 'blur(10px)', ultra: 'blur(5px)' }[mode];
         await widget.waitForFunction(blur => getComputedStyle(document.querySelector('.today-widget')).backdropFilter === blur, expectedBlur);
         if (expectBackdrop && mode !== 'off') {
           const bounds = await native('today-widget', 'bounds');
           assert.deepEqual(await backdrop(), {
-            bounds: { x: bounds.x + 22 + nativeInset, y: bounds.y + 22 + nativeInset, width: 268 - 2 * nativeInset, height: bounds.height - 58 - 2 * nativeInset },
+            bounds: { x: bounds.x + 23, y: bounds.y + 23, width: 266, height: bounds.height - 60 },
             visible: true,
             focusable: false,
             topmost: true,
             shadow: false,
           });
-        } else assert.equal((await backdrop())?.visible ?? false, false);
+        } else {
+          const layer = await backdrop();
+          if (windows) assert.equal(layer, null, 'Windows uses a single translucent panel');
+          else assert.equal(layer?.visible ?? false, false);
+        }
         const title = widget.locator('.wg-row-title').first();
         const expectedTitleShadow = mode === 'ultra'
           ? (theme === 'dark' ? 'rgba(0, 0, 0, 0.85)' : 'rgba(255, 255, 255, 0.75)')
           : 'none';
         assert.match(await title.evaluate(el => getComputedStyle(el).textShadow), new RegExp('^' + expectedTitleShadow.replace(/[()]/g, '\\$&')));
         assert.equal(await widget.locator('.wg-acts').evaluate(el => getComputedStyle(el).opacity), '0');
+        if (mode !== 'off') await shot(widget, `widget-fade-${theme}-${mode}`);
       }
       await widget.locator('.wg-list').hover();
       await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '1');
       await widget.waitForFunction(() => getComputedStyle(document.querySelector('.today-widget')).backgroundColor.startsWith('rgb('));
       await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-row-title')).textShadow === 'none');
+      const settings = widget.getByRole('button', { name: '浮窗设置', exact: true });
+      assert.equal(await settings.evaluate(button => {
+        const color = getComputedStyle(button).color;
+        const dots = [...button.querySelectorAll('svg circle')];
+        return dots.filter(dot => dot.getBoundingClientRect().width > 1 && getComputedStyle(dot).fill === color).length;
+      }), 3);
+      await shot(widget, `widget-toolbar-${theme}`);
       await open('settings');
       await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ clickThrough: true }));
       await widget.locator('.wg-unlock').waitFor();

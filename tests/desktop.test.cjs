@@ -3921,14 +3921,10 @@ test("repository structure keeps production, tooling, documentation, and prototy
   ].map((entry) => assert.rejects(fs.access(path.join(root, entry)))));
 });
 
-test("Today widget selects native glass only on systems with a supported compositor API", () => {
-  assert.equal(todayWidgetBackdropKind("darwin", "25.0.0"), "vibrancy");
-  assert.equal(todayWidgetBackdropKind("win32", "10.0.19045"), "");
-  assert.equal(todayWidgetBackdropKind("win32", "10.0.22000"), "");
-  assert.equal(todayWidgetBackdropKind("win32", "10.0.22621"), "acrylic");
-  assert.equal(todayWidgetBackdropKind("win32", "10.0.26100.1"), "acrylic");
-  assert.equal(todayWidgetBackdropKind("linux", "6.8.0"), "");
-  assert.equal(todayWidgetBackdropKind("win32", "unknown"), "");
+test("Today widget uses a native backdrop only on macOS", () => {
+  assert.equal(todayWidgetBackdropKind("darwin"), "vibrancy");
+  assert.equal(todayWidgetBackdropKind("win32"), "");
+  assert.equal(todayWidgetBackdropKind("linux"), "");
 });
 
 test("Today widget preferences normalize safely and retain an intentional custom position", () => {
