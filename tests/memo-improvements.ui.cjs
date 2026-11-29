@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {launchRepository,task}=require('./electron-ui-helpers.cjs');
+const {more}=require('./workbench-helpers.cjs');
 
 (async()=>{
   const h=await launchRepository({activeTaskId:'memo',taskPane:'notes',tasks:[
@@ -13,9 +14,10 @@ const {launchRepository,task}=require('./electron-ui-helpers.cjs');
     await p.locator('[data-pane="notes"]').click();await p.waitForFunction(()=>knowledgeCurrentEntry()?.view);
     assert.equal(await p.locator('.kn-fold-toggle,.cm-foldGutter').count(),0);
     assert.equal(await p.locator('.kn-callout.is-collapsed,.kn-callout-title[aria-expanded]').count(),0);assert.ok((await p.locator('.kn-callout').innerText()).includes('始终可见的提示内容'));
-    await p.evaluate(()=>{knowledgePanels.add(knowledgeActiveDocument().id);knowledgeRefreshPanels(knowledgeActiveDocument());});
     assert.ok(await p.locator('.kn-outline-link').count());assert.equal(await p.locator('.kn-backlink').count(),0);
-    await p.evaluate(()=>{const id=knowledgeActiveDocument().id;knowledgePanels.delete(id);knowledgeBacklinkPanels.add(id);knowledgeRefreshPanels(knowledgeActiveDocument());});
+    await p.getByRole('button',{name:'关闭大纲',exact:true}).click();
+    await more(p);
+    await p.locator('[data-kn-action="backlinks"]').click();
     assert.equal(await p.locator('.kn-outline-link').count(),0);assert.equal(await p.locator('.kn-backlink').count(),1);
     await p.locator('[aria-label="关闭反向链接"]').click();
     const directory=path.join(h.profile,'notes'),secondDirectory=path.join(h.profile,'other-notes');await fs.mkdir(directory);await fs.mkdir(secondDirectory);

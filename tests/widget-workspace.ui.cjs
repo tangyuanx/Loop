@@ -273,6 +273,10 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     await page.evaluate(() => { createQuickCapture = __s7Create; });
     check('pending capture keeps a stable layout, a failed write keeps the draft, and retry stores one record');
 
+    // The widget reopens without activating the app. Bring its native window
+    // forward before using the keyboard, as a user would before renaming.
+    await native('today-widget', 'show');
+    await widget.waitForFunction(() => document.hasFocus());
     await widget.locator('[data-widget12="edit"][data-widget-id="quick-a"]').focus();
     await widget.keyboard.press('Enter');
     await widget.locator('#widget-title-input').fill('改名草稿需要保留');
