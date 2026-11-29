@@ -278,6 +278,24 @@ body .breadcrumb .manage24-inline-error {
 body .breadcrumb .manage24-inline-error:empty { display: none; }
 
 body .shell-actions { gap: 4px; flex-shrink: 0; padding: 0 16px 0 12px; }
+body .shell-actions .tb-cmdk {
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 7px 0 8px;
+  margin-right: 4px;
+  border-radius: 6px;
+  background: var(--input-surface);
+  color: var(--workspace-muted);
+  font-size: var(--type-12);
+  white-space: nowrap;
+}
+body .shell-actions .tb-cmdk:hover { background: var(--hover); color: var(--text); }
+body .tb-cmdk svg { width: 14px; height: 14px; flex: none; }
+@media (max-width: 1120px) {
+  body .tb-cmdk > span { display: none; }
+}
 body .shell-actions .topbar-util-btn {
   width: 26px;
   height: 26px;

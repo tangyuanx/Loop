@@ -8617,7 +8617,7 @@ async function action(data, event = null) {
   // recognises is executed there and re-rendered, the legacy chain below
   // keeps handling the remaining project commands.
   if (typeof shellAction === "function" && await shellAction(data, event)) {
-    if (!["note-format", "note-heading", "toggle-nav", "toggle-task-list", "toggle-task-info", "open-dock-schedule", "open-dock-priority", "open-dock-marks", "edit-node-conclusion", "toggle-done-conclusion", "select-flow-node"].includes(data.action)) render();
+    if (!["note-format", "note-heading", "toggle-nav", "toggle-task-list", "toggle-task-info", "open-command-palette", "open-dock-schedule", "open-dock-priority", "open-dock-marks", "edit-node-conclusion", "toggle-done-conclusion", "select-flow-node"].includes(data.action)) render();
     return;
   }
   state.contextMenu = null;
@@ -11309,6 +11309,12 @@ if (desktopUpdates?.onPrepareInstall) {
 window.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
 
+  if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    if (!event.repeat) shellOpenCommandPalette();
+    return;
+  }
+
   if (isKnowledgeSaveShortcut(event) && state.taskPane === "notes") {
     if (shellOverlay()?.querySelector('[data-knowledge-conflict], [data-knowledge-close]')) {
       event.preventDefault();
@@ -11377,11 +11383,6 @@ window.addEventListener("keydown", (event) => {
     shellOpenCreateDialog();
     return;
   }
-  if (event.key.toLowerCase() !== "k" || event.shiftKey || event.altKey) return;
-  const target = event.target;
-  if (target instanceof HTMLTextAreaElement || target?.isContentEditable) return;
-  event.preventDefault();
-  shellOpenCommandPalette();
 });
 
 window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener("change", () => {

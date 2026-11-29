@@ -346,6 +346,7 @@ function rendererHarness(personalTaskTrack = undefined) {
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "clock.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "shell.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "workspace.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "command-palette.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "actions.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "bulk.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "knowledge.js"), "utf8"),
@@ -353,7 +354,7 @@ function rendererHarness(personalTaskTrack = undefined) {
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "settings.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "app.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "workbench.js"), "utf8"),
-  ]).then(([documentSource, recoverySource, navigationSource, clockSource, shellSource, workspaceSource, actionsSource, bulkSource, knowledgeSource, pagesSource, settingsSource, source, workbenchSource]) => {
+  ]).then(([documentSource, recoverySource, navigationSource, clockSource, shellSource, workspaceSource, paletteSource, actionsSource, bulkSource, knowledgeSource, pagesSource, settingsSource, source, workbenchSource]) => {
       vm.runInContext(documentSource, context, {
         filename: "app/renderer/src/knowledge-document.js",
       });
@@ -373,6 +374,9 @@ function rendererHarness(personalTaskTrack = undefined) {
       });
       vm.runInContext(workspaceSource, context, {
         filename: "app/renderer/src/workspace.js",
+      });
+      vm.runInContext(paletteSource, context, {
+        filename: "app/renderer/src/command-palette.js",
       });
       vm.runInContext(actionsSource, context, {
         filename: "app/renderer/src/actions.js",
