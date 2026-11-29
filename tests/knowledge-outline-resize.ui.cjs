@@ -199,13 +199,30 @@ async function main() {
     const heading = outline.getByRole('button', {name:/^标题 14：/});
     const indentation = await outline.locator('.kn-outline-link').evaluateAll(links => links.slice(0,4).map(link => link.style.paddingLeft));
     assert.deepEqual(indentation, ['8px','20px','32px','44px']);
+    // Clicking marks the target immediately. Once the jump finishes, the
+    // outline follows the reading position, which can straddle two headings.
+    await heading.evaluate(el => {
+      globalThis.outlineHeadingActivated = false;
+      const observer = new MutationObserver(records => {
+        if (el.getAttribute('aria-current') !== 'location' && !records.some(record => record.oldValue === 'location')) return;
+        globalThis.outlineHeadingActivated = true;
+        observer.disconnect();
+      });
+      observer.observe(el, { attributes: true, attributeFilter: ['aria-current'], attributeOldValue: true });
+    });
     await heading.click();
-    // Wait for both the heading indicator and the animated document scroll.
-    const headingIndex = await heading.getAttribute('data-kn-heading');
-    await page.waitForFunction(({ id, headingIndex }) => {
+    await page.waitForFunction(() => globalThis.outlineHeadingActivated);
+    await page.waitForFunction(id => {
       const body = document.querySelector(`.knowledge-pane[data-task-id="${id}"] .knowledge-body`);
-      return body.scrollTop > 100 && body.querySelector(`[data-kn-heading="${headingIndex}"]`)?.getAttribute('aria-current') === 'location';
-    }, { id: noteId, headingIndex });
+      if (body.knowledgeOutlineJump || body.scrollTop <= 100) return false;
+      const view = knowledgeCurrentEntry(id).view;
+      const head = view.state.selection.main.head;
+      const line = view.state.doc.lineAt(head);
+      if (head !== line.from || !/^#+ 标题 14：/.test(line.text)) return false;
+      const caret = view.coordsAtPos(head, 1);
+      const viewport = body.getBoundingClientRect();
+      return caret && caret.top >= viewport.top && caret.bottom <= viewport.bottom;
+    }, noteId);
     await close();
     await wb.more(page);
     await page.locator('.wb-more-menu [data-kn-action="backlinks"]').click();
