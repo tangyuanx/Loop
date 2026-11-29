@@ -459,6 +459,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       const mixedThemes = expectBackdrop && systemTheme.dark !== (theme === 'dark');
       const softAlpha = mixedThemes ? (theme === 'dark' ? .83 : .82) : .58;
       const ultraAlpha = mixedThemes ? (theme === 'dark' ? .66 : .72) : (theme === 'dark' ? .24 : .22);
+      const trackColor = { light: 'rgb(236, 236, 239)', dark: 'rgb(42, 43, 48)' }[theme];
       for (const [mode, alpha] of [['off', 1], ['soft', softAlpha], ['ultra', ultraAlpha]]) {
         await widget.evaluate(fadeMode => personalTaskTrack.todayWidget.setPreferences({ fadeMode }), mode);
         await widget.waitForFunction(alpha => {
@@ -488,12 +489,15 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
           : 'none';
         assert.match(await title.evaluate(el => getComputedStyle(el).textShadow), new RegExp('^' + expectedTitleShadow.replace(/[()]/g, '\\$&')));
         assert.equal(await widget.locator('.wg-acts').evaluate(el => getComputedStyle(el).opacity), '0');
+        await widget.waitForFunction(color => getComputedStyle(document.querySelector('.wg-prog')).backgroundColor === color,
+          mode === 'off' ? trackColor : 'rgba(0, 0, 0, 0)');
         if (mode !== 'off') await shot(widget, `widget-fade-${theme}-${mode}`);
       }
       await widget.locator('.wg-list').hover();
       await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '1');
       await widget.waitForFunction(() => getComputedStyle(document.querySelector('.today-widget')).backgroundColor.startsWith('rgb('));
       await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-row-title')).textShadow === 'none');
+      await widget.waitForFunction(color => getComputedStyle(document.querySelector('.wg-prog')).backgroundColor === color, trackColor);
       const settings = widget.getByRole('button', { name: '浮窗设置', exact: true });
       assert.equal(await settings.evaluate(button => {
         const color = getComputedStyle(button).color;

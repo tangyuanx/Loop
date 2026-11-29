@@ -60,12 +60,14 @@ body .today-widget {
 html[data-os="windows"] body .today-widget { --widget-fade-filter: none; }
 
 body .today-widget.fade-soft:not(.is-through, :hover, .is-pinned-open, .is-dock-open, .wg-moving, :has(:focus-visible, :is(input, textarea):focus)) {
+  --widget-progress-track: transparent;
   background-color: var(--widget-mist);
   box-shadow: var(--widget-mist-shadow);
   backdrop-filter: var(--widget-fade-filter, blur(10px));
 }
 
 body .today-widget.fade-ultra:not(.is-through, :hover, .is-pinned-open, .is-dock-open, .wg-moving, :has(:focus-visible, :is(input, textarea):focus)) {
+  --widget-progress-track: transparent;
   background-color: var(--widget-ultra);
   box-shadow: var(--widget-ultra-shadow);
   backdrop-filter: var(--widget-fade-filter, blur(5px));
@@ -136,7 +138,13 @@ body .today-widget.fade-ultra:not(.is-through, :hover, .is-pinned-open, .is-dock
 .wg-act-txt[aria-pressed="true"] { background: var(--field-on); color: var(--text); }
 .today-widget :is(.wg-acts button, .wg-lane-btn, .wg-qswitch):hover { background: var(--hover); color: var(--text); }
 
-.wg-prog { flex: 0 0 2px; background: var(--line); overflow: hidden; opacity: .75; }
+.wg-prog {
+  flex: 0 0 2px;
+  background: var(--widget-progress-track, var(--line));
+  overflow: hidden;
+  opacity: .75;
+  transition: background-color 220ms ease;
+}
 .wg-prog i, .wg-dock-prog i { display: block; height: 100%; background: var(--status-done); transition: width 250ms ease, height 250ms ease; }
 .wg-list {
   flex: 1 1 auto;
