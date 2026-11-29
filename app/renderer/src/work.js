@@ -99,8 +99,10 @@
   // ------------------------------------------------------------
   // Advanced settings block
   // ------------------------------------------------------------
-  function settingsBody() {
+  function settingsBody({ inSettings = false } = {}) {
     if (!ui.enabled) {
+      if (inSettings) return shellSettingsRow("工作与成长导航", "隐藏的高级排程模块，需输入口令解锁",
+        '<button class="set-btn" type="button" data-work15="unlock-settings" aria-haspopup="dialog">解锁入口…</button>');
       const gateMarkup = ui.gateOpen
         ? `<form class="work15-gate" id="work15-unlock">
             <label for="work15-password">访问密码</label>
@@ -120,10 +122,11 @@
     const view = phaseView(data);
     const config = data.navigation.config;
     const schedule = config.schedule;
-    return `<div class="setting-row">
+    return `${inSettings ? shellSettingsRow("工作与成长导航", "已解锁，可在侧栏进入个人排程与成长时间轴",
+        '<button class="set-btn ghost" type="button" data-work15="toggle">锁定入口</button>') : `<div class="setting-row">
         <div><span class="setting-label">工作与成长导航</span></div>
         <button class="prefs-switch" type="button" role="switch" aria-label="工作与成长导航" aria-checked="true" data-work15="toggle"></button>
-      </div>
+      </div>`}
       <div class="setting-row">
         <div><span class="setting-label">当前阶段</span><p>${esc(view.state.phase?.label || "工作与成长")} · ${esc(pillHint(view.state))}</p></div>
         <button class="button" type="button" data-work15="open">查看导航</button>
@@ -330,7 +333,7 @@
     const validation = model.validateSchedule(schedule);
     ui.settingsError = validation.valid ? "" : validation.errors[0].message;
     if (ui.settingsError) {
-      const host = document.querySelector(".settings-document");
+      const host = document.querySelector("[data-settings-document]");
       if (host && typeof shellSettingsSyncControls === "function") shellSettingsSyncControls();
       return;
     }
@@ -404,15 +407,37 @@
     toast("已切换当前任务");
   }
 
+  function openSettingsUnlock() {
+    shellKnowledgeDialog("工作与成长导航", `<form id="work15-unlock" class="prefs-backup-fields">
+      <p>解锁后可在侧栏开启个人排程与成长时间轴视图。</p>
+      <label for="work15-password">访问密码</label>
+      <div class="field pw-row"><input type="password" id="work15-password" autocomplete="off" required></div>
+      <p data-work-unlock-error class="set-inline-status err" role="alert"></p>
+    </form>`, '<button class="set-btn ghost" type="button" data-action="close-dialog">取消</button><button class="set-btn primary" type="submit" form="work15-unlock">确认解锁</button>',
+    420, '[data-work15="unlock-settings"]');
+    const dialog = document.querySelector("#work15-unlock").closest(".dialog");
+    dialog.classList.add("compact-modal", "settings-backup-modal");
+    dialog.querySelector("#work15-password").focus({ preventScroll: true });
+  }
+
   async function unlock(form) {
+    if (form.getAttribute("aria-busy") === "true") return;
     const input = form.querySelector("#work15-password");
+    const error = form.querySelector("[data-work-unlock-error]");
+    form.setAttribute("aria-busy", "true");
     let ok = false;
     try { ok = await gate?.verifyPassword(input?.value || ""); } catch (_) { ok = false; }
+    form.removeAttribute("aria-busy");
+    if (!form.isConnected) return;
     if (!ok) {
       ui.gateError = "密码不正确，请重试。";
-      if (typeof shellSettingsSyncControls === "function") shellSettingsSyncControls();
+      if (error) {
+        error.textContent = ui.gateError;
+        input.focus({ preventScroll: true });
+      } else if (typeof shellSettingsSyncControls === "function") shellSettingsSyncControls();
       return;
     }
+    if (error) shellCloseOverlay({ restoreFocus: false });
     ui.enabled = true;
     globalThis.LoopUiPreferences?.update({ workNavigationEnabled: true });
     ui.gateOpen = false;
@@ -476,6 +501,10 @@
     const action = button.dataset.work15;
     ui.actionError = "";
     const data = snap();
+    if (action === "unlock-settings") {
+      openSettingsUnlock();
+      return;
+    }
     if (action === "toggle") {
       if (ui.enabled) {
         ui.enabled = false;

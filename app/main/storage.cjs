@@ -272,6 +272,8 @@ function normalizeTaskData(data) {
       nodeConclusionHintSeen: safeData.uiPreferences.nodeConclusionHintSeen === true,
       knowledgeAutoSpacing: safeData.uiPreferences.knowledgeAutoSpacing === true,
       briefSerif: safeData.uiPreferences.briefSerif !== false,
+      deadlineReminders: safeData.uiPreferences.deadlineReminders !== false,
+      deadlineReminderLead: [15, 30, 60].includes(safeData.uiPreferences.deadlineReminderLead) ? safeData.uiPreferences.deadlineReminderLead : DEFAULT_DEADLINE_REMINDER_MINUTES,
       newTaskGroup: typeof safeData.uiPreferences.newTaskGroup === "string" ? safeData.uiPreferences.newTaskGroup.slice(0, 128) : "",
     } : null,
     workNavigation: workNavigationModel.normalizeWorkNavigation(safeData.workNavigation, {

@@ -36,14 +36,14 @@ const archivedTask = (id, title, days) => ({
 
     await page.locator('[data-action="toggle-settings"]').first().click();
     await page.locator('[data-action="set-settings-page"][data-page="data"]').click();
-    const retention = page.locator('.prefs-choice[data-key="recently-deleted-retention"]');
+    const retention = page.locator('.set-choice[data-key="recently-deleted-retention"]');
     const choose = async name => {
       await retention.click();
       await page.getByRole("menuitemradio", { name, exact: true }).click();
     };
     const clean = page.getByRole("button", { name: "预览并清理…" });
     const status = page.locator("[data-retention-status]");
-    await page.waitForFunction(() => document.querySelector('.prefs-choice[data-key="recently-deleted-retention"]')?.disabled === false);
+    await page.waitForFunction(() => document.querySelector('.set-choice[data-key="recently-deleted-retention"]')?.disabled === false);
     assert.equal((await retention.textContent()).trim(), "永久保留");
     assert.equal(await clean.isDisabled(), true);
 
@@ -61,11 +61,11 @@ const archivedTask = (id, title, days) => ({
           const style = getComputedStyle(element);
           ancestors.push([style.borderColor, style.boxShadow, style.outlineWidth === "0px" ? "" : style.outlineColor]);
         }
-        return { focus, outline: own.outlineWidth, offset: own.outlineOffset, ancestors };
+        return { focus, outline: own.outlineWidth, shadow: own.boxShadow, ancestors };
       });
       assert.equal(styles.focus, true);
-      assert.equal(styles.outline, "1px");
-      assert.equal(styles.offset, "-2px");
+      assert.equal(styles.outline, "0px");
+      assert.match(styles.shadow, /inset/);
       const colors = styles.ancestors.flat().join(" ");
       for (const [, r, g, b] of colors.matchAll(/rgba?\((\d+)[, ]+(\d+)[, ]+(\d+)/g)) {
         assert.ok(!(Number(g) > Number(r) + 25 && Number(g) > Number(b) + 10), colors);
@@ -73,7 +73,7 @@ const archivedTask = (id, title, days) => ({
     }
 
     await choose("30 天");
-    await page.waitForFunction(() => document.querySelector('.prefs-choice[data-key="recently-deleted-retention"]')?.disabled === false);
+    await page.waitForFunction(() => document.querySelector('.set-choice[data-key="recently-deleted-retention"]')?.disabled === false);
     assert.equal((await retention.textContent()).trim(), "永久保留");
     assert.match((await confirmations()).at(-1).detail, /1 项已过期/);
     assert.deepEqual(await ids(), ["automatic", "manual", "restorable"]);
@@ -105,17 +105,13 @@ const archivedTask = (id, title, days) => ({
     assert.deepEqual(await ids(), ["automatic", "restorable"]);
 
     await page.getByRole("button", { name: "查看最近删除" }).click();
-    const manager = page.getByRole("dialog", { name: "最近删除" });
+    const manager = page.locator(".tr-wrap");
     await manager.getByRole("button", { name: /仍可恢复样例/ }).click();
     await manager.getByRole("button", { name: "恢复", exact: true }).click();
     await manager.getByRole("button", { name: /仍可恢复样例/ }).waitFor({ state: "hidden" });
     assert.deepEqual(await ids(), ["automatic"]);
-    await manager.getByRole("button", { name: "关闭", exact: true }).click();
+    await manager.getByRole("button", { name: /保留 30 天/ }).click();
     await manager.waitFor({ state: "hidden" });
-    if (!await retention.isVisible()) {
-      await page.locator('[data-action="toggle-settings"]').first().click();
-      await page.locator('[data-action="set-settings-page"][data-page="data"]').click();
-    }
 
     await choose("7 天");
     await status.filter({ hasText: "已设置保留 7 天" }).waitFor();

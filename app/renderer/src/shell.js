@@ -26,6 +26,13 @@ const SHELL_ICON_PATHS = {
   history: "M3 4v5h5M3 9a9 9 0 1 1 1.7 9M12 7v5l3 2",
   search: "M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
   plus: "M12 5v14M5 12h14",
+  lock: "M7 10.5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8.5 10.5v-3a3.5 3.5 0 0 1 7 0v3",
+  settingsDown: "M7 9.5l5 5 5-5",
+  settingsSun: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4L6 18M18 6l1.4-1.4",
+  settingsRefresh: "M20 12a8 8 0 1 1-2.4-5.7L20 8.5M20 4v4.5h-4.5",
+  archiveTask: "M3 13l2.5-7.5A2 2 0 0 1 7.4 4h9.2a2 2 0 0 1 1.9 1.5L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 13h5l1.5 2.5h5L16 13h5",
+  archiveNode: "M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5M3.5 4v4.5H8M12 7.5V12l3 2",
+  bug: "M12 7a4.5 4.5 0 0 1 4.5 4.5v4a4.5 4.5 0 0 1-9 0v-4A4.5 4.5 0 0 1 12 7zM9.5 7a2.5 2.5 0 0 1 5 0M3.5 13h4M16.5 13h4M5 8l2.5 1.5M19 8l-2.5 1.5M5 19l2.5-2M19 19l-2.5-2",
   trash: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
   indent: "M5 4v8h14m-5-5 5 5-5 5",
   note23Outline: "M4 5h2m4 0h10M4 12h2m4 0h10M4 19h2m4 0h10",
@@ -327,7 +334,7 @@ function renderShellTopbar(task = shellActiveTask()) {
         ${workspaceTask ? `<span class="shell-task-path" aria-label="任务分组：${escAttr(groupTitle)}" title="${escAttr(groupTitle)}"><span class="shell-group-context">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span></span><span class="topbar-focus-title">${shellIcon("chevron")}${renderShellTaskTitle(workspaceTask, "topbar")}</span>` : `<b>${esc(crumb)}</b>`}
       </div>
       <div class="shell-actions">
-        <span class="preview-date">${esc(shellDateLabel().replaceAll(" ", ""))} ${SHELL_WEEKDAY_NAMES[loopNow().getDay()]}</span>
+        ${typeof loopClockIsPreview === "function" && loopClockIsPreview() ? `<button class="preview-date is-preview" type="button" data-action="time18-clock" title="正在预览界面时间，点击修改或恢复">预览 ${esc(loopStamp().slice(0, 10))}</button>` : `<span class="preview-date">${esc(shellDateLabel().replaceAll(" ", ""))} ${SHELL_WEEKDAY_NAMES[loopNow().getDay()]}</span>`}
         <button class="icon-button topbar-util-btn" type="button" data-action="toggle-today-widget-visibility" aria-label="今日浮窗" title="今日浮窗">${shellIcon("widget")}</button>
         <button class="icon-button topbar-util-btn" type="button" data-action="toggle-theme" aria-label="${state.theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}" title="${state.theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}">${shellIcon(state.theme === "dark" ? "sun" : "moon")}</button>
         ${workspaceTask ? renderShellTaskActions(workspaceTask) : ""}

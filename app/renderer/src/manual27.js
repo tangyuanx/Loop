@@ -197,7 +197,7 @@
       render();
       if (desktopTodayWidget) void desktopTodayWidget.show().catch(error => { console.error('[manual27] widget unavailable', error); shellToast('今日浮窗未能打开，请重试'); });
     } else {
-      const pages = { 'widget-settings': 'tasks', feedback: 'help', recovery: 'data', update: 'updates' };
+      const pages = { 'widget-settings': 'tasks', feedback: 'help', recovery: 'data', update: 'updates', advanced: 'updates' };
       activeSettingsPage = pages[target] || target;
       Object.assign(state, { settingsOpen: true, calendarOpen: false, reviewOpen: false });
       render();
@@ -222,6 +222,7 @@
     event.stopImmediatePropagation();
     const action = button.dataset.manual27;
     if (action === 'open') open();
+    else if (action === 'shortcuts') open('shortcuts');
     else if (action === 'return') open(active, true);
     else if (action === 'close') {
       remember(); manualOpen = false; returnAvailable = false;
@@ -262,6 +263,6 @@
   }, true);
   globalThis.LoopManual27 = {
     open,
-    entry: () => shellSettingsRow('使用手册', '', command('open', '阅读手册', 'class="button"')),
+    entry: () => shellSettingsRow('使用手册与快捷键', '内置导航、处理流键盘流、知识笔记分屏与数据安全说明', `<div class="set-guide-acts">${command('open', `${icon('note')}打开使用手册`, 'class="set-btn"')}${command('shortcuts', '快捷键速查', 'class="set-btn ghost"')}</div>`),
   };
 })();

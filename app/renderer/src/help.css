@@ -1,9 +1,3 @@
-.help14-intro{display:flex;align-items:center;justify-content:space-between;gap:24px;padding:22px 0;border-bottom:1px solid var(--line)}
-.help14-intro p{margin:6px 0 0;color:var(--secondary);font-size:calc(12px * var(--font-scale));line-height:1.7}
-.help14-topics{margin:16px 0 28px;padding:0;list-style:none}
-.help14-topics li{border-bottom:1px solid var(--line)}
-.help14-topics button{width:100%;padding:14px 0;display:flex;align-items:center;justify-content:space-between;text-align:left;font-size:calc(12px * var(--font-scale))}
-.help14-topics p{padding:0 0 16px;margin:0;color:var(--secondary);font-size:calc(12px * var(--font-scale));line-height:1.9;max-width:68ch}
 .help14-form.dialog{width:min(620px,calc(100vw - 48px));max-height:calc(100vh - 110px);overflow:auto}
 .help14-form .dialog-head{margin-bottom:6px}
 .help14-form .help14-caption{margin:0 0 20px;color:var(--secondary);font-size:calc(12px * var(--font-scale));line-height:1.7}
@@ -24,4 +18,4 @@
 .help14-result svg{width:28px;height:28px;color:var(--green);margin-bottom:12px}
 .help14-result h3{margin:0 0 8px;font-size:calc(16px * var(--font-scale))}
 .help14-result p{color:var(--secondary);font-size:calc(12px * var(--font-scale));line-height:1.8}
-.help14-form :focus-visible{outline:2px solid var(--green);outline-offset:3px}
+.help14-form :focus-visible{outline:1px solid var(--focus-line);outline-offset:-1px}

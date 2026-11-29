@@ -3534,7 +3534,7 @@ test("Today widget loads the current workspace styles and preserves the frozen l
   assert.match(typography, /font-scale/);
 });
 
-test("settings use the selected categorized modal, grouped rows, mixed controls, and spring motion", async () => {
+test("settings use the v2 categorized workspace with card groups and desktop controls", async () => {
   const [app, styles, work, settings] = await Promise.all([
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "app.js"), "utf8"),
     rendererStyles(),
@@ -3544,12 +3544,13 @@ test("settings use the selected categorized modal, grouped rows, mixed controls,
 
   assert.match(app, /activeSettingsPage = "data"/);
   assert.match(app, /data-settings-page="\$\{value\}"/);
-  assert.match(settings, /\["tasks", "通用"[\s\S]*\["appearance", "外观"[\s\S]*\["data", "数据与备份"[\s\S]*\["updates", "软件更新"[\s\S]*\["help", "帮助与反馈"/);
-  assert.match(app, /class="settings-list"/);
-  assert.match(app, /class="settings-switch"[^>]+role="switch"/);
+  assert.match(settings, /\["tasks", "通用与任务"[\s\S]*\["appearance", "外观"[\s\S]*\["data", "数据与备份"[\s\S]*\["updates", "软件更新"[\s\S]*\["help", "帮助与反馈"/);
+  assert.match(settings, /class="set" data-current-settings=/);
+  assert.match(settings, /class="set-card"/);
+  assert.match(settings, /class="switch"[^>]+role="switch"/);
   assert.match(app, /data-action="toggle-today-widget-visibility"[^>]*aria-label="显示今日任务浮窗"/);
   assert.match(app, /if \(data\.action === "toggle-today-widget-visibility"\)[\s\S]*desktopTodayWidget\.hide\(\)[\s\S]*desktopTodayWidget\.show\(\)[\s\S]*desktopTodayWidget\.getState\(\)/);
-  assert.match(app, /data-settings-advanced-slot/);
+  assert.match(settings, /class="set-adv"/);
   assert.doesNotMatch(app, /<h2 id="settings-title">界面与数据<\/h2>/);
   // Demo phase 15 replaced the work-rhythm module: settings.js delegates to
   // work.js, which owns the schedule form, the source group select and the
@@ -4391,11 +4392,10 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
   assert.match(rendererApp, /activeTaskId: mainWindowShowsSelection\(\) \? state\.activeTaskId \|\| "" : ""/);
   assert.match(rendererApp, /window\.addEventListener\("blur", \(\) => \{[\s\S]*publishTodayWidgetSnapshot\(\)/);
   // - the live update card uses the shared check action and one delegated handler
-  assert.match(settingsSource, /function shellSettingsInfo\(label, description, value\)/);
   assert.match(settingsSource, /data-shell-update-detail/);
   assert.match(settingsSource, /function shellSettingsSyncUpdateCard\(\)/);
-  assert.match(settingsSource, /renderUpdateCheckButton\(update, \{ primary: retryCheck \}\)/);
-  assert.match(rendererApp, /update\.retryAction === "check" \? "重新检查"/);
+  assert.match(settingsSource, /renderUpdateCheckButton\(update, \{ primary: retryCheck, settings: true \}\)/);
+  assert.match(rendererApp, /update\.retryAction === "check" \? \(settings \? "重试检查" : "重新检查"\)/);
   assert.match(rendererApp, /function bindUpdateActionDelegation\(\)/);
   assert.match(rendererApp, /let lastUpdateAction = "check"/);
   assert.match(rendererApp, /const effective = action === "download" && status !== "available"/);
@@ -5102,7 +5102,6 @@ test("the frozen Demo baseline is the renderer stylesheet authority", async () =
   const phase23Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase23-frozen");
   const phase24Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase24-frozen");
   const phase25Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase25-frozen");
-  const phase26Dir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase26-frozen");
   const previousFrozenDir = path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase1-frozen");
 
   // The Demo baseline must be present verbatim and must not be edited to fit
@@ -5115,13 +5114,11 @@ test("the frozen Demo baseline is the renderer stylesheet authority", async () =
   const copied = [
     ["knowledge.css", "loop-knowledge-phase8.css"],
     ["fonts.css", "loop-settings-fonts.css"],
-    ["settings.css", "loop-settings-phase9.css"],
     ["typography.css", "loop-typography.css"],
     ["refinement.css", "loop-refinement.css"],
     ["selection.css", "loop-bulk-phase10.css"],
     ["flow.css", "loop-flow-phase11.css"],
     ["shell-refinement.css", "loop-shell-refinement.css"],
-    ["help.css", "loop-help-phase14.css"],
     ["work.css", "loop-work-phase15.css"],
     ["task-entry.css", "loop-task-phase16.css"],
     ["journey.css", "loop-journey-phase17.css"],
@@ -5133,12 +5130,11 @@ test("the frozen Demo baseline is the renderer stylesheet authority", async () =
     ["notebook23.css", "loop-notebook-phase23.css"],
     ["management24.css", "loop-management-phase24.css"],
     ["window25.css", "loop-window-phase25.css"],
-    ["recovery26.css", "loop-recovery-phase26.css"],
   ];
   for (const [target, source] of copied) {
     const [a, b] = await Promise.all([
       fs.readFile(path.join(rendererDir, "src", target), "utf8"),
-      fs.readFile(path.join(source === "loop-time-phase18.css" ? phase18Dir : source === "loop-desktop-phase19.css" ? phase19Dir : source === "loop-scale-phase20.css" ? phase20Dir : source === "loop-brief-phase21.css" ? phase21Dir : source === "loop-controls-phase22.css" ? phase22Dir : source === "loop-notebook-phase23.css" ? phase23Dir : source === "loop-management-phase24.css" ? phase24Dir : source === "loop-window-phase25.css" ? phase25Dir : source === "loop-recovery-phase26.css" ? phase26Dir : frozenDir, source), "utf8"),
+      fs.readFile(path.join(source === "loop-time-phase18.css" ? phase18Dir : source === "loop-desktop-phase19.css" ? phase19Dir : source === "loop-scale-phase20.css" ? phase20Dir : source === "loop-brief-phase21.css" ? phase21Dir : source === "loop-controls-phase22.css" ? phase22Dir : source === "loop-notebook-phase23.css" ? phase23Dir : source === "loop-management-phase24.css" ? phase24Dir : source === "loop-window-phase25.css" ? phase25Dir : frozenDir, source), "utf8"),
     ]);
     assert.equal(a, b, `src/${target} must stay byte-identical to the frozen ${source}`);
   }
@@ -5158,9 +5154,7 @@ test("the frozen Demo baseline is the renderer stylesheet authority", async () =
   assert.ok(window25Script > scripts.indexOf("management24.js"), "phase25 must load after the phase24 layer");
   assert.ok(window25Script < scripts.indexOf("work.js"), "phase25 must load before the work-navigation layer");
   assert.ok(index.includes("data-window25-enabled"), "the phase25 sheet is gated on the body flag");
-  // Phase26: the recovery sheet is the last stylesheet (so it wins exactly where
-  // it won in the Demo), it is a byte copy of the frozen stage sheet, and the
-  // recovery layer loads after phase24a's task menu and before work.js.
+  // The v2 recovery surface inherits the shared foundation and depends on the existing route wrappers.
   const recovery26Script = scripts.indexOf("recovery26.js");
   assert.ok(recovery26Script > scripts.indexOf("management24.js"), "phase26 must load after the phase24 task-menu layer");
   assert.ok(recovery26Script > scripts.indexOf("window25.js"), "phase26 must load after the phase25 render wrapper");
@@ -6334,7 +6328,7 @@ test("review ranges reject invalid bounds and include the entire end date; task 
   assert.deepEqual(harness.json("reviewTasks().map(item => item.task.id)"), ["end"]);
   assert.match(harness.evaluate("renderShellReview()"), /10\/7 – 10\/7/);
   assert.doesNotMatch(harness.evaluate("renderShellReview()"), /data-action="time18-clock"/);
-  assert.match(harness.evaluate("shellSettingsAdvanced()"), /data-action="time18-clock"/);
+  assert.match(harness.evaluate("shellSettingsUpdates()"), /data-action="time18-clock"/);
   for (const bounds of [["2026-10-08","2026-10-07"],["","2026-10-07"],["2026-02-30","2026-10-07"]]) {
     harness.evaluate(`state.reviewStartDate = ${JSON.stringify(bounds[0])}; state.reviewEndDate = ${JSON.stringify(bounds[1])}`);
     assert.equal(harness.evaluate("shellReviewRangeError()"), true);
@@ -7524,7 +7518,7 @@ test('recovery dismissal respects the destination focus and restores it on Escap
   harness.evaluate(`
     globalThis.focusCalls = 0;
     recovery26ReturnFocus = {isConnected:true,focus(){focusCalls++;}};
-    document.querySelector = selector => selector === '#overlay .recovery26-manager, #overlay .recovery26-confirm' ? {} : selector === '#overlay' ? {innerHTML:'dialog',querySelector(){return null;}} : null;
+    document.querySelector = selector => selector === '#overlay .recovery26-confirm' ? {} : selector === '#overlay' ? {innerHTML:'dialog',querySelector(){return null;}} : null;
     shellCloseOverlay({restoreFocus:false});
   `);
   assert.equal(harness.evaluate('focusCalls'), 0, 'outside click must allow focus to move to the clicked input');
@@ -7722,7 +7716,7 @@ test('update notes group skipped releases and downloaded actions require explici
   `);
   for (const markup of ['shellSettingsUpdateCardBody()', 'shellUpdatePanelBody()', 'renderUpdateSettingsControls()']) {
     const html = h.evaluate(markup);
-    assert.match(html, /data-update-action="download">下载更新/);
+    assert.match(html, /data-update-action="download">(?:<svg[^>]*>[\s\S]*?<\/svg>)?下载更新<\/button>/);
     assert.match(html, /本次涵盖 3 个版本/);
     assert.match(html, /data-update-release="0.1.12" open/);
     assert.match(html, /data-update-release="earlier"><summary>此前 2 个版本/);
@@ -7731,7 +7725,7 @@ test('update notes group skipped releases and downloaded actions require explici
     assert.match(html, /此版本未提供更新说明/);
   }
   h.evaluate(`appUpdateState = {...appUpdateState, status:'downloaded'};`);
-  assert.match(h.evaluate('shellSettingsUpdateCardBody()'), /data-update-action="install">安装并重启/);
+  assert.match(h.evaluate('shellSettingsUpdateCardBody()'), /data-update-action="install"><svg[^>]*>[\s\S]*?<\/svg>安装并重启<\/button>/);
   assert.match(h.evaluate('shellUpdatePanelBody()'), /data-update-action="install">安装并重启/);
   await h.evaluate(`runUpdateAction('download')`);
   await h.evaluate(`runUpdateAction('check')`);
@@ -7820,21 +7814,21 @@ test('interaction preferences migrate from legacy cache but restored workspace v
   const h = await rendererHarness({storage:{read:async()=>stored,write:async data=>writes.push(data)}});
   h.evaluate(`localStorage.setItem('loop.interaction28',JSON.stringify({continuous:false,follow:false})); localStorage.setItem('loop-work-rhythm-v1:enabled','1')`);
   const legacy = await h.evaluate('loadAppData()');
-  assert.deepEqual(JSON.parse(JSON.stringify(legacy.uiPreferences)), {continuous:false,follow:false,workNavigationEnabled:true,nodeConclusionHintSeen:false,knowledgeAutoSpacing:false,briefSerif:true,newTaskGroup:""});
+  assert.deepEqual(JSON.parse(JSON.stringify(legacy.uiPreferences)), {continuous:false,follow:false,workNavigationEnabled:true,nodeConclusionHintSeen:false,knowledgeAutoSpacing:false,briefSerif:true,deadlineReminders:true,deadlineReminderLead:60,newTaskGroup:""});
   stored = {tasks:[],uiPreferences:{continuous:true,follow:true,workNavigationEnabled:false}};
   const restored = await h.evaluate('loadAppData()');
-  assert.deepEqual(JSON.parse(JSON.stringify(restored.uiPreferences)), {...stored.uiPreferences,nodeConclusionHintSeen:false,knowledgeAutoSpacing:false,briefSerif:true,newTaskGroup:""});
+  assert.deepEqual(JSON.parse(JSON.stringify(restored.uiPreferences)), {...stored.uiPreferences,nodeConclusionHintSeen:false,knowledgeAutoSpacing:false,briefSerif:true,deadlineReminders:true,deadlineReminderLead:60,newTaskGroup:""});
   h.evaluate(`state.uiPreferences = normalizeUiPreferences({continuous:true,follow:true,workNavigationEnabled:false}); LoopUiPreferences.update({follow:false,knowledgeAutoSpacing:true})`);
   await h.evaluate('flushSave()');
-  assert.deepEqual(JSON.parse(JSON.stringify(writes[0].uiPreferences)), {continuous:true,follow:false,workNavigationEnabled:false,nodeConclusionHintSeen:false,knowledgeAutoSpacing:true,briefSerif:true,newTaskGroup:""});
+  assert.deepEqual(JSON.parse(JSON.stringify(writes[0].uiPreferences)), {continuous:true,follow:false,workNavigationEnabled:false,nodeConclusionHintSeen:false,knowledgeAutoSpacing:true,briefSerif:true,deadlineReminders:true,deadlineReminderLead:60,newTaskGroup:""});
 });
 
 test('changing default task range within settings keeps the current settings page visible', async () => {
   const h = await rendererHarness();
   h.evaluate(`state.settingsOpen=true; activeSettingsPage='tasks'; save=()=>{}; shellCloseOverlay=()=>{};`);
-  await h.evaluate(`shellAction({action:'set-settings-choice',key:'task-filter',value:'today'}, {})`);
+  await h.evaluate(`shellAction({action:'set-settings-choice',key:'task-filter',value:'done'}, {})`);
   assert.equal(h.evaluate('state.settingsOpen'), true);
-  assert.equal(h.evaluate('state.taskFilter'), 'today');
+  assert.equal(h.evaluate('state.taskFilter'), 'done');
 });
 
 test('native import releases the write lock on cancellation or successful rollback, and retains it after failed rollback', async () => {

@@ -45,6 +45,10 @@ body[data-window25] .app > .navigation {
   overflow: hidden;
   padding-inline: min(10px, calc(var(--shell-nav-track) / 2));
 }
+/* Settings replaces the task list that normally paints the left divider. */
+body .app.app-wide:not(.sidebar-hidden):has(> .workspace > .set[data-current-settings]) > .navigation {
+  box-shadow: inset -1px 0 0 var(--workspace-line);
+}
 body[data-window25] .app.sidebar-hidden > .navigation {
   visibility: hidden;
   transition: visibility 0s 220ms;

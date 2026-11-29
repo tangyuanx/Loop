@@ -85,7 +85,7 @@ function desktopBindReminderState() {
 function desktopSyncReminderLabels() {
   const copy = desktopReminderCopy();
   document.querySelectorAll('[data-desktop-reminder-settings] .setting-label, .desk19-deadline-status>span').forEach(node => { node.textContent = copy.label; });
-  document.querySelectorAll('[data-desktop-reminder-settings] .setting-row p').forEach(node => { node.textContent = copy.hint; });
+
 }
 
 /** The scoped row inside the deadline panel (Demo desk19-deadline-status). */
@@ -94,16 +94,10 @@ function desktopReminderStatusRow() {
   return `<div class="desk19-deadline-status">${shellIcon("bell")}<span>${esc(copy.label)}</span><button type="button" class="text-button" data-action="desk19-status">查看</button></div>`;
 }
 
-/** The settings 任务 page row. */
+/** Compact capability link below the reminder preferences. */
 function desktopReminderSettingsRow() {
-  // The demo labels the row with the capability itself (系统通知关闭 / 通知能力可用)
-  // under the 桌面提醒 heading that settings.js already renders.
   const copy = desktopReminderCopy();
-  const control = `<button class="button" type="button" data-action="desk19-status">查看状态</button>`;
-  const row = typeof shellSettingsRow === "function"
-    ? shellSettingsRow(copy.label, copy.hint, control)
-    : `<div class="setting-row"><div><span class="setting-label">${esc(copy.label)}</span><p>${esc(copy.hint)}</p></div>${control}</div>`;
-  return `<div data-desktop-reminder-settings>${row}</div>`;
+  return `<div class="set-foot-row reminder-status" data-desktop-reminder-settings><span class="setting-label">${esc(copy.label)}</span><button class="set-btn ghost" type="button" data-action="desk19-status">查看状态</button></div>`;
 }
 
 function desktopReminderMount(markup, trigger, width = 370) {
