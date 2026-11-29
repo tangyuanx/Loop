@@ -196,7 +196,8 @@ async function importedPack(run, input) {
     await page.waitForFunction(id => state.tasks.some(task => task.id === id), importedId);
     await openDialog(app, input);
     await page.getByRole('button', { name: '筛选记录', exact: true }).click();
-    await page.getByRole('button', { name: '导入分享任务包…', exact: true }).click();
+    await page.getByRole('menu', { name: '筛选与更多', exact: true })
+      .getByRole('menuitem', { name: '导入分享任务包…', exact: true }).click();
     await page.locator('#task-share-import-status').getByText(/完整任务/).waitFor();
     assert.match(await page.locator('#task-share-import-details').innerText(), /提醒关闭/);
     await page.locator('#task-share-import-title').fill('再次导入 · 独立副本');
