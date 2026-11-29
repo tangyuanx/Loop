@@ -32,6 +32,29 @@ function createManifest(directory, platform, version, sha) {
   return manifest;
 }
 
+function writeManifest(manifest) {
+  fs.mkdirSync('release-manifests', {recursive: true});
+  fs.writeFileSync(path.join('release-manifests', manifest.platform + '.json'), JSON.stringify(manifest, null, 2));
+}
+
+function readManifests() {
+  return ['macOS', 'Windows'].map(platform =>
+    JSON.parse(fs.readFileSync(path.join('release-manifests', platform + '.json'), 'utf8')));
+}
+
+function verifyPackagedCandidate(file, manifest, platform, version, sha) {
+  const assets = validateManifests([manifest], version, sha, [platform]);
+  const name = path.basename(file);
+  const expected = assets.get(name);
+  if (!expected || !name.endsWith(platform === 'macOS' ? '.zip' : '-setup.exe')) {
+    throw Error('Unexpected packaged candidate: ' + name);
+  }
+  const actual = describeFile(path.dirname(file), name);
+  if (actual.size !== expected.size || actual.sha256 !== expected.sha256 || actual.sha512 !== expected.sha512) {
+    throw Error('Packaged candidate digest or size mismatch: ' + name);
+  }
+}
+
 function validateManifests(manifests, version, sha, platforms = ['macOS', 'Windows']) {
   const expected = platforms.flatMap(platform => requiredNames(platform, version)), assets = new Map();
   if (manifests.length !== platforms.length || new Set(manifests.map(m => m.platform)).size !== platforms.length) throw Error('Missing or duplicate platform manifests');
@@ -122,11 +145,29 @@ async function ensureReleaseTag(api, tag, sha) {
 }
 
 async function run(command) {
-  if (process.env.GITHUB_ACTIONS !== 'true') throw Error('Release mutation is restricted to GitHub Actions');
+  if (process.env.GITHUB_ACTIONS !== 'true') throw Error('Release commands are restricted to GitHub Actions');
   const repo = process.env.GITHUB_REPOSITORY, sha = process.env.GITHUB_SHA, version = require('../package.json').version;
+  if (!/^[a-f0-9]{40}$/.test(sha || '') || execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim() !== sha) {
+    throw Error('Checkout does not match the release commit');
+  }
+  if (command === 'manifest') {
+    writeManifest(createManifest(path.resolve('release'), process.env.RELEASE_PLATFORM, version, sha));
+    return;
+  }
+  if (command === 'verify-candidate') {
+    const [file, manifestFile, platform] = process.argv.slice(3);
+    verifyPackagedCandidate(file, JSON.parse(fs.readFileSync(manifestFile, 'utf8')), platform, version, sha);
+    console.log(`Verified ${path.basename(file)} against the publication manifest.`);
+    return;
+  }
+  if (command === 'verify') {
+    const assets = validateManifests(readManifests(), version, sha);
+    console.log(`Validated ${assets.size} assets and both update feeds for ${sha}.`);
+    return;
+  }
+
   const tag = resolveReleaseTag(process.env.GITHUB_REF_NAME, process.env.GITHUB_REF_TYPE, version);
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '') || !/^[a-f0-9]{40}$/.test(sha || '') || tag !== 'v' + version || !process.env.GH_TOKEN) throw Error('Invalid release identity or missing workflow token');
-  if (execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim() !== sha) throw Error('Checkout does not match the release commit');
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '') || !process.env.GH_TOKEN) throw Error('Invalid release identity or missing workflow token');
   const api = async (route, method = 'GET', body) => {
     const response = await fetch(`https://api.github.com/repos/${repo}/${route}`, {
       method, headers: {Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json', 'Cache-Control': 'no-cache'},
@@ -172,12 +213,10 @@ async function run(command) {
       const remote = uploaded.assets.find(a => a.name === asset.name);
       if (!remote || remote.state !== 'uploaded' || remote.size !== asset.size || remote.digest !== 'sha256:' + asset.sha256) throw Error('Uploaded asset failed server digest verification: ' + asset.name);
     }
-    fs.mkdirSync('release-manifests', {recursive: true});
-    fs.writeFileSync(path.join('release-manifests', platform + '.json'), JSON.stringify(manifest, null, 2));
+    writeManifest(manifest);
     console.log(`Verified ${manifest.assets.length} ${platform} assets in draft ${tag}.`);
   } else if (command === 'publish') {
-    const manifests = ['macOS', 'Windows'].map(platform => JSON.parse(fs.readFileSync(path.join('release-manifests', platform + '.json'), 'utf8')));
-    const assets = validateManifests(manifests, version, sha), release = await getRelease();
+    const assets = validateManifests(readManifests(), version, sha), release = await getRelease();
     validateRemoteRelease(release, assets, tag);
     let latest;
     try { latest=await api('releases/latest'); }
@@ -186,8 +225,8 @@ async function run(command) {
     const published = await api('releases/' + release.id, 'PATCH', {tag_name:tag, draft: false, make_latest: shouldMakeLatest(version,latest?.tag_name) ? 'true' : 'false'});
     if (published.draft) throw Error('Release is still a draft');
     console.log(`Published ${tag}: ${assets.size} verified assets; ${published.html_url}`);
-  } else throw Error('Expected prepare, upload or publish');
+  } else throw Error('Expected prepare, upload, publish, manifest, verify or verify-candidate');
 }
 
-module.exports = {requiredNames, createManifest, validateManifests, validateRemoteRelease, findRelease, resolveReleaseTag, ensureReleaseTag, assertReleaseTag, shouldMakeLatest};
+module.exports = {requiredNames, createManifest, validateManifests, verifyPackagedCandidate, validateRemoteRelease, findRelease, resolveReleaseTag, ensureReleaseTag, assertReleaseTag, shouldMakeLatest};
 if (require.main === module) run(process.argv[2]).catch(error => {console.error(error.message); process.exitCode = 1;});

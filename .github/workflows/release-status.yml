@@ -21,6 +21,7 @@ concurrency:
 
 jobs:
   maintain:
+    if: github.event_name != 'workflow_run' || !startsWith(github.event.workflow_run.head_branch, 'codex/release-validation/')
     runs-on: ubuntu-latest
     steps:
       # Use trusted main, including when a historical release run is retried.

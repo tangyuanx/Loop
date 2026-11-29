@@ -1,0 +1,53 @@
+name: Prepare the verified release application
+description: Download and verify the same native archive or installer used for publication
+inputs:
+  platform:
+    description: Release platform (macOS or Windows)
+    required: true
+  install:
+    description: Install the Windows app or leave the installer for the upgrade test
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Download the packaged application
+      uses: actions/download-artifact@v4
+      with:
+        name: release-candidate-${{ inputs.platform }}
+        path: ${{ runner.temp }}/loop-release-candidate
+    - name: Verify and extract the macOS application
+      if: inputs.platform == 'macOS'
+      shell: bash
+      run: |
+        candidate="$RUNNER_TEMP/loop-release-candidate"
+        version=$(node -p "require('./package.json').version")
+        arch=$(node -p "process.arch")
+        archive="$candidate/release/Loop-$version-$arch.zip"
+        node tools/release-draft.cjs verify-candidate "$archive" "$candidate/release-manifests/macOS.json" macOS
+        destination="$RUNNER_TEMP/loop-release-app"
+        mkdir -p "$destination"
+        ditto -x -k "$archive" "$destination"
+        executable="$destination/Loop.app/Contents/MacOS/Loop"
+        test -x "$executable"
+        echo "LOOP_APP_EXECUTABLE=$executable" >> "$GITHUB_ENV"
+    - name: Verify the Windows installer
+      if: inputs.platform == 'Windows'
+      shell: pwsh
+      run: |
+        $candidate = Join-Path $env:RUNNER_TEMP 'loop-release-candidate'
+        $version = node -p "require('./package.json').version"
+        $installer = Join-Path $candidate "release/Loop-$version-x64-setup.exe"
+        $manifest = Join-Path $candidate 'release-manifests/Windows.json'
+        node tools/release-draft.cjs verify-candidate $installer $manifest Windows
+        if ($LASTEXITCODE -ne 0) { throw 'Candidate installer verification failed.' }
+        "LOOP_CANDIDATE_INSTALLER=$installer" >> $env:GITHUB_ENV
+    - name: Install the verified Windows application
+      if: inputs.platform == 'Windows' && inputs.install == 'true'
+      shell: pwsh
+      run: |
+        $destination = Join-Path $env:RUNNER_TEMP 'loop-release-app'
+        $process = Start-Process -FilePath $env:LOOP_CANDIDATE_INSTALLER -ArgumentList @('/S', "/D=$destination") -Wait -PassThru
+        if ($process.ExitCode -ne 0) { throw "Windows installer failed: $($process.ExitCode)" }
+        $executable = Join-Path $destination 'Loop.exe'
+        if (-not (Test-Path -LiteralPath $executable -PathType Leaf)) { throw 'Packaged Loop.exe is missing.' }
+        "LOOP_APP_EXECUTABLE=$executable" >> $env:GITHUB_ENV

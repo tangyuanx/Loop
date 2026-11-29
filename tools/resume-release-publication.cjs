@@ -6,6 +6,16 @@ const {execFileSync} = require('node:child_process');
 const {findRelease, requiredNames, validateManifests, validateRemoteRelease, shouldMakeLatest, assertReleaseTag} = require('./release-draft.cjs');
 const {managedDraft, statusMarker} = require('./maintain-release-drafts.cjs');
 
+const legacyPreparation = 'Check source and prepare unpublished release';
+const parallelPreparation = 'Check source and prepare draft (parallel gates)';
+const platforms = ['macOS', 'Windows'];
+const taskShareGates = platforms.map(platform => `Verify task package on ${platform}`);
+const parallelGates = [parallelPreparation, 'Windows installer upgrade', ...platforms.flatMap(platform => [
+  `Native desktop checks (${platform})`,
+  `Packaged knowledge (${platform}, editing)`,
+  `Packaged knowledge (${platform}, documents)`,
+])];
+
 function orphanedCandidate(release, tag, sha) {
   if (!release.draft || release.prerelease || release.author?.login !== 'github-actions[bot]' ||
       !/^untagged-[a-f0-9]+$/.test(release.tag_name) || release.target_commitish !== sha ||
@@ -31,7 +41,16 @@ async function verifiedPublication(api, repo, request) {
   const run = runs.sort((a,b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))[0];
   if (!run || run.conclusion !== 'failure') throw Error('No failed final publication to resume');
   const jobs = (await api('actions/runs/' + run.id + '/jobs?filter=latest&per_page=100')).jobs;
-  for (const name of ['Check source and prepare unpublished release', 'Release macOS', 'Release Windows']) {
+  const isParallelRelease = jobs.some(job => parallelGates.includes(job.name));
+  const required = platforms.map(platform => `Release ${platform}`);
+  if (isParallelRelease) {
+    required.push(...parallelGates, ...taskShareGates);
+  } else {
+    required.push(legacyPreparation);
+    // Older candidate runs may predate cross-platform task-package checks.
+    if (jobs.some(job => taskShareGates.includes(job.name))) required.push(...taskShareGates);
+  }
+  for (const name of required) {
     const matches = jobs.filter(job => job.name === name);
     if (matches.length !== 1 || matches[0].status !== 'completed' || matches[0].conclusion !== 'success') throw Error('Required gate did not succeed: ' + name);
   }

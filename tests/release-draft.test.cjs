@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
-const {requiredNames, createManifest, validateManifests, validateRemoteRelease, findRelease, resolveReleaseTag, ensureReleaseTag, shouldMakeLatest} = require('../tools/release-draft.cjs');
+const {requiredNames, createManifest, validateManifests, verifyPackagedCandidate, validateRemoteRelease, findRelease, resolveReleaseTag, ensureReleaseTag, shouldMakeLatest} = require('../tools/release-draft.cjs');
 const {maintainReleaseDrafts, statusMarker} = require('../tools/maintain-release-drafts.cjs');
 const {verifiedPublication, publishVerified} = require('../tools/resume-release-publication.cjs');
 const version = '0.1.239', sha = 'a'.repeat(40), tag = 'v' + version;
@@ -50,11 +50,24 @@ function fixture(t) {
   });
   const assets = validateManifests(manifests, version, sha);
   const remote = {tag_name:tag, draft:true, assets:[...assets.values()].map(a => ({name:a.name, size:a.size, digest:'sha256:' + a.sha256, state:'uploaded'}))};
-  return {manifests, assets, remote};
+  return {directory, manifests, assets, remote};
 }
 
 test('both platforms provide all 12 real-byte-verified draft assets', t => {
   const {assets, remote} = fixture(t); assert.equal(assets.size, 12); validateRemoteRelease(remote, assets, tag);
+});
+test('packaged checks use the installer and archive verified for publication', t => {
+  const {directory, manifests} = fixture(t);
+  for (const [platform, name] of [['macOS', `Loop-${version}-arm64.zip`], ['Windows', `Loop-${version}-x64-setup.exe`]]) {
+    const file = path.join(directory, platform, name);
+    const manifest = manifests.find(item => item.platform === platform);
+    verifyPackagedCandidate(file, manifest, platform, version, sha);
+    assert.throws(() => verifyPackagedCandidate(file, manifest, platform, version, 'b'.repeat(40)), /commit/);
+    const original = fs.readFileSync(file);
+    original[0] ^= 1;
+    fs.writeFileSync(file, original);
+    assert.throws(() => verifyPackagedCandidate(file, manifest, platform, version, sha), /digest/);
+  }
 });
 test('publication recovery reuses the original verified candidate and cleans its failure label',async t=>{
   const f=publicationFixture(t),candidate=await verifiedPublication(f.api,f.repo,'codex/release-resume/'+tag);
@@ -68,6 +81,29 @@ test('publication recovery refuses failed native gates and active retries',async
   await assert.rejects(verifiedPublication(f.api,f.repo,tag),/Required gate/);assert.deepEqual(f.writes,[]);
   f.state.jobs.find(j=>j.name==='Release Windows').conclusion='success';f.state.run.status='in_progress';
   await assert.rejects(verifiedPublication(f.api,f.repo,tag),/still active/);
+});
+test('publication recovery requires every parallel gate and rejects missing or duplicated checks', async t => {
+  const f = publicationFixture(t);
+  f.state.jobs[0].name = 'Check source and prepare draft (parallel gates)';
+  const parallelSteps = [
+    'Windows installer upgrade',
+    'Native desktop checks (macOS)', 'Native desktop checks (Windows)',
+    'Packaged knowledge (macOS, editing)', 'Packaged knowledge (macOS, documents)',
+    'Packaged knowledge (Windows, editing)', 'Packaged knowledge (Windows, documents)',
+    'Verify task package on macOS', 'Verify task package on Windows',
+  ];
+  for (const name of parallelSteps) f.state.jobs.push({name, status: 'completed', conclusion: 'success'});
+  assert.equal((await verifiedPublication(f.api, f.repo, tag)).runId, f.state.run.id);
+  for (const name of parallelSteps) {
+    const index = f.state.jobs.findIndex(job => job.name === name);
+    const [job] = f.state.jobs.splice(index, 1);
+    await assert.rejects(verifiedPublication(f.api, f.repo, tag), {message: `Required gate did not succeed: ${name}`});
+    f.state.jobs.push(job);
+  }
+  const upgrade = f.state.jobs.find(job => job.name === 'Windows installer upgrade');
+  f.state.jobs.push(upgrade);
+  await assert.rejects(verifiedPublication(f.api, f.repo, tag), /Required gate.*Windows installer upgrade/);
+  assert.deepEqual(f.writes, []);
 });
 test('publication recovery rejects foreign workflows, repositories and refs',async t=>{
   const f=publicationFixture(t);
