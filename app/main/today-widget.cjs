@@ -32,7 +32,7 @@ const DEFAULT_PREFERENCES = Object.freeze({
   alwaysOnTop: true,
   launchWithApp: true,
   visible: true,
-  fadeMode: "soft",
+  fadeMode: "off",
   docked: false,
   height: 340,
   // The Demo sizes the panel from its own content (the list body is capped at

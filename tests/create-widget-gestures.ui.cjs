@@ -250,9 +250,9 @@ if ($result -ne 0) { throw "DwmGetWindowAttribute failed: $result" }
     const header = await widget.locator('.wg-bar').boundingBox();
     const middle = { x: header.x + header.width / 2, y: header.y + 3 };
     await widget.mouse.move(0, 0);
-    await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '0');
+    await widget.waitForFunction(() => !document.querySelector('.today-widget').matches(':hover'));
     await widget.mouse.move(middle.x, middle.y);
-    await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '1');
+    await widget.waitForFunction(() => document.querySelector('.wg-bar').matches(':hover'));
     assert.equal(await app.evaluate(() => globalThis.lastWidgetIgnore), false);
     await widget.mouse.down();
     await widget.mouse.move(middle.x + 52, middle.y + 36);

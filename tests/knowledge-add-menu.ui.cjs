@@ -6,7 +6,8 @@ async function main(){
  const run=await launchRepository({activeTaskId:'owner',taskPane:'notes',tasks:[task('owner',{notes:'# 原笔记\n\n原文'})]},'add-note-menu');
  try{
   const {app,page}=run;await page.locator('[data-pane=notes]').click();await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);
-  const plus=()=>page.getByRole('button',{name:'新建笔记',exact:true});
+  const plus=()=>page.locator('button.kn-document-new');
+  assert.match(await page.locator('[data-wb-action="more"] use').getAttribute('href'),/#more-horizontal$/);
   const menu=page.getByRole('menu',{name:'更多笔记操作'});
   const open=async()=>{await wb.more(page);await menu.getByRole('menuitem',{name:'打开 Markdown 文件…'}).click();};
   const original=await page.evaluate(()=>({count:knowledgeAllDocuments().length,id:knowledgeActiveDocument().id}));

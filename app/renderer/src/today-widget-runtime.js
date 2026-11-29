@@ -15,6 +15,7 @@
     bolt: "m13 2-8 12h6l-1 8 9-12h-6l1-8z",
   };
   const icon = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+  const settingsIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="./src/assets/feather/feather-sprite.svg#more-horizontal"></use></svg>';
   const gripIcon = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 3h.01M5 8h.01M5 13h.01M10 3h.01M10 8h.01M10 13h.01" stroke-linecap="round"/></svg>';
 
   const host = document.querySelector("#widget-host");
@@ -22,7 +23,7 @@
   const root = document.documentElement;
 
   let prefs = {
-    position: "top-right", fadeMode: "soft", docked: false,
+    position: "top-right", fadeMode: "off", docked: false,
     clickThrough: false, launchWithApp: true, autoHeight: true, height: 0, customBounds: null,
   };
   let snapshot = { date: "", activeTaskId: "", completedToday: 0, completedItems: [], appearance: {}, items: [], quickCaptures: [], groups: [] };
@@ -159,7 +160,7 @@
         ${through ? '<button class="wg-unlock" data-action="widget-through" title="点击或按 ⌘ / Ctrl + Shift + T 退出穿透">恢复</button>' : `<div class="wg-acts">
           <button class="wg-act-txt" data-action="widget-through" title="光标靠近自动避让 · ⌘ / Ctrl + Shift + T">穿透</button>
           <button class="wg-act-txt" data-action="dock-widget" aria-pressed="${prefs.docked}" title="${prefs.docked ? "退出贴边" : "吸附右边缘，划过自动展开"}">${prefs.docked ? "固定" : "贴边"}</button>
-          <button class="wg-icon" data-action="widget-preferences" aria-label="浮窗设置" aria-haspopup="dialog" aria-expanded="${surfaceKind === "settings"}">${icon("more")}</button>
+          <button type="button" class="wg-icon" data-action="widget-preferences" aria-label="浮窗设置" title="浮窗设置" aria-haspopup="dialog" aria-expanded="${surfaceKind === "settings"}">${settingsIcon}</button>
           <button class="wg-icon" data-action="toggle-widget" aria-label="隐藏今日浮窗" title="隐藏浮窗">${icon("close")}</button>
         </div>`}
       </header>
@@ -328,7 +329,7 @@
     const position = ["top-left", "top-right", "bottom-left", "bottom-right", "custom"].includes(next.position) ? next.position : "top-right";
     prefs = {
       position,
-      fadeMode: ["off", "ultra"].includes(next.fadeMode) ? next.fadeMode : "soft",
+      fadeMode: ["soft", "ultra"].includes(next.fadeMode) ? next.fadeMode : "off",
       backdropAppearance: ["light", "dark"].includes(next.backdropAppearance) ? next.backdropAppearance : "",
       docked: next.docked === true,
       clickThrough: next.clickThrough === true,

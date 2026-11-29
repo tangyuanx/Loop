@@ -51,7 +51,7 @@
       <input id="widget12-${key}" type="checkbox" role="switch" data-widget12-preference="${key}" ${checked ? "checked" : ""}>
     </label>`;
     return `<section class="surface-popover wg-pop" role="dialog" tabindex="0" aria-label="浮窗设置">
-      <div class="wg-setting-group">
+      <div class="wg-setting-group wg-fade-setting">
         <div class="wg-setting-head"><span>移开自动淡化</span><span class="wg-setting-note">${settings.fadeMode === "off" ? "关闭" : "悬停即清晰"}</span></div>
         <div class="wg-fade-segment" role="group" aria-label="移开自动淡化">${choices("fade", fades, settings.fadeMode)}</div>
       </div>

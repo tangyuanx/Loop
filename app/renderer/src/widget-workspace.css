@@ -123,14 +123,11 @@ body .today-widget.fade-ultra:not(.is-through, :hover, .is-pinned-open, .is-dock
   align-items: center;
   gap: 2px;
   margin-left: auto;
-  opacity: 0;
-  transition: opacity 160ms ease;
 }
-.today-widget:is(:hover, :has(:focus-visible, :is(input, textarea):focus), .is-pinned-open, .is-dock-open, .wg-moving) .wg-acts { opacity: 1; }
 .wg-acts :is(.wg-icon, .wg-act-txt) { height: 21px; color: var(--workspace-muted); border-radius: 5px; }
 .wg-acts .wg-icon { width: 21px; }
 .wg-act-txt { padding: 0 6px; white-space: nowrap; font-size: calc(11px * var(--font-scale, 1)); }
-.wg-act-txt[aria-pressed="true"] { background: var(--field-on); color: var(--text); }
+.wg-acts button:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--field-on); color: var(--text); }
 .today-widget :is(.wg-acts button, .wg-lane-btn, .wg-qswitch):hover { background: var(--hover); color: var(--text); }
 
 .wg-prog { flex: 0 0 2px; background: var(--line); overflow: hidden; opacity: .75; }
@@ -411,29 +408,46 @@ body #surface-host .dialog .widget-surface-feedback { margin: 12px 0; }
 body #surface-host [aria-busy="true"] { cursor: progress; }
 
 body #surface-host:has(.wg-pop) { overflow-x: hidden; scrollbar-width: none; }
-body #surface-host .wg-pop { display: flex; flex-direction: column; gap: 9px; max-width: none; padding: 10px 12px; border-radius: 10px; }
+body #surface-host .wg-pop { display: flex; flex-direction: column; gap: 9px; max-width: none; padding: 10px 12px; border-radius: 10px; background: var(--surface-raised); }
 body #surface-host .wg-pop:focus { outline: none; }
 .wg-setting-group { display: grid; gap: 5px; }
 .wg-setting-head, .wg-pop .wg-setting-switch { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .wg-setting-head, .wg-pop .wg-setting-switch, .wg-pop button { font-size: calc(12px * var(--font-scale, 1)); }
 .wg-setting-note { color: var(--workspace-muted); font-size: calc(10.5px * var(--font-scale, 1)); }
-.wg-fade-segment, .wg-pos-grid { display: grid; gap: 4px; }
-.wg-fade-segment { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; background: var(--field); padding: 2px; border-radius: 6px; }
-.wg-pos-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.wg-pop :is(.wg-fade-segment, .wg-pos-grid) button { border-radius: 5px; color: var(--secondary); }
-.wg-fade-segment button { height: 22px; }
-.wg-pos-grid button { height: 26px; }
-.wg-pos-grid button { background: var(--field); }
-.wg-pop :is(.wg-fade-segment, .wg-pos-grid) button:hover { color: var(--text); background: var(--field-on); }
+.wg-fade-setting { gap: 7px; padding: 3px 0 8px; border-bottom: 1px solid var(--line); }
+.wg-fade-setting .wg-setting-head { color: var(--workspace-muted); }
+.wg-fade-setting .wg-setting-note { color: var(--workspace-faint); font-family: var(--font-mono); }
+.wg-fade-segment {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--field);
+}
+.wg-pop .wg-fade-segment button {
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--workspace-muted);
+  transition: background 100ms, color 100ms;
+}
+.wg-pop .wg-fade-segment button:hover { color: var(--text); }
 .wg-pop .wg-fade-segment button[aria-pressed="true"] {
-  background: var(--workspace-list);
+  --wg-segment-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+  background: var(--stage-card-bg);
   color: var(--text);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .08);
+  font-weight: 560;
+  box-shadow: var(--wg-segment-shadow);
 }
 body #surface-host .wg-fade-segment button:focus-visible {
   outline: none;
-  box-shadow: inset 0 -1px var(--focus-line-strong);
+  box-shadow: inset 0 -1px var(--focus-line-strong), var(--wg-segment-shadow, 0 0 transparent);
 }
+.wg-pos-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.wg-pop .wg-pos-grid button { height: 26px; border-radius: 5px; background: var(--field); color: var(--secondary); }
+.wg-pop .wg-pos-grid button:hover { color: var(--text); background: var(--field-on); }
 .wg-pop .wg-pos-grid button[aria-pressed="true"] { background: var(--accent-position-soft); color: var(--accent-position); }
 .wg-pop .wg-setting-switch { cursor: pointer; min-height: 21px; margin: 0; }
 body #surface-host .wg-setting-switch input {

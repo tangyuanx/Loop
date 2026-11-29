@@ -29,10 +29,17 @@ body .navigation {
 
 /* Clean crisp three-column dividers (Redesign v2) */
 body[data-window25] .app {
+  --shell-header-height: 48px;
   --shell-nav-track: calc(var(--nav-width) * var(--shell-nav-open));
+  grid-template-rows: var(--shell-header-height) minmax(0, 1fr);
   position: relative;
   background: var(--workspace-canvas);
   transition: --shell-nav-open 220ms cubic-bezier(.3, .7, .2, 1);
+}
+/* The native buttons paint above the page. Keep the divider in the next
+   pixel after the overlay, across the full row, including its right edge. */
+:root[data-platform="win32"] body[data-window25]:not([data-window25-fullscreen]) .app {
+  --shell-header-height: max(48px, calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px) + 1px));
 }
 body[data-window25] .app.sidebar-hidden { --shell-nav-open: 0; }
 body[data-window25]:not(.wb-focus) .app:not(.app-wide):not(.task-focus) {
@@ -69,7 +76,7 @@ body[data-window25] .app .topbar .brand {
   background: var(--repository-nav);
   box-shadow: inset -1px 0 0 var(--workspace-line);
   margin-bottom: -1px;
-  height: 49px;
+  height: calc(var(--shell-header-height) + 1px);
 }
 body[data-window25]:not(.wb-focus) .app:not(.app-wide):not(.list-collapsed) .task-list-pane {
   grid-column: 2;
@@ -89,8 +96,8 @@ body .app.list-collapsed .shell-list-header {
   display: none;
 }
 body[data-window25] .app:not(.app-wide):not(.list-collapsed) .task-list-pane .list-heading {
-  height: 48px;
-  min-height: 48px;
+  height: var(--shell-header-height);
+  min-height: var(--shell-header-height);
   padding: 0 10px;
   -webkit-app-region: drag;
   app-region: drag;
@@ -119,7 +126,7 @@ body .shell-list-header {
   justify-content: flex-end;
   flex: 0 0 var(--list-header-width);
   width: var(--list-header-width);
-  height: 48px;
+  height: var(--shell-header-height, 48px);
   padding: 0 12px;
   box-sizing: border-box;
   position: relative;
@@ -267,7 +274,7 @@ body[data-window25] .breadcrumb .manage24-title-input {
 }
 body .breadcrumb .manage24-inline-error {
   position: fixed;
-  top: 48px;
+  top: var(--shell-header-height, 48px);
   padding: 6px 10px;
   border: 1px solid var(--line);
   border-radius: 6px;

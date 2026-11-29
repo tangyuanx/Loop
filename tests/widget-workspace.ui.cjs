@@ -118,6 +118,10 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     widget.setDefaultTimeout(10000); widget.on('pageerror', e => report.errors.push(e.message));
     await widget.locator('.today-widget').waitFor();
     await widget.locator('[data-widget-row="overdue"]').waitFor();
+    assert.equal(await widget.evaluate(async () => (await personalTaskTrack.todayWidget.getState()).fadeMode), 'off');
+    assert.equal(await widget.locator('.today-widget:is(.fade-soft, .fade-ultra)').count(), 0);
+    assert.equal((await backdrop())?.visible ?? false, false);
+    assert.match(await widget.locator('[data-action="widget-preferences"] use').getAttribute('href'), /#more-horizontal$/);
     const systemTheme = await app.evaluate(({ nativeTheme }) => ({
       reducedTransparency: nativeTheme.prefersReducedTransparency,
       dark: nativeTheme.shouldUseDarkColors,
@@ -416,11 +420,33 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       assert.match(focused[1].shadow, /0px -1px 0px 0px inset/);
       await shot(widget, `widget-${theme}-${scale}`);
       await open('settings');
-      for (const [mode, label] of [['off', '实体'], ['soft', '轻雾'], ['ultra', '极淡']]) {
+      for (const [mode, label] of [['off', '实体'], ['ultra', '极淡'], ['soft', '轻雾']]) {
         const choice = surface.getByRole('button', { name: label, exact: true });
         await choice.press('Enter');
         await surface.waitForFunction(mode => document.querySelector(`[data-widget12="fade"][data-value="${mode}"]`)?.ariaPressed === 'true', mode);
         assert.equal(await surface.evaluate(() => document.activeElement.dataset.value), mode);
+        const selected = await choice.evaluate(button => {
+          const style = getComputedStyle(button);
+          const other = getComputedStyle(button.parentElement.querySelector('[aria-pressed="false"]'));
+          return {
+            fill: style.backgroundColor,
+            text: style.color,
+            weight: style.fontWeight,
+            radius: style.borderRadius,
+            shadow: style.boxShadow,
+            idleFill: other.backgroundColor,
+            idleWeight: other.fontWeight,
+            activeCount: button.parentElement.querySelectorAll('[aria-pressed="true"]').length,
+          };
+        });
+        assert.equal(selected.fill, theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(35, 36, 40)');
+        assert.equal(selected.text, theme === 'light' ? 'rgb(27, 28, 32)' : 'rgb(231, 231, 234)');
+        assert.equal(selected.weight, '560');
+        assert.equal(selected.radius, '4px');
+        assert.match(selected.shadow, /rgba\(0, 0, 0, 0\.08\) 0px 1px 2px 0px/);
+        assert.equal(selected.idleFill, 'rgba(0, 0, 0, 0)');
+        assert.equal(selected.idleWeight, '400');
+        assert.equal(selected.activeCount, 1);
       }
       // Change appearance while the auxiliary window is already open.
       const nextTheme = theme === 'light' ? 'dark' : 'light';
@@ -430,6 +456,8 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       await surface.waitForFunction(t => document.documentElement.dataset.theme === t, theme);
       const appearance = await Promise.all([page, widget, surface].map(p => p.evaluate(() => ({ theme: document.documentElement.dataset.theme, scale: getComputedStyle(document.documentElement).getPropertyValue('--font-scale').trim(), sans: getComputedStyle(document.documentElement).getPropertyValue('--sans').trim(), dpr: devicePixelRatio }))));
       assert.equal(new Set(appearance.map(v => JSON.stringify({ theme: v.theme, scale: v.scale, sans: v.sans }))).size, 1);
+      await surface.locator('.wg-pop').focus();
+      await surface.mouse.move(0, 0);
       await shot(surface, `settings-${theme}-${scale}`); await close();
       await native('today-widget', 'show');
       await widget.waitForFunction(() => document.hasFocus());
@@ -456,7 +484,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       await widget.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
       await widget.evaluate(() => document.activeElement?.blur());
       await widget.mouse.move(0, 0);
-      await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '0');
+      await widget.waitForFunction(() => !document.querySelector('.today-widget').matches(':hover'));
       const mixedThemes = expectBackdrop && systemTheme.dark !== (theme === 'dark');
       const softAlpha = mixedThemes ? (theme === 'dark' ? .83 : .82) : .58;
       const ultraAlpha = mixedThemes ? (theme === 'dark' ? .66 : .72) : (theme === 'dark' ? .24 : .22);
@@ -483,10 +511,23 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
           ? (theme === 'dark' ? 'rgba(0, 0, 0, 0.85)' : 'rgba(255, 255, 255, 0.75)')
           : 'none';
         assert.match(await title.evaluate(el => getComputedStyle(el).textShadow), new RegExp('^' + expectedTitleShadow.replace(/[()]/g, '\\$&')));
-        assert.equal(await widget.locator('.wg-acts').evaluate(el => getComputedStyle(el).opacity), '0');
+        const controls = await widget.locator('.wg-acts').evaluate(toolbar => {
+          const appearance = selector => {
+            const button = toolbar.querySelector(selector);
+            const style = getComputedStyle(button);
+            return [style.color, style.backgroundColor, style.width, style.height];
+          };
+          return {
+            opacity: getComputedStyle(toolbar).opacity,
+            settings: appearance('[data-action="widget-preferences"]'),
+            close: appearance('[data-action="toggle-widget"]'),
+          };
+        });
+        assert.equal(controls.opacity, '1');
+        assert.deepEqual(controls.settings, controls.close);
+        assert.equal(controls.settings[1], 'rgba(0, 0, 0, 0)');
       }
       await widget.locator('.wg-list').hover();
-      await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '1');
       await widget.waitForFunction(() => getComputedStyle(document.querySelector('.today-widget')).backgroundColor.startsWith('rgb('));
       await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-row-title')).textShadow === 'none');
       await open('settings');

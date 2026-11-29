@@ -490,6 +490,7 @@ test("topbar shows a read-only task path and editable title, without duplicate s
   assert.match(topbar, /data-action="edit-task-title"/);
   assert.doesNotMatch(topbar, /data-action="toggle-task-group-select"/);
   assert.match(topbar, /data-action="share-task" data-task-id="header-task"/);
+  assert.match(topbar, /data-action="open-task-menu"[^>]*><svg[^>]*><use href="[^"]+#more-horizontal"/);
   assert.doesNotMatch(topbar, /data-action="(?:toggle-task-done|toggle-settings)"/);
   const navigation = harness.evaluate("renderShellNavigation()");
   assert.match(navigation, /class="brand">\s*<button[^>]*data-action="toggle-nav"/);
@@ -3937,7 +3938,7 @@ test("Today widget preferences normalize safely and retain an intentional custom
     alwaysOnTop: true,
     launchWithApp: true,
     visible: true,
-    fadeMode: "soft",
+    fadeMode: "off",
     docked: false,
     height: 340,
     autoHeight: true,
@@ -3960,7 +3961,7 @@ test("Today widget preferences normalize safely and retain an intentional custom
     alwaysOnTop: false,
     launchWithApp: false,
     visible: false,
-    fadeMode: "soft",
+    fadeMode: "off",
     docked: false,
     height: 348,
     autoHeight: true,
@@ -3971,8 +3972,9 @@ test("Today widget preferences normalize safely and retain an intentional custom
   });
   assert.equal(normalizeTodayWidgetPreferences({ position: "custom" }).position, "top-right");
   assert.equal(normalizeTodayWidgetPreferences({ fadeMode: "off" }).fadeMode, "off");
+  assert.equal(normalizeTodayWidgetPreferences({ fadeMode: "soft" }).fadeMode, "soft");
   assert.equal(normalizeTodayWidgetPreferences({ fadeMode: "ultra" }).fadeMode, "ultra");
-  assert.equal(normalizeTodayWidgetPreferences({ fadeMode: "unknown" }).fadeMode, "soft");
+  assert.equal(normalizeTodayWidgetPreferences({ fadeMode: "unknown" }).fadeMode, "off");
   assert.equal(normalizeTodayWidgetPreferences({ docked: true }).docked, true);
   assert.equal(normalizeTodayWidgetPreferences({ docked: true, clickThrough: true }).docked, false);
   assert.equal(normalizeTodayWidgetPreferences({ height: 90 }).height, 150);
