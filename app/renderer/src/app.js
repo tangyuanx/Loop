@@ -303,6 +303,7 @@ let state = {
   taskFocus: false,
   calendarOpen: false,
   calendarView: "month",
+  calendarUnscheduledOpen: true,
   reviewOpen: false,
   feedbackOpen: false,
   feedbackDraft: createEmptyFeedbackDraft(),
@@ -315,6 +316,7 @@ let state = {
 // RUNTIME VARIABLES
 // ============================================================
   reviewPreset: "week",
+  reviewOpenFilter: "all",
   todayFilter: "all",
   todayDoneOpen: true,
   // Phase20: the task brief is collapsed while a node record is open and can be
@@ -6849,7 +6851,7 @@ function bindTaskRepositoryRows(scope = document) {
     });
     if (element.getAttribute("role") === "button") {
       element.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
+        if (event.target !== element || (event.key !== "Enter" && event.key !== " ")) return;
         event.preventDefault();
         event.stopPropagation();
         action(element.dataset, event);
@@ -8908,8 +8910,7 @@ async function action(data, event = null) {
   if (data.action === "select-calendar-date") {
     const selected = normalizeTaskDateFilter(data.date);
     if (selected) {
-      state.calendarSelectedDate = selected;
-      state.calendarMonth = `${selected.slice(0, 7)}-01`;
+      shellSelectCalendarDate(selected);
     }
   }
   if (data.action === "apply-calendar-date") {
@@ -8960,13 +8961,14 @@ async function action(data, event = null) {
   }
   if (data.action === "open-review-task") openTaskFromGlobalList(data.taskId);
   if (data.action === "return-global-page" && state.globalListReturn) {
-    const { context, focusSelector } = state.globalListReturn;
+    const { context, focusSelector, flowOptions } = state.globalListReturn;
+    if (flowOptions) ({ shellReviewOnly, shellHideCompletedNodes } = flowOptions);
     const { scroll, ...values } = context;
     Object.assign(state, values);
     state.globalListReturn = null;
     window.requestAnimationFrame(() => {
       for (const entry of scroll) document.querySelector(`.${entry.className.split(/\s+/).filter(Boolean).join(".")}`)?.scrollTo({ top: entry.top });
-      document.querySelector(focusSelector)?.focus({ preventScroll: true });
+      (document.querySelector(focusSelector) || document.querySelector("[data-cal-drop].selected, .review-v2-head [aria-pressed=true]"))?.focus({ preventScroll: true });
     });
   }
   if (data.action === "reload-app") window.location.reload();
@@ -9161,8 +9163,9 @@ async function shareTask(taskId) {
   }
 }
 
-async function exportTaskMarkdown(title, markdown) {
-  if (desktopExport?.taskDocument) return desktopExport.taskDocument({ taskTitle: title, markdown, html: renderMarkdown(markdown) });
+async function exportTaskMarkdown(title, markdown, { format, documentKind } = {}) {
+  if (desktopExport?.taskDocument) return desktopExport.taskDocument({ taskTitle: title, markdown,
+    html: format === "md" ? undefined : renderMarkdown(markdown), format, documentKind });
   const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   try {
@@ -9296,6 +9299,7 @@ function rememberGlobalListReturn(focusSelector) {
     route: state.calendarOpen ? "calendar" : "review",
     context: shellCaptureJourneyContext(),
     focusSelector,
+    flowOptions: { shellReviewOnly, shellHideCompletedNodes },
   };
 }
 
@@ -9307,7 +9311,7 @@ function openTaskFromGlobalList(taskId, nodeId = "", options = {}) {
   const fromPage = state.calendarOpen || state.reviewOpen;
   const fromSettings = state.settingsOpen;
   if (fromPage) {
-    rememberGlobalListReturn(`[data-action="${state.calendarOpen ? "open-calendar-task" : "open-review-task"}"][data-task-id="${escSelectorValue(taskId)}"]`);
+    rememberGlobalListReturn(options.returnFocus || `[data-action="${state.calendarOpen ? "open-calendar-task" : "open-review-task"}"][data-task-id="${escSelectorValue(taskId)}"]`);
     state.captureSourceFilter = "all";
     state.taskPane = "flow";
     state.settingsOpen = false;
