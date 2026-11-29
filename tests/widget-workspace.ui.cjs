@@ -114,6 +114,9 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     widget.setDefaultTimeout(10000); widget.on('pageerror', e => report.errors.push(e.message));
     await widget.locator('.today-widget').waitFor();
     await widget.locator('[data-widget-row="overdue"]').waitFor();
+    assert.equal(await widget.evaluate(async () => (await personalTaskTrack.todayWidget.getState()).fadeMode), 'off');
+    assert.equal(await widget.locator('.today-widget:is(.fade-soft, .fade-ultra)').count(), 0);
+    await assertSinglePanel();
     assert.equal((await widget.locator('.today-widget').boundingBox()).width, 268);
     assert.deepEqual(await widget.locator('[data-widget-row]').evaluateAll(rows => rows.slice(0, 2).map(row => row.dataset.widgetRow)), ['overdue', 'due']);
     assert.equal((await widget.locator('[data-widget-row="overdue"]').boundingBox()).height, 28);
@@ -405,11 +408,33 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       assert.match(focused[1].shadow, /0px -1px 0px 0px inset/);
       await shot(widget, `widget-${theme}-${scale}`);
       await open('settings');
-      for (const [mode, label] of [['off', '实体'], ['soft', '轻雾'], ['ultra', '极淡']]) {
+      for (const [mode, label] of [['off', '实体'], ['ultra', '极淡'], ['soft', '轻雾']]) {
         const choice = surface.getByRole('button', { name: label, exact: true });
         await choice.press('Enter');
         await surface.waitForFunction(mode => document.querySelector(`[data-widget12="fade"][data-value="${mode}"]`)?.ariaPressed === 'true', mode);
         assert.equal(await surface.evaluate(() => document.activeElement.dataset.value), mode);
+        const selected = await choice.evaluate(button => {
+          const style = getComputedStyle(button);
+          const other = getComputedStyle(button.parentElement.querySelector('[aria-pressed="false"]'));
+          return {
+            fill: style.backgroundColor,
+            text: style.color,
+            weight: style.fontWeight,
+            radius: style.borderRadius,
+            shadow: style.boxShadow,
+            idleFill: other.backgroundColor,
+            idleWeight: other.fontWeight,
+            activeCount: button.parentElement.querySelectorAll('[aria-pressed="true"]').length,
+          };
+        });
+        assert.equal(selected.fill, theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(35, 36, 40)');
+        assert.equal(selected.text, theme === 'light' ? 'rgb(27, 28, 32)' : 'rgb(231, 231, 234)');
+        assert.equal(selected.weight, '560');
+        assert.equal(selected.radius, '4px');
+        assert.match(selected.shadow, /rgba\(0, 0, 0, 0\.08\) 0px 1px 2px 0px/);
+        assert.equal(selected.idleFill, 'rgba(0, 0, 0, 0)');
+        assert.equal(selected.idleWeight, '400');
+        assert.equal(selected.activeCount, 1);
       }
       // Change appearance while the auxiliary window is already open.
       const nextTheme = theme === 'light' ? 'dark' : 'light';
@@ -419,6 +444,8 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       await surface.waitForFunction(t => document.documentElement.dataset.theme === t, theme);
       const appearance = await Promise.all([page, widget, surface].map(p => p.evaluate(() => ({ theme: document.documentElement.dataset.theme, scale: getComputedStyle(document.documentElement).getPropertyValue('--font-scale').trim(), sans: getComputedStyle(document.documentElement).getPropertyValue('--sans').trim(), dpr: devicePixelRatio }))));
       assert.equal(new Set(appearance.map(v => JSON.stringify({ theme: v.theme, scale: v.scale, sans: v.sans }))).size, 1);
+      await surface.locator('.wg-pop').focus();
+      await surface.mouse.move(0, 0);
       await shot(surface, `settings-${theme}-${scale}`); await close();
       await native('today-widget', 'show');
       await widget.waitForFunction(() => document.hasFocus());
@@ -484,11 +511,21 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
         if (mode !== 'off') await shot(widget, `widget-fade-${theme}-${mode}`);
       }
       await widget.locator('.wg-list').hover();
-      await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '1');
       await widget.waitForFunction(() => getComputedStyle(document.querySelector('.today-widget')).backgroundColor.startsWith('rgb('));
       await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-row-title')).textShadow === 'none');
       await widget.waitForFunction(color => getComputedStyle(document.querySelector('.wg-prog')).backgroundColor === color, trackColor);
       const settings = widget.getByRole('button', { name: '浮窗设置', exact: true });
+      const toolbar = widget.locator('.wg-acts');
+      await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '1');
+      const controls = await toolbar.evaluate(element => {
+        const appearance = selector => {
+          const style = getComputedStyle(element.querySelector(selector));
+          return [style.color, style.backgroundColor, style.width, style.height];
+        };
+        return [appearance('[data-action="widget-preferences"]'), appearance('[data-action="toggle-widget"]')];
+      });
+      assert.deepEqual(controls[0], controls[1]);
+      assert.equal(controls[0][1], 'rgba(0, 0, 0, 0)');
       assert.equal(await settings.evaluate(button => {
         const color = getComputedStyle(button).color;
         const dots = [...button.querySelectorAll('svg circle')];

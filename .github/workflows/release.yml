@@ -79,6 +79,11 @@ jobs:
           node tests/knowledge-outline-resize.ui.cjs
           node tests/node-interactions.ui.cjs
           node tests/flow-completed-filter.ui.cjs
+      - name: Check the Windows title bar and workspace layout
+        if: runner.os == 'Windows'
+        env:
+          LOOP_TEST_SCREENSHOT_DIR: ${{ runner.temp }}/native-evidence/title-bar
+        run: npm run test:ui:product
       - name: Preserve native desktop failure evidence
         if: failure()
         uses: actions/upload-artifact@v4

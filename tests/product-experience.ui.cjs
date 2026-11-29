@@ -107,7 +107,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await page.locator('#create-form').waitFor(); await page.keyboard.press('Escape');
     assert.equal(await page.locator('#create-form').count(), 0);
     await page.keyboard.press('Control+k');
-    const commandSearch = page.getByRole('searchbox', { name: '搜索任务或输入命令' });
+    const commandSearch = page.locator('.command-palette').getByRole('combobox');
     await commandSearch.waitFor();
     assert.equal(await commandSearch.evaluate(input => input === document.activeElement), true);
     await commandSearch.press('Escape');
@@ -175,7 +175,19 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
         assert.equal(row.width, row.parent);
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-      assert.equal(await page.locator('.topbar').evaluate(e => e.getBoundingClientRect().height), 48);
+      const chrome = await page.locator('.topbar').evaluate(bar => {
+        const rect = bar.getBoundingClientRect();
+        const border = parseFloat(getComputedStyle(bar).borderBottomWidth);
+        const overlay = navigator.windowControlsOverlay;
+        const caption = document.documentElement.dataset.platform === 'win32' && overlay?.visible
+          ? overlay.getTitlebarAreaRect() : null;
+        return { height: rect.height, edge: innerWidth - rect.right, border, lineTop: rect.bottom - border,
+          captionBottom: caption ? caption.y + caption.height : 0 };
+      });
+      assert.ok(Math.abs(chrome.edge) < 0.5, JSON.stringify(chrome));
+      assert.ok(chrome.border > 0, JSON.stringify(chrome));
+      if (chrome.captionBottom) assert.ok(chrome.lineTop >= chrome.captionBottom - 0.5, JSON.stringify(chrome));
+      else assert.equal(chrome.height, 48);
       if (process.env.LOOP_TEST_SCREENSHOT_DIR) { await fs.mkdir(process.env.LOOP_TEST_SCREENSHOT_DIR, { recursive: true }); await page.screenshot({ path: path.join(process.env.LOOP_TEST_SCREENSHOT_DIR, `product-${theme}-${width}.png`) }); }
     }
     assert.deepEqual(run.errors, []);

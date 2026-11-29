@@ -3061,7 +3061,8 @@ async function shellAction(data, event) {
       return true;
     }
     case "load-classic-example":
-      await shellLoadClassicExample();
+      if (window.personalTaskTrack?.taskShare?.importDefaultExample) await importDefaultExampleTaskFromApp();
+      else await shellLoadClassicExample();
       return true;
     case "reset-appearance":
       state.theme = "light";

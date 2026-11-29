@@ -48,7 +48,7 @@ async function main() {
   };
   const close = () => page.keyboard.press('Escape');
   const settings = async section => {
-    if (!await page.locator('.settings-layout').count()) await page.locator('[data-action="toggle-settings"]').click();
+    if (!await page.locator('.set[data-current-settings]').count()) await page.locator('[data-action="toggle-settings"]').click();
     await page.locator(`[data-action="set-settings-page"][data-page="${section}"]`).click();
   };
   try {
@@ -105,9 +105,12 @@ async function main() {
       assert.match(await form.locator('.bak-scope').innerText(), /加密备份包含任务/);
       await assertNeutral(page, '#backup-export-password');
       await assertNeutral(page, '#backup-export-confirmation');
+      assert.equal(await exportBackup.isDisabled(), true);
+      await form.locator('[name=password]').fill('12345');
+      assert.match(await form.locator('[data-backup-validation]').textContent(), /不少于 6 位/);
       await form.locator('[name=password]').fill('示例密码123');
       await form.locator('[name=confirmation]').fill('不同密码123');
-      await exportBackup.click();
+      assert.equal(await exportBackup.isDisabled(), true);
       assert.match(await form.locator('[data-backup-validation]').textContent(), /不一致/);
       await form.locator('[data-password-visibility]').click();
       assert.equal(await form.locator('[name=password]').getAttribute('type'), 'text');

@@ -23,7 +23,7 @@
   const root = document.documentElement;
 
   let prefs = {
-    position: "top-right", fadeMode: "soft", docked: false,
+    position: "top-right", fadeMode: "off", docked: false,
     clickThrough: false, launchWithApp: true, autoHeight: true, height: 0, customBounds: null,
   };
   let snapshot = { date: "", activeTaskId: "", completedToday: 0, completedItems: [], appearance: {}, items: [], quickCaptures: [], groups: [] };
@@ -328,7 +328,7 @@
     const position = ["top-left", "top-right", "bottom-left", "bottom-right", "custom"].includes(next.position) ? next.position : "top-right";
     prefs = {
       position,
-      fadeMode: ["off", "ultra"].includes(next.fadeMode) ? next.fadeMode : "soft",
+      fadeMode: ["soft", "ultra"].includes(next.fadeMode) ? next.fadeMode : "off",
       docked: next.docked === true,
       clickThrough: next.clickThrough === true,
       launchWithApp: next.launchWithApp !== false,

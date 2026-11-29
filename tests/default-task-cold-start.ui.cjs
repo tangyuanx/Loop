@@ -153,8 +153,9 @@ async function main() {
     await assertImported(page, 3);
 
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
-    await page.getByRole('searchbox', { name: '搜索任务或输入命令' }).fill('#127');
-    await page.getByRole('button', { name: /载入经典示例任务（#127）/ }).click();
+    const palette = page.locator('.command-palette');
+    await palette.getByRole('combobox').fill('>经典示例');
+    await palette.getByRole('option', { name: /载入经典示例任务（#127）/ }).click();
     await assertImported(page, 4);
     await page.locator('.navigation').getByRole('button', { name: '未分组', exact: true }).click();
     await page.getByRole('heading', { name: '「未分组」还没有任务' }).waitFor();

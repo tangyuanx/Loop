@@ -47,7 +47,7 @@
     {id:'widget',group:'任务与处理',title:'今日浮窗',keys:'桌面 置顶 穿透 透明度 大小 拖动 速记',lead:'在主窗口之外，就近查看今天要处理的任务。任务和速记各有自己的页签。',sections:[
       section('打开并使用浮窗',paragraph('点击主窗口顶部的<strong>今日任务浮窗</strong>入口。任务页签显示今日任务，可以完成记录、调整顺序或回到主窗口继续处理。浮窗不显示其他分组的全部任务。'),'widget'),
       section('在速记页签快速记录',paragraph('切换到<strong>速记</strong>页签后，底部显示速记输入区。输入内容并按 Enter 添加；Shift + Enter 换行。速记之后可以转换为正式任务。'),'widget'),
-      section('调整浮窗',paragraph('顶部齿轮打开浮窗设置，调整置顶、鼠标穿透、透明度等偏好。拖动标题区域移动浮窗，拖动边缘调整大小；设置入口与关闭按钮始终保留。')+note('鼠标穿透后，点击会落到浮窗后面的窗口。使用 <kbd data-manual27-shortcut="passthrough"></kbd> 切换穿透；也可以回到主窗口的任务与浮窗设置中调整。'),'widget-settings'),
+      section('调整浮窗',paragraph('点击顶部「⋯」打开浮窗设置，调整置顶、鼠标穿透、透明度等偏好。拖动标题区域移动浮窗，拖动边缘调整大小；设置入口与关闭按钮始终保留。')+note('鼠标穿透后，点击会落到浮窗后面的窗口。使用 <kbd data-manual27-shortcut="passthrough"></kbd> 切换穿透；也可以回到主窗口的任务与浮窗设置中调整。'),'widget-settings'),
       section('键盘调整顺序',paragraph('聚焦记录的拖动手柄后，使用 <kbd>Alt + ↑</kbd> / <kbd>Alt + ↓</kbd> 调整顺序。聚焦记录后，<kbd>Shift + F10</kbd> 可以打开记录操作菜单。'),'widget')
     ]},
     {id:'calendar',group:'任务与处理',title:'日历与回顾',keys:'月份 完成 历史 时间线 日期',lead:'日历看安排，回顾看结果。它们仍然使用任务中的时间与记录，无需维护另一套数据。',sections:[

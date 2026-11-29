@@ -39,7 +39,7 @@ body { font-size: var(--type-13); line-height: 1.5; font-weight: 400; font-synth
 /* Dense list, tree and input controls use the clean regular (400) face so
    multi-DPI CJK glyphs never synthesize blurry strokes. Structural headings
    (task-title, list-heading h2, page-heading h1, dialog titles) retain weight. */
-body :is(button:where(:not(.title-edit, .pane-tab.active, .filter-tab.active, .entry16-submit)),
+body :is(button:where(:not(.title-edit, .pane-tab.active, .filter-tab.active, .entry16-submit, .wg-fade-segment [aria-pressed="true"])),
   input:where(:not(.kn-table-cell-editor, .manage24-title-input)),
   select,
   textarea:where(:not(.kn-table-cell-editor)),

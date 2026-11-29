@@ -40,7 +40,7 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
   }, { action, value });
   try {
     await page.locator('[data-action="add-task"]').click();
-    assert.deepEqual(await form.locator('.entry16-attributes button').allTextContents(), ['今日', '分组', '截止', '优先级', '循环']);
+    assert.deepEqual(await form.locator('.entry16-attributes button').allTextContents(), ['未分组', '优先级 · 中', '截止日期', '加入今日', '卡住', '稍后', '循环']);
     await section.waitFor({ state: 'hidden' });
     await page.locator('#create-title').fill('创建草稿');
     await page.locator('#create-description').fill('保留第一行\n背景第二行');
@@ -196,9 +196,9 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
     const header = await widget.locator('.wg-bar').boundingBox();
     const middle = { x: header.x + header.width / 2, y: header.y + 3 };
     await widget.mouse.move(0, 0);
-    await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '0');
+    await widget.waitForFunction(() => !document.querySelector('.today-widget').matches(':hover'));
     await widget.mouse.move(middle.x, middle.y);
-    await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '1');
+    await widget.waitForFunction(() => document.querySelector('.wg-bar').matches(':hover'));
     assert.equal(await app.evaluate(() => globalThis.lastWidgetIgnore), false);
     await widget.mouse.down();
     await widget.mouse.move(middle.x + 52, middle.y + 36);
