@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { launchRepository, task } = require('./electron-ui-helpers.cjs');
-const { todayWidgetBackdropKind } = require('../app/main/today-widget.cjs');
 const evidence = path.resolve(process.env.LOOP_WIDGET_QA_DIR || '.local-review/frontend-remediation/stage-07/ui');
 const report = { checks: [], layouts: [], inputs: [], errors: [], limitations: ['physical cross-monitor/DPI', 'human IME and pointer feel'] };
 const dueAt = days => {
@@ -45,16 +44,13 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     if (action === 'front') return { topmost: win.isAlwaysOnTop(), visible: win.isVisible(), focused: win.isFocused() };
     return true;
   }, { which, action, value });
-  const backdrop = () => app.evaluate(({ BaseWindow }) => {
-    const window = BaseWindow.getAllWindows().find(w => w.getTitle() === '今日浮窗背景');
-    return window ? {
-      bounds: window.getBounds(),
-      visible: window.isVisible(),
-      focusable: window.isFocusable(),
-      topmost: window.isAlwaysOnTop(),
-      shadow: window.hasShadow(),
-    } : null;
-  });
+  const assertSinglePanel = async () => {
+    const windows = await app.evaluate(({ BaseWindow, BrowserWindow }) => {
+      const ids = new Set(BrowserWindow.getAllWindows().map(window => window.id));
+      return BaseWindow.getAllWindows().filter(window => !ids.has(window.id) && window.isVisible()).map(window => window.getTitle());
+    });
+    assert.deepEqual(windows, [], 'the panel is the only native surface behind its content');
+  };
   const open = async (kind, id = '') => {
     const result = await widget.evaluate(async ({ kind, id }) => {
       const panel = document.querySelector('.today-widget').getBoundingClientRect();
@@ -118,12 +114,6 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     widget.setDefaultTimeout(10000); widget.on('pageerror', e => report.errors.push(e.message));
     await widget.locator('.today-widget').waitFor();
     await widget.locator('[data-widget-row="overdue"]').waitFor();
-    const systemTheme = await app.evaluate(({ nativeTheme }) => ({
-      reducedTransparency: nativeTheme.prefersReducedTransparency,
-      dark: nativeTheme.shouldUseDarkColors,
-    }));
-    const backdropKind = todayWidgetBackdropKind();
-    const expectBackdrop = Boolean(backdropKind) && !systemTheme.reducedTransparency;
     assert.equal((await widget.locator('.today-widget').boundingBox()).width, 268);
     assert.deepEqual(await widget.locator('[data-widget-row]').evaluateAll(rows => rows.slice(0, 2).map(row => row.dataset.widgetRow)), ['overdue', 'due']);
     assert.equal((await widget.locator('[data-widget-row="overdue"]').boundingBox()).height, 28);
@@ -456,36 +446,36 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       await widget.evaluate(() => document.activeElement?.blur());
       await widget.mouse.move(0, 0);
       await widget.waitForFunction(() => getComputedStyle(document.querySelector('.wg-acts')).opacity === '0');
-      const mixedThemes = expectBackdrop && systemTheme.dark !== (theme === 'dark');
-      const softAlpha = mixedThemes ? (theme === 'dark' ? .83 : .82) : .58;
-      const ultraAlpha = mixedThemes ? (theme === 'dark' ? .66 : .72) : (theme === 'dark' ? .24 : .22);
+      const ultraAlpha = theme === 'dark' ? .16 : .14;
       const trackColor = { light: 'rgb(236, 236, 239)', dark: 'rgb(42, 43, 48)' }[theme];
-      for (const [mode, alpha] of [['off', 1], ['soft', softAlpha], ['ultra', ultraAlpha]]) {
+      for (const [mode, alpha] of [['off', 1], ['soft', .58], ['ultra', ultraAlpha]]) {
         await widget.evaluate(fadeMode => personalTaskTrack.todayWidget.setPreferences({ fadeMode }), mode);
         await widget.waitForFunction(alpha => {
-          const color = getComputedStyle(document.querySelector('.today-widget')).backgroundColor;
-          return alpha === 1 ? color.startsWith('rgb(') : color.endsWith(`, ${alpha})`);
+          const { backgroundColor, boxShadow } = getComputedStyle(document.querySelector('.today-widget'));
+          return (alpha === 1 ? backgroundColor.startsWith('rgb(') : backgroundColor.endsWith(`, ${alpha})`))
+            && (alpha < .2 ? boxShadow === 'none' : boxShadow !== 'none');
         }, alpha);
-        const windows = process.platform === 'win32';
-        const expectedBlur = windows ? 'none' : { off: 'none', soft: 'blur(10px)', ultra: 'blur(5px)' }[mode];
-        await widget.waitForFunction(blur => getComputedStyle(document.querySelector('.today-widget')).backdropFilter === blur, expectedBlur);
-        if (expectBackdrop && mode !== 'off') {
-          const bounds = await native('today-widget', 'bounds');
-          assert.deepEqual(await backdrop(), {
-            bounds: { x: bounds.x + 23, y: bounds.y + 23, width: 266, height: bounds.height - 60 },
-            visible: true,
-            focusable: false,
-            topmost: true,
-            shadow: false,
-          });
-        } else {
-          const layer = await backdrop();
-          if (windows) assert.equal(layer, null, 'Windows uses a single translucent panel');
-          else assert.equal(layer?.visible ?? false, false);
-        }
+        await assertSinglePanel();
+        const panelStyle = await widget.locator('.today-widget').evaluate(panel => {
+          const style = getComputedStyle(panel);
+          return {
+            backdrop: style.backdropFilter,
+            border: style.borderWidth,
+            corners: [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomLeftRadius, style.borderBottomRightRadius],
+            outline: style.outlineStyle,
+            shadow: style.boxShadow,
+            surroundingBackgrounds: [panel.parentElement, document.body, document.documentElement].map(element => getComputedStyle(element).backgroundColor),
+          };
+        });
+        assert.equal(panelStyle.backdrop, 'none');
+        assert.equal(panelStyle.border, '0px');
+        assert.deepEqual(panelStyle.corners, Array(4).fill('11px'));
+        assert.equal(panelStyle.outline, 'none');
+        if (mode === 'ultra') assert.equal(panelStyle.shadow, 'none');
+        assert.deepEqual(panelStyle.surroundingBackgrounds, Array(3).fill('rgba(0, 0, 0, 0)'));
         const title = widget.locator('.wg-row-title').first();
         const expectedTitleShadow = mode === 'ultra'
-          ? (theme === 'dark' ? 'rgba(0, 0, 0, 0.85)' : 'rgba(255, 255, 255, 0.75)')
+          ? (theme === 'dark' ? 'rgba(0, 0, 0, 0.92)' : 'rgba(255, 255, 255, 0.9)')
           : 'none';
         assert.match(await title.evaluate(el => getComputedStyle(el).textShadow), new RegExp('^' + expectedTitleShadow.replace(/[()]/g, '\\$&')));
         assert.equal(await widget.locator('.wg-acts').evaluate(el => getComputedStyle(el).opacity), '0');
@@ -509,7 +499,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ clickThrough: true }));
       await widget.locator('.wg-unlock').waitFor();
       assert.equal((await native('widget-surface', 'front')).visible, false);
-      assert.equal((await backdrop())?.visible ?? false, false);
+      await assertSinglePanel();
       await widget.waitForFunction(() => {
         const style = getComputedStyle(document.querySelector('.today-widget'));
         return style.backgroundColor === 'rgba(0, 0, 0, 0)' && style.boxShadow === 'none';
@@ -535,17 +525,14 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     }
     await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ alwaysOnTop: false }));
     assert.equal((await native('today-widget', 'front')).topmost, false);
-    if (expectBackdrop) assert.equal((await backdrop()).topmost, false);
     await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ alwaysOnTop: true }));
     assert.equal((await native('today-widget', 'front')).topmost, true);
     await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ docked: true }));
-    assert.equal((await backdrop())?.visible ?? false, false);
     await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ docked: false }));
-    if (expectBackdrop) assert.equal((await backdrop()).visible, true);
     await page.evaluate(() => personalTaskTrack.todayWidget.hide());
-    assert.equal((await backdrop())?.visible ?? false, false);
+    assert.equal((await native('today-widget', 'front')).visible, false);
     await page.evaluate(() => personalTaskTrack.todayWidget.show());
-    if (expectBackdrop) assert.equal((await backdrop()).visible, true);
+    assert.equal((await native('today-widget', 'front')).visible, true);
     await widget.evaluate(() => personalTaskTrack.todayWidget.openMain('quick-b'));
     await page.waitForFunction(() => state.activeTaskId === 'quick-b');
     assert.equal((await native('index', 'front')).visible, true);

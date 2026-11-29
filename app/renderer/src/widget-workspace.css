@@ -12,12 +12,11 @@ body :is(.today-widget, #surface-host) {
 
 body .today-widget {
   --widget-solid: var(--canvas);
-  --widget-solid-shadow: 0 0 0 .5px rgba(0, 0, 0, .13), 0 16px 40px -14px rgba(0, 0, 0, .26);
+  --widget-solid-shadow: 0 10px 28px -10px rgba(0, 0, 0, .24);
   --widget-mist: rgba(255, 255, 255, .58);
-  --widget-ultra: rgba(255, 255, 255, .22);
-  --widget-mist-shadow: 0 0 0 .5px rgba(0, 0, 0, .07), 0 8px 24px -12px rgba(0, 0, 0, .14);
-  --widget-ultra-shadow: 0 0 0 .5px rgba(0, 0, 0, .05);
-  --widget-ultra-title-shadow: 0 1px 6px rgba(255, 255, 255, .75);
+  --widget-ultra: rgba(255, 255, 255, .14);
+  --widget-mist-shadow: 0 6px 18px -9px rgba(0, 0, 0, .15);
+  --widget-ultra-text-shadow: 0 0 2px rgba(255, 255, 255, .9), 0 1px 5px rgba(255, 255, 255, .55);
   --widget-hud-halo: rgba(255, 255, 255, .95);
   --widget-hud-edge: rgba(255, 255, 255, .9);
   position: relative;
@@ -29,49 +28,32 @@ body .today-widget {
   background: var(--widget-solid);
   box-shadow: var(--widget-solid-shadow);
   transition: background-color 220ms ease, box-shadow 220ms ease, opacity 220ms ease,
-    transform 240ms cubic-bezier(.22, 1, .36, 1), backdrop-filter 220ms ease;
+    transform 240ms cubic-bezier(.22, 1, .36, 1);
 }
 
 [data-theme="dark"] body .today-widget {
   --widget-solid: #26272b;
-  --widget-solid-shadow: 0 0 0 .5px rgba(255, 255, 255, .1), 0 18px 44px -12px rgba(0, 0, 0, .62);
+  --widget-solid-shadow: 0 10px 28px -10px rgba(0, 0, 0, .54);
   --widget-mist: rgba(34, 35, 40, .58);
-  --widget-ultra: rgba(24, 25, 28, .24);
-  --widget-mist-shadow: 0 0 0 .5px rgba(255, 255, 255, .07), 0 8px 24px -12px rgba(0, 0, 0, .4);
-  --widget-ultra-shadow: 0 0 0 .5px rgba(255, 255, 255, .06);
-  --widget-ultra-title-shadow: 0 1px 6px rgba(0, 0, 0, .85);
+  --widget-ultra: rgba(24, 25, 28, .16);
+  --widget-mist-shadow: 0 6px 18px -9px rgba(0, 0, 0, .34);
+  --widget-ultra-text-shadow: 0 0 2px rgba(0, 0, 0, .92), 0 1px 5px rgba(0, 0, 0, .65);
   --widget-hud-halo: rgba(13, 14, 16, .95);
   --widget-hud-edge: rgba(13, 14, 16, .9);
 }
 
-/* macOS materials follow the system appearance. Preserve legibility when
- * Loop is explicitly using the opposite theme. */
-[data-theme="dark"][data-widget-backdrop="light"] body .today-widget {
-  --widget-mist: rgba(34, 35, 40, .83);
-  --widget-ultra: rgba(24, 25, 28, .66);
-}
-
-[data-theme="light"][data-widget-backdrop="dark"] body .today-widget {
-  --widget-mist: rgba(255, 255, 255, .82);
-  --widget-ultra: rgba(255, 255, 255, .72);
-}
-
-/* Windows uses the panel's tint as its only background across the rounded surface. */
-html[data-os="windows"] body .today-widget { --widget-fade-filter: none; }
-
+/* One rounded panel tint composites directly over the desktop in every fade mode. */
 body .today-widget.fade-soft:not(.is-through, :hover, .is-pinned-open, .is-dock-open, .wg-moving, :has(:focus-visible, :is(input, textarea):focus)) {
   --widget-progress-track: transparent;
   background-color: var(--widget-mist);
   box-shadow: var(--widget-mist-shadow);
-  backdrop-filter: var(--widget-fade-filter, blur(10px));
 }
 
 body .today-widget.fade-ultra:not(.is-through, :hover, .is-pinned-open, .is-dock-open, .wg-moving, :has(:focus-visible, :is(input, textarea):focus)) {
   --widget-progress-track: transparent;
   background-color: var(--widget-ultra);
-  box-shadow: var(--widget-ultra-shadow);
-  backdrop-filter: var(--widget-fade-filter, blur(5px));
-  & .wg-row-title { text-shadow: var(--widget-ultra-title-shadow); }
+  box-shadow: none;
+  & :is(.wg-row-title, .wg-lane-btn, .wg-qswitch, .wg-due) { text-shadow: var(--widget-ultra-text-shadow); }
 }
 
 .today-widget :is(.wg-bar, .wg-resize):focus-visible {
@@ -332,7 +314,6 @@ body .today-widget.is-through {
   min-height: 0;
   pointer-events: none;
   background: transparent;
-  backdrop-filter: none;
   box-shadow: none;
 }
 body .today-widget.is-through .wg-bar { flex-basis: 28px; cursor: default; }

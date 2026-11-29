@@ -293,7 +293,6 @@
   function applyAppearance() {
     const appearance = snapshot.appearance && typeof snapshot.appearance === "object" ? snapshot.appearance : {};
     root.dataset.theme = appearance.theme === "dark" ? "dark" : "light";
-    root.dataset.widgetBackdrop = prefs.backdropAppearance || "";
     root.dataset.zhFont = appearance.zhFont || "heiti";
     root.dataset.enFont = appearance.enFont || "inter";
     root.style.setProperty("--sans", appearance.sans || '"TaskTrack English Inter","TaskTrack Chinese Heiti",-apple-system,BlinkMacSystemFont,sans-serif');
@@ -330,7 +329,6 @@
     prefs = {
       position,
       fadeMode: ["off", "ultra"].includes(next.fadeMode) ? next.fadeMode : "soft",
-      backdropAppearance: ["light", "dark"].includes(next.backdropAppearance) ? next.backdropAppearance : "",
       docked: next.docked === true,
       clickThrough: next.clickThrough === true,
       launchWithApp: next.launchWithApp !== false,
