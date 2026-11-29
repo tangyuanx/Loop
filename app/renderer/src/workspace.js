@@ -1409,8 +1409,57 @@ function renderShellWorkspaceHead(task) {
   </header>`;
 }
 
+function renderShellQuickWorkspace(task) {
+  const taskId = escAttr(task.id);
+  const stamp = safeDate(task.createdAt);
+  const text = shellQuickText(task);
+  const disabled = text.trim() ? "" : "disabled";
+  return `<section class="note-ws" aria-label="速记编辑">
+    <header class="note-ws-head">
+      <span class="note-ws-tag">${shellIcon("bolt")}速记${stamp ? ` · ${shellTimeLabel(stamp)}` : ""}</span>
+      <button class="button" type="button" data-action="quick-merge" data-task-id="${taskId}" ${disabled}>${shellIcon("folderOutline")}归入已有任务…</button>
+      <button class="button primary" type="button" data-action="quick-convert" data-task-id="${taskId}" ${disabled}>${shellIcon("plus")}升级为任务</button>
+      <button class="button ghost danger" type="button" data-action="quick-delete" data-task-id="${taskId}">删除</button>
+    </header>
+    <div class="note-ws-field"><textarea id="quickBody" data-task-id="${taskId}" aria-label="速记内容" placeholder="随手记录，稍后整理">${esc(text)}</textarea></div>
+  </section>
+  <footer class="workspace-foot quick-workspace-foot">
+    <div data-workspace-status>${renderWorkspaceStatus()}</div>
+    <span class="foot-shortcut"><span class="mono" data-quick-word-count>${text.length} 字</span><span>可升级为新任务，或归入已有任务</span></span>
+  </footer>`;
+}
+
+function shellBindQuickWorkspace() {
+  const input = document.querySelector("#quickBody");
+  if (!input || !bindRenderElement(input, "quick-workspace")) return;
+  let composing = false;
+  const update = () => {
+    const task = state.tasks.find((item) => item.id === input.dataset.taskId && shellTaskIsNote(item));
+    if (!task || shellQuickText(task) === input.value) return;
+    if (!task.notes) task.description = "";
+    task.notes = input.value;
+    task.title = task.notes.trim().split(/\r?\n/, 1)[0].slice(0, 160);
+    task.knowledgeNote.title = task.title;
+    task.updatedAt = now();
+    document.querySelector("[data-quick-word-count]").textContent = `${task.notes.length} 字`;
+    const row = document.querySelector(`.qrow[data-task-id="${CSS.escape(task.id)}"]`);
+    const rowTitle = row?.querySelector(".task-item-title");
+    if (rowTitle) rowTitle.textContent = task.notes || "未命名速记";
+    for (const button of document.querySelectorAll(`:is([data-action="quick-merge"], [data-action="quick-convert"])[data-task-id="${CSS.escape(task.id)}"]`)) {
+      button.disabled = !task.notes.trim();
+    }
+    save();
+  };
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; update(); });
+  input.addEventListener("input", (event) => {
+    if (!composing && !event.isComposing) update();
+  });
+}
+
 function renderShellWorkspace(task, visibleTaskCount) {
   if (!task) return renderShellEmptyWorkspace(visibleTaskCount);
+  if (shellTaskIsNote(task)) return renderShellQuickWorkspace(task);
   const pane = state.taskPane === "notes" ? "notes" : state.taskPane === "history" ? "history" : "flow";
   const flow = pane === "flow" ? renderShellFlow(task) : null;
   return `<section class="task-work-area ${shellTaskInfoCollapsed.has(task.id) ? "task-info-collapsed" : ""}">

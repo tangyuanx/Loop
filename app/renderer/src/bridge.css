@@ -33,10 +33,6 @@ body .task-item .task-select { flex:1 1 0; min-width:0; padding-block:6px; }
 body .task-item.selected::before { content:""; position:absolute; left:0; top:12px; bottom:12px; width:2px; border-radius:2px; background:var(--green); }
 body .scope-filter.has-filters { color:var(--green); }
 body .filter-count { display:grid; place-items:center; width:17px; height:17px; border-radius:50%; background:var(--green-soft); font-size:var(--type-11); }
-body .active-list-filters { display:flex; align-items:center; justify-content:space-between; gap:5px; margin:8px 14px 0; padding:3px 7px 3px 10px; border:1px solid var(--line); border-radius:5px; color:var(--green); background:var(--green-soft); font-size:var(--type-11); }
-body .active-list-filters>span { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-body .active-list-filters .icon-button { width:22px; height:22px; color:inherit; }
-body .active-list-filters svg { width:12px; height:12px; }
 body .task-heading { padding-top:24px; padding-bottom:16px; }
 body .task-heading .task-properties { gap:8px; }
 body .task-properties>button.property { padding:4px 5px; border-radius:5px; }

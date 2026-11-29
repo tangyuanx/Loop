@@ -288,6 +288,7 @@ let state = {
   taskFilter: "active",
   taskListSort: "deadline",
   taskListTag: "",
+  taskListState: "",
   quickInboxOpen: false,
   taskDateFilter: "",
   taskDeadlineFilter: "all",
@@ -2112,7 +2113,7 @@ function tasksWithoutBlankNodeDraft() {
 
 function save() {
   if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) { updateLocalSaveReceipt(); return; }
-  state.knowledgeWorkspace.visible=state.taskPane==='notes';
+  state.knowledgeWorkspace.visible = state.taskPane === "notes" && !shellTaskIsNote(shellActiveTask());
   const payload = {
     version: DATA_VERSION,
     knowledgeSchemaVersion: KNOWLEDGE_MIGRATION_VERSION,
@@ -2373,6 +2374,9 @@ function taskRepositoryViewKey() {
     state.taskFilter,
     state.taskDateFilter,
     state.taskDeadlineFilter,
+    state.taskListState,
+    state.taskListTag,
+    state.taskListSort,
     state.priorityFilter,
     state.captureSourceFilter,
   ]);
@@ -2586,7 +2590,7 @@ function render() {
   const draftSelection = draftField && draftField.dataset.nodeId === state.focusNodeTitleId
     ? { id: draftField.dataset.nodeId, start: draftField.selectionStart, end: draftField.selectionEnd, direction: draftField.selectionDirection }
     : null;
-  if(task&&state.taskPane==='notes'){
+  if(task&&!shellTaskIsNote(task)&&state.taskPane==='notes'){
     const before=JSON.stringify(state.knowledgeWorkspace);
     knowledgeActiveDocument(task);
     state.knowledgeWorkspace.visible=true;
@@ -2707,6 +2711,7 @@ function render() {
   // the feedback dialog lives in #overlay, which render() never touches; keep it in sync
   if (typeof shellHelpFeedbackDialog === "function" && typeof shellOverlayIsOpen === "function" && shellOverlayIsOpen() && document.querySelector("#help14-form")) shellHelpFeedbackDialog();
   if (typeof shellBindRepository === "function") shellBindRepository();
+  shellBindQuickWorkspace();
   if (typeof shellBindOverlay === "function") shellBindOverlay();
   if (typeof shellBindBulk === "function") shellBindBulk();
   settingsMotion = "none";
@@ -4063,6 +4068,7 @@ function renderContextMenu() {
     return `
       <div class="context-menu task-list-context-menu" role="menu" aria-label="任务列表操作" style="left:${menu.x}px; top:${menu.y}px">
         <button type="button" role="menuitem" data-action="add-task">${shellIcon("plus")}<span>新增任务</span></button>
+        <button type="button" role="menuitem" data-action="open-advanced-list-filter">${shellIcon("filter")}<span>更多筛选…</span></button>
       </div>
     `;
   }
@@ -4195,7 +4201,7 @@ function clearFilteredTasksCache() {
 function filteredTasksCacheKey(at) {
   return `${state.query}\u0001${state.taskFilter}\u0001${state.todayFilter}\u0001`
     + `${state.taskDeadlineFilter}\u0001${state.taskDateFilter}\u0001${state.priorityFilter}\u0001`
-    + `${state.captureSourceFilter}\u0001${state.activeGroupId}\u0001${state.taskListSort}\u0001${state.taskListTag}\u0001${state.quickInboxOpen}\u0001${state.tasks.length}\u0001`
+    + `${state.captureSourceFilter}\u0001${state.activeGroupId}\u0001${state.taskListSort}\u0001${state.taskListTag}\u0001${state.taskListState}\u0001${state.quickInboxOpen}\u0001${state.tasks.length}\u0001`
     + `${Math.floor(at.getTime() / 60000)}`;
 }
 
@@ -4210,13 +4216,12 @@ function filteredTasks({ includeQuery = true, at = loopNow() } = {}) {
 
 function computeFilteredTasks({ includeQuery = true, at = loopNow() } = {}) {
   const q = state.query.trim().toLowerCase();
-  if (shellShowsOnlyQuickInbox()) return shellOpenQuickTasks(includeQuery ? q : "");
   const repositoryTypes = repositoryTypeSelection();
   // Only the blocked/later filters need the node tree walked, and only the
   // blocked filter needs the tag set. Computing both for every task made the
   // common "all"/"active" filters pay for a scan they never used.
-  const filterNeedsBlocked = state.taskFilter === "blocked" || state.taskListTag === "blocked";
-  const filterNeedsLater = state.taskFilter === "later" || state.taskListTag === "later";
+  const filterNeedsBlocked = state.taskFilter === "blocked";
+  const filterNeedsLater = state.taskFilter === "later";
   const filterNeedsTags = filterNeedsBlocked || filterNeedsLater;
   const today = state.taskFilter === "today";
   const completedToday = today && state.todayFilter !== "active" ? new Set(shellCompletedToday(at)) : null;
@@ -4238,10 +4243,12 @@ function computeFilteredTasks({ includeQuery = true, at = loopNow() } = {}) {
       if (state.taskFilter === "done" && task.status !== "done") return false;
       if (filterNeedsBlocked && !tags.blocked && !hasBlocked) return false;
       if (filterNeedsLater && !tags.later && !hasLater) return false;
-      if (!matchesTaskDeadlineFilter(task, at)) return false;
+      if (state.taskListTag && !normalizeTaskTags(task.tags)[state.taskListTag]) return false;
+      if (!matchesTaskListState(task, at) || !matchesTaskDeadlineFilter(task, at)) return false;
       if (state.priorityFilter !== "all" && task.priority !== state.priorityFilter) return false;
       const isNote = task.captureSource === "today-widget";
-      if (isNote && !repositoryTypes.includeNote) return false;
+      if (isNote && (!repositoryTypes.includeNote
+        || (shellShowsQuickInbox() && task.status !== "done"))) return false;
       if (!isNote && !repositoryTypes.includeTask) return false;
       if (includeQuery && q) {
         const taskText = `${task.title} ${task.description} ${task.hypothesis} ${task.conclusion}`.toLowerCase();
@@ -4251,6 +4258,22 @@ function computeFilteredTasks({ includeQuery = true, at = loopNow() } = {}) {
       return true;
     })
     .sort(compareTaskListRows);
+}
+
+function matchesTaskListState(task, at) {
+  switch (state.taskListState) {
+    case "overdue":
+      return task.status !== "done" && Boolean(task.deadlineAt)
+        && localDateKey(safeDate(task.deadlineAt) || at) < localDateKey(at);
+    case "review":
+      return flatten(task.nodes).some((node) => node.status === "review");
+    case "recur":
+      return normalizeTaskRecurrence(task.recurrence).frequency !== "none";
+    case "nodue":
+      return !task.deadlineAt;
+    default:
+      return true;
+  }
 }
 
 function taskListScopeTasks() {
@@ -4311,6 +4334,8 @@ function compareTaskListRows(a, b) {
   if (aDone !== bDone) return Number(aDone) - Number(bDone);
   if (aDone) return (Date.parse(b.resolvedAt) || 0) - (Date.parse(a.resolvedAt) || 0) || a.order - b.order;
   if (state.taskListSort === "manual") return a.order - b.order;
+  if (state.taskListSort === "title") return a.title.localeCompare(b.title, "zh-CN") || a.order - b.order;
+  if (state.taskListSort === "recent") return Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.order - b.order;
   const priority = { low: 1, medium: 2, high: 3 };
   const priorityDifference = (priority[b.priority] || 0) - (priority[a.priority] || 0);
   const aDeadline = safeDate(a.deadlineAt)?.getTime() ?? Infinity;
@@ -6749,7 +6774,7 @@ function bindTaskRepositoryRows(scope = document) {
           event.stopPropagation();
           return;
         }
-        if (event.target.closest(".task-row-qact")) return;
+        if (event.target.closest(".task-row-qact, .qrow .acts, [data-bulk-id]")) return;
         if (!activateRepositoryTask(element.dataset.taskId)) return;
         syncRepositoryTaskSelection();
 
@@ -7180,6 +7205,7 @@ function bindTaskRepositoryRows(scope = document) {
         state.priorityFilter = "all";
         state.captureSourceFilter = "all";
         state.taskListTag = "";
+        state.taskListState = "";
         state.taskDeadlineFilter = "all";
         state.taskDateFilter = "";
       }
@@ -9394,6 +9420,8 @@ function openTaskFromGlobalList(taskId, nodeId = "", options = {}) {
     state.taskDeadlineFilter = "all";
     state.priorityFilter = "all";
   }
+  state.taskListState = "";
+  state.taskListTag = "";
   state.query = "";
   state.reviewOpen = false;
   state.calendarOpen = false;
@@ -10267,7 +10295,8 @@ function activeTask() {
   // can still fall back to the first visible task when a selection disappears.
   if (state.activeTaskId === null) return null;
   const scopedTasks = taskListScopeTasks();
-  const selectedTask = scopedTasks.find((task) => task.id === state.activeTaskId);
+  const selectedTask = scopedTasks.find((task) => task.id === state.activeTaskId)
+    || (shellShowsQuickInbox() ? shellOpenQuickTasks().find((task) => task.id === state.activeTaskId) : null);
   if (selectedTask) return selectedTask;
   const visibleTasks = filteredTasks({ includeQuery: false });
   return visibleTasks[0] || null;

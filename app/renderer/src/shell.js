@@ -52,6 +52,10 @@ const SHELL_ICON_PATHS = {
   moon: "M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10",
   settings: "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
   folder: "M3 7h7l2 2h9v11H3zM3 7V4h7l2 3",
+  folderOutline: "M3.5 7.5a2 2 0 0 1 2-2h3.8l2 2h7.2a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z",
+  review: "M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5M3.5 4v4.5H8M12 7.5V12l3 2",
+  pauseCircle: "M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0ZM10 9v6M14 9v6",
+  upload: "M12 20V9M7.5 13.5L12 9l4.5 4.5M5 4h14",
   pause: "M9 5v14M15 5v14",
   clock: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2",
   filter: "M4 6h16M7 12h10M10 18h4",
@@ -407,7 +411,6 @@ function shellSyncPaneVisibility() {
 // ------------------------------------------------------------
 
 function shellListTitle() {
-  if (shellShowsOnlyQuickInbox()) return "速记";
   if (shellRoute() === "today") {
     return state.captureSourceFilter === "quick" ? "今日速记" : "今日";
   }
@@ -426,13 +429,13 @@ function shellShowsTodayList() {
   return shellRoute() === "today" && state.captureSourceFilter !== "quick";
 }
 
-function shellShowsOnlyQuickInbox() {
-  return state.quickInboxOpen && state.taskFilter !== "today";
+function shellShowsQuickInbox() {
+  return state.quickInboxOpen && !state.query.trim() && !shellIsWide()
+    && state.captureSourceFilter !== "quick";
 }
 
-function shellOpenQuickTasks(query = "") {
-  return state.tasks.filter(task => shellTaskIsNote(task) && task.status !== "done"
-    && (!query || `${task.title} ${task.description}`.toLowerCase().includes(query)))
+function shellOpenQuickTasks() {
+  return state.tasks.filter(task => shellTaskIsNote(task) && task.status !== "done")
     .sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
 }
 
@@ -516,32 +519,57 @@ function renderShellTaskRow(task, displayOrder, section = "", at) {
   const done = task.status === "done";
   const note = shellTaskIsNote(task);
   const inbox = section === "quick";
+  const batch = section === "batch";
+  const picked = batch && shellBulk.ids.has(task.id);
   const quickAction = shellTodayRowAction(task, section, at);
-  const title = task.title || (inbox ? "未命名速记" : "未命名任务");
+  const title = (inbox ? shellQuickText(task) : task.title) || (inbox ? "未命名速记" : "未命名任务");
   const captured = inbox && safeDate(task.createdAt);
   const time = captured ? `<time datetime="${captured.toISOString()}">${shellTimeLabel(captured)}</time>` : "";
   return `
-    <li class="task-item ${selected ? "selected" : ""} ${done ? "done" : ""} ${note ? "is-note" : ""}${section === "overdue" ? " is-today-overdue" : ""}${quickAction ? " has-row-qact" : ""}" data-task-row="${escAttr(task.id)}" data-task-id="${escAttr(task.id)}" data-context="task" draggable="true" data-task-drag-target="${escAttr(task.id)}">
-      ${inbox ? "" : `<span class="task-sequence-action">
+    <li class="task-item ${batch ? `bulk-row ${picked ? "bulk-selected " : ""}` : ""}${inbox ? "qrow " : ""}${selected ? "selected" : ""} ${done ? "done" : ""} ${note ? "is-note" : ""}${section === "overdue" ? " is-today-overdue" : ""}${quickAction ? " has-row-qact" : ""}" data-task-row="${escAttr(task.id)}" data-task-id="${escAttr(task.id)}" data-context="task" ${batch ? `data-bulk-id="${escAttr(task.id)}"` : `draggable="true" data-task-drag-target="${escAttr(task.id)}"`}>
+      ${batch ? `<button type="button" class="bulk-check" role="checkbox" aria-checked="${picked}" aria-label="选择：${escAttr(title)}" data-bulk-id="${escAttr(task.id)}"><span class="bulk-check-box">${shellIcon("check")}</span></button>` : inbox ? "" : `<span class="task-sequence-action">
         <span class="task-sequence" aria-hidden="true">${note ? shellIcon("note") : String(displayOrder).padStart(2, "0")}</span>
         <button class="task-complete" type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}：${escAttr(task.title)}" aria-pressed="${done}" title="${done ? "恢复任务" : "完成任务"}"><span class="task-check-ring">${shellIcon("check")}</span></button>
       </span>`}
       <button class="task-select" type="button" data-task-id="${escAttr(task.id)}" aria-pressed="${selected}" title="${escAttr(task.title)}">
         <span class="task-select-main"><span class="task-item-title">${esc(title)}</span>${time}${shellTaskRowSignals(task)}</span>${shellTaskRowMeta(task)}
       </button>
-      ${quickAction}
+      ${inbox ? `<span class="acts">
+        <button type="button" data-action="quick-merge" data-task-id="${escAttr(task.id)}" title="归入已有任务">归入</button>
+        <button type="button" data-action="quick-convert" data-task-id="${escAttr(task.id)}">转任务</button>
+        <button type="button" data-action="quick-delete" data-task-id="${escAttr(task.id)}" aria-label="删除速记" title="删除速记">${shellIcon("close")}</button>
+      </span>` : quickAction}
     </li>`;
 }
 
+const SHELL_TASK_LIST_SORTS = {
+  deadline: "按截止时间", priority: "按优先级", title: "按标题", recent: "按最近创建",
+};
+const SHELL_TASK_LIST_STATES = {
+  overdue: "已逾期", review: "有待确认", recur: "周期任务", nodue: "无截止日期",
+};
+
+function shellListFilterChips() {
+  return [
+    ["query", state.query.trim() ? `搜索「${state.query.trim()}」` : ""],
+    ["priority", state.priorityFilter !== "all" ? `优先级 ${priorityFilterLabels[state.priorityFilter]}` : ""],
+    ["tag", SHELL_TASK_TAG_LABELS[state.taskListTag]],
+    ["state", SHELL_TASK_LIST_STATES[state.taskListState]],
+    ["sort", state.taskListSort !== "deadline" ? `排序：${SHELL_TASK_LIST_SORTS[state.taskListSort] || "手动顺序"}` : ""],
+    ["source", state.captureSourceFilter !== "all" && captureSourceFilterLabels[state.captureSourceFilter]],
+    ["scope", ["blocked", "later"].includes(state.taskFilter) && taskFilterLabels[state.taskFilter]],
+    ["deadline", state.taskDeadlineFilter !== "all" && taskDeadlineFilterLabels[state.taskDeadlineFilter]],
+  ].filter(([, label]) => label);
+}
+
 function shellActiveFilterLabels() {
-  const labels = [];
-  if (state.query.trim()) labels.push(`搜索「${state.query.trim()}」`);
-  if (state.priorityFilter !== "all") labels.push(`${priorityFilterLabels[state.priorityFilter]}优先`);
-  if (state.captureSourceFilter !== "all") labels.push(captureSourceFilterLabels[state.captureSourceFilter]);
-  if (["blocked", "later"].includes(state.taskFilter)) labels.push(taskFilterLabels[state.taskFilter]);
-  if (state.taskListTag) labels.push(SHELL_TASK_TAG_LABELS[state.taskListTag]);
-  if (state.taskDeadlineFilter !== "all") labels.push(taskDeadlineFilterLabels[state.taskDeadlineFilter]);
-  return labels;
+  return shellListFilterChips().filter(([key]) => key !== "sort").map(([, label]) => label);
+}
+
+function renderShellFilterChips(chips) {
+  if (!chips.length) return "";
+  return `<div class="chips">${chips.map(([key, label]) => `<span class="chip${key === "sort" ? " sort-chip" : ""}"><span>${esc(label)}</span><button type="button" data-action="clear-list-chip" data-value="${key}" aria-label="清除${escAttr(label)}">${shellIcon("close")}</button></span>`).join("")}
+    ${chips.length > 1 ? '<button type="button" class="chip-clear" data-action="clear-list-filters">清除</button>' : ""}</div>`;
 }
 
 function shellTodaySections(list, todayKey) {
@@ -590,7 +618,7 @@ function renderShellTaskRows(list, todaySections, at) {
         <div class="repository-empty-actions">${create("任务")}${example || `<button class="text-button" type="button" data-action="select-nav-group" data-group-id="${ALL_TASKS_GROUP_ID}">去任务挑选</button>`}</div>
       </div>`;
     }
-    const noun = state.captureSourceFilter === "quick" || shellShowsOnlyQuickInbox() ? "速记" : "任务";
+    const noun = state.captureSourceFilter === "quick" ? "速记" : "任务";
     const message = filtered ? `没有匹配的${noun}` : today
       ? (state.todayFilter === "done" ? "今天暂无完成任务" : "暂无待办")
       : state.taskFilter === "done" ? `暂无已完成${noun}` : `这里还没有${noun}`;
@@ -624,8 +652,7 @@ function renderShellTodayStrip({ overdue, dueToday, planned, done }, quickButton
 
 function renderShellListFilter(todaySections) {
   const quickCount = state.tasks.filter(task => shellTaskIsNote(task) && task.status !== "done").length;
-  const showQuick = shellShowsOnlyQuickInbox() || (quickCount && !state.query.trim()
-    && (!todaySections || shellShowsTodayList()));
+  const showQuick = quickCount && !state.query.trim() && state.captureSourceFilter !== "quick";
   const quickButton = showQuick ? shellQuickInboxButton(quickCount) : "";
   if (todaySections) return renderShellTodayStrip(todaySections, quickButton);
   const options = shellRoute() === "today" ? [] : [["active", "进行中"], ["all", "全部"], ["done", "已完成"]];
@@ -637,10 +664,14 @@ function shellQuickInboxButton(count) {
   return `<button class="icon-button quick-inbox-button" type="button" data-action="toggle-quick-inbox" aria-label="速记 ${count}" title="${state.quickInboxOpen ? "关闭速记" : "打开速记"}" aria-pressed="${state.quickInboxOpen}">${shellIcon("bolt")}${count}</button>`;
 }
 
-function renderShellTodayQuickInbox() {
-  if (!shellShowsTodayList() || !state.quickInboxOpen || state.query.trim()) return "";
+function renderShellQuickInbox() {
+  if (!shellShowsQuickInbox() || shellBulk.active) return "";
   const quick = shellOpenQuickTasks();
-  return quick.length ? `<ol class="task-rows today-quick-inbox" aria-label="速记">${quick.map((task) => renderShellTaskRow(task, 0, "quick")).join("")}</ol>` : "";
+  return quick.length ? `<ol class="task-rows inbox today-quick-inbox" aria-label="速记">${quick.map((task) => renderShellTaskRow(task, 0, "quick")).join("")}</ol>` : "";
+}
+
+function shellQuickText(task) {
+  return task.notes || [task.title, task.description].filter(Boolean).join("\n");
 }
 
 function renderShellScopeChip() {
@@ -651,10 +682,10 @@ function renderShellScopeChip() {
 }
 
 function renderShellTaskList(list) {
-  const note = state.captureSourceFilter === "quick" || shellShowsOnlyQuickInbox();
+  const note = state.captureSourceFilter === "quick";
   const at = loopNow();
   const todaySections = shellRoute() === "today" ? shellTodaySections(list, localDateKey(at)) : null;
-  const filters = shellActiveFilterLabels();
+  const chips = shellListFilterChips();
   const searching = Boolean(state.searchOpen || state.query.trim());
   const footLabel = shellListFoot();
   return `
@@ -675,16 +706,16 @@ function renderShellTaskList(list) {
         </div>
         <div class="heading-list-actions">
           <button class="icon-button list-search-trigger" type="button" data-action="open-list-search" aria-label="搜索任务" title="搜索任务">${shellIcon("search")}</button>
-          <button class="icon-button scope-filter ${filters.length ? "has-filters" : ""}" type="button" data-action="open-combined-filter" aria-label="筛选记录" aria-haspopup="dialog" title="${filters.length ? escAttr(`筛选记录：${filters.join(" · ")}`) : "筛选记录"}">${shellIcon("filter")}</button>
+          <button class="icon-button scope-filter ${chips.length ? "fdot on" : ""}" type="button" data-action="open-combined-filter" aria-label="筛选记录" aria-haspopup="menu" title="${chips.length ? escAttr(`筛选记录：${chips.map(([, label]) => label).join(" · ")}`) : "筛选记录"}">${shellIcon("filter")}</button>
           <button class="icon-button" type="button" data-action="add-task" aria-label="新建${note ? "速记" : "任务"}" title="新建${note ? "速记" : "任务"}（${desktopPlatform === "darwin" ? "⌘" : "Ctrl"} + N）">${shellIcon("plus")}</button>
         </div>
       </div>
       ${renderShellListFilter(todaySections)}
-      ${filters.length ? `<div class="active-list-filters"><span title="${escAttr(filters.join(" · "))}">${esc(filters.join(" · "))}</span><button class="icon-button" type="button" data-action="clear-list-filters" aria-label="清除筛选" title="清除筛选">${shellIcon("close")}</button></div>` : ""}
+      ${renderShellFilterChips(chips)}
       ${renderShellScopeChip()}
-      <div id="task-results" class="tasks-scroll" data-context="task-list">${renderShellTodayQuickInbox()}${renderShellTaskRows(list, shellShowsTodayList() ? todaySections : null, at)}</div>
+      <div id="task-results" class="tasks-scroll" data-context="task-list">${renderShellQuickInbox()}${renderShellTaskRows(list, shellShowsTodayList() ? todaySections : null, at)}</div>
       ${shellBulk.active
-        ? `<footer class="list-foot bulk-dock" aria-label="批量操作">${shellBulkFooter()}</footer>`
+        ? `<footer class="list-foot bulk-dock batch" aria-label="批量操作">${shellBulkFooter()}</footer>`
         : `<footer class="list-foot">${footLabel ? `<span>${esc(footLabel)}</span>` : ""}${shellBulkFooter()}</footer>`}
     </aside>`;
 }

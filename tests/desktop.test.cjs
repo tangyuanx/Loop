@@ -5141,7 +5141,7 @@ test("the frozen Demo baseline is the renderer stylesheet authority", async () =
   // Preserve the frozen Demo order. The shared production typography correction
   // follows those layers in main and floating windows without changing them.
   const linked = [...index.matchAll(/<link[^>]+href="\.\/src\/([^"?]+)/g)].map((match) => match[1]);
-  const order = ["shell.css", "vendor/milkdown-editor.css", "knowledge.css", "fonts.css", "settings.css", "typography.css", "refinement.css", "selection.css", "flow.css", "shell-refinement.css", "help.css", "work.css", "task-entry.css", "journey.css", "time.css", "desktop.css", "scale.css", "brief21.css", "controls22.css", "notebook23.css", "management24.css", "window25.css", "bridge.css", "recovery26.css", "manual27.css"];
+  const order = ["shell.css", "vendor/milkdown-editor.css", "knowledge.css", "fonts.css", "settings.css", "typography.css", "refinement.css", "flow.css", "shell-refinement.css", "help.css", "work.css", "task-entry.css", "journey.css", "time.css", "desktop.css", "scale.css", "brief21.css", "controls22.css", "notebook23.css", "management24.css", "window25.css", "bridge.css", "recovery26.css", "manual27.css"];
   assert.deepEqual(linked, [...order, "vendor/knowledge-editor.css", "knowledge-editor.css", "type-readability.css", "workbench.css", "repository.css", "task-workspace.css", "knowledge-workspace.css", "temporal-workspace.css", "system-workspace.css", "foundation.css"], "preserve the frozen Demo order, then load feature geometry and the shared foundation last");
   assert.equal(await fs.readFile(path.join(rendererDir, "src", "manual27.css"), "utf8"), await fs.readFile(path.join(__dirname, "..", "prototypes", "baseline", "loop-plane-phase27-frozen", "loop-manual-phase27.css"), "utf8"), "the manual keeps the approved Demo CSS verbatim");
   const scripts = [...index.matchAll(/<script[^>]+src="\.\/src\/([^"?]+)/g)].map((match) => match[1]);
@@ -5163,6 +5163,7 @@ test("the frozen Demo baseline is the renderer stylesheet authority", async () =
   assert.ok(index.includes("data-recovery26-enabled"), "the phase26 sheet is gated on the body flag");
   assert.ok(!index.includes("approved-4174.css"), "the superseded approved-4174 shell must no longer be loaded");
   assert.ok(!index.includes("styles.css"), "the superseded styles.css must no longer be loaded");
+  assert.ok(!linked.includes("selection.css"), "repository.css owns the v2 task-list selection surfaces");
   assert.match(index, /<div id="overlay"><\/div>/);
   assert.match(shell, /:root\{--canvas:#fff/);
   assert.match(shell, /:root\[data-theme=dark\]\{--canvas:#17191d/);

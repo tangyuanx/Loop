@@ -717,7 +717,7 @@ async function recovery26CommitDelete() {
       return;
     }
     if (recovery26Pending === pending) recovery26Pending = null;
-    if (pending.ids.length > 1 && typeof shellBulkStop === "function") shellBulkStop();
+    if (typeof shellBulk !== "undefined" && shellBulk.active) shellBulkStop();
     recovery26AfterRemoval(outcome.entries, `${outcome.entries.length} 项已移到最近删除`);
     return;
   }

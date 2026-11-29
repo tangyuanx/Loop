@@ -1,18 +1,12 @@
 // ============================================================
 // Loop -- task multi-select and batch management
 //
-// Ported from the frozen Demo's tenth stage
-// (prototypes/baseline/loop-plane-phase15-frozen/loop-bulk-phase10.js +
-// loop-bulk-phase10.css). Selection state is view-only; every mutation goes
-// through the project's own functions so the data model is untouched.
-// ============================================================
-
 const shellBulk = { active: false, ids: new Set(), anchor: null, scope: "", undo: null };
 
 function shellBulkScopeKey() {
   return JSON.stringify([
-    state.taskFilter, state.todayFilter, state.activeGroupId, state.captureSourceFilter,
-    state.priorityFilter, state.taskDeadlineFilter, state.taskDateFilter, state.query,
+    shellRoute(), state.taskFilter, state.todayFilter, state.activeGroupId, state.captureSourceFilter,
+    state.priorityFilter, state.taskDeadlineFilter, state.taskDateFilter, state.taskListState, state.taskListTag, state.quickInboxOpen, state.query,
   ]);
 }
 
@@ -28,8 +22,6 @@ function shellBulkStop() {
   shellBulk.active = false;
   shellBulk.ids.clear();
   shellBulk.anchor = null;
-  shellBulk.undo = null;
-  clearWorkspaceFeedback("bulk");
 }
 
 /** Drop selections that left the visible scope, and leave multi-select if the scope changed. */
@@ -41,10 +33,11 @@ function shellBulkPrune() {
   }
   const visible = new Set(filteredTasks().map((task) => task.id));
   shellBulk.ids.forEach((id) => { if (!visible.has(id)) shellBulk.ids.delete(id); });
+  if (!visible.has(shellBulk.anchor)) shellBulk.anchor = null;
 }
 
 function shellBulkFocus(id) {
-  document.querySelector(`[data-bulk-id="${CSS.escape(String(id))}"]`)?.focus({ preventScroll: true });
+  document.querySelector(`.bulk-check[data-bulk-id="${CSS.escape(String(id))}"]`)?.focus({ preventScroll: true });
 }
 
 function shellBulkAction(value, label, extra = "") {
@@ -54,12 +47,10 @@ function shellBulkAction(value, label, extra = "") {
 function shellBulkReason(task) {
   if (task.status === "done") return "已完成";
   if (shellTaskIsNote(task)) return "";
-  const blocker = taskCompletionBlocker(task);
-  if (blocker === "CONCLUSION_REQUIRED") return "待补充结论";
-  if (blocker === "FLOW_INCOMPLETE") {
-    return `还有 ${shellNodeList(task).filter((node) => node.status !== "done").length} 个节点未完成`;
-  }
-  return "";
+  if (!taskCompletionBlocker(task)) return "";
+  const unfinished = shellNodeList(task).filter((node) => node.status !== "done").length;
+  if (unfinished) return `还有 ${unfinished} 个节点未完成`;
+  return "待补充任务结论";
 }
 
 // ------------------------------------------------------------
@@ -67,11 +58,7 @@ function shellBulkReason(task) {
 // ------------------------------------------------------------
 
 function renderShellBulkRows(list) {
-  return `<ol class="task-rows" aria-label="任务列表">${list.map((task) => `
-    <li class="task-item bulk-row ${task.id === state.activeTaskId ? "selected " : ""}${shellBulk.ids.has(task.id) ? "bulk-selected " : ""}${task.status === "done" ? "done" : ""}" data-task-row="${escAttr(task.id)}" data-task-id="${escAttr(task.id)}" data-context="task">
-      <button type="button" class="bulk-check" role="checkbox" aria-checked="${shellBulk.ids.has(task.id)}" aria-label="选择：${escAttr(task.title)}" data-bulk-id="${escAttr(task.id)}"><span class="bulk-check-box">${shellIcon("check")}</span></button>
-      <button class="task-select" type="button" data-task-id="${escAttr(task.id)}" aria-pressed="${task.id === state.activeTaskId}" title="查看：${escAttr(task.title || "未命名任务")}"><span class="task-item-title">${esc(task.title || "未命名任务")}</span></button>
-    </li>`).join("")}</ol>`;
+  return `<ol class="task-rows" aria-label="任务列表">${list.map((task, index) => renderShellTaskRow(task, index + 1, "batch")).join("")}</ol>`;
 }
 
 /** Content appended to the task list footer: the entry button or the batch dock. */
@@ -82,18 +69,16 @@ function shellBulkFooter() {
   const visible = filteredTasks();
   const count = shellBulk.ids.size;
   const all = visible.length > 0 && visible.length === count;
-  return `<div class="bulk-dock-content">
-    <div class="bulk-summary">
-      <strong role="status" aria-live="polite">${count ? `已选 ${count} 项` : "选择需要处理的记录"}</strong>
-      <button class="text-button" type="button" data-bulk-action="all">${all ? "取消全选" : "全选列表"}</button>
+  return `<div class="batch-top">
+      <b role="status" aria-live="polite">${count ? `已选 ${count} 项` : "点击或 Shift 连选任务"}</b>
+      <button class="batch-link" type="button" data-bulk-action="all" ${visible.length ? "" : "disabled"}>${all ? "取消全选" : "全选列表"}</button>
       <button class="icon-button" type="button" data-bulk-action="exit" aria-label="退出多选" title="退出多选（Esc）">${shellIcon("close")}</button>
     </div>
-    <div class="bulk-actions">
+    <div class="batch-acts">
       ${shellBulkAction("complete", `${shellIcon("check")}完成`, count ? "" : "disabled")}
-      ${shellBulkAction("group", `${shellIcon("folder")}分组`, count ? 'aria-haspopup="dialog"' : "disabled")}
-      <button class="button bulk-more" type="button" data-bulk-action="more" aria-label="更多批量操作" aria-haspopup="menu" ${count ? "" : "disabled"}>${shellIcon("more")}</button>
-    </div>
-  </div>`;
+      ${shellBulkAction("group", `${shellIcon("folderOutline")}分组`, count ? 'aria-haspopup="menu"' : "disabled")}
+      <button class="button bulk-more" type="button" data-bulk-action="more" aria-label="更多批量操作" aria-haspopup="menu" ${count ? "" : "disabled"}>${shellIcon("moreHorizontal")}</button>
+    </div>`;
 }
 
 // ------------------------------------------------------------
@@ -120,6 +105,8 @@ function shellBulkApply(items, fields, patch, message) {
     task.updatedAt = now();
   });
   shellCloseOverlay({ restoreFocus: false });
+  shellBulkStop();
+  clearFilteredTasksCache();
   if (!filteredTasks().some((task) => task.id === state.activeTaskId)) state.activeTaskId = "";
   save();
   render();
@@ -133,119 +120,96 @@ function shellBulkApply(items, fields, patch, message) {
   });
 }
 
-function shellBulkPopup(trigger, title, body, width = 300) {
-  shellMountSurface(
-    `<section class="surface-popover bulk-menu" role="menu" aria-label="${escAttr(title)}">${shellSurfaceHeader(title)}${body}</section>`,
-    trigger,
-    width,
+function shellBulkPopup(trigger, title, body) {
+  const surface = shellMountSurface(
+    `<section class="surface-popover list-action-menu bulk-menu" role="menu" aria-label="${escAttr(title)}" data-light-dismiss><p class="list-menu-label">${esc(title)}</p>${body}</section>`,
+    trigger, 200, { alignRight: true },
   );
-  const surface = document.querySelector(".surface-popover");
   if (surface) surface.dataset.returnFocus = `[data-bulk-action="${trigger.dataset.bulkAction}"]`;
 }
 
-function shellBulkTaskHint() {
-  const notes = shellBulkSelected().length - shellBulkTaskOnly().length;
-  return notes ? `<p class="schedule-hint">仅修改 ${shellBulkTaskOnly().length} 个任务，${notes} 条速记保持不变。</p>` : "";
-}
-
 function shellBulkMore(trigger) {
-  const count = shellBulkTaskOnly().length;
-  const hasActive = shellBulkSelected().some((task) => task.status !== "done");
-  const hasDone = shellBulkSelected().some((task) => task.status === "done");
-  const role = (enabled) => `role="menuitem" ${enabled ? "" : "disabled"}`;
-  shellBulkPopup(trigger, "更多批量操作",
-    shellBulkAction("today-add", `${shellIcon("home")}加入今日 <small>${count} 个任务</small>`, role(count))
-    + shellBulkAction("today-remove", "移出今日", role(count))
-    + '<div class="menu-divider"></div>'
-    + shellBulkAction("deadline", `${shellIcon("calendar")}截止时间…`, role(count))
-    + shellBulkAction("priority", `${shellIcon("flag")}优先级…`, role(count))
-    + shellBulkAction("restore", "恢复未完成", role(hasDone))
-    + '<div class="menu-divider"></div>'
-    + shellBulkAction("delete", `删除 ${shellBulkSelected().length} 项…`, 'role="menuitem"')
-    + (hasActive ? "" : '<p class="schedule-hint">所选记录均已完成。</p>'));
-  document.querySelector('[data-bulk-action="delete"]')?.classList.add("danger-action");
+  const list = shellBulkSelected();
+  const hasTasks = list.some((task) => !shellTaskIsNote(task));
+  const divider = '<div class="menu-divider"></div>';
+  const item = (action, label, icon, value = "", enabled = hasTasks) => `<button type="button" role="menuitem" data-bulk-action="${action}" data-bulk-value="${value}" ${action === "delete" ? 'class="danger"' : ""} ${enabled ? "" : "disabled"}>${shellListMenuLabel(label, icon)}</button>`;
+  shellBulkPopup(trigger, `批量操作 · ${list.length} 项`,
+    item("today-add", "加入今日", "sun")
+    + item("today-remove", "移出今日", "close") + divider
+    + item("deadline", "设置截止时间…", "clock")
+    + item("choose-priority", "设为高优先级", "flag", "high")
+    + item("choose-priority", "设为中优先级", "flag", "medium")
+    + item("choose-priority", "设为低优先级", "flag", "low") + divider
+    + item("tag", "标记为卡住", "pauseCircle", "blocked")
+    + item("tag", "标记为稍后", "clock", "later")
+    + item("tag", "清除标记", "close", "clear")
+    + (list.some((task) => task.status === "done") ? divider + item("restore", "恢复为进行中", "history", "", true) : "")
+    + divider + item("delete", `移到最近删除（${list.length} 项）`, "trash", "", true));
 }
 
-function shellBulkChoices(trigger, kind) {
+function shellBulkGroup(trigger) {
   const groups = sort(state.taskGroups).map((group) => ({ value: group.id, label: group.title }));
   groups.push({ value: "", label: "未分组" });
-  const options = kind === "group"
-    ? groups
-    : Object.entries(SHELL_PRIORITY_LABELS).map(([value, label]) => ({ value, label }));
-  shellBulkPopup(trigger, kind === "group" ? "移动至分组" : "任务优先级",
-    options.map(({ value, label }) => shellBulkAction(`choose-${kind}`, esc(label), `role="menuitem" data-bulk-value="${escAttr(value)}"`)).join("")
-    + (kind === "priority" ? shellBulkTaskHint() : "")
-    + (kind === "group" ? '<p class="schedule-hint">今日安排、截止时间和处理流保留。</p>' : ""));
-  if (kind === "priority") {
-    const surface = document.querySelector(".surface-popover");
-    if (surface) surface.dataset.returnFocus = '[data-bulk-action="more"]';
-  }
+  shellBulkPopup(trigger, "移动到分组", groups.map(({ value, label }) =>
+    `<button type="button" role="menuitem" data-bulk-action="choose-group" data-bulk-value="${escAttr(value)}" ${shellBulkTaskOnly().length ? "" : "disabled"}>${shellListMenuLabel(label, "folderOutline")}</button>`
+  ).join(""));
 }
 
-function shellBulkDeadline(trigger) {
-  const today = localDateKey(new Date());
-  shellMountSurface(
-    `<form class="surface-popover bulk-form" id="bulk-date-form" role="dialog" aria-modal="true" aria-label="批量设置截止时间">${shellSurfaceHeader(`截止时间 · ${shellBulkTaskOnly().length} 个任务`)}
-      <div class="bulk-fields">
-        <div><label for="bulk-date">日期</label><input id="bulk-date" name="date" type="date" value="${today}" required /></div>
-        <div><label for="bulk-time">时间</label><input id="bulk-time" name="time" type="time" value="18:00" required /></div>
-      </div>
-      <p class="schedule-hint">保留每个任务原有的提醒设置。清除日期时同时清除提醒。</p>
-      ${shellBulkTaskHint()}
-      <footer><button type="button" class="text-button" data-bulk-action="clear-deadline">清除日期</button><button class="button primary" type="submit">应用</button></footer>
-    </form>`,
-    trigger,
-    300,
-  );
-  const surface = document.querySelector(".surface-popover");
-  if (surface) surface.dataset.returnFocus = '[data-bulk-action="more"]';
-  document.querySelector("#bulk-date-form")?.addEventListener("submit", (event) => {
+function shellListCompactDialog({ title, icon, body, footer, returnFocus, formId, className = "" }) {
+  const overlay = shellOverlay();
+  const tag = formId ? "form" : "section";
+  overlay.innerHTML = `<div class="dialog-backdrop list-modal-backdrop" data-return-focus="${escAttr(returnFocus)}">
+    <${tag} class="dialog compact-modal list-modal ${className}" ${formId ? `id="${formId}"` : ""} role="dialog" aria-modal="true" aria-label="${escAttr(title)}">
+      <header class="modal-h">${shellIcon(icon)}<h2>${esc(title)}</h2><button class="icon-button" type="button" data-action="close-dialog" aria-label="关闭">${shellIcon("close")}</button></header>
+      <div class="modal-b">${body}</div><footer class="modal-f">${footer}</footer>
+    </${tag}>
+  </div>`;
+  return overlay.querySelector(".list-modal");
+}
+
+const SHELL_LIST_MODAL_CANCEL = '<button class="button ghost" type="button" data-action="close-dialog">取消</button>';
+
+function shellBulkDeadline() {
+  const count = shellBulkTaskOnly().length;
+  const form = shellListCompactDialog({
+    title: `批量设置截止时间（${count} 项）`,
+    icon: "clock",
+    formId: "bulk-date-form",
+    className: "bulk-form",
+    returnFocus: '[data-bulk-action="more"]',
+    body: `<div class="bulk-fields">
+      <div><label for="bdDate">日期</label><div class="list-modal-field"><input id="bdDate" name="date" type="date" value="${localDateKey(loopNow())}"></div></div>
+      <div><label for="bdTime">时间（可选）</label><div class="list-modal-field"><input id="bdTime" name="time" type="time" value="18:00"></div></div>
+    </div><p class="bulk-deadline-hint">将统一更新所选 ${count} 项任务的截止时间，原有分组、处理流与今日标记保持不变。</p>`,
+    footer: `<button type="button" class="button ghost modal-start" data-bulk-action="clear-deadline">清除截止时间</button>${SHELL_LIST_MODAL_CANCEL}<button class="button primary" type="submit">应用</button>`,
+  });
+  form.querySelector("#bdDate").focus();
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const data = new FormData(event.target);
-    const stamp = safeDate(`${data.get("date")}T${data.get("time") || "18:00"}`);
+    const data = new FormData(form);
+    const stamp = safeDate(`${data.get("date") || localDateKey(loopNow())}T${data.get("time") || "18:00"}`);
+    if (!stamp) return;
     const list = shellBulkTaskOnly();
-    shellBulkApply(list, ["deadlineAt"], (task) => { task.deadlineAt = stamp ? stamp.toISOString() : ""; }, `已更新 ${list.length} 个任务的截止时间`);
+    shellBulkApply(list, ["deadlineAt"], (task) => { task.deadlineAt = stamp.toISOString(); }, `已更新 ${list.length} 项任务的截止时间`);
   });
 }
 
 function shellBulkReviewComplete() {
   const list = shellBulkSelected();
-  const eligible = list.filter((task) => !shellBulkReason(task));
-  const blocked = list.filter((task) => shellBulkReason(task));
-  shellRenderBulkDialog(
-    "complete",
-    `完成所选记录`,
-    `<p class="bulk-review-count">${eligible.length} 项可以完成${blocked.length ? `，${blocked.length} 项保持原状` : ""}</p>
-     <ul class="bulk-review-list">${list.map((task) => {
-       const reason = shellBulkReason(task);
-       const text = shellTaskIsNote(task) && task.status !== "done" ? "速记可直接完成" : reason || "结论与处理流检查通过";
-       return `<li><div><strong>${esc(task.title)}</strong><span>${esc(text)}</span></div>${task.status !== "done" && reason ? shellBulkAction("inspect", "查看", `data-bulk-value="${escAttr(task.id)}"`) : ""}</li>`;
-     }).join("")}</ul>
-     <footer><button class="button" type="button" data-action="close-dialog">取消</button>${shellBulkAction("confirm-complete", `完成 ${eligible.length} 项`, eligible.length ? "" : "disabled")}</footer>`,
-    "complete",
-  );
-  document.querySelector('[data-bulk-action="confirm-complete"]')?.classList.add("primary");
-}
-
-function shellBulkReviewDelete() {
-  const list = shellBulkSelected();
-  shellRenderBulkDialog(
-    "more",
-    `删除 ${list.length} 项记录？`,
-    `<p>所选记录的处理流、笔记和历史将一并移除。</p>
-     <ul class="bulk-review-list">${list.map((task) => `<li><div><strong>${esc(task.title)}</strong><span>${esc(shellTaskIsNote(task) ? "速记" : `${shellTaskIsNote(task) ? "" : shellGroupTitle(task.groupId)} · ${shellNodeList(task).length} 个节点`)}</span></div></li>`).join("")}</ul>
-     <footer><button class="button" type="button" data-action="close-dialog" autofocus>取消</button>${shellBulkAction("confirm-delete", `删除 ${list.length} 项`)}</footer>`,
-    "more",
-  );
-  document.querySelector('[data-bulk-action="confirm-delete"]')?.classList.add("danger-action");
-  document.querySelector("[autofocus]")?.focus();
-}
-
-function shellRenderBulkDialog(returnAction, title, body, focusAction) {
-  const overlay = shellOverlay();
-  overlay.innerHTML = `<div class="dialog-backdrop" data-return-focus="[data-bulk-action='${returnAction}']"><section class="dialog bulk-review" role="dialog" aria-modal="true" aria-label="${escAttr(title)}">${shellSurfaceHeader(title)}${body}</section></div>`;
-  document.querySelector(`.bulk-review [data-action="close-dialog"]`)?.focus();
-  void focusAction;
+  const checks = list.map((task) => ({ task, reason: shellBulkReason(task) }));
+  const eligible = checks.filter(({ reason }) => !reason).length;
+  const blocked = list.length - eligible;
+  const modal = shellListCompactDialog({
+    title: "完成所选任务",
+    icon: "check",
+    className: "bulk-review",
+    returnFocus: '[data-bulk-action="complete"]',
+    body: `<p class="bulk-review-count">共选 <span class="mono">${list.length}</span> 项：<strong>${eligible} 项可直接完成</strong>${blocked ? `，${blocked} 项未满足闭环条件将保持原状` : ""}。</p>
+    <ul class="bulk-rev-list">${checks.map(({ task, reason }) => `<li><div class="br-t"><b>${esc(task.title)}</b><span class="${reason ? "warn" : "ok"}">${esc(reason || (shellTaskIsNote(task) ? "速记可直接完成" : "处理流与结论检查通过"))}</span></div>
+      ${reason && task.status !== "done" ? `<button type="button" class="button ghost bulk-inspect" data-bulk-action="inspect" data-bulk-value="${escAttr(task.id)}">查看</button>` : ""}</li>`).join("")}</ul>`,
+    footer: `${SHELL_LIST_MODAL_CANCEL}<button type="button" class="button primary" data-bulk-action="confirm-complete" ${eligible ? "" : "disabled"}>完成 ${eligible} 项</button>`,
+  });
+  modal.querySelector('.modal-f [data-action="close-dialog"]').focus();
 }
 
 // ------------------------------------------------------------
@@ -254,7 +218,7 @@ function shellRenderBulkDialog(returnAction, title, body, focusAction) {
 
 /** Phase26: batch delete goes through the same archive service as a single
  *  delete, using the real selected ids and the same impact dialog. */
-async function shellBulkActionRun(action, element, event) {
+function shellBulkActionRun(action, element) {
   const list = shellBulkSelected();
   switch (action) {
     case "start":
@@ -274,14 +238,14 @@ async function shellBulkActionRun(action, element, event) {
       const visible = filteredTasks();
       shellBulk.ids = shellBulk.ids.size === visible.length ? new Set() : new Set(visible.map((task) => task.id));
       render();
+      document.querySelector('[data-bulk-action="all"]')?.focus({ preventScroll: true });
       return true;
     }
     case "more":
       shellBulkMore(element);
       return true;
     case "group":
-    case "priority":
-      shellBulkChoices(element, action);
+      shellBulkGroup(element);
       return true;
     case "choose-group":
       shellBulkApply(shellBulkTaskOnly(), ["groupId"], (task) => { task.groupId = element.dataset.bulkValue; }, `已将 ${shellBulkTaskOnly().length} 项移至「${element.dataset.bulkValue ? shellGroupTitle(element.dataset.bulkValue) : "未分组"}」`);
@@ -300,8 +264,19 @@ async function shellBulkActionRun(action, element, event) {
       }, add ? `已将 ${tasks.length} 个任务加入今日` : `已移除 ${tasks.length} 个任务的手动今日安排`);
       return true;
     }
+    case "tag": {
+      const tasks = shellBulkTaskOnly();
+      const tag = element.dataset.bulkValue;
+      const label = SHELL_TASK_TAG_LABELS[tag];
+      shellBulkApply(tasks, ["tags"], (task) => {
+        task.tags = normalizeTaskTags(task.tags);
+        if (label) task.tags[tag] = true;
+        else Object.assign(task.tags, { blocked: false, later: false });
+      }, label ? `已标记 ${tasks.length} 项为「${label}」` : `已清除 ${tasks.length} 项的标记`);
+      return true;
+    }
     case "deadline":
-      shellBulkDeadline(element);
+      shellBulkDeadline();
       return true;
     case "clear-deadline": {
       const tasks = shellBulkTaskOnly();
@@ -336,55 +311,25 @@ async function shellBulkActionRun(action, element, event) {
       return true;
     }
     case "inspect": {
+      const id = element.dataset.bulkValue;
       shellCloseOverlay({ restoreFocus: false });
-      state.activeTaskId = element.dataset.bulkValue;
+      shellBulkStop();
+      openTaskFromGlobalList(id);
       state.taskPane = "flow";
-      state.selectedNodeId = "";
+      brief21SetOpen(id, true);
       render();
-      document.querySelector(`[data-task-id="${CSS.escape(state.activeTaskId)}"]`)?.focus();
+      document.querySelector(".ws-task-head .title-edit")?.focus({ preventScroll: true });
       return true;
     }
     case "delete":
-      // Phase26: the unified archive confirmation replaces this stage's own
-      // delete review; it uses the same real selected ids and the same
-      // draft-capture-before-snapshot rule.
-      if (typeof recovery26ReviewDeleteBulk === "function") {
-        shellCloseOverlay({ restoreFocus: false });
-        recovery26ReviewDeleteBulk(list.map((task) => task.id));
-        return true;
-      }
-      shellBulkReviewDelete();
-      return true;
-    case "confirm-delete": {
-      const removed = list.map((task) => ({ record: task, index: state.tasks.indexOf(task) }));
-      captureMountedMilkdownDrafts?.();
-      flushNodeNoteDrafts?.({ persist: false });
-      state.tasks = state.tasks.filter((task) => !shellBulk.ids.has(task.id));
-      shellBulk.ids.clear();
       shellCloseOverlay({ restoreFocus: false });
-      if (!state.tasks.some((task) => task.id === state.activeTaskId)) state.activeTaskId = "";
-      save();
-      render();
-      shellBulkShowResult(`已删除 ${removed.length} 项记录`, () => {
-        removed.sort((a, b) => a.index - b.index).forEach(({ record, index }) => {
-          if (!state.tasks.some((task) => task.id === record.id)) {
-            state.tasks.splice(Math.min(index, state.tasks.length), 0, record);
-          }
-        });
-      });
+      recovery26ReviewDeleteBulk(list.map((task) => task.id));
       return true;
-    }
     case "undo": {
       const undo = shellBulk.undo;
       shellBulk.undo = null;
       clearWorkspaceFeedback("bulk");
       if (undo) undo();
-      render();
-      return true;
-    }
-    case "dismiss-result": {
-      shellBulk.undo = null;
-      clearWorkspaceFeedback("bulk");
       return true;
     }
     default:
@@ -394,6 +339,7 @@ async function shellBulkActionRun(action, element, event) {
 
 function shellBulkSelect(id, range) {
   const list = filteredTasks().map((task) => task.id);
+  if (!list.includes(id)) return;
   const checked = !shellBulk.ids.has(id);
   if (range && list.includes(shellBulk.anchor)) {
     const from = list.indexOf(shellBulk.anchor);
@@ -415,7 +361,7 @@ function shellBindBulk() {
   window.__loopBulkKeysBound = true;
   // One owner for retained rows and newly rendered receipts. The overlay has
   // its own delegate and stops propagation before this listener.
-  document.addEventListener("click", async (event) => {
+  document.addEventListener("click", (event) => {
     const element = event.target.closest?.("[data-bulk-action],[data-bulk-id]");
     if (!element || element.disabled) return;
     event.preventDefault();
@@ -424,10 +370,10 @@ function shellBindBulk() {
       shellBulkSelect(element.dataset.bulkId, event.shiftKey);
       return;
     }
-    await shellBulkActionRun(element.dataset.bulkAction, element, event);
+    shellBulkActionRun(element.dataset.bulkAction, element);
   });
   document.addEventListener("keydown", (event) => {
-    if (!shellBulk.active || event.isComposing) return;
+    if (!shellBulk.active || event.isComposing || event.keyCode === 229) return;
     if (shellOverlayIsOpen()) return;
     if (event.key === "Escape") {
       event.preventDefault();

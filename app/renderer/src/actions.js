@@ -48,7 +48,7 @@ function shellSurfaceHeader(title, icon = "") {
   return `<header class="dialog-head">${icon ? shellIcon(icon, "i") : ""}<h2>${esc(title)}</h2><button type="button" class="icon-button" data-action="close-dialog" aria-label="关闭">${shellIcon("close")}</button></header>`;
 }
 
-function shellMountSurface(markup, trigger, width = 320) {
+function shellMountSurface(markup, trigger, width = 320, { alignRight = false } = {}) {
   const overlay = shellOverlay();
   if (!overlay) return null;
   const rect = trigger?.getBoundingClientRect?.() || { left: 12, right: 340, bottom: 48 };
@@ -58,12 +58,30 @@ function shellMountSurface(markup, trigger, width = 320) {
   const surface = overlay.querySelector(".surface-popover");
   if (!surface) return null;
   surface.style.width = `${width}px`;
-  surface.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`;
-  surface.style.top = `${Math.max(12, Math.min(rect.bottom + 7, window.innerHeight - 50 - surface.offsetHeight))}px`;
+  if (alignRight) {
+    if (surface.classList.contains("list-action-menu")) {
+      surface.addEventListener("keydown", (event) => {
+        if (event.isComposing || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+        const items = [...surface.querySelectorAll("button:not(:disabled)")];
+        if (!items.length) return;
+        const index = items.indexOf(document.activeElement);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+          : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+        event.preventDefault();
+        items[next].focus();
+      });
+    }
+    const height = surface.offsetHeight;
+    surface.style.left = `${Math.max(8, Math.min(rect.right - width, innerWidth - width - 8))}px`;
+    surface.style.top = `${Math.max(8, rect.bottom + 4 + height > innerHeight - 8 ? rect.top - height - 4 : rect.bottom + 4)}px`;
+  } else {
+    surface.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`;
+    surface.style.top = `${Math.max(12, Math.min(rect.bottom + 7, window.innerHeight - 50 - surface.offsetHeight))}px`;
+  }
   if (selector) surface.dataset.returnFocus = selector;
   trigger?.setAttribute?.("aria-expanded", "true");
   shellClampFloatingSurface(surface);
-  (surface.querySelector("[autofocus]") || surface.querySelector("button, input, select"))?.focus({ preventScroll: true });
+  (surface.querySelector("[autofocus]") || surface.querySelector("button:not(:disabled), input:not(:disabled), select:not(:disabled)"))?.focus({ preventScroll: true });
   return surface;
 }
 
@@ -113,7 +131,7 @@ function shellCloseOverlay({ restoreFocus = true } = {}) {
 }
 
 function shellOverlayDismissBlocked() {
-  return Boolean(document.querySelector("#overlay :is([data-knowledge-conflict], [data-knowledge-close], .review-export)[aria-busy='true']")
+  return Boolean(document.querySelector("#overlay :is([data-knowledge-conflict], [data-knowledge-close], .review-export, .quick-merge-modal)[aria-busy='true']")
     || (shellCreateSaving && document.querySelector("#create-form"))
     || (state.feedbackSubmitting && document.querySelector("#help14-form"))
     || (typeof taskShareCommitBusy !== "undefined" && taskShareCommitBusy && document.querySelector("#task-share-import-confirm"))
@@ -148,7 +166,7 @@ function shellIgnoreImplicitSubmit(form) {
 function shellCreateDraftFresh() {
   const route = shellRoute();
   return {
-    kind: shellShowsOnlyQuickInbox() || state.captureSourceFilter === "quick" ? "quick" : "task",
+    kind: state.captureSourceFilter === "quick" ? "quick" : "task",
     title: "",
     description: "",
     quickText: "",
@@ -916,7 +934,7 @@ function shellBindOverlayDelegation() {
     event.stopPropagation();
     shellAction({ action: "set-deadline-time", value: preset.dataset.entry16Time }, preset);
   });
-  const run = async (target, event) => {
+  const run = (target, event) => {
     const bulk = target.closest("[data-bulk-action], [data-bulk-id]");
     if (bulk && !bulk.disabled) {
       event.preventDefault();
@@ -924,7 +942,7 @@ function shellBindOverlayDelegation() {
       if (bulk.dataset.bulkId) {
         shellBulkSelect(bulk.dataset.bulkId, event.shiftKey);
       } else {
-        await shellBulkActionRun(bulk.dataset.bulkAction, bulk, event);
+        shellBulkActionRun(bulk.dataset.bulkAction, bulk);
       }
       return true;
     }
@@ -938,9 +956,12 @@ function shellBindOverlayDelegation() {
     }
     return false;
   };
-  overlay.addEventListener("click", (event) => { void run(event.target, event); });
+  overlay.addEventListener("click", (event) => {
+    if (event.target.closest(".list-action-menu")) event.stopPropagation();
+    void run(event.target, event);
+  });
   overlay.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" && event.key !== " ") return;
+    if (event.isComposing || event.keyCode === 229 || (event.key !== "Enter" && event.key !== " ")) return;
     const control = event.target.closest("[role='button'], [role='menuitem'], [role='menuitemradio'], button");
     if (!control) return;
     void run(event.target, event);
@@ -1505,17 +1526,201 @@ function shellAdvancedListFilter(trigger) {
   });
 }
 
+function shellListMenuLabel(label, icon = "", checked = false) {
+  return `${icon ? shellIcon(icon, "menu-icon") : ""}<span>${esc(label)}</span>${checked ? shellIcon("check", "menu-check") : ""}`;
+}
+
 function shellCombinedFilter(trigger) {
-  const item = (label, action, value, checked = false) => `<button type="button" data-action="${action}" data-value="${value}" aria-pressed="${checked}"><span>${label}</span>${checked ? shellIcon("check") : ""}</button>`;
-  const group = (title, items) => `<p class="compact-menu-label">${title}</p>${items.join("")}`;
-  shellMountSurface(`<section class="surface-popover flow-view-options repository-filter-menu" role="dialog" aria-label="筛选与更多" data-light-dismiss>
-    ${group("优先级", [["high", "高"], ["medium", "中"], ["low", "低"]].map(([value, label]) => item(label, "set-list-priority", value, state.priorityFilter === value)))}
-    ${group("标记", [["blocked", "卡住"], ["later", "稍后"]].map(([value, label]) => item(label, "set-list-tag", value, state.taskListTag === value)))}
-    ${group("排序与导入", [["deadline", "按截止时间"], ["priority", "按优先级"], ["manual", "手动顺序"]].map(([value, label]) => item(label, "set-list-sort", value, state.taskListSort === value)))}
-    ${window.personalTaskTrack?.taskShare ? '<button type="button" data-action="import-task-share">导入分享任务包…</button>' : ""}
-    ${window.personalTaskTrack?.taskShare?.importDefaultExample ? '<button type="button" data-action="import-default-example">载入经典示例任务</button>' : ""}
-    <div class="menu-divider"></div><button type="button" data-action="open-advanced-list-filter">更多筛选…</button>
-  </section>`, trigger, 202);
+  const item = (label, action, value, checked, icon, radio = false) => `<button type="button" data-action="${action}" data-value="${value}" role="menuitem${checked === undefined ? "" : radio ? "radio" : "checkbox"}"${checked === undefined ? "" : ` aria-checked="${checked}"`}>${shellListMenuLabel(label, icon, checked)}</button>`;
+  const group = (title, items) => `<p class="list-menu-label">${title}</p>${items.join("")}`;
+  const stateIcons = { overdue: "clock", review: "review", recur: "repeat", nodue: "calendar" };
+  const groups = [
+    group("排序方式", Object.entries(SHELL_TASK_LIST_SORTS).map(([value, label]) => item(label, "set-list-sort", value, state.taskListSort === value, "", true))),
+    group("状态与属性筛选", Object.entries(SHELL_TASK_LIST_STATES).map(([value, label]) => item(value === "review" ? "有待确认节点" : label, "set-list-state", value, state.taskListState === value, stateIcons[value]))),
+    group("优先级", [["high", "高"], ["medium", "中"], ["low", "低"]].map(([value, label]) => item(label, "set-list-priority", value, state.priorityFilter === value, "flag"))),
+    group("标记", Object.entries(SHELL_TASK_TAG_LABELS).map(([value, label]) => item(label, "set-list-tag", value, state.taskListTag === value, value === "blocked" ? "pauseCircle" : "clock"))),
+    group("更多", [
+      window.personalTaskTrack?.taskShare ? item("导入分享任务包…", "import-task-share", "", undefined, "upload") : "",
+      window.personalTaskTrack?.taskShare?.importDefaultExample ? item("载入经典示例任务", "import-default-example", "", undefined, "note") : "",
+    ]),
+  ];
+  shellMountSurface(`<section class="surface-popover list-action-menu filter-menu" role="menu" aria-label="筛选与更多" data-light-dismiss>${groups.join('<div class="menu-divider"></div>')}</section>`, trigger, 200, { alignRight: true });
+}
+
+function shellClearListChip(key) {
+  switch (key) {
+    case "query":
+      state.query = "";
+      state.searchOpen = false;
+      break;
+    case "priority": state.priorityFilter = "all"; break;
+    case "tag": state.taskListTag = ""; break;
+    case "state": state.taskListState = ""; break;
+    case "sort": state.taskListSort = "deadline"; break;
+    case "source": state.captureSourceFilter = "all"; break;
+    case "scope":
+      if (["blocked", "later"].includes(state.taskFilter)) state.taskFilter = "all";
+      break;
+    case "deadline": state.taskDeadlineFilter = "all"; break;
+  }
+}
+
+function shellRevealQuickDestination(taskId, nodeId = "", noteId = "") {
+  if (!state.tasks.some((task) => task.id === taskId)) return false;
+  openTaskFromGlobalList(taskId, nodeId);
+  state.activeGroupId = ALL_TASKS_GROUP_ID;
+  state.taskPane = "flow";
+  if (noteId) {
+    const note = knowledgeFindDocument(noteId);
+    if (note) knowledgeAttach(note);
+  }
+  if (nodeId) {
+    shellReviewOnly = false;
+    requestAnimationFrame(() => shellFocusFlowNode(nodeId, { reveal: true }));
+  }
+  return true;
+}
+
+function shellLinkQuickKnowledge(task, text) {
+  const excerpt = text.trim().replace(/\s+/g, " ");
+  const title = excerpt.slice(0, 18) + (excerpt.length > 18 ? "…" : "");
+  const stamp = now();
+  const noteId = id("document");
+  const note = {
+    id: noteId, title, creatorTaskId: task.id, notes: `# ${title}\n\n${text}\n`,
+    createdAt: stamp, updatedAt: stamp,
+    knowledgeNote: knowledgeDocument.markDocumentEdited(
+      knowledgeDocument.createKnowledgeNoteMetadata({ taskId: noteId, title, createdAt: stamp })
+    ),
+  };
+  const tabs = state.knowledgeWorkspace;
+  const split = knowledgeSplitLayout(task);
+  task.knowledgeNoteIds = knowledgeDocument.normalizeNoteLinks([...knowledgeDocument.taskNoteIds(task, state.knowledgeDocuments), noteId]);
+  state.knowledgeDocuments.push(note);
+  tabs.tabsByTask[task.id] = knowledgeDocument.normalizeNoteLinks([...(tabs.tabsByTask[task.id] || []), noteId]);
+  if (tabs.taskId === task.id) tabs.openIds = tabs.tabsByTask[task.id].slice();
+  if (split) split[split.active + "Tabs"].push(noteId);
+  return noteId;
+}
+
+function shellOpenQuickMerge(task, trigger) {
+  const text = shellQuickText(task);
+  if (!text.trim()) return;
+  const targets = () => state.tasks.filter((item) => item.status === "active" && !shellTaskIsNote(item));
+  let targetId = shellActiveTask()?.id || "";
+  let mode = "node";
+  let composing = false;
+  const returnFocus = trigger?.dataset.taskId
+    ? `${trigger.closest(".qrow") ? ".qrow" : ".note-ws"} [data-action="quick-merge"][data-task-id="${CSS.escape(task.id)}"]`
+    : "";
+  const form = shellListCompactDialog({
+    title: "将速记归入已有任务",
+    icon: "folderOutline",
+    formId: "quick-merge-form",
+    className: "quick-merge-modal",
+    returnFocus,
+    body: `<div class="bak-scope">${shellIcon("bolt")}<span title="${escAttr(text)}">${esc(text)}</span></div>
+      <div class="qm-mode"><span>归入方式</span><div class="set-seg" role="group" aria-label="归入方式">
+        <button type="button" class="on" data-qm-mode="node" aria-pressed="true">作为处理流节点</button>
+        <button type="button" data-qm-mode="note" aria-pressed="false">作为知识笔记</button>
+      </div></div>
+      <div class="list-modal-field qm-search">${shellIcon("search")}<input id="qmSearch" placeholder="搜索目标任务" aria-label="搜索目标任务" autocomplete="off"></div>
+      <div class="qm-list" role="group" aria-label="进行中任务"></div>
+      <p class="qm-error" role="alert" hidden></p>`,
+    footer: `${SHELL_LIST_MODAL_CANCEL}<button class="button primary" type="submit">确认归入</button>`,
+  });
+  const input = form.querySelector("#qmSearch");
+  const list = form.querySelector(".qm-list");
+  const submit = form.querySelector('[type="submit"]');
+  const refresh = () => {
+    const query = input.value.trim().toLocaleLowerCase();
+    const matches = targets().filter((item) => item.title.toLocaleLowerCase().includes(query));
+    if (!matches.some((item) => item.id === targetId)) targetId = matches[0]?.id || "";
+    const top = list.scrollTop;
+    list.innerHTML = matches.map((item) => {
+      const selected = item.id === targetId;
+      return `<button type="button" class="qm-item${selected ? " on" : ""}" data-qm-tid="${escAttr(item.id)}" aria-pressed="${selected}">
+        <span class="qt">${esc(item.title)}</span><span class="qg">${esc(shellGroupTitle(item.groupId))}</span>${selected ? shellIcon("check") : ""}
+      </button>`;
+    }).join("") || '<div class="qm-empty">没有匹配的进行中任务</div>';
+    list.scrollTop = top;
+    submit.disabled = !targetId;
+  };
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; refresh(); });
+  input.addEventListener("input", (event) => {
+    if (!composing && !event.isComposing) refresh();
+  });
+  input.addEventListener("keydown", (event) => {
+    if (composing || event.isComposing || event.keyCode === 229) {
+      event.stopPropagation();
+      if (event.key === "Enter") event.preventDefault();
+    }
+  });
+  form.addEventListener("click", (event) => {
+    const choice = event.target.closest("[data-qm-mode], [data-qm-tid]");
+    if (!choice) return;
+    event.stopPropagation();
+    if (choice.dataset.qmMode) {
+      mode = choice.dataset.qmMode;
+      form.querySelectorAll("[data-qm-mode]").forEach((button) => {
+        const active = button === choice;
+        button.classList.toggle("on", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+    } else {
+      targetId = choice.dataset.qmTid;
+      refresh();
+      list.querySelector(".qm-item.on")?.focus({ preventScroll: true });
+    }
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (composing || form.getAttribute("aria-busy") === "true") return;
+    const target = targets().find((item) => item.id === targetId);
+    const source = state.tasks.find((item) => item.id === task.id && shellTaskIsNote(item));
+    if (!target || !source) { refresh(); return; }
+    const body = shellQuickText(source);
+    if (!body.trim()) return;
+    const controls = [...form.querySelectorAll("button:not(:disabled), input")];
+    form.setAttribute("aria-busy", "true");
+    controls.forEach((control) => { control.disabled = true; });
+    recovery26Capture();
+    let nodeId = "";
+    let noteId = "";
+    const outcome = await recovery26Transaction(() => {
+      if (mode === "node") {
+        const node = makeNode(target.id, null, target.nodes.length + 1);
+        node.title = body;
+        target.nodes.push(node);
+        nodeId = node.id;
+      } else {
+        noteId = shellLinkQuickKnowledge(target, body);
+      }
+      target.updatedAt = now();
+      return recovery26DeleteRecords([source.id]);
+    });
+    form.removeAttribute("aria-busy");
+    if (!outcome.ok) {
+      const error = form.querySelector(".qm-error");
+      error.textContent = outcome.message;
+      error.hidden = false;
+      controls.forEach((control) => { control.disabled = false; });
+      return;
+    }
+    shellCloseOverlay({ restoreFocus: false });
+    if (noteId) {
+      scheduleKnowledgeRecovery(noteId, knowledgeFindDocument(noteId).notes);
+      knowledgeDidEdit(noteId);
+    }
+    render();
+    const type = nodeId ? "处理流节点" : "知识笔记";
+    showWorkspaceFeedback(`已作为${type}加入「${target.title}」`,
+      `<button type="button" class="text-button" data-action="view-quick-merge" data-task-id="${escAttr(target.id)}" data-node-id="${escAttr(nodeId)}" data-note-id="${escAttr(noteId)}">前往查看</button>`,
+      { source: "quick-merge" });
+  });
+  refresh();
+  input.focus();
 }
 
 function shellUpdatePanelBody() {
@@ -2571,9 +2776,32 @@ async function shellAction(data, event) {
         window.requestAnimationFrame(() => document.querySelector('[data-action="toggle-today-done"]')?.focus({ preventScroll: true }));
       }
       return true;
+    case "quick-merge":
+    case "quick-convert":
+    case "quick-delete": {
+      const quick = state.tasks.find((item) => item.id === data.taskId && shellTaskIsNote(item));
+      if (!quick) return true;
+      if (data.action === "quick-merge") {
+        shellOpenQuickMerge(quick, trigger);
+      } else if (data.action === "quick-delete") {
+        recovery26ReviewDeleteTask(quick.id);
+      } else if (shellQuickText(quick).trim()) {
+        quick.notes = shellQuickText(quick);
+        quick.captureSource = "";
+        quick.todayQuickCaptureOrder = 0;
+        quick.updatedAt = now();
+        shellRevealQuickDestination(quick.id);
+        save();
+        showWorkspaceFeedback("已转为任务，补充背景后开始拆解");
+      }
+      return true;
+    }
+    case "view-quick-merge":
+      clearWorkspaceFeedback("quick-merge");
+      shellRevealQuickDestination(data.taskId, data.nodeId, data.noteId);
+      return true;
     case "toggle-quick-inbox":
       state.quickInboxOpen = !state.quickInboxOpen;
-      if (shellShowsOnlyQuickInbox() && !shellTaskIsNote(task)) state.activeTaskId = "";
       return true;
     case "set-list-priority":
       state.priorityFilter = state.priorityFilter === data.value ? "all" : normalizePriorityFilter(data.value);
@@ -2584,11 +2812,18 @@ async function shellAction(data, event) {
       state.taskListTag = state.taskListTag === data.value ? "" : data.value;
       shellCloseOverlay();
       return true;
+    case "set-list-state":
+      if (Object.hasOwn(SHELL_TASK_LIST_STATES, data.value)) {
+        state.taskListState = state.taskListState === data.value ? "" : data.value;
+      }
+      shellCloseOverlay();
+      return true;
     case "set-list-sort":
-      if (["deadline", "priority", "manual"].includes(data.value)) state.taskListSort = data.value;
+      if (Object.hasOwn(SHELL_TASK_LIST_SORTS, data.value)) state.taskListSort = data.value;
       shellCloseOverlay();
       return true;
     case "open-advanced-list-filter":
+      closeContextMenu();
       shellAdvancedListFilter(document.querySelector('[data-action="open-combined-filter"]'));
       return true;
     case "reset-flow-filters":
@@ -2712,7 +2947,14 @@ async function shellAction(data, event) {
       state.activeTaskId = "";
       shellCloseOverlay({ restoreFocus: false });
       return true;
+    case "clear-list-chip":
+      shellClearListChip(data.value);
+      save();
+      requestAnimationFrame(() => document.querySelector('[data-action="open-combined-filter"]')?.focus({ preventScroll: true }));
+      return true;
     case "clear-list-filters":
+      state.taskListState = "";
+      state.taskListSort = "deadline";
       state.query = "";
       state.taskListTag = "";
       state.searchOpen = false;

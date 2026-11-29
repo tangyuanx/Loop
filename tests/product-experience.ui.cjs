@@ -16,9 +16,9 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
   ] }, 'product');
   const { page, app } = run;
   const ids = () => page.evaluate(() => filteredTasks().map(t => t.id));
-  const clear = () => page.locator('.active-list-filters [data-action="clear-list-filters"]').click();
+  const clear = () => page.locator(".chips .chip button").click();
   const filter = async (field, value) => {
-    await page.locator('[data-action="open-combined-filter"]').click();
+    await page.locator("#task-results").click({ button: "right", position: { x: 4, y: 1 } });
     await page.locator('[data-action="open-advanced-list-filter"]').click();
     await page.locator(`#record-${field}`).selectOption(value, { force: true });
     await page.locator('#combined-filter-form button[type="submit"]').click();
@@ -88,10 +88,9 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     assert.deepEqual(await ids(), ['note']); await page.locator('[data-action="clear-search"]').click();
     await page.locator('[data-bulk-action="start"]').click();
     await page.evaluate(() => { render(); render(); shellBindBulk(); shellBindBulk(); });
-    await page.locator('[data-bulk-id="later"]').click();
+    await page.locator('.bulk-check[data-bulk-id="later"]').click();
     assert.deepEqual(await page.evaluate(() => [...shellBulk.ids]), ['later'], 'one click selects once after retained renders');
     await page.locator('[data-bulk-action="more"]').click();
-    await page.locator('[data-bulk-action="priority"]').click();
     await page.locator('[data-bulk-action="choose-priority"][data-bulk-value="high"]').click();
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'later').priority), 'high');
     await page.locator('[data-bulk-action="undo"]').click();
@@ -131,8 +130,14 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await page.waitForFunction(() => state.tasks.find(t => t.id === 'later').groupId === 'other');
     assert.equal(await page.evaluate(() => state.activeGroupId), 'group_all');
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'later').recurrence.frequency), 'daily');
-    const source = await page.locator('[data-task-row="long"]').boundingBox();
-    const target = await page.locator('[data-task-row="today"]').boundingBox();
+    const list = page.locator('#task-results');
+    await list.evaluate(element => { element.scrollTop = 0; });
+    const [source, target] = await list.evaluate(element =>
+      ['long', 'today'].map(id => {
+        const row = element.querySelector(`[data-task-row="${id}"]`);
+        return row?.getBoundingClientRect().toJSON();
+      }));
+    assert.ok(source?.height && target?.height, 'both drag rows are visible in the rendered task list');
     // The completion button replaces the sequence on hover; the row's inset
     // is the production long-press drag area rather than that action button.
     await page.mouse.move(source.x + 2, source.y + source.height / 2);
@@ -141,9 +146,9 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await page.waitForFunction(() => filteredTasks()[0].id === 'long');
     await page.waitForFunction(() => Date.now() >= suppressTaskClickUntil);
     await page.locator('[data-bulk-action="start"]').click();
-    await page.locator('[data-bulk-id="today"]').click(); await page.locator('[data-bulk-id="note"]').click();
+    await page.locator('.bulk-check[data-bulk-id="today"]').click(); await page.locator('.bulk-check[data-bulk-id="note"]').click();
     await page.locator('[data-bulk-action="complete"]').click();
-    assert.match(await page.locator('.bulk-review-count').innerText(), /1 项可以完成.*1 项保持原状/);
+    assert.match(await page.locator('.bulk-review-count').innerText(), /1 项可直接完成.*1 项未满足闭环条件将保持原状/);
     await page.locator('[data-bulk-action="confirm-complete"]').click();
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'today').status), 'active');
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'note').status), 'done');
