@@ -894,7 +894,7 @@ function knowledgeAttach(note,anchor='',source=null,diskFile=null) {
   const split=knowledgeSplitLayout(task);
   if(split){
     const side=split.leftTabs.includes(note.id)?'left':split.rightTabs.includes(note.id)?'right':split.active;
-    if(split[side+'Id']===note.id&&!knowledgeActiveResource(task)){
+    if(state.taskPane==='notes'&&split[side+'Id']===note.id&&!knowledgeActiveResource(task)){
       knowledgeCapturePosition();knowledgeRecordNavigation(source,{kind:'note',id:note.id});
       knowledgeActivateSide(side);
       knowledgeQueueConflictPrompt();
@@ -918,6 +918,30 @@ function knowledgeAttach(note,anchor='',source=null,diskFile=null) {
   requestAnimationFrame(knowledgeRevealActiveTab);
   if(anchor){let attempts=0;const locate=()=>{if(knowledgeActiveDocument()?.id!==note.id)return;const entry=knowledgeCurrentEntry();if(entry?.root?.isConnected)entry.locateAnchor(anchor);else if(attempts++<30)requestAnimationFrame(locate);};requestAnimationFrame(locate);}
   else knowledgeRestorePosition(knowledgeReadingPositions.get(JSON.stringify([task.id,'note',note.id])));
+}
+function knowledgeOpenFromPalette(note, query, bodyMatch) {
+  const owner = shellActiveTask();
+  if (!owner || note.knowledgeNote?.isDeleted) return;
+  // Restore the owner's tab session while the flow is active so opening a
+  // specific note does not create a blank draft in a first-time workspace.
+  knowledgeActiveDocument(owner);
+  knowledgeAttach(note);
+  if (!query) return;
+  let frames = 0;
+  const locate = () => {
+    if (state.activeTaskId !== owner.id || state.taskPane !== 'notes' || knowledgeActiveDocument()?.id !== note.id) return;
+    const editor = knowledgeCurrentEntry(note.id);
+    if (!editor?.root.isConnected || !editor.find) {
+      if (frames++ < 60) requestAnimationFrame(locate);
+      return;
+    }
+    editor.openSearch(query, { locate: true });
+    if (bodyMatch && editor.mode === 'preview' && !editor.find.matches.length) {
+      knowledgeSetMode('source', note.id);
+      requestAnimationFrame(locate);
+    }
+  };
+  requestAnimationFrame(locate);
 }
 function knowledgeHasUnsavedContent(note) {
   return note.knowledgeNote.filePath ? note.knowledgeNote.dirty

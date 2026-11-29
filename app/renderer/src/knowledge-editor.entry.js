@@ -1875,7 +1875,7 @@ class KnowledgeEditor {
   }
   restoreSelection(r){this.view.dispatch({selection:{anchor:r.start,head:r.end}});this.view.focus();}
   getFormatState(){const node=syntaxTree(this.view.state).resolveInner(this.view.state.selection.main.head,-1);const names=[];for(let n=node;n;n=n.parent)names.push(n.name);return {bold:names.includes('StrongEmphasis'),italic:names.includes('Emphasis'),strike:names.includes('Strikethrough'),inline:names.includes('InlineCode'),heading:names.find(n=>/^ATXHeading\d/.test(n))?.slice(-1)||'0',undo:true,redo:true};}
-  openSearch(query){this.find.open(query);}
+  openSearch(query,options){this.find.open(query,options);}
   tableIndex(pos,state=this.view.state) {
     return this.tablesIn(state.doc).findIndex(table=>table.from===pos);
   }

@@ -248,7 +248,7 @@
   });
   window.addEventListener('keydown', event => {
     if (!onManualPage() || event.isComposing || event.keyCode === 229) return;
-    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && !$('#overlay .command-palette')) {
       event.preventDefault(); event.stopImmediatePropagation(); $('#manual27-search')?.focus();
     } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
       // A retained knowledge pane is not the active editor while reading help.

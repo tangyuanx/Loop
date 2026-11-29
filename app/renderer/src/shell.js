@@ -324,6 +324,7 @@ function renderShellTopbar(task = shellActiveTask()) {
   const crumb = grouped ? shellGroupTitle(state.activeGroupId) : routeNames[route];
   const workspaceTask = !shellIsWide() ? task : null;
   const groupTitle = workspaceTask ? shellGroupTitle(workspaceTask.groupId) : crumb;
+  const commandShortcut = desktopPlatform === "darwin" ? "⌘K" : "Ctrl+K";
   return `
     <header class="topbar">
       ${!shellIsWide() ? '<div class="shell-list-header" aria-hidden="true"></div>' : ""}
@@ -334,6 +335,7 @@ function renderShellTopbar(task = shellActiveTask()) {
         ${workspaceTask ? `<span class="shell-task-path" aria-label="任务分组：${escAttr(groupTitle)}" title="${escAttr(groupTitle)}"><span class="shell-group-context">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span></span><span class="topbar-focus-title">${shellIcon("chevron")}${renderShellTaskTitle(workspaceTask, "topbar")}</span>` : `<b>${esc(crumb)}</b>`}
       </div>
       <div class="shell-actions">
+        <button class="tb-cmdk" type="button" data-action="open-command-palette" title="全局搜索与命令 · ${commandShortcut}" aria-label="全局搜索与命令" aria-haspopup="dialog" aria-expanded="false">${shellIcon("search")}<span>搜索或命令</span><kbd aria-hidden="true">${commandShortcut}</kbd></button>
         ${typeof loopClockIsPreview === "function" && loopClockIsPreview() ? `<button class="preview-date is-preview" type="button" data-action="time18-clock" title="正在预览界面时间，点击修改或恢复">预览 ${esc(loopStamp().slice(0, 10))}</button>` : `<span class="preview-date">${esc(shellDateLabel().replaceAll(" ", ""))} ${SHELL_WEEKDAY_NAMES[loopNow().getDay()]}</span>`}
         <button class="icon-button topbar-util-btn" type="button" data-action="toggle-today-widget-visibility" aria-label="今日浮窗" title="今日浮窗">${shellIcon("widget")}</button>
         <button class="icon-button topbar-util-btn" type="button" data-action="toggle-theme" aria-label="${state.theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}" title="${state.theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}">${shellIcon(state.theme === "dark" ? "sun" : "moon")}</button>
@@ -668,7 +670,6 @@ function renderShellTaskList(list) {
           ${shellIcon("search")}
           <input id="search" type="search" placeholder="搜索" aria-label="搜索${escAttr(shellListTitle())}中的任务、节点、速记" aria-controls="task-results" autocomplete="off" value="${escAttr(state.query)}" />
           <span class="list-search-end">
-            <kbd class="search-shortcut" aria-hidden="true">${desktopPlatform === "darwin" ? "⌘" : "Ctrl"} K</kbd>
             <button class="search-clear" type="button" data-action="clear-search" aria-label="关闭搜索" title="关闭搜索（Esc）">${shellIcon("close")}</button>
           </span>
         </div>

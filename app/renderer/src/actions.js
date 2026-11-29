@@ -88,8 +88,15 @@ function shellCloseOverlay({ restoreFocus = true } = {}) {
   if (!overlay) return;
   const host = overlay.querySelector("[data-return-focus]");
   const selector = host?.dataset.returnFocus || "";
+  const commandOrigin = overlay.querySelector(".command-backdrop") ? shellCommandOrigin : null;
+  if (commandOrigin) shellCommandOrigin = null;
   overlay.innerHTML = "";
   if (typeof knowledgeQueueConflictPrompt === "function") knowledgeQueueConflictPrompt();
+  if (commandOrigin) {
+    const trigger = document.querySelector(".tb-cmdk");
+    trigger?.setAttribute("aria-expanded", "false");
+    if (restoreFocus) (commandOrigin.isConnected && commandOrigin !== document.body ? commandOrigin : trigger)?.focus({ preventScroll: true });
+  }
   if (!selector) return;
   const trigger = document.querySelector(selector);
   if (trigger?.hasAttribute("aria-haspopup") || trigger?.hasAttribute("aria-expanded")) trigger.setAttribute("aria-expanded", "false");
@@ -1511,89 +1518,6 @@ function shellCombinedFilter(trigger) {
   </section>`, trigger, 202);
 }
 
-function shellOpenCommandPalette() {
-  if (shellOverlayIsOpen() || dataTransferInProgress) return;
-  const modifier = desktopPlatform === "darwin" ? "⌘" : "Ctrl+";
-  const commands = [
-    ["新建任务", "add-task", "plus", `${modifier}N`],
-    ["打开今日浮窗", "toggle-today-widget-visibility", "widget"],
-    ["切换明暗主题", "toggle-theme", "moon", `⇧${modifier}L`],
-    ["前往日历", "toggle-calendar", "calendar"],
-    ["前往回顾", "toggle-review", "history"],
-    ["导出加密备份", "open-encrypted-backup", "download"],
-  ];
-  if (window.personalTaskTrack?.taskShare?.importDefaultExample) {
-    commands.push(["载入经典示例任务（#127）", "import-default-example", "note", "",
-      "导入「排查搜索结果回退」完整示例，含 20 节点与 4 篇笔记"]);
-  }
-  const origin = document.activeElement;
-  const overlay = shellOverlay();
-  if (!overlay) return;
-  overlay.innerHTML = `<div class="dialog-backdrop command-backdrop"><section class="dialog command-palette" role="dialog" aria-modal="true" aria-label="命令面板">
-    <label class="command-search">${shellIcon("search")}<input type="search" aria-label="搜索任务或输入命令" placeholder="搜索任务或输入命令" autocomplete="off"><kbd>Esc</kbd></label>
-    <div class="command-results"></div>
-  </section></div>`;
-  const dialog = overlay.querySelector(".command-palette");
-  const input = dialog.querySelector("input");
-  const results = dialog.querySelector(".command-results");
-  const tasks = state.tasks.slice().sort(compareTaskListRows);
-  let selected = 0;
-  function updateSelection() {
-    [...results.querySelectorAll("button")].forEach((button, index) => button.classList.toggle("selected", index === selected));
-    results.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
-  }
-  function draw() {
-    const query = input.value.trim().toLowerCase();
-    const taskLink = /^loop:\/\/task\/([^/?#]+)$/i.exec(input.value.trim());
-    const matches = tasks.filter(task => taskLink ? encodeURIComponent(task.id) === taskLink[1]
-      : `${task.title} ${shellGroupTitle(task.groupId)}`.toLowerCase().includes(query)).slice(0, 5);
-    const actions = commands.filter(([label, , , , description = ""]) => `${label} ${description}`.toLowerCase().includes(query));
-    results.innerHTML = `${matches.length ? '<p class="compact-menu-label">任务</p>' : ""}
-      ${matches.map(task => `<button type="button" data-command-task="${escAttr(task.id)}">${shellIcon("tasks")}<span>${esc(task.title)}</span><small>${esc(shellGroupTitle(task.groupId))}</small></button>`).join("")}
-      ${actions.length ? '<p class="compact-menu-label">命令</p>' : ""}
-      ${actions.map(([label, name, icon, shortcut, description]) => `<button type="button" data-command-action="${name}">${shellIcon(icon)}${description ? `<span class="command-result-copy"><span>${label}</span><small>${description}</small></span>` : `<span>${label}</span>`}${shortcut ? `<small>${shortcut}</small>` : ""}</button>`).join("")}
-      ${matches.length || actions.length ? "" : '<p class="compact-menu-label" role="status">没有匹配的任务或命令</p>'}`;
-    selected = 0;
-    updateSelection();
-  }
-  input.addEventListener("input", draw);
-  dialog.addEventListener("keydown", event => {
-    if (event.isComposing || event.keyCode === 229) return;
-    const buttons = [...results.querySelectorAll("button")];
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      shellCloseOverlay({ restoreFocus: false });
-      origin?.focus({ preventScroll: true });
-    } else if (event.key === "Enter" && event.target === input && buttons.length) {
-      event.preventDefault();
-      buttons[selected]?.click();
-    } else if (["ArrowDown", "ArrowUp"].includes(event.key) && buttons.length) {
-      event.preventDefault();
-      selected = (selected + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
-      if (event.target !== input) buttons[selected]?.focus({ preventScroll: true });
-      updateSelection();
-    }
-  });
-  results.addEventListener("click", event => {
-    const button = event.target.closest("button");
-    if (!button) return;
-    shellCloseOverlay({ restoreFocus: false });
-    if (button.dataset.commandTask) {
-      openTaskFromGlobalList(button.dataset.commandTask);
-      shellSetTaskListCollapsed(false);
-      save();
-      render();
-    } else {
-      const command = button.dataset.commandAction;
-      if (command === "toggle-calendar" && state.calendarOpen || command === "toggle-review" && state.reviewOpen) return;
-      void action({ action: command });
-    }
-  });
-  draw();
-  input.focus();
-}
-
 function shellUpdatePanelBody() {
   const update = appUpdateState;
   const titles = {
@@ -2610,7 +2534,7 @@ async function shellAction(data, event) {
       save();
       return true;
     case "open-command-palette":
-      shellOpenCommandPalette();
+      shellOpenCommandPalette(trigger);
       return true;
     case "defer-task-today":
     case "defer-all-overdue":
@@ -3855,6 +3779,7 @@ function shellBindOverlayDismissal() {
     if (event.key === "Tab" && shellOverlayIsOpen()) {
       const dialog = shellOverlay().querySelector('[role="dialog"][aria-modal="true"]');
       if (dialog) {
+        if (dialog.matches?.(".command-palette") && dialog.contains(event.target)) return;
         const items = [...dialog.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]')]
           .filter(element => element.getClientRects().length && !element.closest('[inert], [hidden]'));
         const target = event.shiftKey ? items.at(-1) : items[0];
@@ -3907,6 +3832,11 @@ function shellBindOverlayDismissal() {
     if (event.target.closest(SHELL_OVERLAY_TRIGGERS)) return;
     consumeOutsideClick = event.button === 0;
     if (shellOverlayDismissBlocked()) { event.preventDefault(); return; }
+    if (surface?.matches?.(".command-palette")) {
+      event.preventDefault();
+      shellCloseOverlay();
+      return;
+    }
     shellCloseOverlay({ restoreFocus: false });
     state.taskMenuOpen = false;
     state.contextMenu = null;

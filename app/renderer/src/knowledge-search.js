@@ -198,15 +198,18 @@ export class KnowledgeFind {
   renderedRoot() {
     return this.owner.mode==='preview'?this.owner.readHost:null;
   }
-  open(query) {
+  open(query, { locate = false } = {}) {
     if(this.dom.hidden)this.originalInputs=[this.input.value,this.replacement.value];
     this.dom.hidden=false;
     this.attach();
     const root=this.renderedRoot(),selection=window.getSelection();
     const selected=query??(root?(root.contains(selection?.anchorNode)&&root.contains(selection?.focusNode)?selection.toString():'')
       : this.owner.view.state.sliceDoc(this.owner.view.state.selection.main.from,this.owner.view.state.selection.main.to));
-    if(selected&&!selected.includes('\n')&&selected.length<=200)this.input.value=selected;
-    this.apply(false);this.input.focus({preventScroll:true});this.input.select();
+    if(locate){
+      for(const name of ['caseSensitive','wholeWord','regexp'])this.dom.querySelector(`[name=${name}]`).setAttribute('aria-pressed','false');
+      this.input.value=query;
+    }else if(selected&&!selected.includes('\n')&&selected.length<=200)this.input.value=selected;
+    this.apply(locate);this.input.focus({preventScroll:true});this.input.select();
   }
   apply(navigate=true) {
     this.active=true;
