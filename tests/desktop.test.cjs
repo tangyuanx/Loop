@@ -3869,7 +3869,7 @@ test("an isolated profile never triggers legacy user-data recovery", async () =>
   assert.match(mainSource, /const desktopIdentity = configureDesktopIdentity\(app\)/);
   assert.match(
     mainSource,
-    /if \(!workspaceProtection && !desktopIdentity\.usesExplicitProfile\) \{\r?\n\s+await recoverLegacyUserData\(\{/,
+    /if \(!workspaceProtection && !desktopIdentity\.usesExplicitProfile\) \{\r?\n\s+\(\{ migrated: migratedWorkspace \} = await recoverLegacyUserData\(\{/,
     "a caller-provided profile must not pull the real database in",
   );
 });
@@ -4430,8 +4430,8 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
   assert.match(rendererApp, /todayFilter: "all",\s*todayDoneOpen: true/);
   assert.match(shellSource2, /class="list-filter today-strip"/);
   assert.match(shellSource2, /data-action="toggle-today-done" aria-expanded=/);
-  assert.match(workspaceSource, /renderShellEmptyPrompt\("check", "今天暂无完成任务"[\s\S]*?data-action="show-today-active"/);
-  assert.match(workspaceSource, /renderShellEmptyPrompt\("check", "今日任务已完成"[\s\S]*?data-action="show-today-completed"/);
+  assert.match(workspaceSource, /renderShellEmptyPrompt\("check", "TODAY", "今天暂无完成任务"[\s\S]*?data-action="show-today-active"/);
+  assert.match(workspaceSource, /renderShellEmptyPrompt\("check", "TODAY", "今日任务已完成"[\s\S]*?data-action="show-today-completed"/);
   assert.match(actionsSource2, /function shellCycleState\(\)/);
   assert.match(workspaceSource, /time18-soon/);
   // membership changes explain themselves and link to the record
@@ -5080,7 +5080,7 @@ test("navigation group buttons leave the today scope and select the group", asyn
   // filter scopes across every group and would otherwise ignore the selection.
   assert.match(shell, /data-action="select-nav-group" data-group-id=/);
   assert.match(actions, /case "select-nav-group"/);
-  assert.match(actions, /if \(state\.taskFilter === "today"\) state\.taskFilter = "all";/);
+  assert.match(actions, /if \(state\.taskFilter === "today" \|\| data\.taskScope === "all"\) state\.taskFilter = "all";/);
 });
 
 test("the frozen Demo baseline is the renderer stylesheet authority", async () => {

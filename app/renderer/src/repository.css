@@ -868,10 +868,8 @@ body .scope-chip {
 /* 4. Breathing Task Queue Rows — Outer 10px, inner icon at x = 18px, soft borderless selection */
 body .task-list-pane .tasks-scroll { padding: 6px 8px 12px; scrollbar-gutter: auto; }
 body .repository-empty { padding: 32px 8px; color: var(--workspace-muted); font-size: var(--type-12); overflow-wrap: anywhere; text-align: center; }
-body .repository-empty button { display: flex; margin: 8px auto 0; }
-body .repository-empty.today-empty { padding: 44px 8px; font-size: 12.5px; }
-body .today-empty-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-body .today-empty-actions button { margin: 0; }
+body .repository-empty-actions { display: flex; justify-content: center; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 10px; }
+body .repository-empty-actions button { margin: 0; }
 
 body .today-list-section + .today-list-section,
 body .today-clear + .today-list-section { margin-top: 8px; }

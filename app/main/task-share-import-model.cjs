@@ -148,7 +148,7 @@ function projectNodes(nodes, taskId, parentId, nodeIds, statuses, stamp) {
 
 function prepareImport(data, pack, options = {}, idFactory = prefix => `${prefix}_${randomUUID()}`) {
   const source = pack.task;
-  const stamp = new Date().toISOString();
+  const stamp = (options.now?.() ?? new Date()).toISOString();
   const ids = reserveExistingIds(data);
   const taskId = options.taskId ?? allocateId('task', ids, idFactory);
   if (options.taskId !== undefined && !reserveId(ids, taskId)) {

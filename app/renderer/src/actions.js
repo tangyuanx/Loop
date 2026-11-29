@@ -1506,6 +1506,7 @@ function shellCombinedFilter(trigger) {
     ${group("标记", [["blocked", "卡住"], ["later", "稍后"]].map(([value, label]) => item(label, "set-list-tag", value, state.taskListTag === value)))}
     ${group("排序与导入", [["deadline", "按截止时间"], ["priority", "按优先级"], ["manual", "手动顺序"]].map(([value, label]) => item(label, "set-list-sort", value, state.taskListSort === value)))}
     ${window.personalTaskTrack?.taskShare ? '<button type="button" data-action="import-task-share">导入分享任务包…</button>' : ""}
+    ${window.personalTaskTrack?.taskShare?.importDefaultExample ? '<button type="button" data-action="import-default-example">载入经典示例任务</button>' : ""}
     <div class="menu-divider"></div><button type="button" data-action="open-advanced-list-filter">更多筛选…</button>
   </section>`, trigger, 202);
 }
@@ -1521,6 +1522,10 @@ function shellOpenCommandPalette() {
     ["前往回顾", "toggle-review", "history"],
     ["导出加密备份", "open-encrypted-backup", "download"],
   ];
+  if (window.personalTaskTrack?.taskShare?.importDefaultExample) {
+    commands.push(["载入经典示例任务（#127）", "import-default-example", "note", "",
+      "导入「排查搜索结果回退」完整示例，含 20 节点与 4 篇笔记"]);
+  }
   const origin = document.activeElement;
   const overlay = shellOverlay();
   if (!overlay) return;
@@ -1542,11 +1547,11 @@ function shellOpenCommandPalette() {
     const taskLink = /^loop:\/\/task\/([^/?#]+)$/i.exec(input.value.trim());
     const matches = tasks.filter(task => taskLink ? encodeURIComponent(task.id) === taskLink[1]
       : `${task.title} ${shellGroupTitle(task.groupId)}`.toLowerCase().includes(query)).slice(0, 5);
-    const actions = commands.filter(([label]) => label.toLowerCase().includes(query));
+    const actions = commands.filter(([label, , , , description = ""]) => `${label} ${description}`.toLowerCase().includes(query));
     results.innerHTML = `${matches.length ? '<p class="compact-menu-label">任务</p>' : ""}
       ${matches.map(task => `<button type="button" data-command-task="${escAttr(task.id)}">${shellIcon("tasks")}<span>${esc(task.title)}</span><small>${esc(shellGroupTitle(task.groupId))}</small></button>`).join("")}
       ${actions.length ? '<p class="compact-menu-label">命令</p>' : ""}
-      ${actions.map(([label, name, icon, shortcut]) => `<button type="button" data-command-action="${name}">${shellIcon(icon)}<span>${label}</span>${shortcut ? `<small>${shortcut}</small>` : ""}</button>`).join("")}
+      ${actions.map(([label, name, icon, shortcut, description]) => `<button type="button" data-command-action="${name}">${shellIcon(icon)}${description ? `<span class="command-result-copy"><span>${label}</span><small>${description}</small></span>` : `<span>${label}</span>`}${shortcut ? `<small>${shortcut}</small>` : ""}</button>`).join("")}
       ${matches.length || actions.length ? "" : '<p class="compact-menu-label" role="status">没有匹配的任务或命令</p>'}`;
     selected = 0;
     updateSelection();
@@ -3042,8 +3047,9 @@ async function shellAction(data, event) {
       state.settingsOpen = false;
       state.trashOpen = false;
       state.quickInboxOpen = false;
-      if (state.taskFilter === "today") state.taskFilter = "all";
+      if (state.taskFilter === "today" || data.taskScope === "all") state.taskFilter = "all";
       selectGroup(data.groupId);
+      if (data.taskScope === "all") state.activeTaskId = null;
       save();
       return true;
     }

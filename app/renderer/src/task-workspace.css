@@ -679,28 +679,27 @@ body .flow-scroll { padding: 0 var(--task-work-inset, 34px) 32px 2px; }
 /* Empty Workspace & Empty Flow States */
 body .workspace > .workspace-empty { display: flex; flex: 1; min-height: 0; overflow: auto; padding: 28px; }
 body .workspace-empty-prompt {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 14px;
-  width: min(100%, 380px);
+  width: min(100%, 456px);
   margin: auto;
   text-align: start;
 }
+body .workspace-empty-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 body .workspace-empty-icon {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  flex: none;
+  width: 34px;
+  height: 34px;
   border-radius: 9px;
   border: 1px solid var(--line);
   color: var(--secondary);
   background: var(--surface-subtle);
 }
 body .workspace-empty-icon svg { width: 18px; height: 18px; }
-body .workspace-empty-copy { padding-top: 1px; }
-body .workspace-empty-copy h2 { color: var(--text); font-size: var(--type-17); font-weight: 600; line-height: 1.35; }
-body .workspace-empty-copy p { margin-top: 4px; color: var(--secondary); font-size: var(--type-12); line-height: 1.65; }
-body .workspace-empty-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 14px; }
+body .workspace-empty-kicker { color: var(--workspace-muted); font: var(--type-11) var(--font-mono); letter-spacing: .04em; }
+body .workspace-empty-prompt h2 { margin: 0; color: var(--text); font-size: var(--type-18, 18px); font-weight: 600; line-height: 1.35; text-wrap: balance; overflow-wrap: anywhere; }
+body .workspace-empty-description { margin: 7px 0 0; color: var(--secondary); font: var(--type-14)/1.75 var(--font-serif); text-wrap: pretty; }
+body .workspace-empty-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 18px; }
 body .workspace-empty-actions > button { margin: 0; min-height: 32px; height: auto; }
 body .workspace-empty-actions > .button {
   background: var(--action-bg);
@@ -713,11 +712,87 @@ body .workspace-empty-actions > .button:hover { background: var(--action-bg-hove
 body .workspace-empty-actions > .text-button { padding-inline: 6px; }
 body .workspace-empty-actions svg { width: 14px; height: 14px; }
 
+body .workspace-empty-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  width: 100%;
+  margin-top: 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  text-align: start;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+body .workspace-empty-preview:hover { border-color: var(--line-strong, var(--line)); background: var(--hover); }
+body .example-preview-path,
+body .ex-tag {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: var(--green);
+  background: var(--green-soft);
+  font: var(--type-11)/1.4 var(--font-mono);
+}
+body .example-preview-copy { display: grid; flex: 1 1 180px; gap: 2px; min-width: 0; }
+body .example-preview-copy strong { color: var(--text); font-size: var(--type-13); font-weight: 560; line-height: 1.45; text-wrap: pretty; }
+body .example-preview-copy small { color: var(--secondary); font-size: var(--type-11); line-height: 1.45; }
+body .example-preview-copy small span { white-space: nowrap; }
+body .example-preview-action,
+body .ex-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: var(--type-12);
+}
+body .example-preview-action { margin-inline-start: auto; }
+body :is(.example-preview-action, .ex-banner) svg { width: 12px; height: 12px; }
+body .workspace-empty-hints,
+body .flow-start-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; color: var(--workspace-muted); font-size: var(--type-11); }
+body .workspace-empty-hints { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+body :is(.workspace-empty-hints, .flow-start-keys) > span { display: inline-flex; align-items: center; gap: 5px; }
+body :is(.workspace-empty-hints, .flow-start-keys) kbd {
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: var(--type-11)/1.5 var(--font-mono);
+}
+
+body .ex-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0 0 12px;
+  padding: 7px 10px 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-subtle);
+  font-size: var(--type-12);
+}
+body .ex-msg { flex: 1 1 220px; color: var(--secondary); text-wrap: pretty; }
+body .ex-link:hover { background: var(--hover); }
+body .ex-banner .ex-x { flex: none; width: 24px; height: 24px; margin-inline-start: auto; }
+body :is(.workspace-empty-preview, .workspace-empty-actions button, .ex-banner button):focus-visible {
+  outline: 1px solid var(--focus-line-strong);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
 body .flow-empty .flow-tree:not(:has(.node-draft)) { display: none; }
 body .flow-empty .flow-outline:not(:has(.node-draft)) { min-width: 0; }
-body .flow-start { padding-top: 16px; }
+body .flow-start { padding-top: 22px; }
 body .flow-start > .add-node { margin-top: 0; color: var(--text); }
-body .flow-start > p { margin-block: 3px 0; margin-inline: 36px 8px; color: var(--secondary); font-size: var(--type-12); line-height: 1.6; }
+body .flow-start > p { margin: 6px 8px 0 36px; color: var(--secondary); font: var(--type-13)/1.7 var(--font-serif); text-wrap: pretty; }
+body .flow-start-keys { margin: 10px 8px 0 36px; }
 body .flow-empty:has(.node-draft) .flow-start { display: none; }
 body .flow-empty .flow-tree:has(.node-draft) { padding-top: 20px; }
 
@@ -1390,6 +1465,9 @@ body .command-results button { display: flex; align-items: center; text-align: l
 body .command-results button:is(.selected, :hover, :focus-visible) { background: var(--workspace-selected); }
 body .command-results button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body .command-results button small { margin-left: auto; color: var(--workspace-muted); white-space: nowrap; }
+body .command-results button:has(.command-result-copy) { height: auto; min-height: 42px; padding-block: 5px; }
+body .command-result-copy { display: grid; gap: 2px; }
+body .command-result-copy small { margin-left: 0; white-space: normal; }
 body .workspace-foot .dot { width: 5px; height: 5px; opacity: 0.8; }
 body .article-pane { padding: 24px 32px; overflow-wrap: anywhere; }
 body .history-line { gap: 14px; }

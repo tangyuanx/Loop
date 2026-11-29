@@ -465,14 +465,20 @@ function renderShellFlow(task) {
     </div>`;
   const content = `<section class="flow-pane${empty ? " flow-empty" : ""}" aria-label="层级处理流">
     <div class="flow-scroll" data-context="flow-root" data-task-id="${escAttr(task.id)}" data-processing-flow-scroll data-processing-flow-view="${escAttr(processingFlowViewKey(task))}">
-      ${renderShellFlowPathbar(task)}
+      ${empty ? "" : renderShellFlowPathbar(task)}
       <div class="flow-outline${maxDepth === 0 ? " flow-flat" : ""}" style="--flow-depth:${maxDepth};${shellFlowIndentStyle(maxDepth)};--flow-title-track:${state.flowWidths.title}fr;--flow-note-track:${state.flowWidths.note}fr">
       ${filterBar}
       <ol class="flow-tree">
         ${roots.map((node, idx) => renderShellFlowNode(task, node, 0, branch?.number || String(idx + 1))).join("")}
       </ol>
       ${!empty && shellReviewOnly && !scoped.some(node => node.status === "review") ? '<p class="flow-filter-empty" role="status">没有待确认的节点</p>' : ""}
-      ${empty ? `<div class="flow-start">${addButton}<p id="flow-start-hint">用节点把任务拆成具体步骤。</p></div>` : ""}
+      ${empty ? `<div class="flow-start">${addButton}
+        <p id="flow-start-hint">用层级节点把任务拆成具体步骤，每一步都可以附带判断与证据。</p>
+        <div class="flow-start-keys">
+          <span><kbd>↵</kbd> 同级节点</span><span><kbd>⇧↵</kbd> 子节点</span>
+          <span><kbd>Space</kbd> 切换状态</span><span><kbd>N</kbd> 记录结论</span>
+        </div>
+      </div>` : ""}
       ${!shellReviewOnly && shellHideCompletedNodes && scoped.length && scoped.every((node) => !shellFlowNodeVisible(node)) ? '<p class="flow-filter-empty" role="status">所有节点均已完成，已隐藏</p>' : ""}
       ${empty ? "" : addButton}
       </div>
@@ -1386,7 +1392,15 @@ function renderTaskPropertyDock(task) {
 
 function renderShellWorkspaceHead(task) {
   const done = shellTaskDone(task);
+  const exampleBanner = task.isExample === true && !state.uiPreferences.dismissedExampleBanners?.includes(task.id)
+    ? `<div class="ex-banner">
+      <span class="ex-tag">示例任务</span>
+      <span class="ex-msg">用于熟悉处理流、简报与知识笔记的完整排障案例，可自由编辑或删除。</span>
+      ${state.taskPane !== "notes" && !task.knowledgeNote?.isDeleted ? `<button class="ex-link" type="button" data-action="open-example-guide">查看排查路线 ${shellIcon("arrow")}</button>` : ""}
+      <button class="icon-button ex-x" type="button" data-action="dismiss-example-banner" aria-label="隐藏提示" title="隐藏提示">${shellIcon("close")}</button>
+    </div>` : "";
   return `<header class="ws-task-head work-head">
+    ${exampleBanner}
     <div class="ws-title-row">
       <button class="ws-complete-check ${done ? "done" : ""}" type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}" aria-pressed="${done}" title="${done ? "已完成，点击恢复" : "完成任务"}">${done ? shellIcon("check") : ""}</button>
       ${renderShellTaskTitle(task)}
@@ -1409,7 +1423,7 @@ function renderShellWorkspace(task, visibleTaskCount) {
       </div>
       ${renderShellTaskInfo(task)}
     </section>
-    ${pane === "notes" ? "" : renderShellWorkspaceFooter(pane)}`;
+    ${pane === "notes" ? "" : renderShellWorkspaceFooter(flow && !task.nodes.length ? "" : pane)}`;
 }
 
 function renderShellWorkspaceFooter(pane = "") {
@@ -1422,41 +1436,73 @@ function renderShellWorkspaceFooter(pane = "") {
   </footer>`;
 }
 
-function renderShellEmptyPrompt(icon, title, description, actions = "") {
+function renderShellEmptyPrompt(icon, kicker, title, description, actions = "", extra = "") {
   return `<div class="workspace-empty-prompt">
-    <span class="workspace-empty-icon">${shellIcon(icon)}</span>
-    <div class="workspace-empty-copy">
-      <h2>${esc(title)}</h2>
-      <p>${esc(description)}</p>
-      ${actions ? `<div class="workspace-empty-actions">${actions}</div>` : ""}
+    <div class="workspace-empty-head">
+      <span class="workspace-empty-icon">${shellIcon(icon)}</span>
+      <span class="workspace-empty-kicker">${kicker}</span>
     </div>
+    <h2>${esc(title)}</h2>
+    <p class="workspace-empty-description">${esc(description)}</p>
+    ${actions ? `<div class="workspace-empty-actions">${actions}</div>` : ""}
+    ${extra}
+  </div>`;
+}
+
+function renderShellFirstTaskHints() {
+  const modifier = desktopPlatform === "darwin" ? "⌘" : "Ctrl+";
+  const preview = window.personalTaskTrack?.taskShare?.importDefaultExample
+    ? `<button class="workspace-empty-preview" type="button" data-action="import-default-example">
+      <span class="example-preview-path" aria-hidden="true">1 → 2.3</span>
+      <span class="example-preview-copy">
+        <strong>示例：排查搜索结果为什么跳回旧查询</strong>
+        <small>前端异步排障 · <span>20 节点 · 4 篇笔记</span> · 可随时删除</small>
+      </span>
+      <span class="example-preview-action">载入示例 ${shellIcon("arrow")}</span>
+    </button>` : "";
+  return preview + `<div class="workspace-empty-hints">
+    <span><kbd>${modifier}N</kbd> 新建任务</span>
+    <span><kbd>${modifier}K</kbd> 全局搜索与命令</span>
   </div>`;
 }
 
 function renderShellEmptyWorkspace(visibleTaskCount) {
-  const filtered = shellActiveFilterLabels().length || state.taskDateFilter || state.taskFilter === "done";
+  const filtered = shellActiveFilterLabels().length || state.taskDateFilter;
   const today = shellRoute() === "today";
+  const firstTask = !state.tasks.length;
   const noun = state.captureSourceFilter === "quick" ? "速记" : "任务";
+  const create = `<button class="button primary" type="button" data-action="add-task">${shellIcon("plus")}新建${today ? "今日任务" : "任务"}</button>`;
+  const allTasks = label => `<button class="text-button" type="button" data-action="select-nav-group" data-group-id="${ALL_TASKS_GROUP_ID}" data-task-scope="all">${label}${shellIcon("arrow")}</button>`;
   let prompt;
   if (visibleTaskCount) {
-    prompt = renderShellEmptyPrompt("tasks", `选择一项${noun}`, "在任务列表中选择一项记录，查看详情。");
+    prompt = renderShellEmptyPrompt("tasks", "WORKSPACE", `选择一项${noun}开始`, `在左侧列表中点击任意${noun}，继续推进处理流或查阅知识笔记。`);
   } else if (filtered) {
-    prompt = renderShellEmptyPrompt("filter", `没有匹配的${noun}`, "清除筛选可以查看其他记录。",
-      '<button class="button" type="button" data-action="clear-list-filters">清除筛选</button>');
+    prompt = renderShellEmptyPrompt("filter", "FILTERED", `没有匹配的${noun}`, "当前搜索词或筛选条件下没有结果，清除条件后可查看全部记录。",
+      '<button class="button primary" type="button" data-action="clear-list-filters">清除筛选</button>');
   } else if (today && state.todayFilter === "done") {
-    prompt = renderShellEmptyPrompt("check", "今天暂无完成任务", "查看今日待办，继续处理任务。",
+    prompt = renderShellEmptyPrompt("check", "TODAY", "今天暂无完成任务", "查看今日待办，继续处理任务。",
       '<button class="button" type="button" data-action="show-today-active">查看待办</button>');
   } else if (today) {
     const completed = shellCompletedToday().length;
     prompt = completed
-      ? renderShellEmptyPrompt("check", "今日任务已完成", `今天已完成 ${completed} 项任务。`,
+      ? renderShellEmptyPrompt("check", "TODAY", "今日任务已完成", `今天已完成 ${completed} 项任务。`,
         '<button class="button" type="button" data-action="show-today-completed">查看完成任务</button>')
-      : renderShellEmptyPrompt("sun", "今天暂无待办", "新建一项今日任务，或从任务仓库加入今日。",
-        `<button class="button" type="button" data-action="add-task">${shellIcon("plus")}新建今日任务</button>
-         <button class="text-button" type="button" data-setting-button="task-filter" data-value="all">前往任务仓库${shellIcon("arrow")}</button>`);
+      : firstTask
+        ? renderShellEmptyPrompt("sun", "TODAY", "今天暂无待办", "新建一项今日任务开始推进，或先载入经典示例熟悉处理流与笔记。", create, renderShellFirstTaskHints())
+        : renderShellEmptyPrompt("sun", "TODAY", "今天暂无待办", "从任务列表将正在推进的项加入今日，或直接新建一项今日安排。", create + allTasks("前往任务列表"));
+  } else if (firstTask) {
+    const recover = state.recentlyDeleted.length
+      ? '<button class="text-button" type="button" data-recovery26="open">从最近删除恢复</button>' : "";
+    prompt = renderShellEmptyPrompt("loop", "LOOP · 本地思考本", "从第一项任务开始",
+      "把复杂问题拆成处理流节点，在同一处沉淀判断、证据与知识笔记。", create + recover, renderShellFirstTaskHints());
+  } else if (state.activeGroupId !== ALL_TASKS_GROUP_ID && !tasksInActiveGroup().length) {
+    prompt = renderShellEmptyPrompt("folder", "GROUP", `「${shellGroupTitle(state.activeGroupId)}」还没有任务`,
+      "可以直接在此分组新建任务，或返回全部任务将已有条目移入。", create + allTasks("查看全部任务"));
+  } else if (state.taskFilter === "done") {
+    prompt = renderShellEmptyPrompt("check", "WORKSPACE", "暂无已完成任务", "完成任务并补齐结论后，可以在回顾中查看。",
+      '<button class="button" type="button" data-setting-button="task-filter" data-value="active">查看进行中</button>');
   } else {
-    prompt = renderShellEmptyPrompt("tasks", "开始一项新任务", "新建任务后，可以拆分步骤、记录进展。",
-      `<button class="button" type="button" data-action="add-task">${shellIcon("plus")}新建任务</button>`);
+    prompt = renderShellEmptyPrompt("tasks", "WORKSPACE", "开始一项新任务", "新建任务后，可以拆分步骤、记录进展。", create);
   }
   return `<div class="workspace-empty">${prompt}</div>`;
 }

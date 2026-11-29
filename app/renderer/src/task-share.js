@@ -1,4 +1,5 @@
 const taskShareBridge = window.personalTaskTrack?.taskShare;
+let defaultExampleImportBusy = false;
 const taskShareScopes = { node: '当前节点与子树', full: '完整任务', flow: '仅处理流', brief: '任务简报', notes: '知识笔记' };
 const taskShareImages = new Map();
 const taskShareImagePending = new Set();
@@ -508,8 +509,54 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {
   if (resume) get('relations')?.focus();
 }
 
+function applyTaskShareImport(result) {
+  taskShareRevision = result.revision;
+  if (state.tasks.some(task => task.id === result.task.id)) return;
+  state.tasks.push(result.task);
+  state.knowledgeDocuments.push(...result.documents);
+  state.knowledgeWorkspace.tabsByTask[result.task.id] = result.tabs;
+  state.knowledgeWorkspace.lastByTask[result.task.id] = result.tabs[0] || '';
+  state.nodeStates = result.nodeStates;
+}
+
+async function importDefaultExampleTaskFromApp() {
+  if (!taskShareBridge?.importDefaultExample || dataProtectionMessage || dataTransferInProgress
+      || taskShareCommitBusy || defaultExampleImportBusy || document.querySelector('#task-share-import-confirm')) return;
+  defaultExampleImportBusy = true;
+  const groupId = state.activeGroupId;
+  try {
+    await flushAllDataForTransfer();
+    if (dataTransferInProgress || taskShareCommitBusy || dataProtectionMessage) return;
+    taskShareCommitBusy = true;
+    let result;
+    try {
+      result = await taskShareBridge.importDefaultExample({ groupId, revision: taskShareRevision });
+      if (!result?.success) throw new Error(result?.message || '无法载入示例任务，请重试。');
+      applyTaskShareImport(result);
+      state.onboardingSeeded = true;
+      pendingPayload = null;
+    } finally {
+      taskShareCommitBusy = false;
+      if (!result?.success) save();
+    }
+    shellCloseOverlay({ restoreFocus: false });
+    state.taskListTag = '';
+    state.taskPane = 'flow';
+    openTaskFromGlobalList(result.task.id);
+    save();
+    publishDeadlineReminderSnapshot();
+    render();
+    document.querySelector('.task-select[aria-pressed="true"]')?.focus({ preventScroll: true });
+  } catch (error) {
+    shellCloseOverlay();
+    showWorkspaceError(`载入示例任务失败。${taskShareFailure(error)}`);
+  } finally {
+    defaultExampleImportBusy = false;
+  }
+}
+
 async function openTaskPackageImport() {
-  if (!taskShareBridge || dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) return;
+  if (!taskShareBridge || dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy || defaultExampleImportBusy) return;
   const returnFocus = '[data-action="open-task-list-menu"]';
   shellKnowledgeDialog('导入任务包', '<div class="task-share-dialog-body"><p id="task-share-import-status" role="status">正在检查任务包…</p><div id="task-share-import-details"></div><p id="task-share-import-error" class="error" role="alert" hidden></p></div>',
     '<button class="button" data-action="close-dialog" type="button">取消</button><button class="button primary" id="task-share-import-confirm" type="button" disabled>导入为新任务</button>', 640, returnFocus);
@@ -561,14 +608,7 @@ async function openTaskPackageImport() {
         showConflicts(result.statusConflicts, result.availableStatuses);
         throw new Error(result.message);
       }
-      taskShareRevision = result.revision;
-      if (!state.tasks.some(task => task.id === result.task.id)) {
-        state.tasks.push(result.task);
-        state.knowledgeDocuments.push(...result.documents);
-        state.knowledgeWorkspace.tabsByTask[result.task.id] = result.tabs;
-        state.knowledgeWorkspace.lastByTask[result.task.id] = result.tabs[0] || '';
-        state.nodeStates = result.nodeStates;
-      }
+      applyTaskShareImport(result);
       pendingPayload = null;
       taskShareCommitBusy = false;
       save();
