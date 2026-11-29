@@ -282,3 +282,33 @@ test('asset recovery removes only the unfinished import, retaining the committed
   assert.deepEqual(await fs.readdir(path.join(root, 'task-share-assets')), [done]);
   assert.deepEqual(await fs.readdir(path.join(root, 'task-share-assets', done)), [`${sha256}.txt`]);
 });
+
+test('whole-record history restore writes one audit and undo protects later changes', async () => {
+  const { taskShareStore } = require('../app/main/task-share-store.cjs');
+  const oldDeadline = '2026-11-25T09:00:00.000Z';
+  const newDeadline = '2026-11-27T09:00:00.000Z';
+  let data = { tasks: [{ id: 'task_history_batch', deadlineAt: oldDeadline, tags: { blocked: false },
+    hypothesis: 'initial', nodes: [] }] };
+  let writes = 0;
+  const store = taskShareStore({ read: async () => data, write: async next => { writes++; data = next; return next; },
+    assertWritable() {} });
+  await store.save({ tasks: [{ ...data.tasks[0], deadlineAt: newDeadline, tags: { blocked: true } }] }, 0);
+  const eventId = data.taskActivity.at(-1).id;
+  const later = () => data.tasks[0];
+  await store.save({ tasks: [{ ...later(), hypothesis: 'later progress' }] }, 0);
+  const receipt = await store.restoreHistory({ taskId: later().id, eventId, side: 'before', revision: 0 });
+  assert.equal(writes, 3);
+  assert.equal(receipt.restoredEventId, data.taskActivity.at(-1).id);
+  assert.equal(data.taskActivity.at(-1).kind, 'restored-version');
+  assert.deepEqual(receipt.fields, ['deadlineAt', 'tags']);
+  assert.equal(later().deadlineAt, oldDeadline);
+  assert.equal(later().tags.blocked, false);
+  assert.equal(later().hypothesis, 'later progress');
+
+  await store.save({ tasks: [{ ...later(), deadlineAt: '2026-11-29T08:00:00.000Z' }] }, receipt.revision);
+  const snapshot = data;
+  await assert.rejects(store.restoreHistory({ taskId: later().id, eventId: receipt.restoredEventId, side: 'before',
+    undo: true, revision: receipt.revision }), { code: 'TASK_HISTORY_VERSION_UNAVAILABLE' });
+  assert.equal(data, snapshot);
+  assert.equal(writes, 4);
+});

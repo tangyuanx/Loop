@@ -281,6 +281,8 @@ let state = {
   editingGroupId: "",
   activeTaskId: "",
   selectedNodeId: "",
+  flowFocusBranchNodeId: "",
+  taskActivityCompareMode: "prev",
   recordDraft: "",
   query: "",
   taskFilter: "active",
@@ -2565,6 +2567,7 @@ function render() {
   if (typeof shellBeforeRender === "function") shellBeforeRender();
   reconcileWorkNavigationRuntime();
   const task = activeTask();
+  const retainedActivity = state.taskPane === "history" ? document.querySelector("[data-task-activity]") : null;
   const draftField = document.activeElement?.matches?.("[data-shell-node-draft]") ? document.activeElement : null;
   const draftSelection = draftField && draftField.dataset.nodeId === state.focusNodeTitleId
     ? { id: draftField.dataset.nodeId, start: draftField.selectionStart, end: draftField.selectionEnd, direction: draftField.selectionDirection }
@@ -2657,6 +2660,9 @@ function render() {
   retainRegion("topbar", topbarMarkup);
   retainRegion("task-list", listMarkup);
   retainRegion("workspace", workspaceMarkup);
+  if (retainedActivity && !retainedActivity.isConnected && retainedActivity.taskActivityRecord === task) {
+    document.querySelector("[data-task-activity]")?.replaceWith(retainedActivity);
+  }
   // Preserve the shared pane controls across content-only redraws.
   if (regionReuse.get("workspace") !== "reused") {
     const tabs = document.querySelector(".workspace .pane-tabs");
@@ -6610,7 +6616,8 @@ function bindFlowNodeDragAndDrop() {
   // Opening details can resize the flow and replace the first click's title.
   // Keep the gesture on the document so the second click survives that redraw.
   document.addEventListener("click", (event) => {
-    if (event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && Date.now() >= suppressFlowNodeClickUntil) {
+    if (event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && Date.now() >= suppressFlowNodeClickUntil
+        && !event.target.closest?.(".flow-pathbar, .flow-navigation-menu")) {
       const row = event.target.closest?.(".flow-row[data-node-id]");
       // Clear the selection in place so the destination still receives this click.
       if (row?.dataset.nodeId !== state.selectedNodeId || row?.dataset.taskId !== state.activeTaskId) exitNodeDetail();
@@ -7853,7 +7860,7 @@ function startDetailResize(event) {
 // ============================================================
 // NODE DETAIL LIFECYCLE
 // ============================================================
-function exitNodeDetail({ restoreFocus = false } = {}) {
+function exitNodeDetail({ restoreFocus = false, refreshFlowPath = true } = {}) {
   if (!state.selectedNodeId) return false;
   const nodeId = state.selectedNodeId;
   // Closing ends the title-click gesture; a quick reopen is not a rename.
@@ -7868,6 +7875,7 @@ function exitNodeDetail({ restoreFocus = false } = {}) {
     row.querySelector(".node-title")?.setAttribute("aria-pressed", "false");
   });
   retainedRegionMarkup.delete("workspace");
+  if (refreshFlowPath && typeof shellFlowNavigationRuntime !== "undefined") shellFlowNavigationRuntime?.refresh();
   if (restoreFocus) document.querySelector(`.node-title[data-node-id="${CSS.escape(nodeId)}"]`)?.focus({ preventScroll: true });
   return true;
 }
@@ -10139,10 +10147,10 @@ function toggleAllNodes(taskId) {
   setAllNodesCollapsed(taskId, nodes.some(node => !node.collapsed));
 }
 
-function setAllNodesCollapsed(taskId, collapsed) {
+function setAllNodesCollapsed(taskId, collapsed, nodes) {
   const task = state.tasks.find(item => item.id === taskId);
   if (!task) return;
-  for (const node of flatten(task.nodes)) {
+  for (const node of flatten(nodes || task.nodes)) {
     if (node.children?.length && node.id !== state.focusNodeTitleId) node.collapsed = collapsed;
   }
 }

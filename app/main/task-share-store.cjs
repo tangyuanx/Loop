@@ -69,11 +69,14 @@ function taskShareStore({ read, write, assertWritable, now = () => new Date() })
       const at = now();
       const restored = restoreTaskActivityValue(previous, payload || {}, at);
       assertShare(restored, "TASK_HISTORY_VERSION_UNAVAILABLE", "这段历史内容已无法恢复，或原节点已移入最近删除。");
+      let restoredEventId;
       if (restored.next !== previous) {
         await commit(previous, restored.next, { now: at, restoredTarget: restored.receipt });
         revision += 1;
+        const audit = current.taskActivity?.at(-1);
+        if (audit?.kind === "restored-version" && audit.targetId === restored.receipt.targetId) restoredEventId = audit.id;
       }
-      return { ...restored.receipt, revision };
+      return { ...restored.receipt, restoredEventId, revision };
     }),
   };
 }
