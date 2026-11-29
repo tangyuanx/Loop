@@ -952,7 +952,7 @@ async function exportTaskDocument(payload) {
     png: { name: "PNG 图片", extensions: ["png"] },
   };
   const { canceled, filePath } = await dialog.showSaveDialog({
-    title: safePayload.documentKind === "note" ? "导出笔记" : "导出任务",
+    title: safePayload.documentKind === "review" ? "导出复盘摘要" : safePayload.documentKind === "note" ? "导出笔记" : "导出任务",
     defaultPath: `${sanitizeFileName(taskTitle)}.${format || "md"}`,
     filters: format ? [formats[format]] : [formats.md, formats.pdf],
   });

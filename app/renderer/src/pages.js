@@ -32,6 +32,69 @@ function shellCalendarOccurrences(date, now = loopNow()) {
     && isRecurringTaskDue(task, evening));
 }
 
+const SHELL_CALENDAR_WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
+
+function shellCalendarShortDate(date) {
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+function shellCalendarNewButton(date, className = "cal-cell-add") {
+  return `<button class="icon-button ${className}" type="button" data-action="calendar-new-task" data-date="${date}" aria-haspopup="dialog" aria-label="在 ${date} 新建任务" title="在 ${date} 新建任务">${shellIcon("plus")}</button>`;
+}
+
+function shellCalendarTaskAttrs(task) {
+  return `data-action="open-calendar-task" data-task-id="${escAttr(task.id)}"`;
+}
+
+function shellCalendarDragAttrs(task, draggable = true) {
+  return `draggable="${draggable}" data-cal-task="${escAttr(task.id)}"`;
+}
+
+function shellCalendarCompleteButton(task) {
+  const done = task.status === "done";
+  return `<button class="tcheck ${done ? "is-done" : ""}" type="button" data-action="calendar-complete-task" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}：${escAttr(task.title)}" aria-pressed="${done}">${shellIcon("check")}</button>`;
+}
+
+function shellCalendarEntry(task, occurrence, week, now) {
+  const tone = occurrence ? "is-open" : task.status === "done" ? "is-done" : Date.parse(task.deadlineAt) < +now ? "is-overdue" : "is-open";
+  const repeat = normalizeTaskRecurrence(task.recurrence).frequency !== "none";
+  const attrs = `${shellCalendarTaskAttrs(task)} ${shellCalendarDragAttrs(task, !occurrence)}`;
+  const icon = repeat ? shellIcon("repeat") : "";
+  if (!week) return `<button class="cal-ev ${tone}" type="button" ${attrs} title="${escAttr(task.title)}"><span>${esc(task.title)}</span>${icon}</button>`;
+  const pending = shellNodeList(task).filter(node => node.status === "review").length;
+  return `<div class="cal-wcard ${tone}" role="button" tabindex="0" ${attrs}>
+    <div class="cal-wcard-top">${occurrence ? icon : shellCalendarCompleteButton(task)}<span>${esc(task.title)}</span></div>
+    <div class="cal-wcard-meta"><span class="cal-wcard-group">${esc(shellGroupTitle(task.groupId))}</span>
+      ${tone === "is-overdue" ? '<span class="cal-overdue">逾期</span>' : ""}${pending ? `<span class="cal-pending">${pending} 待确认</span>` : ""}${occurrence ? "" : icon}</div>
+  </div>`;
+}
+
+function shellCalendarAgendaItem(task, occurrence, now) {
+  const id = escAttr(task.id);
+  const done = task.status === "done";
+  const overdue = !occurrence && todayDeadlineSection(task, localDateKey(now)) === "overdue";
+  const canReschedule = !done && !occurrence && normalizeTaskRecurrence(task.recurrence).frequency === "none";
+  return `<div class="agenda-item ${done ? "is-done" : ""}" role="button" tabindex="0" ${shellCalendarTaskAttrs(task)}>
+    ${occurrence ? "" : shellCalendarCompleteButton(task)}
+    <time>${esc(occurrence ? normalizeTaskRecurrence(task.recurrence).time : shellTimeLabel(task.deadlineAt))}</time>
+    <span class="agenda-task-label">${esc(task.title)}<small>${esc(done && task.conclusion ? task.conclusion : shellGroupTitle(task.groupId))}${overdue ? ' · <span class="cal-overdue">逾期</span>' : ""}</small></span>
+    ${canReschedule ? `<div class="agenda-acts">
+      ${overdue ? `<button class="agenda-pill" type="button" data-action="calendar-defer-task" data-task-id="${id}">顺延</button>` : ""}
+      <button class="agenda-pill" type="button" data-action="calendar-reschedule-menu" data-task-id="${id}" aria-haspopup="dialog" aria-expanded="false">改期</button></div>` : ""}
+  </div>`;
+}
+
+function renderShellCalendarUnscheduled(selectedKey) {
+  const tasks = state.tasks.filter(task => !shellTaskIsNote(task) && task.status !== "done" && !task.deadlineAt);
+  return `<details class="cal-unscheduled" ${state.calendarUnscheduledOpen ? "open" : ""}>
+    <summary><span>待排期</span><small>${tasks.length}</small></summary>
+    ${tasks.length ? tasks.map(task => `<div class="cal-unsched-row" role="button" tabindex="0" ${shellCalendarTaskAttrs(task)} ${shellCalendarDragAttrs(task)}>
+      ${shellTaskRowSignals(task)}<span class="cal-unsched-title">${esc(task.title)}</span>
+      <button class="sched-btn" type="button" data-action="calendar-schedule-task" data-task-id="${escAttr(task.id)}" data-date="${selectedKey}">排到这天</button>
+    </div>`).join("") : '<p class="agenda-empty">没有待排期的任务</p>'}
+  </details>`;
+}
+
 function renderShellCalendar() {
   ensureCalendarState();
   const month = shellCalendarMonth();
@@ -52,16 +115,15 @@ function renderShellCalendar() {
     const occurrences = shellCalendarOccurrences(date, now);
     const items = [...dueItems.map(task => ({ task, occurrence: false })), ...occurrences.map(task => ({ task, occurrence: true }))];
     const weekend = date.getDay() === 0 || date.getDay() === 6;
-    const previewChips = items.slice(0, 3).map(({ task, occurrence }) => {
-      const tone = occurrence ? "is-open" : task.status === "done" ? "is-done" : Date.parse(task.deadlineAt) < +now ? "is-overdue" : "is-open";
-      const repeat = occurrence || normalizeTaskRecurrence(task.recurrence).frequency !== "none";
-      return `<span class="cal-ev ${tone}" title="${escAttr(task.title)}"><span>${esc(task.title)}</span>${repeat ? shellIcon("repeat") : ""}</span>`;
-    }).join("");
-    const label = `${key} · ${dueItems.length} 项截止${items.length > dueItems.length ? ` · ${items.length - dueItems.length} 项循环` : ""}`;
-    return `<button class="calendar-day ${date.getMonth() !== month.getMonth() ? "outside" : ""} ${weekend ? "weekend" : ""} ${key === todayKey ? "today" : ""} ${key === selectedKey ? "selected" : ""}" type="button" data-action="select-calendar-date" data-date="${key}" tabindex="${key === selectedKey ? "0" : "-1"}" aria-label="${label}" aria-pressed="${key === selectedKey}" ${key === todayKey ? 'aria-current="date"' : ""}>
-      <span class="day-number">${date.getDate()}</span>
-      <span class="cal-day-events">${previewChips}${items.length > 3 ? `<span class="cal-ev-more">还有 ${items.length - 3} 项</span>` : ""}</span>
-    </button>`;
+    const label = `${key} · ${dueItems.length} 项截止${occurrences.length ? ` · ${occurrences.length} 项循环` : ""}`;
+    const classes = [week ? "cal-wcol" : "calendar-day", !week && date.getMonth() !== month.getMonth() && "outside",
+      weekend && "weekend", key === todayKey && "today", key === selectedKey && "selected"].filter(Boolean).join(" ");
+    return `<div class="${classes}" role="button" data-action="select-calendar-date" data-date="${key}" data-cal-drop="${key}"
+      tabindex="${key === selectedKey ? "0" : "-1"}" aria-label="${label}" aria-pressed="${key === selectedKey}" ${key === todayKey ? 'aria-current="date"' : ""}>
+      <div class="cal-cell-h">${week ? `<span>周${SHELL_CALENDAR_WEEKDAYS[index]}</span>` : ""}<span class="day-number">${date.getDate()}</span>${shellCalendarNewButton(key)}</div>
+      <div class="${week ? "cal-wbody" : "cal-day-events"}">${(week ? items : items.slice(0, 3)).map(({ task, occurrence }) => shellCalendarEntry(task, occurrence, week, now)).join("")}
+        ${!week && items.length > 3 ? `<span class="cal-ev-more">还有 ${items.length - 3} 项</span>` : ""}</div>
+    </div>`;
   }).join("");
 
   const navigation = normalizeCurrentWorkNavigation();
@@ -72,8 +134,9 @@ function renderShellCalendar() {
   const minutes = now.getHours() * 60 + now.getMinutes();
   const timeTop = minute => (minute - from) / 60 * rowHeight;
   const shownPhases = phases.filter(phase => workNavigationModel.minutes(phase.end) > from && workNavigationModel.minutes(phase.start) < to);
+  const weekEnd = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
   return `<div class="month-controls calendar-header">
-      <h2>${month.getFullYear()}年${month.getMonth() + 1}月</h2>
+      <h2>${month.getFullYear()}年${month.getMonth() + 1}月${week ? ` <small>· ${shellCalendarShortDate(start)} – ${shellCalendarShortDate(weekEnd)}</small>` : ""}</h2>
       <button class="icon-button" type="button" data-action="shift-calendar-month" data-direction="-1" aria-label="上一${week ? "周" : "个月"}" style="transform:rotate(180deg)">${shellIcon("chevron")}</button>
       <button class="icon-button" type="button" data-action="shift-calendar-month" data-direction="1" aria-label="下一${week ? "周" : "个月"}">${shellIcon("chevron")}</button>
       <button class="button" type="button" data-action="calendar-today" title="回到今天">今天</button>
@@ -81,20 +144,18 @@ function renderShellCalendar() {
     </div>
     <div class="calendar-layout calendar-v2">
       <section class="calendar-main" aria-label="截止日期日历">
-        <div class="calendar-weekdays" aria-hidden="true">${["一", "二", "三", "四", "五", "六", "日"].map(day => `<span>周${day}</span>`).join("")}</div>
-        <div class="calendar-grid" style="--calendar-weeks:${weeks}">${days}</div>
+        ${week ? `<div class="cal-week">${days}</div>` : `<div class="calendar-weekdays" aria-hidden="true">${SHELL_CALENDAR_WEEKDAYS.map(day => `<span>周${day}</span>`).join("")}</div>
+        <div class="calendar-grid" style="--calendar-weeks:${weeks}">${days}</div>`}
       </section>
       <aside class="agenda" aria-label="当天截止与日程">
-        <div class="agenda-head"><h2>${shellDisplayDate(selected).replaceAll(" ", "")}${selectedKey === todayKey ? " · 今天" : ""}</h2>
+        <div class="agenda-head"><div class="agenda-head-title"><h2>${shellDisplayDate(selected).replaceAll(" ", "")}${selectedKey === todayKey ? " · 今天" : ""}</h2>
+          ${shellCalendarNewButton(selectedKey, "agenda-add")}</div>
           <p>${agenda.length} 项截止 · ${shownPhases.length} 段日程</p></div>
         <div class="agenda-scroll">
           <h3>截止</h3>
-          ${agenda.length ? agenda.map(task => `<button class="agenda-item" type="button" data-action="open-calendar-task" data-task-id="${escAttr(task.id)}">
-            <time>${esc(shellTimeLabel(task.deadlineAt))}</time><span>${esc(task.title)}<small>${esc(task.status === "done" && task.conclusion ? task.conclusion : shellGroupTitle(task.groupId))}</small></span>
-          </button>`).join("") : '<p class="agenda-empty">当天没有截止的任务</p>'}
-          ${cycles.length ? `<h3>循环</h3>${cycles.map(task => `<button class="agenda-item" type="button" data-action="open-calendar-task" data-task-id="${escAttr(task.id)}">
-            <time>${esc(normalizeTaskRecurrence(task.recurrence).time)}</time><span>${esc(task.title)}<small>${esc(shellGroupTitle(task.groupId))}</small></span>
-          </button>`).join("")}` : ""}
+          ${agenda.length ? agenda.map(task => shellCalendarAgendaItem(task, false, now)).join("") : '<p class="agenda-empty">当天没有截止的任务</p>'}
+          ${cycles.length ? `<h3>循环</h3>${cycles.map(task => shellCalendarAgendaItem(task, true, now)).join("")}` : ""}
+          ${renderShellCalendarUnscheduled(selectedKey)}
           <h3>日程</h3>
           <div class="agenda-timeline" aria-label="08:00 至 21:00">
             ${Array.from({ length: hourEnd - hourStart + 1 }, (_, index) => `<div class="agenda-hour"><span>${String(index + hourStart).padStart(2, "0")}:00</span></div>`).join("")}
@@ -123,48 +184,87 @@ function shellReviewRangeLabel(range) {
   return `${dateText(range.start)} – ${dateText(end)}`;
 }
 
-function renderShellReviewSummary(doneTasks, openTasks, range) {
-  const doneNodesCount = state.tasks.reduce((count, task) => count + shellNodeList(task).filter(node => {
-    const date = safeDate(node.completedAt || node.statusChangedAt || node.updatedAt);
-    return node.status === "done" && date && !range.error && isWithinRange(date, range);
-  }).length, 0);
-  const conclCount = doneTasks.filter((t) => String(t.conclusion || "").trim()).length;
-  const conclPct = doneTasks.length ? Math.round((conclCount / doneTasks.length) * 100) : 0;
-  const blockedCount = openTasks.filter(task => normalizeTaskTags(task.tags).blocked).length;
+const SHELL_REVIEW_FILTERS = [["all", "全部"], ["blocked", "卡住/逾期"], ["pending", "待确认"], ["conclusion", "缺结论"]];
 
-  // 13-week (91-day) activity heatmap from real task/node timestamps
-  const today = loopNow();
+function computeReviewData(range = reviewRange()) {
+  const now = loopNow();
+  const invalid = shellReviewRangeError(range);
+  const done = [], open = [];
+  let doneNodes = 0, stuckCount = 0;
   const countsByDay = new Map();
-  const bump = (iso) => {
-    const d = safeDate(iso);
-    if (!d) return;
-    const k = localDateKey(d);
-    countsByDay.set(k, (countsByDay.get(k) || 0) + 1);
-  };
-  for (const t of state.tasks) {
-    for (const n of shellNodeList(t)) {
-      if (n.status === "done") bump(n.completedAt || n.statusChangedAt || n.updatedAt);
+  for (const task of state.tasks) {
+    if (shellTaskIsNote(task)) continue;
+    const nodes = shellNodeList(task);
+    for (const node of nodes) {
+      if (node.status !== "done") continue;
+      const date = safeDate(node.completedAt || node.statusChangedAt || node.updatedAt);
+      if (!date) continue;
+      const day = localDateKey(date);
+      countsByDay.set(day, (countsByDay.get(day) || 0) + 1);
+      if (!invalid && isWithinRange(date, range)) doneNodes++;
     }
+    if (task.status === "done") {
+      const date = taskReviewDate(task, "resolved");
+      if (!invalid && date && isWithinRange(date, range)) done.push({ task, date });
+      continue;
+    }
+    const blocked = normalizeTaskTags(task.tags).blocked;
+    const overdue = todayDeadlineSection(task, localDateKey(now)) === "overdue";
+    const pending = nodes.filter(node => node.status === "review").length;
+    const missing = !task.conclusion?.trim();
+    const why = [blocked && "卡住", overdue && "逾期", pending && `${pending} 待确认`, missing && "缺结论"].filter(Boolean);
+    if (why.length) open.push({ task, blocked, overdue, pending, missing, why });
+    // Current blockers can include carryover, but exclude tasks created after the period.
+    const created = safeDate(task.createdAt);
+    if (!invalid && (blocked || overdue) && (!range.end || !created || created < range.end)) stuckCount++;
   }
+  done.sort((a, b) => b.date - a.date || a.task.order - b.task.order);
+  const doneConclusions = done.filter(({ task }) => task.conclusion?.trim()).length;
+  const coverage = done.length ? Math.round(doneConclusions / done.length * 100) : 0;
+  const preset = SHELL_REVIEW_PRESETS.find(([value]) => value === state.reviewPreset)?.[1] || range.label;
+  return { done, open, doneNodes, stuckCount, doneConclusions, coverage, countsByDay, today: now,
+    period: preset.replace(/…$/, ""), dates: shellReviewRangeLabel(range) };
+}
+
+function renderShellReviewSummary(data) {
   const cells = [];
-  for (let i = 90; i >= 0; i--) {
-    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
-    const k = localDateKey(d);
-    const n = countsByDay.get(k) || 0;
-    const lvl = n === 0 ? 0 : n === 1 ? 1 : n <= 3 ? 2 : 3;
-    cells.push(`<i class="heat-cell l${lvl}" title="${k}：${n} 条活动"></i>`);
+  for (let offset = 90; offset >= 0; offset--) {
+    const d = new Date(data.today);
+    d.setDate(d.getDate() - offset);
+    const key = localDateKey(d);
+    const count = data.countsByDay.get(key) || 0;
+    const level = count === 0 ? 0 : count === 1 ? 1 : count <= 3 ? 2 : 3;
+    const label = `${key} · ${count} 个节点完成`;
+    cells.push(`<button class="heat-cell l${level}" type="button" data-action="review-heat-date" data-date="${key}" tabindex="${offset === 0 ? "0" : "-1"}" title="${label}" aria-label="${label}，在日历查看"></button>`);
   }
 
   return `<div class="review-v2-overview">
-    <div class="review-kpis">
-      <div class="review-kpi"><b>${doneTasks.length}</b><span>个任务闭环</span></div>
-      <div class="review-kpi"><b>${doneNodesCount}</b><span>个节点完成</span></div>
-      <div class="review-kpi"><b>${conclCount}</b><span>条结论写下${doneTasks.length ? ` · ${conclPct}% 有结论` : ""}</span></div>
-      <div class="review-kpi"><b>${blockedCount}</b><span>个任务仍卡住</span></div>
+    <div class="review-kpis ledger">
+      <div class="review-kpi"><b>${data.done.length}</b><span>个任务闭环</span></div>
+      <div class="review-kpi"><b>${data.doneNodes}</b><span>个节点完成</span></div>
+      <div class="review-kpi"><b>${data.doneConclusions}</b><span>条结论写下 · ${data.coverage}% 有结论</span></div>
+      <div class="review-kpi"><b>${data.stuckCount}</b><span>个卡住或逾期</span></div>
     </div>
     <div class="review-heat-block">
-      <div class="review-heat-head"><b>节点活动</b><span>近 13 周 · 每格一天</span></div>
-      <div class="review-heat-grid" aria-hidden="true">${cells.join("")}</div><p class="review-heat-legend">颜色越深，当天完成的节点越多</p>
+      <div class="review-heat-head"><b>节点活动</b><span>近 13 周 · 点击日期查看日历</span></div>
+      <div class="review-heat-grid" role="group" aria-label="近 13 周的节点活动，使用方向键切换日期">${cells.join("")}</div>
+      <p class="review-heat-legend">颜色越深，当天完成的节点越多</p>
+    </div>
+  </div>`;
+}
+
+function shellReviewPendingRow({ task, blocked, overdue, pending, missing }) {
+  const id = escAttr(task.id);
+  const today = normalizeTaskTags(task.tags).today;
+  const detail = (action, label) => `<button class="ol-act" type="button" data-action="${action}" data-task-id="${id}">${label}</button>`;
+  return `<div class="review-pending openloop" role="button" tabindex="0" data-action="open-review-task" data-task-id="${id}">
+    ${shellTaskRowSignals(task)}<span class="ol-title">${esc(task.title)}</span>
+    <span class="ol-why">${blocked ? '<span class="cal-overdue">卡住</span>' : ""}${overdue ? '<span class="cal-overdue">逾期</span>' : ""}
+      ${pending ? `<span class="cal-pending">${pending} 待确认</span>` : ""}${missing ? "<span>缺结论</span>" : ""}</span>
+    <div class="ol-acts">
+      ${pending ? detail("review-process-pending", "处理待确认") : missing ? detail("review-edit-conclusion", "去补结论") : ""}
+      ${overdue ? detail("review-defer-task", "顺延今天") : ""}
+      <button class="ol-act ${today ? "on" : ""}" type="button" data-action="review-toggle-today" data-task-id="${id}" aria-pressed="${today}" ${today ? 'title="取消手动加入今日"' : ""}>${today ? "今日中" : "加入今日"}</button>
     </div>
   </div>`;
 }
@@ -172,58 +272,90 @@ function renderShellReviewSummary(doneTasks, openTasks, range) {
 function renderShellReview() {
   const range = reviewRange();
   const invalid = shellReviewRangeError(range);
-  const tasks = state.tasks.filter(task => !shellTaskIsNote(task));
-  const done = invalid ? [] : tasks.filter(task => {
-    const date = taskReviewDate(task, "resolved");
-    return date && isWithinRange(date, range);
-  }).sort((a, b) => +taskReviewDate(b, "resolved") - +taskReviewDate(a, "resolved"));
-  const open = tasks.filter(task => task.status !== "done");
-  const pending = open.map(task => {
-    const review = shellNodeList(task).filter(node => node.status === "review").length;
-    const why = [normalizeTaskTags(task.tags).blocked && "卡住", review && `${review} 个待确认`, !task.conclusion?.trim() && "缺结论"].filter(Boolean);
-    return { task, why };
-  }).filter(item => item.why.length);
+  const data = computeReviewData(range);
+  const filter = state.reviewOpenFilter;
+  const pending = data.open.filter(item => {
+    if (filter === "blocked") return item.blocked || item.overdue;
+    if (filter === "pending") return item.pending;
+    if (filter === "conclusion") return item.missing;
+    return true;
+  });
   return `<div class="review-v2-head">
       <h1>回顾</h1>
-      <span class="review-v2-range">${esc(shellReviewRangeLabel(range))}</span>
+      <span class="review-v2-range">${esc(data.dates)}</span>
       <div class="review-controls-row">
-      <div class="segmented" aria-label="回顾时间范围">
-        ${SHELL_REVIEW_PRESETS.map(([value, label]) => `<button class="${state.reviewPreset === value ? "active" : ""}" type="button" data-action="set-review-preset" data-preset="${value}" aria-pressed="${state.reviewPreset === value}">${label}</button>`).join("")}
-      </div>
-      ${state.reviewPreset === "custom" ? `<div class="review-range">
-        <label for="review-start">从</label>
-        <input class="range-input" type="date" id="review-start" data-review-date-bound="start" aria-label="开始日期" aria-invalid="${invalid}" ${invalid ? 'aria-describedby="review-range-error"' : ""} value="${escAttr(state.reviewStartDate)}" />
-        <label for="review-end">至</label>
-        <input class="range-input" type="date" id="review-end" data-review-date-bound="end" aria-label="结束日期" aria-invalid="${invalid}" ${invalid ? 'aria-describedby="review-range-error"' : ""} value="${escAttr(state.reviewEndDate)}" />
-        ${invalid ? '<p class="range-error" id="review-range-error" role="alert">请选择完整日期，结束日期不能早于开始日期。</p>' : ""}
-      </div>` : ""}
+        <div class="segmented" aria-label="回顾时间范围">
+          ${SHELL_REVIEW_PRESETS.map(([value, label]) => `<button class="${state.reviewPreset === value ? "active" : ""}" type="button"
+            data-action="${value === "custom" ? "open-review-range" : "set-review-preset"}" data-preset="${value}" aria-pressed="${state.reviewPreset === value}"
+            ${value === "custom" ? 'aria-haspopup="dialog" aria-expanded="false"' : ""}>${label}</button>`).join("")}
+        </div>
+        <button class="button primary" type="button" data-action="open-review-export" aria-haspopup="dialog" ${invalid ? "disabled" : ""}>${shellIcon("share")}导出复盘</button>
       </div>
     </div>
     <section class="review-content review-loop">
-      ${renderShellReviewSummary(done, open, range)}
-      <h2>已闭环 <small>${done.length} 个 · 按完成时间</small></h2>
-      ${done.length ? done.map(task => {
-        const date = taskReviewDate(task, "resolved");
-        return `<button class="review-closed" type="button" data-action="open-review-task" data-task-id="${escAttr(task.id)}">
-          <time>${date.getMonth() + 1}/${date.getDate()}</time><span>${esc(task.title)}</span><small>${shellCountDoneNodes(task)} 节点 · ${esc(shellGroupTitle(task.groupId))}</small>
+      ${invalid ? '<p class="range-error" role="alert">请选择完整日期，结束日期不能早于开始日期。</p>' : ""}
+      ${renderShellReviewSummary(data)}
+      <h2>已闭环 <small>${data.done.length} 个 · 按完成时间</small></h2>
+      ${data.done.length ? data.done.map(({ task, date }) => `<button class="review-closed" type="button" data-action="open-review-task" data-task-id="${escAttr(task.id)}">
+          <time>${shellCalendarShortDate(date)}</time><span>${esc(task.title)}</span><small>${shellCountDoneNodes(task)} 节点 · ${esc(shellGroupTitle(task.groupId))}</small>
           ${task.conclusion?.trim() ? `<p><small>结论</small> ${esc(task.conclusion)}</p>` : ""}
-        </button>`;
-      }).join("") : '<p class="review-heat-legend">这个范围内还没有闭环任务</p>'}
-      <h2>尚未闭环 <small>有阻塞、待确认或缺结论</small></h2>
-      ${pending.map(({ task, why }) => `<button class="review-pending" type="button" data-action="open-review-task" data-task-id="${escAttr(task.id)}">
-        ${shellTaskRowSignals(task)}<span>${esc(task.title)}</span><small>${esc(why.join(" · "))}</small>
-      </button>`).join("")}
+        </button>`).join("") : '<p class="review-heat-legend">这个范围内还没有闭环任务</p>'}
+      <div class="review-open-head"><h2>尚未闭环 <small>${pending.length} 个</small></h2>
+        <div class="rv-chips" role="group" aria-label="尚未闭环筛选">${SHELL_REVIEW_FILTERS.map(([value, label]) =>
+          `<button type="button" data-action="set-review-open-filter" data-value="${value}" aria-pressed="${value === filter}">${label}</button>`).join("")}</div>
+      </div>
+      ${pending.length ? pending.map(shellReviewPendingRow).join("") : '<p class="review-heat-legend">当前筛选下没有尚未闭环项</p>'}
     </section>`;
+}
+
+function buildReviewMarkdown(data, { metrics, closed, open }) {
+  const inline = text => String(text).replace(/\s+/g, " ").trim().replace(/[\\*`_\[\]<>!]/g, "\\$&");
+  const lines = [`# Loop ${data.period}复盘（${data.dates}）`, ""];
+  if (metrics) lines.push("## 核心指标", `- 已闭环任务：${data.done.length} 个`, `- 已完成节点：${data.doneNodes} 个`,
+    `- 已写下结论：${data.doneConclusions} 条（${data.coverage}% 有结论）`, `- 卡住或逾期：${data.stuckCount} 个`, "");
+  if (closed) {
+    lines.push("## 已闭环结论");
+    for (const { task, date } of data.done) {
+      const conclusion = task.conclusion?.trim() || "暂无结论";
+      lines.push(`- **${inline(task.title)}**（${inline(shellGroupTitle(task.groupId))} · ${shellCalendarShortDate(date)}）`,
+        `  - 结论：${conclusion.replace(/\r?\n/g, "\n    ")}`);
+    }
+    if (!data.done.length) lines.push("- 本周期暂无已闭环任务");
+    lines.push("");
+  }
+  if (open) {
+    lines.push("## 尚未闭环项");
+    for (const { task, why } of data.open) lines.push(`- [ ] **${inline(task.title)}**（${why.join(" · ")}）`);
+    if (!data.open.length) lines.push("- 没有尚未闭环项");
+    lines.push("");
+  }
+  lines.push(`— 由 Loop 自动生成 · ${localDateKey(data.today)}`);
+  return lines.join("\n");
 }
 
 function shellReviewRangeError(range = reviewRange()) {
   return Boolean(range.error);
 }
 
-// A single keyboard stop for the calendar; native Tab still reaches the agenda.
+// The date grid and heatmap each keep one keyboard stop for their date navigation.
 document.addEventListener("keydown", (event) => {
-  const day = event.target.closest?.('.calendar-day[data-action="select-calendar-date"]');
-  if (!day || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+  const heatCell = event.target.closest?.(".review-heat-grid .heat-cell");
+  if (heatCell) {
+    const positions = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 };
+    if (!Object.hasOwn(positions, event.key)) return;
+    event.preventDefault();
+    const cells = [...heatCell.parentElement.children];
+    const next = cells[cells.indexOf(heatCell) + positions[event.key]];
+    if (next) {
+      heatCell.tabIndex = -1;
+      next.tabIndex = 0;
+      next.focus();
+    }
+    return;
+  }
+  const day = event.target.closest?.("[data-cal-drop]");
+  if (!day || day !== event.target) return;
   const date = parseDateInput(day.dataset.date);
   if (!date) return;
   const offsets = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
@@ -231,14 +363,74 @@ document.addEventListener("keydown", (event) => {
   else if (event.key === "Home") date.setDate(date.getDate() - (date.getDay() + 6) % 7);
   else if (event.key === "End") date.setDate(date.getDate() + 6 - (date.getDay() + 6) % 7);
   else if (event.key === "PageUp" || event.key === "PageDown") {
-    const originalDay = date.getDate();
-    date.setDate(1);
-    date.setMonth(date.getMonth() + (event.key === "PageUp" ? -1 : 1));
-    date.setDate(Math.min(originalDay, new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()));
+    if (state.calendarView === "week") date.setDate(date.getDate() + (event.key === "PageUp" ? -7 : 7));
+    else {
+      const originalDay = date.getDate();
+      date.setDate(1);
+      date.setMonth(date.getMonth() + (event.key === "PageUp" ? -1 : 1));
+      date.setDate(Math.min(originalDay, new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()));
+    }
   } else return;
   event.preventDefault();
   const key = localDateKey(date);
   void action({ action: "select-calendar-date", date: key }).then(() => {
-    document.querySelector(`.calendar-day[data-date="${key}"]`)?.focus({ preventScroll: true });
+    document.querySelector(`[data-cal-drop="${key}"]`)?.focus({ preventScroll: true });
   });
+});
+
+document.addEventListener("toggle", event => {
+  if (event.target.matches?.(".cal-unscheduled")) state.calendarUnscheduledOpen = event.target.open;
+}, true);
+
+let shellCalendarDragId = "";
+let shellCalendarDropCell = null;
+
+function shellHighlightCalendarDrop(cell) {
+  if (cell === shellCalendarDropCell) return;
+  shellCalendarDropCell?.classList.remove("drop-over");
+  cell?.classList.add("drop-over");
+  shellCalendarDropCell = cell;
+}
+
+document.addEventListener("dragstart", event => {
+  const item = event.target.closest?.("[data-cal-task]");
+  if (!item) return;
+  if (!item.draggable || event.target.closest?.(".tcheck, .sched-btn")) {
+    event.preventDefault();
+    return;
+  }
+  if (!event.dataTransfer) return;
+  shellCalendarDragId = item.dataset.calTask;
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("application/x-loop-calendar-task", shellCalendarDragId);
+});
+
+document.addEventListener("dragover", event => {
+  if (!shellCalendarDragId) return;
+  const cell = event.target.closest?.("[data-cal-drop]");
+  shellHighlightCalendarDrop(cell || null);
+  if (!cell) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+});
+
+document.addEventListener("dragleave", event => {
+  if (shellCalendarDropCell && !shellCalendarDropCell.contains(event.relatedTarget)) shellHighlightCalendarDrop(null);
+});
+
+document.addEventListener("drop", event => {
+  const id = shellCalendarDragId;
+  if (!id) return;
+  shellCalendarDragId = "";
+  shellHighlightCalendarDrop(null);
+  const cell = event.target.closest?.("[data-cal-drop]");
+  if (!cell || event.dataTransfer?.getData("application/x-loop-calendar-task") !== id) return;
+  event.preventDefault();
+  shellRescheduleTask(shellTemporalTask(id), cell.dataset.calDrop, { select: true });
+  render();
+});
+
+document.addEventListener("dragend", () => {
+  shellCalendarDragId = "";
+  shellHighlightCalendarDrop(null);
 });

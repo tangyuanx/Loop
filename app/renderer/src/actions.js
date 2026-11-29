@@ -106,7 +106,7 @@ function shellCloseOverlay({ restoreFocus = true } = {}) {
 }
 
 function shellOverlayDismissBlocked() {
-  return Boolean(document.querySelector("#overlay :is([data-knowledge-conflict], [data-knowledge-close])[aria-busy='true']")
+  return Boolean(document.querySelector("#overlay :is([data-knowledge-conflict], [data-knowledge-close], .review-export)[aria-busy='true']")
     || (shellCreateSaving && document.querySelector("#create-form"))
     || (state.feedbackSubmitting && document.querySelector("#help14-form"))
     || (typeof taskShareCommitBusy !== "undefined" && taskShareCommitBusy && document.querySelector("#task-share-import-confirm"))
@@ -127,6 +127,7 @@ const SHELL_WEEKDAY_LABELS = { 0: "日", 1: "一", 2: "二", 3: "三", 4: "四",
 let shellCreateSaving = false;
 let shellCreateComposing = false;
 let shellCreateInitialValues = null;
+let shellCreateReturnFocus = "";
 const shellSuppressImplicitSubmit = new WeakSet();
 const SHELL_CREATE_WRITE_ERROR = "未能保存，请检查磁盘空间或权限后重试。";
 
@@ -195,7 +196,7 @@ function shellHasCreateDraftValues(draft) {
 
 function shellReturnToCreateDraft() {
   if (state.createDraft && !document.querySelector("#create-form") && !shellOverlayDismissBlocked()) {
-    shellOpenCreateDialog();
+    shellOpenCreateDialog({ returnFocus: shellCreateReturnFocus });
   }
 }
 
@@ -263,7 +264,7 @@ function shellRenderCreateDialog(focusSelector) {
     { key: "priority", icon: "flag", label: "优先级", value: draft.priority === shellCreateInitialValues?.priority ? "" : `优先级 · ${priority}`, detail: priority },
     { key: "cycle", icon: "repeat", label: "循环", value: frequency || "", detail: shellCreateRecurrenceLabel(draft.recurrence) },
   ].filter(({ key }) => !quick || key === "group");
-  overlay.innerHTML = `<div class="dialog-backdrop" data-return-focus="[data-action='add-task']">
+  overlay.innerHTML = `<div class="dialog-backdrop" data-return-focus="${escAttr(shellCreateReturnFocus || "[data-action='add-task']")}">
     <form class="dialog entry16-dialog" id="create-form" role="dialog" aria-modal="true" aria-label="新建${quick ? "速记" : "任务"}" novalidate>
       <div class="entry16-mode-row">
         <div class="segmented" role="group" aria-label="新建类型">
@@ -331,7 +332,7 @@ function shellCaptureCreateDraft() {
   }
 }
 
-function shellOpenCreateDialog() {
+function shellOpenCreateDialog({ deadlineDate = "", returnFocus = "" } = {}) {
   if (shellCreateSaving) return;
   state.createResumed = Boolean(state.createDraft && shellHasCreateDraftValues(state.createDraft));
   if (!state.createResumed) {
@@ -339,6 +340,11 @@ function shellOpenCreateDialog() {
     shellCreateInitialValues = shellCreateDraftValues(state.createDraft);
     state.createError = "";
   }
+  if (deadlineDate) {
+    state.createDraft.kind = "task";
+    state.createDraft.deadline = deadlineDate;
+  }
+  shellCreateReturnFocus = returnFocus;
   state.createDraft.sectionOpen = "";
   shellRenderCreateDialog("#create-title");
 }
@@ -427,9 +433,12 @@ async function shellSubmitCreateDialog(event) {
   state.createError = "";
   state.createResumed = false;
   if (!form.isConnected) { render(); return; }
-  shellCloseOverlay({ restoreFocus: false });
-  revealCreatedTask(task);
-  state.taskPane = "flow";
+  const fromCalendar = Boolean(shellCreateReturnFocus && state.calendarOpen);
+  shellCloseOverlay({ restoreFocus: fromCalendar });
+  if (!fromCalendar) {
+    revealCreatedTask(task);
+    state.taskPane = "flow";
+  }
   save();
   // Demo phase 17: creation shows the same inline receipt as completion.
   shellShowJourneyReceipt({ id: task.id, kind: "created", context: null, occurrence: "", date: loopTodayKey() });
@@ -488,7 +497,7 @@ function shellCaptureJourneyContext() {
     reviewDateField: state.reviewDateField,
     reviewStartDate: state.reviewStartDate,
     reviewEndDate: state.reviewEndDate,
-    scroll: [...document.querySelectorAll(".tasks-scroll, .workspace, .flow-scroll, .review-content")]
+    scroll: [...document.querySelectorAll(".tasks-scroll, .workspace, .flow-scroll, .review-content, .agenda-scroll")]
       .map((element) => ({ className: element.className, top: element.scrollTop })),
   };
 }
@@ -603,7 +612,8 @@ function shellJourneyAction(action, trigger) {
     const target = state.tasks.find((item) => item.id === trigger?.dataset.record);
     if (!target) return true;
     shellCloseOverlay({ restoreFocus: false });
-    shellJourneyRevealTask(target.id);
+    if (state.calendarOpen) openTaskFromGlobalList(target.id);
+    else shellJourneyRevealTask(target.id);
     if (action === "conclusion") {
       state.taskPane = "flow";
       state.recordDraft = "";
@@ -2163,8 +2173,259 @@ function shellDeferTodayTasks(taskId, bulk) {
   shellTodayDeadlineUndo = changes;
 }
 
+let shellTemporalUndo = null;
+
+function shellTemporalFeedback(message, undo) {
+  save();
+  showWorkspaceFeedback(message, '<button type="button" data-action="undo-temporal-change">撤销</button>',
+    { source: "temporal-change", onDismiss: () => { shellTemporalUndo = null; } });
+  shellTemporalUndo = undo;
+}
+
+function shellTemporalTask(id) {
+  return state.tasks.find(task => task.id === id && !shellTaskIsNote(task));
+}
+
+function shellRescheduleTask(task, date, { select = false, message = "" } = {}) {
+  const target = parseDateInput(date);
+  if (!task || typeof date !== "string" || (date && !target)) return;
+  const before = task.deadlineAt;
+  if (before && date === localDateKey(before)) {
+    if (select) shellSelectCalendarDate(date);
+    return;
+  }
+  const deadline = safeDate(before);
+  if (target && deadline) target.setHours(deadline.getHours(), deadline.getMinutes(), deadline.getSeconds(), deadline.getMilliseconds());
+  else if (target) target.setHours(18, 0, 0, 0);
+  const after = target ? target.toISOString() : "";
+  if (before === after) return;
+  task.deadlineAt = after;
+  task.updatedAt = now();
+  if (select && target) shellSelectCalendarDate(date);
+  shellTemporalFeedback(message || (target ? `已改期至 ${shellCalendarShortDate(target)}` : "已清除截止日期"), () => {
+    if (shellTemporalTask(task.id) !== task || task.deadlineAt !== after) return false;
+    task.deadlineAt = before;
+    task.updatedAt = now();
+    return true;
+  });
+}
+
+function shellSelectCalendarDate(date) {
+  state.calendarSelectedDate = date;
+  state.calendarMonth = `${date.slice(0, 7)}-01`;
+}
+
+function shellOpenCalendarReschedule(task, trigger) {
+  const id = escAttr(task.id);
+  const surface = shellMountSurface(`<section class="surface-popover flow-view-options cal-reschedule" role="dialog" aria-label="改期" data-light-dismiss>
+    ${[...shellDockDates(), ["", "清除截止日期"]].map(([date, label]) => `<button type="button" data-action="calendar-schedule-task" data-task-id="${id}" data-date="${date}">${label}</button>`).join("")}
+  </section>`, trigger, 178);
+  if (surface) surface.dataset.returnFocus = `[data-action="calendar-reschedule-menu"][data-task-id="${escSelectorValue(task.id)}"]`;
+}
+
+function openReviewRangePopover(trigger) {
+  const defaults = reviewWeekRange();
+  const end = defaults.end;
+  end.setDate(end.getDate() - 1);
+  const surface = shellMountSurface(`<form class="surface-popover rv-range-pop" role="dialog" aria-labelledby="review-range-title" data-light-dismiss>
+    <h2 id="review-range-title">自定义回顾周期</h2>
+    <div class="rv-range-row"><label for="review-start">开始日期</label><div class="field">
+      <input type="date" id="review-start" name="start" value="${escAttr(state.reviewStartDate || dateInputValue(defaults.start))}" required autofocus />
+    </div></div>
+    <div class="rv-range-row"><label for="review-end">结束日期</label><div class="field">
+      <input type="date" id="review-end" name="end" value="${escAttr(state.reviewEndDate || dateInputValue(end))}" required />
+    </div></div>
+    <p class="range-error" id="review-range-error" role="alert" hidden></p>
+    <footer><button class="button" type="button" data-action="close-dialog">取消</button><button class="button primary" type="submit">应用</button></footer>
+  </form>`, trigger, 276);
+  if (!surface) return;
+  const startField = surface.elements.start, endField = surface.elements.end;
+  const error = surface.querySelector(".range-error");
+  const clearError = () => {
+    error.hidden = true;
+    for (const field of [startField, endField]) {
+      field.removeAttribute("aria-invalid");
+      field.removeAttribute("aria-describedby");
+    }
+  };
+  surface.noValidate = true;
+  surface.addEventListener("input", clearError);
+  surface.addEventListener("submit", event => {
+    event.preventDefault();
+    const start = parseDateInput(startField.value), end = parseDateInput(endField.value);
+    if (!start || !end || start > end) {
+      const field = start ? endField : startField;
+      field.setAttribute("aria-invalid", "true");
+      field.setAttribute("aria-describedby", error.id);
+      error.textContent = !start || !end ? "请选择完整日期。" : "结束日期不能早于开始日期。";
+      error.hidden = false;
+      field.focus();
+      return;
+    }
+    state.reviewStartDate = startField.value;
+    state.reviewEndDate = endField.value;
+    state.reviewPreset = "custom";
+    shellCloseOverlay();
+    render();
+  });
+}
+
+function openReviewExportModal() {
+  const data = computeReviewData();
+  const options = { metrics: true, closed: true, open: true };
+  const overlay = shellOverlay();
+  if (!overlay) return;
+  overlay.innerHTML = `<div class="dialog-backdrop" data-return-focus="[data-action='open-review-export']">
+    <section class="dialog review-export" role="dialog" aria-modal="true" aria-labelledby="review-export-title">
+      <header class="dialog-head"><h2 id="review-export-title">导出复盘摘要（${esc(data.period)} · ${esc(data.dates)}）</h2>
+        <button class="icon-button" type="button" data-action="close-dialog" aria-label="关闭">${shellIcon("close")}</button></header>
+      <div class="review-export-options" role="group" aria-label="摘要内容">
+        ${[["metrics", "包含核心指标"], ["closed", "包含已闭环结论"], ["open", "包含尚未闭环项"]].map(([key, label]) =>
+          `<label><input type="checkbox" data-review-export-option="${key}" checked />${label}</label>`).join("")}
+      </div>
+      <pre class="share-pv" aria-label="Markdown 预览" tabindex="0">${esc(buildReviewMarkdown(data, options))}</pre>
+      <p class="range-error" role="alert" hidden></p>
+      <footer><button class="button" type="button" data-review-export="file">导出 .md</button>
+        <button class="button primary" type="button" data-review-export="copy">复制 Markdown</button></footer>
+    </section>
+  </div>`;
+  const dialog = overlay.querySelector(".review-export");
+  const preview = dialog.querySelector(".share-pv");
+  const error = dialog.querySelector(".range-error");
+  dialog.addEventListener("change", event => {
+    const key = event.target.dataset.reviewExportOption;
+    if (!Object.hasOwn(options, key)) return;
+    options[key] = event.target.checked;
+    preview.textContent = buildReviewMarkdown(data, options);
+  });
+  dialog.addEventListener("click", async event => {
+    const button = event.target.closest("[data-review-export]");
+    if (!button || dialog.getAttribute("aria-busy") === "true") return;
+    const copy = button.dataset.reviewExport === "copy";
+    const controls = [...dialog.querySelectorAll("button, input")];
+    const markdown = preview.textContent;
+    error.hidden = true;
+    dialog.setAttribute("aria-busy", "true");
+    controls.forEach(control => { control.disabled = true; });
+    let message = "";
+    try {
+      if (copy) {
+        await navigator.clipboard.writeText(markdown);
+        message = "已复制复盘 Markdown 摘要";
+      } else {
+        const title = `Loop-${data.period}复盘-${localDateKey(data.today)}`;
+        const result = await exportTaskMarkdown(title, markdown, { format: "md", documentKind: "review" });
+        if (!result.canceled) message = "已导出复盘 Markdown 摘要";
+      }
+    } catch {
+      error.textContent = copy ? "无法写入剪贴板，请重试。" : "导出失败，请重试。";
+      error.hidden = false;
+    } finally {
+      dialog.removeAttribute("aria-busy");
+      controls.forEach(control => { control.disabled = false; });
+    }
+    if (message) {
+      shellCloseOverlay();
+      showWorkspaceFeedback(message);
+    } else button.focus();
+  });
+  dialog.querySelector("input")?.focus();
+}
+
+function shellTemporalAction(data, trigger) {
+  const task = data.taskId && shellTemporalTask(data.taskId);
+  switch (data.action) {
+    case "calendar-new-task":
+      if (parseDateInput(data.date)) {
+        const area = trigger?.classList.contains("agenda-add") ? ".agenda-add" : ".cal-cell-add";
+        shellOpenCreateDialog({ deadlineDate: data.date, returnFocus: `${area}[data-date="${data.date}"]` });
+      }
+      return true;
+    case "calendar-reschedule-menu":
+      if (task && task.status !== "done" && normalizeTaskRecurrence(task.recurrence).frequency === "none") shellOpenCalendarReschedule(task, trigger);
+      return true;
+    case "calendar-schedule-task":
+      if (trigger?.closest(".cal-reschedule")) shellCloseOverlay();
+      if (task?.status !== "done") shellRescheduleTask(task, data.date);
+      return true;
+    case "calendar-defer-task":
+    case "review-defer-task":
+      if (task && todayDeadlineSection(task, loopTodayKey()) === "overdue") {
+        shellRescheduleTask(task, loopTodayKey(), { message: "已顺延到今天" });
+      }
+      return true;
+    case "calendar-complete-task": {
+      if (!task) return true;
+      const before = { status: task.status, resolvedAt: task.resolvedAt, recurrence: task.recurrence };
+      const result = toggleTaskDone(task.id);
+      if (!result.success) return true;
+      const occurrence = task.recurrence.lastCompletedOccurrence;
+      const { status, resolvedAt } = task;
+      shellTemporalFeedback(status === "done" ? "已完成任务" : "已恢复任务", () => {
+        if (shellTemporalTask(task.id) !== task || task.status !== status || task.resolvedAt !== resolvedAt
+            || normalizeTaskRecurrence(task.recurrence).lastCompletedOccurrence !== occurrence) return false;
+        task.status = before.status;
+        task.resolvedAt = before.resolvedAt;
+        task.recurrence = { ...task.recurrence, lastCompletedOccurrence: normalizeTaskRecurrence(before.recurrence).lastCompletedOccurrence };
+        task.updatedAt = now();
+        return true;
+      });
+      return true;
+    }
+    case "undo-temporal-change":
+      if (shellTemporalUndo?.()) save();
+      clearWorkspaceFeedback("temporal-change");
+      return true;
+    case "open-review-range":
+      openReviewRangePopover(trigger);
+      return true;
+    case "open-review-export":
+      openReviewExportModal();
+      return true;
+    case "set-review-open-filter":
+      if (SHELL_REVIEW_FILTERS.some(([value]) => value === data.value)) state.reviewOpenFilter = data.value;
+      window.requestAnimationFrame(() => document.querySelector('.rv-chips [aria-pressed="true"]')?.focus({ preventScroll: true }));
+      return true;
+    case "review-heat-date":
+      if (!parseDateInput(data.date)) return true;
+      state.reviewOpen = false;
+      state.calendarOpen = true;
+      state.settingsOpen = false;
+      shellSelectCalendarDate(data.date);
+      window.requestAnimationFrame(() => document.querySelector("[data-cal-drop].selected")?.focus({ preventScroll: true }));
+      return true;
+    case "review-process-pending":
+    case "review-edit-conclusion":
+      if (!task) return true;
+      openTaskFromGlobalList(task.id, "", { returnFocus: `[data-action="${data.action}"][data-task-id="${escSelectorValue(task.id)}"]` });
+      if (data.action === "review-process-pending") {
+        shellReviewOnly = true;
+        shellHideCompletedNodes = false;
+      } else {
+        window.requestAnimationFrame(() => {
+          if (state.activeTaskId === task.id && shellRoute() === "tasks") brief21BeginEdit(`${task.id}:conclusion`);
+        });
+      }
+      return true;
+    case "review-toggle-today": {
+      if (!task || task.status === "done") return true;
+      toggleTaskTag(task.id, "today");
+      const added = task.tags.today;
+      shellTemporalFeedback(added ? "已加入今日" : "已取消手动加入今日", () => {
+        if (shellTemporalTask(task.id) !== task || normalizeTaskTags(task.tags).today !== added) return false;
+        toggleTaskTag(task.id, "today");
+        return true;
+      });
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 async function shellAction(data, event) {
   const trigger = event?.target?.closest?.("[data-action]") || event?.currentTarget || event?.target;
+  if (shellTemporalAction(data, trigger)) return true;
   const task = shellActiveTask();
   switch (data.action) {
     case "open-dock-schedule":
@@ -3412,6 +3673,7 @@ const SHELL_OVERLAY_TRIGGERS = [
   "[data-action='open-node-delete']", "[data-action='edit-task-title']",
   "[data-action='edit-node-title']", "[data-action='open-task-menu']",
   "[data-action='toggle-task-group-select']",
+  "[data-action='open-review-range']", "[data-action='calendar-reschedule-menu']",
   ".status-trigger", ".node-status",
 ].join(",");
 
