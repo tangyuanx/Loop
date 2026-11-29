@@ -54,6 +54,13 @@
   let manage24Undo = null;
   let manage24LastRowTitle = null;
   let manage24GroupSession = null;
+  let manage24GroupDraft = false;
+  let manage24OrderBusy = false;
+  let manage24OrderUndo = null;
+  let manage24GroupDrag = null;
+  let manage24SuppressGroupClick = 0;
+  let manage24DeleteBusy = false;
+  const MANAGE24_NEW_GROUP = "__new_group__";
   let manage24Rendering = false;
 
   // ---- small helpers -------------------------------------------------------
@@ -164,6 +171,7 @@
     const actions = action ? `<button type="button" data-manage24="${manage24Attr(action)}">${manage24Esc(label)}</button>` : "";
     showWorkspaceFeedback(text, actions, { source: "management", onDismiss: () => {
       if (action === "undo-group" && manage24Undo === undo) manage24Undo = null;
+      if (action === "undo-group-order") manage24OrderUndo = null;
     } });
   }
 
@@ -233,29 +241,30 @@
   renderShellGroupNavigation = function manage24GroupNavigation() {
     const editingId = state.editingGroupId;
     const editingGroup = manage24Group(editingId);
+    const adding = editingId === MANAGE24_NEW_GROUP;
     const session = manage24GroupNameSession(editingId);
     const editingDraft = manage24TitleDrafts.get(editingId);
     const draft = `
-      <div class="nav-group-editor" data-manage24-group-editor="${manage24Attr(editingId || "new")}">
-        <input id="group-title" aria-label="${editingGroup ? "重命名分组" : "新建分组名称"}" aria-describedby="manage24-group-error" maxlength="24" value="${manage24Attr(editingDraft !== undefined ? editingDraft : editingGroup?.title || "")}"${manage24NameAttrs(session)} />
+      <div class="nav-group-editor${adding ? " grp-inline-add" : ""}" data-manage24-group-editor="${manage24Attr(editingId || "new")}">
+        <input id="group-title" placeholder="${adding ? "分组名称" : ""}" aria-label="${editingGroup ? "重命名分组" : "新建分组名称"}" aria-describedby="manage24-group-error" maxlength="24" value="${manage24Attr(editingDraft !== undefined ? editingDraft : editingGroup?.title || "")}"${manage24NameAttrs(session)} />
       </div>
       <p class="group-error" id="manage24-group-error" role="status" ${session?.error || state.groupError ? '' : 'hidden'}>${manage24Esc(session?.error || state.groupError || '')}</p>`;
     const rows = manage24SortedGroups().map((group) => {
       if (editingId === group.id) return draft;
       const active = shellRoute() === "tasks" && state.activeGroupId === group.id;
       return `
-        <div class="group-nav-row">
-          <button class="nav-button ${active ? "active" : ""}" type="button" data-action="select-nav-group" data-group-id="${manage24Attr(group.id)}" title="${manage24Attr(group.title)}" aria-label="分组：${manage24Attr(group.title)}" aria-haspopup="menu" aria-current="${active ? "page" : "false"}">
-            <i class="group-mark"></i><span>${manage24Esc(group.title)}</span><span class="count">${shellGroupOpenCount(group.id)}</span>
+        <div class="group-nav-row" data-group-row="${manage24Attr(group.id)}">
+          <button class="nav-button ${active ? "active" : ""}" type="button" data-action="select-nav-group" data-group-id="${manage24Attr(group.id)}" title="${manage24Attr(group.title)}" aria-label="分组：${manage24Attr(group.title)}" aria-haspopup="dialog" aria-current="${active ? "page" : "false"}">
+            <i class="grp-slot" aria-hidden="true"><i class="grp-dot"></i><i class="grp-grip"></i></i><span>${manage24Esc(group.title)}</span><span class="count">${shellGroupOpenCount(group.id)}</span>
           </button>
-          <button class="icon-button group-nav-menu" type="button" data-manage24="group-menu" data-group-id="${manage24Attr(group.id)}" aria-label="${manage24Attr(group.title)} 分组操作" aria-haspopup="menu">${shellIcon("moreHorizontal")}</button>
+          <button class="icon-button group-nav-menu" type="button" data-manage24="group-menu" data-group-id="${manage24Attr(group.id)}" aria-label="${manage24Attr(group.title)} 分组操作" aria-haspopup="dialog">${shellIcon("moreHorizontal")}</button>
         </div>`;
     }).join("");
     const ungroupedActive = shellRoute() === "tasks" && state.activeGroupId === UNGROUPED_TASKS_GROUP_ID;
     const ungrouped = `
       <div class="group-nav-row">
         <button class="nav-button ${ungroupedActive ? "active" : ""}" type="button" data-action="select-nav-group" data-group-id="${manage24Attr(UNGROUPED_TASKS_GROUP_ID)}" title="未分组" aria-label="未分组" aria-current="${ungroupedActive ? "page" : "false"}">
-          <i class="group-mark"></i><span>未分组</span><span class="count">${shellGroupOpenCount(UNGROUPED_TASKS_GROUP_ID)}</span>
+          <i class="grp-slot" aria-hidden="true"><i class="grp-dot none"></i></i><span>未分组</span><span class="count">${shellGroupOpenCount(UNGROUPED_TASKS_GROUP_ID)}</span>
         </button>
       </div>`;
     const trashCount = Array.isArray(state.recentlyDeleted) ? state.recentlyDeleted.length : 0;
@@ -267,8 +276,8 @@
           <span class="manage24-heading-actions"><button class="icon-button" type="button" data-action="add-group" aria-label="新建分组" title="新建分组">${shellIcon("plus")}</button></span>
         </div>
         ${rows}
-        ${editingId && !editingGroup ? draft : ""}
         ${ungrouped}
+        ${adding ? draft : ""}
         ${trashBtn}
       </div>`;
   };
@@ -473,6 +482,57 @@
 
   // ---- navigation group ----------------------------------------------------
 
+  function manage24StartNewGroup() {
+    if (state.editingGroupId !== MANAGE24_NEW_GROUP) {
+      manage24CloseSurface();
+      shellSetNavCollapsed(false);
+      state.editingGroupId = MANAGE24_NEW_GROUP;
+      state.groupError = "";
+      manage24TitleDrafts.delete(MANAGE24_NEW_GROUP);
+      render();
+    }
+    manage24GroupEditorInput()?.focus({ preventScroll: true });
+  }
+
+  function manage24GroupNameIssue(value, groupId) {
+    if (!value) return "请输入分组名称";
+    if (state.taskGroups.some(group => group.id !== groupId && group.title.trim().toLocaleLowerCase() === value.toLocaleLowerCase())) return "分组名称已存在";
+    return "";
+  }
+
+  async function manage24CreateGroup() {
+    if (manage24GroupDraft) return;
+    const input = manage24GroupEditorInput();
+    const title = input?.value.trim() || "";
+    const session = { error: manage24GroupNameIssue(title), saving: false };
+    state.groupError = session.error;
+    manage24NameFeedback(session, "group-title", "manage24-group-error");
+    if (session.error) return;
+    const order = Math.max(0, ...state.taskGroups.map(group => group.order)) + 1;
+    const group = { id: id("group"), title, order };
+    manage24GroupDraft = true;
+    input.readOnly = true;
+    state.taskGroups.push(group);
+    let saved = false;
+    try { saved = await manage24Persist(); } catch { /* Restore the draft below. */ }
+    manage24GroupDraft = false;
+    if (!saved) {
+      state.taskGroups = state.taskGroups.filter(item => item !== group);
+      save();
+      state.groupError = "保存失败，请重试";
+      if (input.isConnected) input.readOnly = false;
+      manage24NameFeedback({ error: state.groupError }, "group-title", "manage24-group-error");
+      return;
+    }
+    if (state.editingGroupId === MANAGE24_NEW_GROUP) {
+      manage24TitleDrafts.delete(MANAGE24_NEW_GROUP);
+      shellAction({ action: "select-nav-group", groupId: group.id });
+      render();
+      manage24Focus(`.navigation [data-action="select-nav-group"][data-group-id="${escSelectorValue(group.id)}"]`);
+    }
+    manage24Receipt("已新建分组");
+  }
+
   function manage24StartGroupEdit(groupId) {
     if (!manage24Group(groupId)) return;
     // Reveal the inline name editor before moving focus to it.
@@ -492,8 +552,23 @@
     return document.getElementById("group-title");
   }
 
+  function manage24DismissEmptyGroupDraft(target) {
+    if (state.editingGroupId !== MANAGE24_NEW_GROUP || manage24GroupDraft) return;
+    if (target?.closest?.('.grp-inline-add, .nav-groups [data-action="add-group"]')) return;
+    const input = manage24GroupEditorInput();
+    if (!input || input.value.trim()) return;
+    manage24TitleDrafts.delete(MANAGE24_NEW_GROUP);
+    state.editingGroupId = "";
+    state.groupError = "";
+    // Let the outside click reach its control before replacing the navigation.
+    requestAnimationFrame(() => {
+      if (input.isConnected && !state.editingGroupId) render();
+    });
+  }
+
   async function manage24FinishGroupEdit(groupId, { cancel = false } = {}) {
-    if (state.editingGroupId !== groupId) return true;
+    if (state.editingGroupId !== groupId || manage24GroupDraft) return true;
+    if (groupId === MANAGE24_NEW_GROUP && !cancel) return false;
     const input = manage24GroupEditorInput();
     const group = manage24Group(groupId);
     const session = manage24GroupNameSession(groupId);
@@ -532,6 +607,11 @@
     }
     const changed = group && group.title !== value;
     if (changed) {
+      session.error = manage24GroupNameIssue(value, groupId);
+      if (session.error) {
+        manage24NameFeedback(session, "group-title", "manage24-group-error");
+        return false;
+      }
       session.value = input?.value ?? session.value;
       manage24TitleDrafts.set(groupId, session.value);
       const pending = manage24PersistName(session, value, manage24Group);
@@ -552,53 +632,193 @@
   }
 
   // ============================================================
-  // 3. Group context menu (200px)
+  // 3. Group settings and ordering
   // ============================================================
 
-  function manage24GroupMenuMarkup(groupId) {
+  function manage24ShowGroupMenu(groupId, trigger) {
+    const group = manage24Group(groupId);
+    if (!group) return;
+    const selector = `.navigation [data-group-row="${escSelectorValue(groupId)}"]`;
+    const row = manage24Node(selector);
+    const fromMenu = trigger?.matches(".group-nav-menu");
+    const returnFocus = `${selector} ${fromMenu ? ".group-nav-menu" : ".nav-button"}`;
+    const bounds = row?.getBoundingClientRect();
     const groups = manage24SortedGroups();
-    const index = groups.findIndex((group) => group.id === groupId);
-    if (index < 0) return "";
-    return `<section class="surface-popover manage24-group-menu" role="menu" aria-label="分组操作">
-      <button type="button" role="menuitem" data-manage24="group-rename" data-group-id="${manage24Attr(groupId)}">${manage24Icon("edit")}重命名</button>
-      <button type="button" role="menuitem" data-manage24="organize" data-group-id="${manage24Attr(groupId)}">${manage24Icon("folder")}整理分组</button>
-      <div class="menu-divider"></div>
-      <button type="button" role="menuitem" data-manage24="group-up" data-group-id="${manage24Attr(groupId)}" ${index <= 0 ? "disabled" : ""}>${manage24Icon("up")}上移</button>
-      <button type="button" role="menuitem" data-manage24="group-down" data-group-id="${manage24Attr(groupId)}" ${index === groups.length - 1 ? "disabled" : ""}>${manage24Icon("down")}下移</button>
-      <div class="menu-divider"></div>
-      <button type="button" role="menuitem" class="danger-action" data-manage24="group-delete" data-group-id="${manage24Attr(groupId)}">${manage24Icon("remove")}删除分组…</button>
-    </section>`;
+    const index = groups.indexOf(group);
+    const count = manage24ImpactCounts(groupId);
+    const active = manage24TaskCounts(groupId).tasks;
+    const surface = manage24Mount(`<section class="surface-popover grp-pop" role="dialog" aria-label="分组设置" data-light-dismiss>
+      <header class="grp-pop-head"><h2>分组设置</h2><span>${active}/${count.tasks} 任务${count.notes ? ` · ${count.notes} 速记` : ""}</span></header>
+      <form id="manage24-group-settings-name" novalidate>
+        <label for="manage24-settings-title">分组名称</label>
+        <div class="grp-pop-name"><input id="manage24-settings-title" required maxlength="24" value="${manage24Attr(group.title)}" aria-describedby="manage24-settings-error">
+        <button type="submit" class="button">保存</button></div>
+        <p class="manage24-error" id="manage24-settings-error" role="status" hidden></p>
+      </form>
+      <div class="grp-pop-order"><span>显示顺序</span><div>
+        <button type="button" class="button" data-manage24="group-up" data-group-id="${manage24Attr(groupId)}" ${index === 0 ? "disabled" : ""}>上移</button>
+        <button type="button" class="button" data-manage24="group-down" data-group-id="${manage24Attr(groupId)}" ${index === groups.length - 1 ? "disabled" : ""}>下移</button>
+      </div><small>也可在左侧长按分组或拖动手柄直接排序</small></div>
+      <div class="grp-pop-actions">
+        <button type="button" data-manage24="group-create-task" data-group-id="${manage24Attr(groupId)}">${shellIcon("plus")}在此分组新建任务</button>
+        <button type="button" class="danger-action" data-manage24="group-delete" data-group-id="${manage24Attr(groupId)}">${manage24Icon("remove")}删除分组…</button>
+      </div>
+    </section>`, { trigger, width: 276, point: bounds ? { x: bounds.right + 6, y: bounds.top } : null, returnFocus });
+    if (!surface) return;
+    surface.addEventListener("click", event => event.stopPropagation());
+    const form = surface.querySelector("form");
+    const input = form.querySelector("input");
+    const submit = form.querySelector('button[type="submit"]');
+    const session = { id: groupId, model: group, error: "", saving: false };
+    const feedback = () => manage24NameFeedback(session, input.id, "manage24-settings-error");
+    input.oninput = () => { session.error = ""; feedback(); };
+    form.onkeydown = event => {
+      if (!event.isComposing && event.keyCode !== 229) return;
+      if (event.key === "Enter") shellIgnoreImplicitSubmit(form);
+      event.stopPropagation();
+    };
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (session.saving || shellSuppressImplicitSubmit.has(form)) return;
+      const value = input.value.trim();
+      session.error = manage24GroupNameIssue(value, groupId);
+      feedback();
+      if (session.error || value === group.title) return;
+      input.readOnly = submit.disabled = true;
+      const saved = await manage24PersistName(session, value, manage24Group);
+      input.readOnly = submit.disabled = false;
+      if (saved) {
+        render();
+        manage24Receipt("分组名称已修改");
+      }
+      if (surface.isConnected) { feedback(); input.focus({ preventScroll: true }); }
+    };
   }
 
-  function manage24ShowGroupMenu(groupId, trigger, point = null) {
-    if (!manage24Group(groupId)) return;
-    const surface = manage24Mount(manage24GroupMenuMarkup(groupId), {
-      trigger, width: 200, point, returnFocus: `[data-group-id="${escSelectorValue(groupId)}"]`,
-    });
-    surface?.querySelector("button:not(:disabled)")?.focus({ preventScroll: true });
+  async function manage24SaveGroupOrder(groups) {
+    const original = state.taskGroups;
+    const orders = original.map(group => [group, group.order]);
+    reorder(groups);
+    state.taskGroups = groups;
+    let saved = false;
+    try { saved = await manage24Persist(); } catch { /* Restore order below. */ }
+    if (!saved && state.taskGroups === groups) {
+      for (const [group, order] of orders) group.order = order;
+      state.taskGroups = original;
+      save();
+    }
+    if (!saved) showWorkspaceError("分组顺序未保存，请重试。");
+    render();
+    return saved;
   }
 
-  /** Boundary-safe reorder of the real ordered group list. */
-  async function manage24MoveGroup(groupId, delta, { reopen = false } = {}) {
+  async function manage24MoveGroup(groupId, delta, { reopen = false, settings = null } = {}) {
+    if (manage24OrderBusy) return false;
     const groups = manage24SortedGroups();
-    const index = groups.findIndex((group) => group.id === groupId);
+    const index = groups.findIndex(group => group.id === groupId);
     const target = index + delta;
-    if (index < 0 || target < 0 || target >= groups.length) return false;
+    if (!delta || index < 0 || target < 0 || target >= groups.length) return false;
+    const previous = groups.map(group => group.id);
     const [moved] = groups.splice(index, 1);
     groups.splice(target, 0, moved);
-    groups.forEach((group, order) => { group.order = order + 1; });
-    state.taskGroups = groups;
-    if (!(await manage24Persist())) return false;
-    render();
-    if (reopen) {
-      // Re-mount in place: the panel keeps its own trigger and scroll position.
-      const organizer = document.querySelector(".manage24-organizer");
-      manage24Organize(organizer?.querySelector(".dialog-head") ? manage24Node('[data-manage24="organize"]') : null, groupId);
-    } else {
-      manage24Focus(`[data-group-id="${escSelectorValue(groupId)}"]`);
+    manage24OrderBusy = true;
+    const saved = await manage24SaveGroupOrder(groups);
+    manage24OrderBusy = false;
+    if (!saved) return false;
+    if (reopen && manage24Node(".manage24-organizer")) {
+      manage24Organize(null, groupId);
+    } else if (settings?.isConnected) {
+      manage24ShowGroupMenu(groupId, manage24Node(settings.dataset.returnFocus));
     }
+    manage24Receipt("已调整分组顺序", "undo-group-order", "撤销");
+    manage24OrderUndo = { previous, applied: groups.map(group => group.id) };
     return true;
   }
+
+  async function manage24UndoGroupOrder() {
+    const undo = manage24OrderUndo;
+    if (!undo || manage24OrderBusy) return;
+    const groups = manage24SortedGroups();
+    const current = groups.map(group => group.id);
+    if (undo.applied.length !== current.length || current.some((id, index) => undo.applied[index] !== id)) {
+      manage24Receipt("分组列表已变更，无法撤销排序。");
+      return;
+    }
+    const byId = new Map(groups.map(group => [group.id, group]));
+    manage24OrderBusy = true;
+    const saved = await manage24SaveGroupOrder(undo.previous.map(id => byId.get(id)));
+    manage24OrderBusy = false;
+    if (saved) manage24Receipt("已恢复原分组顺序");
+  }
+
+  function manage24StartGroupDrag(drag) {
+    if (!drag.row.isConnected || manage24OrderBusy) return;
+    clearTimeout(drag.timer);
+    drag.active = true;
+    manage24LastRowTitle = null;
+    drag.row.classList.add("is-dragging");
+    document.body.classList.add("grp-dragging");
+    drag.row.setPointerCapture?.(drag.pointerId);
+  }
+
+  function manage24UpdateGroupDrop(drag, x, y) {
+    drag.target?.classList.remove("grp-drag-above", "grp-drag-below");
+    const target = document.elementFromPoint(x, y)?.closest(".nav-groups [data-group-row]");
+    drag.target = target && target !== drag.row ? target : null;
+    if (!drag.target) return;
+    const rect = target.getBoundingClientRect();
+    drag.after = y >= rect.top + rect.height / 2;
+    target.classList.add(drag.after ? "grp-drag-below" : "grp-drag-above");
+  }
+
+  function manage24FinishGroupDrag(event, canceled = false) {
+    const drag = manage24GroupDrag;
+    if (!drag || (event && drag.pointerId !== event.pointerId)) return;
+    manage24GroupDrag = null;
+    clearTimeout(drag.timer);
+    if (!drag.active) return;
+    if (!canceled) manage24UpdateGroupDrop(drag, event.clientX, event.clientY);
+    drag.row.classList.remove("is-dragging");
+    drag.target?.classList.remove("grp-drag-above", "grp-drag-below");
+    document.body.classList.remove("grp-dragging");
+    if (drag.row.hasPointerCapture?.(drag.pointerId)) drag.row.releasePointerCapture(drag.pointerId);
+    manage24SuppressGroupClick = performance.now() + 400;
+    if (canceled || !drag.target) return;
+    const groups = manage24SortedGroups();
+    const source = groups.findIndex(group => group.id === drag.row.dataset.groupRow);
+    const target = groups.findIndex(group => group.id === drag.target.dataset.groupRow);
+    if (source < 0 || target < 0) return;
+    const insertion = target + Number(drag.after) - Number(source < target);
+    void manage24MoveGroup(drag.row.dataset.groupRow, insertion - source);
+  }
+
+  window.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    manage24SuppressGroupClick = 0;
+    if (manage24OrderBusy || manage24GroupDrag || event.target.closest(".group-nav-menu, .nav-group-editor")) return;
+    const row = event.target.closest(".nav-groups [data-group-row]");
+    if (!row) return;
+    const fromGrip = Boolean(event.target.closest(".grp-slot"));
+    const drag = { row, pointerId: event.pointerId, x: event.clientX, y: event.clientY, fromGrip };
+    manage24GroupDrag = drag;
+    drag.timer = setTimeout(() => manage24StartGroupDrag(drag), fromGrip ? 100 : 220);
+  }, true);
+  window.addEventListener("pointermove", event => {
+    const drag = manage24GroupDrag;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!drag.row.isConnected) { manage24FinishGroupDrag(event, true); return; }
+    const distance = Math.hypot(event.clientX - drag.x, event.clientY - drag.y);
+    if (!drag.active && drag.fromGrip && distance >= 4) manage24StartGroupDrag(drag);
+    if (!drag.active && !drag.fromGrip && distance > 8) manage24FinishGroupDrag(event, true);
+    if (drag.active) {
+      event.preventDefault();
+      manage24UpdateGroupDrop(drag, event.clientX, event.clientY);
+    }
+  }, true);
+  window.addEventListener("pointerup", event => manage24FinishGroupDrag(event), true);
+  window.addEventListener("pointercancel", event => manage24FinishGroupDrag(event, true), true);
+  window.addEventListener("lostpointercapture", event => manage24FinishGroupDrag(event, true), true);
+  window.addEventListener("blur", () => manage24FinishGroupDrag(null, true));
 
   // ============================================================
   // 4. Central organizer (510px)
@@ -908,19 +1128,15 @@
     if (!group) return "";
     const impact = manage24ImpactCounts(draft.groupId);
     const dependent = manage24GrowthSourceId() === draft.groupId;
-    const choices = manage24GroupChoices().filter((choice) => choice.id !== draft.groupId);
+    const total = impact.tasks + impact.notes;
     return `<form class="surface-popover manage24-panel" id="manage24-delete-group" role="dialog" aria-modal="true" aria-label="删除分组">${shellSurfaceHeader("删除分组")}
       <div class="manage24-body">
         <p class="manage24-impact"><strong>${manage24Esc(group.title)}</strong><br>${impact.tasks} 个任务 · ${impact.notes} 条速记</p>
-        <div class="manage24-keep-target" ${draft.remove ? "hidden" : ""}>
-          <label for="manage24-keep-target">保留内容并移至</label>
-          <select id="manage24-keep-target" name="keepTarget">${choices.map((choice) => manage24Option(choice.id, choice.title, draft.target)).join("")}</select>
-          <p class="schedule-hint">今日安排、处理流与知识笔记保持。</p>
-        </div>
-        <div class="manage24-danger-choice">
-          <label class="manage24-check"><input type="checkbox" id="manage24-remove-all" ${draft.remove ? "checked" : ""}>同时删除其中的内容</label>
-          ${draft.remove ? `<p class="manage24-danger-details">将删除 ${impact.nodes} 个处理节点及相关记录、任务简报与笔记关联。外部 Markdown 和附件文件保留。</p><label class="manage24-check"><input type="checkbox" id="manage24-delete-confirm" ${draft.confirmed ? "checked" : ""}>我已了解以上影响</label>` : ""}
-        </div>
+        ${total ? `<fieldset class="del-grp-opts">
+          <legend>删除方式</legend>
+          <label><input type="radio" name="groupPolicy" value="keep" ${draft.remove ? "" : "checked"}><span><strong>仅删除分组，保留任务</strong><small>组内内容移入「未分组」，处理流与笔记保留。</small></span></label>
+          <label><input type="radio" name="groupPolicy" value="delete" ${draft.remove ? "checked" : ""}><span><strong>连同分组内任务一起删除</strong><small>分组与组内内容移入「最近删除」。${recentlyDeletedRetentionDays ? `保留 ${recentlyDeletedRetentionDays} 天，可恢复。` : "可在手动移除前恢复。"}</small></span></label>
+        </fieldset>` : ""}
         ${dependent ? `<div class="manage24-dependency"><p>此分组是成长任务的来源，请明确处理来源设置。</p><label for="manage24-growth-next">成长来源</label><select id="manage24-growth-next" name="growthNext"><option value="">请选择</option><option value="stop" ${draft.replacement === "stop" ? "selected" : ""}>停用当前来源</option>${manage24SortedGroups().filter((item) => item.id !== draft.groupId).map((item) => manage24Option(item.id, item.title, draft.replacement)).join("")}</select></div>` : ""}
         <p id="manage24-delete-error" class="manage24-error" role="status"></p>
       </div>
@@ -929,10 +1145,13 @@
   }
 
   function manage24ShowDeleteGroup(groupId, trigger) {
-    if (!manage24Group(groupId)) return;
+    if (!manage24Group(groupId) || manage24DeleteBusy) return;
     state.contextMenu = null;
-    if (manage24DeleteDraft?.groupId !== groupId) {
-      manage24DeleteDraft = { groupId, target: UNGROUPED_TASKS_GROUP_ID, remove: false, replacement: "", confirmed: false };
+    manage24DeleteDraft = { groupId, remove: false, replacement: "" };
+    const impact = manage24ImpactCounts(groupId);
+    if (!impact.tasks && !impact.notes && manage24GrowthSourceId() !== groupId) {
+      void manage24SubmitDelete();
+      return;
     }
     manage24Mount(manage24DeleteMarkup(manage24DeleteDraft), {
       trigger: trigger || manage24Node(`[data-group-id="${escSelectorValue(groupId)}"]`), width: 390,
@@ -956,17 +1175,14 @@
    */
   async function manage24SubmitDelete() {
     const draft = manage24DeleteDraft;
-    if (!draft) return;
+    if (!draft || manage24DeleteBusy) return;
     const group = manage24Group(draft.groupId);
     const errorHost = manage24Node("#manage24-delete-error");
-    const fail = (message) => { if (errorHost) errorHost.textContent = message; };
+    const fail = (message) => { if (errorHost?.isConnected) errorHost.textContent = message; else showWorkspaceError(message); };
     if (!group) { fail("分组已不存在"); return; }
     const dependent = manage24GrowthSourceId() === draft.groupId;
     if (dependent && !draft.replacement) { fail("请选择替换来源或停用当前来源"); return; }
-    if (draft.remove && !draft.confirmed) { fail("请确认内容删除的影响"); return; }
-    if (!draft.remove && !manage24GroupChoices().some((choice) => choice.id === draft.target)) { fail("请选择有效目标分组"); return; }
-
-    const targetGroupId = draft.target === UNGROUPED_TASKS_GROUP_ID ? "" : draft.target;
+    const targetGroupId = "";
     const undo = {
       group: { id: group.id, title: group.title, order: group.order },
       source: manage24GrowthSourceId(),
@@ -983,11 +1199,16 @@
     // its retained members and its growth-source change are captured together,
     // and the panel's target decides where retained content lands.
     if (typeof recovery26DeleteGroup === "function") {
+      const surface = manage24Node("#manage24-delete-group");
+      manage24DeleteBusy = true;
+      if (surface) surface.inert = true;
       const outcome = await recovery26Transaction(() => recovery26DeleteGroup(draft.groupId, {
         policy: draft.remove ? "delete" : "keep",
         targetGroupId,
         replacement: dependent ? (draft.replacement === "stop" ? "stop" : draft.replacement) : null,
       }));
+      manage24DeleteBusy = false;
+      if (surface) surface.inert = false;
       if (!outcome.ok) { fail(outcome.message || "分组未删除"); return; }
       manage24RetainedTaskId = "";
       manage24Undo = null;
@@ -996,7 +1217,7 @@
       render();
       recovery26AfterRemoval(outcome.entries, draft.remove
         ? "分组及内容已移到最近删除"
-        : `分组已删除，内容移至「${manage24GroupTitle(targetGroupId)}」`);
+        : undo.items.length ? "分组已删除，内容移至「未分组」" : "已删除空分组");
       return;
     }
 
@@ -1076,6 +1297,13 @@
 
   window.addEventListener("click", (event) => {
     const stamp = performance.now();
+    if (event.detail > 0 && manage24SuppressGroupClick > stamp) {
+      manage24SuppressGroupClick = 0;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    manage24DismissEmptyGroupDraft(event.target);
     const target = manage24NameTarget(event.target);
     if (target && event.detail > 0) {
       const previous = manage24LastRowTitle;
@@ -1119,7 +1347,7 @@
     // A right-click never changes the current list.
     if (manage24Node("#overlay")?.firstElementChild) { manage24CloseSurface(); return; }
     if (state.contextMenu) { state.contextMenu = null; render(); return; }
-    manage24ShowGroupMenu(groupId, row, { x: event.clientX, y: event.clientY });
+    manage24ShowGroupMenu(groupId, row);
   }, true);
 
   window.addEventListener("focusout", (event) => {
@@ -1131,7 +1359,7 @@
       manage24EndTitle({ cancel: false, fromBlur: true });
     }
     if (event.target.id === "group-title" && state.editingGroupId) {
-      manage24FinishGroupEdit(state.editingGroupId, { cancel: false });
+      void manage24FinishGroupEdit(state.editingGroupId, { cancel: false });
     }
   });
 
@@ -1181,19 +1409,15 @@
         if (weekdays) weekdays.hidden = event.target.value !== "weekly";
       }
     }
-    if (event.target.id === "manage24-keep-target" && manage24DeleteDraft) {
-      manage24DeleteDraft.target = event.target.value;
-    }
     if (event.target.id === "manage24-growth-next" && manage24DeleteDraft) {
       manage24DeleteDraft.replacement = event.target.value;
     }
-    if (event.target.id === "manage24-delete-confirm" && manage24DeleteDraft) {
-      manage24DeleteDraft.confirmed = event.target.checked;
-    }
-    if (event.target.id === "manage24-remove-all" && manage24DeleteDraft) {
-      manage24DeleteDraft.remove = event.target.checked;
-      manage24DeleteDraft.confirmed = false;
-      manage24ShowDeleteGroup(manage24DeleteDraft.groupId);
+    if (event.target.name === "groupPolicy" && manage24DeleteDraft) {
+      manage24DeleteDraft.remove = event.target.value === "delete";
+      const submit = event.target.form.querySelector('button[type="submit"]');
+      submit.classList.toggle("danger-action", manage24DeleteDraft.remove);
+      submit.classList.toggle("primary", !manage24DeleteDraft.remove);
+      submit.textContent = manage24DeleteDraft.remove ? "删除分组与内容" : "删除分组，保留内容";
     }
   });
 
@@ -1227,7 +1451,8 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       if (event.key === "Enter" && (event.shiftKey || event.altKey || event.repeat)) return;
-      manage24FinishGroupEdit(state.editingGroupId, { cancel: event.key === "Escape" });
+      if (state.editingGroupId === MANAGE24_NEW_GROUP && event.key === "Enter") void manage24CreateGroup();
+      else void manage24FinishGroupEdit(state.editingGroupId, { cancel: event.key === "Escape" });
       return;
     }
 
@@ -1305,13 +1530,22 @@
 
   /** The overlay's own controls: one vocabulary, one place. */
   window.addEventListener("click", (event) => {
+    const add = event.target.closest?.('.nav-groups [data-action="add-group"]');
+    if (add) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      manage24StartNewGroup();
+      return;
+    }
     const button = event.target.closest?.("[data-manage24]");
     const action = button?.dataset.manage24;
     if (!action) return;
 
     if (action === "group-menu") {
       event.preventDefault();
-      manage24ShowGroupMenu(button.dataset.groupId, button);
+      event.stopPropagation();
+      if (manage24Node(".grp-pop")) shellCloseOverlay();
+      else manage24ShowGroupMenu(button.dataset.groupId, button);
       return;
     }
     if (action === "task-move-menu") {
@@ -1342,7 +1576,7 @@
       manage24Organize(button, button.dataset.groupId || "");
       return;
     }
-    const OUTSIDE_OVERLAY = ["undo-group", "view-moved", "return-list"];
+    const OUTSIDE_OVERLAY = ["undo-group", "undo-group-order", "view-moved", "return-list"];
     if (!button.closest("#overlay") && !OUTSIDE_OVERLAY.includes(action)) return;
 
     event.preventDefault();
@@ -1371,10 +1605,7 @@
     if (action === "cancel-move") { manage24MoveDraft = null; manage24CloseSurface(); return; }
     if (action === "cancel-delete") { manage24DeleteDraft = null; manage24CloseSurface(); return; }
     if (action === "new-from-organizer") {
-      manage24CloseSurface();
-      addGroup();
-      render();
-      manage24Focus("#group-title");
+      manage24StartNewGroup();
       return;
     }
     if (action === "group-open") {
@@ -1387,13 +1618,20 @@
     if (action === "group-up" || action === "group-down") {
       const inside = Boolean(button.closest(".manage24-organizer"));
       const groupId = button.dataset.groupId;
-      manage24MoveGroup(groupId, action === "group-up" ? -1 : 1, { reopen: inside });
+      void manage24MoveGroup(groupId, action === "group-up" ? -1 : 1, { reopen: inside, settings: button.closest(".grp-pop") });
       return;
     }
     if (action === "group-rename") {
       const groupId = button.dataset.groupId;
       manage24CloseSurface();
       manage24StartGroupEdit(groupId);
+      return;
+    }
+    if (action === "group-create-task") {
+      const groupId = button.dataset.groupId;
+      const returnFocus = manage24Node(".grp-pop")?.dataset.returnFocus;
+      manage24CloseSurface();
+      shellOpenCreateDialog({ groupId, returnFocus });
       return;
     }
     if (action === "group-delete") {
@@ -1422,6 +1660,7 @@
       return;
     }
     if (action === "undo-group") manage24UndoDelete();
+    if (action === "undo-group-order") void manage24UndoGroupOrder();
   }, true);
 
   // Forms are rendered inside #overlay, so their submit is delegated here.

@@ -349,6 +349,7 @@ function shellOpenEncryptedBackup() {
     await runDataBackupAction("export", { password });
     if (form.isConnected && /已保存/.test(dataBackupOperation.message)) form.reset();
   });
+  password.focus();
 }
 
 function shellBindBackupPassword(form) {

@@ -131,12 +131,14 @@ async function main() {
     assert.equal(await set('priority', 'medium').getAttribute('aria-pressed'), 'true');
     await set('priority', 'low').click();
     assert.equal(await slot('priority').innerText(), '低');
+    await panel.waitFor({ state: 'hidden' });
+    await slot('priority').click();
     await set('priority', 'medium').click();
     assert.equal(await slot('priority').innerText(), '中');
+    await slot('priority').click();
     await set('priority', 'high').click();
-    assert.equal(await panel.isVisible(), true);
+    await panel.waitFor({ state: 'hidden' });
     assert.equal(await slot('priority').innerText(), '高');
-    await closePanel();
     assert.equal(await slot('priority').evaluate(button => document.activeElement === button), true);
     await slot('marks').click();
     await set('mark', 'blocked').click();
@@ -153,6 +155,10 @@ async function main() {
     assert.equal(dated.tags.today, true);
     assert.equal(dated.tags.blocked, true);
     assert.match(await schedule.innerText(), /11\/27 17:42/);
+    await set('reminder', '15').click();
+    await saved(item => item.deadlineReminderMinutes === 15);
+    await set('reminder', 'none').click();
+    await saved(item => item.deadlineReminderMinutes === null);
     await set('custom', '').click();
     const cases = [
       ['daily', 3, [5], '每 3 天'],
@@ -207,7 +213,7 @@ async function main() {
       const rights = edges.map(([, right]) => right);
       assert.ok(Math.max(...rights) - Math.min(...rights) <= 2, JSON.stringify(edges));
       await page.mouse.move(100, 100);
-      for (const [mode, width] of [['priority', 180], ['marks', 152]]) {
+      for (const [mode, width] of [['priority', 244], ['marks', 244]]) {
         await slot(mode).click();
         assert.equal((await panel.boundingBox()).width, width);
         assert.equal(await panel.evaluate(element => {
@@ -236,7 +242,7 @@ async function main() {
       await screen(theme, 'flow');
       await assertNeutral(page, '.brief-rows [data-brief21-key$=":description"]');
       await schedule.click();
-      assert.equal((await panel.boundingBox()).width, 288);
+      assert.equal((await panel.boundingBox()).width, 316);
       for (const key of ['date', 'time', 'interval', 'unit']) await assertNeutral(page, `.prop-pop [data-pi="${key}"]`);
       await screen(theme, 'schedule');
       await closePanel();

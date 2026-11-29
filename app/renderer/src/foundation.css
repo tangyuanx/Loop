@@ -764,3 +764,16 @@ html:is([data-os="windows"], [data-density="standard"]) body .flow-row.selected:
   background: var(--accent-position);
   pointer-events: none;
 }
+
+
+/* Fields inside the task and settings dialogs share a neutral inset focus line. */
+body[data-foundation-enabled] :is(.grp-pop, #encrypted-backup-fields, .node-state-add, .task-share-send, .prop-pop)
+:is(input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="search"]), select) {
+  border: 0;
+  background: var(--input-surface);
+  outline: none;
+}
+body[data-foundation-enabled] :is(.grp-pop, #encrypted-backup-fields, .node-state-add, .task-share-send, .prop-pop)
+:is(input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="search"]), select):is(:focus, :focus-visible) {
+  box-shadow: inset 0 -1px 0 var(--focus-line);
+}

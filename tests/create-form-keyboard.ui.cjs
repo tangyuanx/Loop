@@ -78,6 +78,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await form.waitFor({ state: 'detached' });
     await open();
     assert.equal(await description.inputValue(), '第一行\n第二行\n第三行');
+    await form.getByText('已恢复上次草稿').waitFor();
 
     await app.evaluate(() => { globalThis.createWriteMode = 'fail'; });
     await title.evaluate(el => { el.focus(); el.setSelectionRange(1, 3); });
@@ -120,6 +121,30 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     assert.equal((await disk()).filter(task => task.title === '主窗口速记' && task.captureSource === 'today-widget').length, 1);
 
     await open();
+    await form.locator('[data-entry16="group"]').click();
+    await form.getByRole('button', { name: '工作组', exact: true }).click();
+    await form.locator('[data-entry16="today"]').click();
+    await form.locator('[data-entry16="blocked"]').click();
+    await form.locator('[data-entry16="later"]').click();
+    await form.locator('[data-entry16="date"]').click();
+    await form.getByRole('button', { name: '下周一', exact: true }).click();
+    await title.fill('连续创建第一条');
+    await form.getByRole('button', { name: '创建并继续' }).click();
+    await form.getByText(/已创建「连续创建第一条」/).waitFor();
+    assert.equal(await title.inputValue(), '');
+    assert.equal(await form.locator('[data-entry16="today"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await form.locator('[data-entry16="blocked"]').getAttribute('aria-pressed'), 'false');
+    await title.fill('连续创建第二条');
+    await form.getByRole('button', { name: '创建并继续' }).click();
+    await form.getByText(/已创建「连续创建第二条」/).waitFor();
+    const batch = (await disk()).filter(task => task.title.startsWith('连续创建')).sort((a, b) => a.title.localeCompare(b.title, 'zh-Hans'));
+    assert.equal(batch.length, 2);
+    assert.ok(batch.every(task => task.groupId === 'work' && task.tags.today));
+    const first = batch.find(task => task.title.endsWith('第一条'));
+    assert.ok(first.tags.blocked && first.tags.later && first.deadlineAt);
+    const second = batch.find(task => task.title.endsWith('第二条'));
+    assert.ok(!second.tags.blocked && !second.tags.later && !second.deadlineAt);
+
     await title.fill('退出时仍未提交');
     await title.press('Escape');
     await form.waitFor({ state: 'detached' });
@@ -134,7 +159,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await app.evaluate(() => globalThis.answerCreateQuit(0));
     await title.waitFor();
     assert.equal(await title.inputValue(), '退出时仍未提交');
-    assert.equal((await disk()).length, 3);
+    assert.equal((await disk()).length, 5);
     assert.deepEqual(errors, []);
 
     await quit();

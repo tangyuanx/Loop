@@ -471,20 +471,77 @@ body .navigation .group-nav-row:is(:hover, :has(> :focus-visible)) > .group-nav-
 body .navigation .group-nav-row:has(> .group-nav-menu):is(:hover, :has(> :focus-visible)) .count {
   visibility: hidden;
 }
-body .group-mark {
+body .group-mark, .grp-slot .grp-dot {
   width: 7px;
   height: 7px;
   border-radius: 2px;
-  border: 1.25px solid var(--workspace-muted);
+  border: 1px solid var(--workspace-muted);
   background: transparent;
-  opacity: 0.8;
+  opacity: .8;
 }
-body .navigation .group-nav-row .nav-button.active .group-mark {
+.grp-slot .grp-dot.none { opacity: .55; }
+body .navigation .group-nav-row .nav-button.active :is(.group-mark, .grp-dot) {
   border-color: var(--workspace-text);
   background: var(--workspace-text);
   opacity: 1;
 }
+.nav-groups .grp-slot { width: 14px; height: 14px; flex: none; display: grid; place-items: center; position: relative; }
+.nav-groups [data-group-row] { touch-action: none; }
+.grp-slot .grp-grip {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 2px;
+  height: 2px;
+  color: var(--workspace-muted);
+  border-radius: 50%;
+  transform: translateX(-2px);
+  box-shadow: 0 -4px currentColor, 0 0 currentColor, 0 4px currentColor, 4px -4px currentColor, 4px 0 currentColor, 4px 4px currentColor;
+  opacity: 0;
+  pointer-events: none;
+}
+.grp-slot :is(.grp-grip, .grp-dot) { transition: opacity .12s; }
+body .nav-groups [data-group-row]:is(:hover, .is-dragging) .grp-slot .grp-dot { opacity: 0; }
+[data-group-row]:is(:hover, .is-dragging) .grp-grip { opacity: 1; }
+[data-group-row] .grp-slot { cursor: grab; }
+body.grp-dragging, body.grp-dragging .nav-groups * { cursor: grabbing; user-select: none; }
+body .group-nav-row.is-dragging { opacity: .45; }
+.group-nav-row:is(.grp-drag-above, .grp-drag-below)::after {
+  content: "";
+  position: absolute;
+  inset-inline: 5px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent-position);
+  pointer-events: none;
+}
+.group-nav-row.grp-drag-above::after { top: -1px; }
+.group-nav-row.grp-drag-below::after { bottom: -1px; }
+body .nav-groups .nav-section-heading [data-action="add-group"] { opacity: .55; }
+body .nav-groups .nav-section-heading [data-action="add-group"]:is(:hover, :focus-visible) { opacity: 1; }
+
 body .nav-groups .count { font-size: 10.5px; }
+
+body .surface-popover.grp-pop { display: grid; gap: 10px; padding: 12px; max-width: calc(100vw - 24px); }
+.grp-pop .grp-pop-head, .grp-pop .grp-pop-name { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
+.grp-pop .grp-pop-head h2 { margin: 0; font-size: var(--type-13); font-weight: 600; }
+.grp-pop .grp-pop-head span { color: var(--workspace-muted); font: var(--type-11) var(--font-mono); }
+.grp-pop form, .grp-pop .grp-pop-order { display: grid; gap: 5px; color: var(--secondary); font-size: var(--type-12); }
+.grp-pop .grp-pop-name input { flex: 1; min-width: 0; }
+.grp-pop .grp-pop-name button, .grp-pop .grp-pop-order button { min-height: 27px; padding: 2px 9px; }
+.grp-pop .grp-pop-order > div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.grp-pop .grp-pop-order small { color: var(--workspace-muted); }
+.grp-pop .grp-pop-actions { display: grid; gap: 2px; padding-top: 5px; border-top: 1px solid var(--line); }
+.grp-pop .grp-pop-actions button { justify-content: flex-start; padding: 3px 6px; border-radius: 5px; min-height: 27px; text-align: start; font-size: var(--type-12); }
+.grp-pop .grp-pop-actions svg { width: 13px; }
+.grp-pop .grp-pop-actions button:hover { background: var(--hover); }
+.grp-pop .grp-pop-actions .danger-action { color: var(--status-danger); }
+.del-grp-opts { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
+.del-grp-opts legend { margin-bottom: 5px; color: var(--workspace-muted); font-size: var(--type-12); }
+.del-grp-opts label { display: flex; align-items: flex-start; gap: 8px; padding: 8px; margin: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--input-surface); }
+.del-grp-opts label:has(:checked) { border-color: var(--input-focus); background: var(--surface-raised); }
+.del-grp-opts :is(strong, small) { display: block; }
+.del-grp-opts small { margin-top: 2px; color: var(--secondary); }
 
 /* Navigation Bottom — Unified 36px footer bar aligned across all 3 columns */
 body .navigation .nav-bottom {

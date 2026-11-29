@@ -7,6 +7,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
 const { readKnowledgeDocument } = require('../app/main/knowledge-file.cjs');
 const { readTaskData } = require('../app/main/storage.cjs');
 const { readTaskPackage } = require('../app/main/task-share-format.cjs');
+const root = path.resolve(__dirname, '..');
 
 async function main() {
   const review = process.argv.includes('--review');
@@ -72,7 +73,7 @@ async function main() {
     await openShare();
     assert.match(await page.locator('#task-share-summary').textContent(), /2 篇任务笔记/);
     assert.equal(await page.locator('#task-share-missing').count(), 0);
-    assert.equal(await page.locator('#task-share-scope').isVisible(), false);
+    assert.equal(await page.locator('#task-share-scope').isVisible(), true);
     assert.equal(await page.locator('#task-share-export').isEnabled(), true);
     await page.screenshot({ path: path.join(evidence, 'light-default.png') });
     if (review) {
@@ -90,7 +91,7 @@ async function main() {
     }
     await page.locator('#task-share-adjust > summary').click();
     await page.locator('#task-share-references > summary').click();
-    const reference = page.locator('[data-share-note="' + referenceId + '"]');
+    const reference = page.locator('#task-share-reference-list [data-share-note="' + referenceId + '"]');
     assert.equal(await reference.isChecked(), false);
     await reference.check();
     await page.locator('#task-share-missing > summary').getByText('1 项附件不可用').waitFor();
@@ -101,7 +102,7 @@ async function main() {
     await page.locator('[data-share-issue-source] > summary').click();
     assert.match(await page.locator('.task-share-issue-groups').textContent(), /参考研究.*已移动.pdf|参考研究.*旧附件/s);
     await page.locator('#task-share-allow-incomplete').check();
-    await page.locator('#task-share-format').selectOption('pack');
+    await page.locator('#task-share-format [data-share-format=pack]').click();
     // A format switch requests a fresh acknowledgement of the resulting file.
     await page.locator('#task-share-allow-incomplete').check();
     const packFile = path.join(evidence, 'temporary-reference.looptask');
