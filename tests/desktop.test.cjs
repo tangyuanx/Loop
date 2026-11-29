@@ -64,7 +64,6 @@ const {
   normalizeSnapshot,
   normalizeTodayWidgetAppearance,
   normalizeTodayWidgetPreferences,
-  todayWidgetBackdropKind,
   readTodayWidgetPreferences,
   writeTodayWidgetPreferences,
 } = require("../app/main/today-widget.cjs");
@@ -3920,12 +3919,6 @@ test("repository structure keeps production, tooling, documentation, and prototy
     "bug-report-server",
     "today-widget-window-demo.html",
   ].map((entry) => assert.rejects(fs.access(path.join(root, entry)))));
-});
-
-test("Today widget uses a native backdrop only on macOS", () => {
-  assert.equal(todayWidgetBackdropKind("darwin"), "vibrancy");
-  assert.equal(todayWidgetBackdropKind("win32"), "");
-  assert.equal(todayWidgetBackdropKind("linux"), "");
 });
 
 test("Today widget preferences normalize safely and retain an intentional custom position", () => {

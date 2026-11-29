@@ -24,7 +24,6 @@ const SURFACE_PAD_BOTTOM = 26;
 const SURFACE_WIDTHS = { settings: 264, "row-menu": 224, promote: 244, delete: 440 };
 const SURFACE_KINDS = new Set(["settings", "row-menu", "promote", "delete"]);
 const WIDGET_WIDTHS = { expanded: 268 };
-const MAC_WIDGET_MATERIALS = { soft: "popover", ultra: "hud" };
 const SURFACE_FALLBACK_HEIGHTS = { settings: 430, "row-menu": 200, promote: 190, delete: 200 };
 const DEFAULT_PREFERENCES = Object.freeze({
   position: "top-right",
@@ -161,10 +160,6 @@ function applyTodayWidgetTopmost(window, enabled, platform = process.platform, {
   if (raise && topmost && window.isVisible()) window.moveTop();
 }
 
-function todayWidgetBackdropKind(platform = process.platform) {
-  return platform === "darwin" ? "vibrancy" : "";
-}
-
 async function readTodayWidgetPreferences(userDataPath) {
   try {
     const raw = await fs.readFile(path.join(userDataPath, PREFERENCES_FILE), "utf8");
@@ -185,15 +180,9 @@ async function writeTodayWidgetPreferences(userDataPath, value) {
   return preferences;
 }
 
-function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, getMainWindow, ensureMainWindow }) {
-  const backdropKind = todayWidgetBackdropKind();
+function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMain, screen, getMainWindow, ensureMainWindow }) {
   let preferences = { ...DEFAULT_PREFERENCES };
   let widgetWindow = null;
-  let backdropWindow = null;
-  let backdropMaterial = "";
-  let backdropTopmost = null;
-  let backdropAppearance = "";
-  let backdropUnavailable = false;
   let surfaceWindow = null;
   let surfacePayload = null;
   let surfaceAnchor = null;
@@ -228,7 +217,6 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
   function widgetState() {
     return {
       ...preferences,
-      backdropAppearance,
       // Manual height and position can be reset from the settings surface.
       customFrame: preferences.docked || !preferences.autoHeight || preferences.position === "custom",
       visible: Boolean(preferences.visible && widgetWindow && !widgetWindow.isDestroyed()),
@@ -372,7 +360,6 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
     // the system input-method panel can then render above it.
     const hasSurface = Boolean(surfacePayload && surfaceWindow && !surfaceWindow.isDestroyed());
     applyTodayWidgetTopmost(widgetWindow, preferences.alwaysOnTop && !hasActiveWidgetEditing(), process.platform, { raise: !hasSurface });
-    syncWidgetBackdrop(true);
     if (hasSurface) {
       applyTodayWidgetTopmost(surfaceWindow, preferences.alwaysOnTop, process.platform, { relativeLevel: 2 });
     }
@@ -381,90 +368,6 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
   function hasActiveWidgetEditing() {
     return editingText && (!widgetBlurred || composingText);
   }
-
-  function destroyWidgetBackdrop() {
-    if (backdropWindow && !backdropWindow.isDestroyed()) backdropWindow.destroy();
-    backdropWindow = null;
-    backdropMaterial = "";
-    backdropTopmost = null;
-    publishBackdropAppearance("");
-  }
-
-  function publishBackdropAppearance(appearance) {
-    if (appearance === backdropAppearance) return;
-    backdropAppearance = appearance;
-    if (widgetWindow && !widgetWindow.isDestroyed()) widgetWindow.webContents.send("today-widget:state", widgetState());
-  }
-
-  function syncWidgetBackdrop(restack = false) {
-    if (!backdropKind || !BaseWindow || backdropUnavailable) return;
-    const material = MAC_WIDGET_MATERIALS[preferences.fadeMode];
-    if (!material || !preferences.visible || preferences.clickThrough || preferences.docked || hasActiveWidgetEditing()
-      || !widgetWindow?.isVisible() || nativeTheme?.prefersReducedTransparency) {
-      if (backdropWindow?.isVisible()) backdropWindow.hide();
-      publishBackdropAppearance("");
-      return;
-    }
-
-    // CSS can blur a page backdrop but cannot see behind an independent
-    // window. Put the system material behind the panel, inside its rounded
-    // edge, with no renderer, shadow or mouse input of its own.
-    const panel = widgetPanelScreenRect();
-    const inset = 1;
-    const bounds = { x: panel.x + inset, y: panel.y + inset, width: panel.width - inset * 2, height: panel.height - inset * 2 };
-    try {
-      if (!backdropWindow || backdropWindow.isDestroyed()) {
-        backdropWindow = new BaseWindow({
-          ...bounds,
-          title: "今日浮窗背景",
-          frame: false,
-          transparent: true,
-          backgroundColor: "#00000000",
-          roundedCorners: true,
-          hasShadow: false,
-          focusable: false,
-          resizable: false,
-          fullscreenable: false,
-          skipTaskbar: true,
-          show: false,
-          type: "panel",
-          visualEffectState: "active",
-          vibrancy: material,
-        });
-        backdropWindow.setIgnoreMouseEvents(true);
-        backdropMaterial = material;
-      }
-      if (backdropMaterial !== material) {
-        backdropWindow.setVibrancy(material);
-        backdropMaterial = material;
-      }
-      const current = backdropWindow.getBounds();
-      if (current.x !== bounds.x || current.y !== bounds.y || current.width !== bounds.width || current.height !== bounds.height) {
-        backdropWindow.setBounds(bounds, false);
-      }
-      if (backdropTopmost !== preferences.alwaysOnTop) {
-        backdropTopmost = preferences.alwaysOnTop;
-        applyTodayWidgetTopmost(backdropWindow, backdropTopmost, process.platform, { relativeLevel: 0, raise: false });
-        backdropWindow.setHiddenInMissionControl(true);
-        restack = true;
-      }
-      if (!backdropWindow.isVisible()) {
-        backdropWindow.showInactive();
-        restack = true;
-      }
-      if (restack && !backdropTopmost) {
-        backdropWindow.moveAbove(widgetWindow.getMediaSourceId());
-        widgetWindow.moveAbove(backdropWindow.getMediaSourceId());
-      }
-      publishBackdropAppearance(nativeTheme?.shouldUseDarkColors ? "dark" : "light");
-    } catch (error) {
-      backdropUnavailable = true;
-      destroyWidgetBackdrop();
-      console.warn("Could not enable the Today widget backdrop.", error);
-    }
-  }
-
-  const refreshWidgetBackdrop = () => syncWidgetBackdrop();
 
   function restoreAlwaysOnTopAfterAppDeactivation() {
     // macOS keeps the DOM input focused when the user switches applications.
@@ -558,8 +461,6 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
     });
     widgetWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     widgetWindow.on("show", applyAlwaysOnTop);
-    widgetWindow.on("hide", refreshWidgetBackdrop);
-    widgetWindow.on("resize", refreshWidgetBackdrop);
     widgetWindow.on("focus", () => {
       clearTimeout(widgetBlurTimer);
       widgetBlurred = false;
@@ -576,7 +477,6 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
     });
     widgetWindow.on("move", () => {
       if (!widgetWindow || widgetWindow.isDestroyed()) return;
-      syncWidgetBackdrop();
       const bounds = widgetWindow.getBounds();
       // Ignore only the move we requested. A timed suppression also swallowed
       // a user's drag immediately after a fit/resize, then snapped back later.
@@ -586,7 +486,6 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
     });
     widgetWindow.on("closed", () => {
       clearTimeout(widgetBlurTimer);
-      destroyWidgetBackdrop();
       editingText = false;
       composingText = false;
       widgetBlurred = true;
@@ -651,7 +550,6 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
     widgetUnlockHover = false;
     editingText = false;
     composingText = false;
-    syncWidgetBackdrop();
     widgetWindow?.hide();
     await persistPreferences();
     broadcastState();
@@ -691,7 +589,6 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
       }
     }
     if (wasTopmost !== preferences.alwaysOnTop || wasThrough !== preferences.clickThrough) applyAlwaysOnTop();
-    else syncWidgetBackdrop();
     if (wasDocked !== preferences.docked || wasThrough !== preferences.clickThrough) applyClickThrough();
     broadcastState();
     await persistPreferences();
@@ -1376,7 +1273,6 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
     screen.on("display-added", positionWidget);
     screen.on("display-removed", positionWidget);
     screen.on("display-metrics-changed", positionWidget);
-    if (backdropKind) nativeTheme?.on("updated", refreshWidgetBackdrop);
     broadcastState();
   }
 
@@ -1387,7 +1283,6 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
     screen.removeListener("display-added", positionWidget);
     screen.removeListener("display-removed", positionWidget);
     screen.removeListener("display-metrics-changed", positionWidget);
-    if (backdropKind) nativeTheme?.removeListener("updated", refreshWidgetBackdrop);
     globalShortcut?.unregister?.(CLICK_THROUGH_ACCELERATOR);
     pendingCompletions.forEach(({ resolve, timer }) => {
       clearTimeout(timer);
@@ -1403,7 +1298,6 @@ function createTodayWidgetController({ app, BaseWindow, BrowserWindow, globalSho
     if (surfaceWindow && !surfaceWindow.isDestroyed()) surfaceWindow.destroy();
     surfaceWindow = null;
     surfacePayload = null;
-    destroyWidgetBackdrop();
     if (widgetWindow && !widgetWindow.isDestroyed()) widgetWindow.destroy();
     widgetWindow = null;
   }
@@ -1497,7 +1391,6 @@ module.exports = {
   normalizeTodayWidgetAppearance,
   normalizeFrameAnchor,
   normalizeSnapshot,
-  todayWidgetBackdropKind,
   windowSizeForContent,
   readTodayWidgetPreferences,
   writeTodayWidgetPreferences,
