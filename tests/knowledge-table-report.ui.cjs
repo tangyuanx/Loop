@@ -74,11 +74,11 @@ async function main() {
         knowledgeNote: { ...disk, title: '表格核对', documentState: 'SAVED', dirty: false } })],
     }, 'table-report', process.env.LOOP_APP_EXECUTABLE);
     const { page, app, errors } = run;
-    // Use a known workspace width so auto-layout tests compare visible column
-    // proportions on the same geometry on both runner displays.
+    // Fit a supported desktop viewport. Column comparisons below use the
+    // rendered widths before and after each operation on the same display.
     const windowGeometry = await resizeRepositoryWindow(app, page, 1280, 820);
     assert.equal(windowGeometry.nativeSize[0], 1280, JSON.stringify(windowGeometry));
-    await page.waitForFunction(() => innerWidth === 1280);
+    assert.ok(windowGeometry.viewport[0] >= 1024, JSON.stringify(windowGeometry));
     await page.locator('[data-pane=notes]').click();
     const widgets = page.locator('.kn-table-widget');
     const editorField = page.locator('.kn-table-cell-editor:focus');

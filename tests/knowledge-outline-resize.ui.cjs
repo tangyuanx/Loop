@@ -188,21 +188,24 @@ async function main() {
 
     assert.ok(await outline.evaluate(el => el.scrollHeight > el.clientHeight));
     const bodyBeforeWheel = await body.evaluate(el => el.scrollTop);
+    await outline.evaluate(el => {
+      globalThis.outlineWheelFinished = false;
+      el.addEventListener('scrollend', () => { globalThis.outlineWheelFinished = true; }, { once: true });
+    });
     await outline.hover();
     await page.mouse.wheel(0, 430);
-    await page.waitForFunction(() => document.querySelector('.kn-side-panel').scrollTop > 100);
+    await page.waitForFunction(() => globalThis.outlineWheelFinished && document.querySelector('.kn-side-panel').scrollTop > 100);
     assert.equal(await body.evaluate(el => el.scrollTop), bodyBeforeWheel);
     const heading = outline.getByRole('button', {name:/^标题 14：/});
     const indentation = await outline.locator('.kn-outline-link').evaluateAll(links => links.slice(0,4).map(link => link.style.paddingLeft));
     assert.deepEqual(indentation, ['8px','20px','32px','44px']);
     await heading.click();
-    assert.equal(await heading.getAttribute('aria-current'), 'location');
-    // CodeMirror applies scrollIntoView in its measure phase after updating
-    // the selection. Wait for the actual viewport to follow the heading.
-    await page.waitForFunction(id => {
+    // Wait for both the heading indicator and the animated document scroll.
+    const headingIndex = await heading.getAttribute('data-kn-heading');
+    await page.waitForFunction(({ id, headingIndex }) => {
       const body = document.querySelector(`.knowledge-pane[data-task-id="${id}"] .knowledge-body`);
-      return body.scrollTop > 100;
-    }, noteId);
+      return body.scrollTop > 100 && body.querySelector(`[data-kn-heading="${headingIndex}"]`)?.getAttribute('aria-current') === 'location';
+    }, { id: noteId, headingIndex });
     await close();
     await wb.more(page);
     await page.locator('.wb-more-menu [data-kn-action="backlinks"]').click();
