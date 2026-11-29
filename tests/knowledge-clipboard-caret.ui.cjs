@@ -3,7 +3,9 @@ const {launchRepository,task}=require('./electron-ui-helpers.cjs');
 const {readKnowledgeDocument}=require('../app/main/knowledge-file.cjs');
 const wb=require('./workbench-helpers.cjs'),mod=process.platform==='darwin'?'Meta':'Control',redoKey=process.platform==='darwin'?'Meta+Shift+z':'Control+y';
 async function main(){
- const evidence=await fs.mkdtemp(path.resolve('.local-review/clipboard-caret-'));
+ const review=path.resolve('.local-review');
+ await fs.mkdir(review,{recursive:true});
+ const evidence=await fs.mkdtemp(path.join(review,'clipboard-caret-'));
  const file=path.join(evidence,'Clipboard.md');await fs.writeFile(file,'start\n\nend');
  const disk=await readKnowledgeDocument(file);
  let run=await launchRepository({activeTaskId:'qa',taskPane:'notes',tasks:[task('qa',{notes:disk.content,knowledgeNote:{...disk,title:'Clipboard',documentState:'SAVED',dirty:false}})]},'clipboard-caret',process.env.LOOP_APP_EXECUTABLE);

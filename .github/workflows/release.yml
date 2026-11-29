@@ -263,6 +263,7 @@ jobs:
             .local-review/note-task-ownership-*
             .local-review/scroll-stability-120-*
             .local-review/clipboard-caret-*
+            .local-review/table-headers-*
             ${{ runner.temp }}/knowledge-export/evidence
             ${{ runner.temp }}/knowledge-conflict/evidence
             ${{ runner.temp }}/knowledge-feedback/evidence

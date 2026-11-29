@@ -10,8 +10,9 @@ const { readTaskPackage } = require('../app/main/task-share-format.cjs');
 
 async function main() {
   const review = process.argv.includes('--review');
-  const root = path.resolve(__dirname, '..');
-  const evidence = await fs.mkdtemp(path.join(root, '.local-review/note-task-ownership-'));
+  const reviewDirectory = path.resolve(__dirname, '..', '.local-review');
+  await fs.mkdir(reviewDirectory, { recursive: true });
+  const evidence = await fs.mkdtemp(path.join(reviewDirectory, 'note-task-ownership-'));
   const files = await fs.mkdtemp(path.join(os.tmpdir(), 'loop-membership-files-'));
   const referenceId = 'task_' + randomUUID();
   const assetId = 'asset_' + randomUUID();
