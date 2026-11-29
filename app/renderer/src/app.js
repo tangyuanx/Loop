@@ -5678,6 +5678,7 @@ async function runDataBackupAction(action, options = {}) {
     } else {
       dataBackupOperation.message = "数据已恢复并校验成功，Loop 正在重新启动…";
     }
+    return result;
   } catch (error) {
     console.error("Loop data backup operation failed.", error);
     const detail = String(error?.message || "").split("Error: ").pop().trim();

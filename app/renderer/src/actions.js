@@ -144,6 +144,9 @@ function shellCreateDraftFresh() {
     kind: shellShowsOnlyQuickInbox() || state.captureSourceFilter === "quick" ? "quick" : "task",
     title: "",
     description: "",
+    quickText: "",
+    blocked: false,
+    later: false,
     groupId: defaultComposerGroupId(),
     priority: state.newTaskPriority,
     today: route === "today",
@@ -171,6 +174,9 @@ function shellCreateDraftValues(draft) {
   return {
     title: draft.title.trim(),
     description: draft.description.trim(),
+    quickText: draft.quickText.trim(),
+    blocked: draft.blocked,
+    later: draft.later,
     groupId: draft.groupId,
     priority: draft.priority,
     today: draft.today,
@@ -188,9 +194,6 @@ function shellHasUnsubmittedCreateDraft() {
 
 function shellHasCreateDraftValues(draft) {
   const values = shellCreateDraftValues(draft);
-  if (draft.kind === "quick") {
-    return Boolean(values.title || values.description || values.groupId !== shellCreateInitialValues?.groupId);
-  }
   return JSON.stringify(values) !== JSON.stringify(shellCreateInitialValues);
 }
 
@@ -205,11 +208,11 @@ function shellCreateChoice(value, label, attribute, active) {
 }
 
 function shellCreateAttribute(draft, { key, icon, label, value = "", detail = "" }) {
-  const toggle = key === "today";
-  const active = toggle ? draft.today : Boolean(value);
+  const toggle = ["today", "blocked", "later"].includes(key);
+  const active = toggle ? draft[key] : Boolean(value);
   const name = detail ? `${label}：${detail}` : label;
   return `<button type="button" class="entry16-attribute${active ? " is-set" : ""}" data-entry16="${key}" aria-label="${escAttr(name)}" title="${escAttr(name)}"
-    ${toggle ? `aria-pressed="${draft.today}"` : `aria-expanded="${draft.sectionOpen === key}" aria-controls="entry16-section"`}>${shellIcon(icon)}<span>${esc(value || label)}</span></button>`;
+    ${toggle ? `aria-pressed="${draft[key]}"` : `aria-expanded="${draft.sectionOpen === key}" aria-controls="entry16-section"`}>${shellIcon(icon)}<span>${esc(value || label)}</span></button>`;
 }
 
 function shellCreateDeadlineLabel(draft) {
@@ -225,13 +228,12 @@ function shellCreateSection(draft, groups, error) {
     return `<div class="entry16-priorities" role="group" aria-label="选择优先级">${Object.entries(priorityLabels).map(([value, label]) => shellCreateChoice(value, label, "data-entry16-priority", draft.priority === value)).join("")}</div>`;
   }
   if (sectionOpen === "date") {
-    return `<div class="entry16-date-grid">
-              <div><label for="create-deadline">截止日期</label><input type="date" id="create-deadline" name="deadline" value="${escAttr(draft.deadline)}" /></div>
+    return `<div class="entry16-shortcuts cr-due-quick">${shellDockDates().map(([value, label]) => shellCreateChoice(value, label, "data-entry16-date", draft.deadline === value)).join("")}<input type="date" id="create-deadline" name="deadline" aria-label="截止日期" value="${escAttr(draft.deadline)}" /><button type="button" data-entry16-date="">清除</button></div>
+            <div class="entry16-date-grid">
               <div><label for="create-time">时间</label><input type="time" id="create-time" name="deadlineTime" value="${escAttr(draft.deadlineTime)}" ${draft.deadline ? "" : "disabled"} /></div>
               <div><label for="create-reminder">系统提醒</label><select id="create-reminder" name="reminder" ${draft.deadline ? "" : "disabled"}>${Object.entries(deadlineReminderLabels).map(([value, label]) => `<option value="${value}" ${value === draft.reminder ? "selected" : ""}>${esc(label)}</option>`).join("")}</select></div>
             </div>
-            <p class="error" role="status">${error === "请补全有效的日期与时间" ? esc(error) : ""}</p>
-            <div class="entry16-shortcuts">${[["", "今天"], [shellCreateDate(1), "明天"], [shellCreateDate(7), "一周后"], ["", "清除"]].map(([value, label], index) => `<button type="button" data-entry16-date="${index === 3 ? "" : value || shellCreateDate(0)}">${label}</button>`).join("")}</div>`;
+            <p class="error" role="status">${error === "请补全有效的日期与时间" ? esc(error) : ""}</p>`;
   }
   if (sectionOpen === "cycle") {
     return `<div class="recurrence-modes" role="group" aria-label="循环周期">${[["none", "不循环"], ["daily", "每天"], ["weekly", "每周"]].map(([value, label]) => shellCreateChoice(value, label, "data-entry16-frequency", recurrence.frequency === value)).join("")}</div>
@@ -258,29 +260,34 @@ function shellRenderCreateDialog(focusSelector) {
   const priority = priorityLabels[draft.priority];
   const frequency = { daily: "每天", weekly: "每周" }[draft.recurrence.frequency];
   const attributes = [
-    { key: "today", icon: draft.today ? "check" : "sun", label: "今日", detail: draft.today ? "已加入" : "未加入" },
-    { key: "group", icon: "folder", label: "分组", value: group?.id ? group.title : "", detail: group?.title || "未分组" },
-    { key: "date", icon: "calendar", label: "截止", value: draft.deadline ? `${draft.deadline.slice(5).replace("-", "/")} 截止` : "", detail: shellCreateDeadlineLabel(draft) },
-    { key: "priority", icon: "flag", label: "优先级", value: draft.priority === shellCreateInitialValues?.priority ? "" : `优先级 · ${priority}`, detail: priority },
+    { key: "group", icon: "folder", label: "分组", value: group?.title || "未分组", detail: group?.title || "未分组" },
+    { key: "priority", icon: "flag", label: "优先级", value: `优先级 · ${priority}`, detail: priority },
+    { key: "date", icon: "calendar", label: "截止日期", value: draft.deadline ? `${draft.deadline.slice(5).replace("-", "/")} 截止` : "", detail: shellCreateDeadlineLabel(draft) },
+    { key: "today", icon: draft.today ? "check" : "sun", label: draft.today ? "已加入今日" : "加入今日" },
+    { key: "blocked", icon: "pause", label: "卡住" },
+    { key: "later", icon: "clock", label: "稍后" },
     { key: "cycle", icon: "repeat", label: "循环", value: frequency || "", detail: shellCreateRecurrenceLabel(draft.recurrence) },
   ].filter(({ key }) => !quick || key === "group");
   overlay.innerHTML = `<div class="dialog-backdrop" data-return-focus="${escAttr(shellCreateReturnFocus || "[data-action='add-task']")}">
-    <form class="dialog entry16-dialog" id="create-form" role="dialog" aria-modal="true" aria-label="新建${quick ? "速记" : "任务"}" novalidate>
+    <form class="dialog entry16-dialog" data-create-kind="${draft.kind}" data-create-priority="${draft.priority}" id="create-form" role="dialog" aria-modal="true" aria-label="新建${quick ? "速记" : "任务"}" novalidate>
       <div class="entry16-mode-row">
         <div class="segmented" role="group" aria-label="新建类型">
           <button type="button" class="${quick ? "" : "active"}" aria-pressed="${!quick}" data-composer-type="task">新建任务</button>
           <button type="button" class="${quick ? "active" : ""}" aria-pressed="${quick}" data-composer-type="quick">速记</button>
         </div>
+        ${state.createResumed && edited ? '<span class="cr-draft-tag" role="status">已恢复上次草稿</span>' : ""}
         <button type="button" class="icon-button" data-action="close-dialog" aria-label="关闭" title="关闭并保留本次草稿（Esc）">${shellIcon("close")}</button>
       </div>
-      <div class="entry16-title-row">
+      ${quick ? "" : `<div class="entry16-title-row">
         <div class="entry16-title-field">
           <input id="create-title" name="title" maxlength="160" autocomplete="off" value="${escAttr(draft.title)}" placeholder="${quick ? "写下想法" : "任务标题"}" aria-label="${quick ? "速记标题" : "任务标题"}" aria-required="true" aria-describedby="entry16-error" aria-invalid="${error === "请输入标题后再保存"}" />
           <p class="error" role="status" id="entry16-error">${error === "请输入标题后再保存" ? esc(error) : ""}</p>
         </div>
-      </div>
+      </div>`}
       <div class="entry16-body">
-        <textarea id="create-description" name="description" rows="3" aria-label="${quick ? "速记内容（可选）" : "任务背景（可选）"}" placeholder="${quick ? "补充内容" : "补充背景（可选）"}">${esc(draft.description)}</textarea>
+        ${quick
+          ? `<textarea id="create-title" name="quickText" rows="4" aria-label="速记内容" aria-required="true" aria-describedby="entry16-error" aria-invalid="${error === "请输入标题后再保存"}" placeholder="随手记下想法、线索或待查问题…">${esc(draft.quickText)}</textarea><p class="error" role="status" id="entry16-error">${error === "请输入标题后再保存" ? "请先填写速记内容" : ""}</p>`
+          : `<textarea id="create-description" name="description" rows="3" aria-label="任务背景（可选）" placeholder="补充背景（可选）">${esc(draft.description)}</textarea>`}
         <div class="entry16-attributes" role="group" aria-label="${quick ? "速记属性" : "任务属性"}">
           ${attributes.map((attribute) => shellCreateAttribute(draft, attribute)).join("")}
         </div>
@@ -289,9 +296,10 @@ function shellRenderCreateDialog(focusSelector) {
         </div>
       </div>
       <footer>
-        <span class="entry16-status ${error === SHELL_CREATE_WRITE_ERROR ? "error" : ""}" role="status">${error === SHELL_CREATE_WRITE_ERROR ? esc(error) : state.createResumed && edited ? "已恢复草稿" : `关闭会保留草稿 · ${desktopPlatform === "darwin" ? "⌘↵" : "Ctrl+Enter"} 保存`}</span>
+        <span class="entry16-status ${error === SHELL_CREATE_WRITE_ERROR ? "error" : ""}" role="status">${error === SHELL_CREATE_WRITE_ERROR ? esc(error) : `关闭保留草稿 · ${desktopPlatform === "darwin" ? "⌘↵" : "Ctrl+Enter"} ${quick ? "保存" : "创建"}`}</span>
         <div class="entry16-tools">
           <button type="button" class="entry16-discard" data-entry16="cancel">放弃</button>
+          ${quick ? "" : '<button type="button" class="button entry16-continue" data-entry16="continue">创建并继续</button>'}
         </div>
         <button type="submit" class="button entry16-submit"><span>${error === SHELL_CREATE_WRITE_ERROR ? "重试保存" : quick ? "保存速记" : "创建任务"}</span><span class="entry16-enter" aria-hidden="true">↵</span></button>
       </footer>
@@ -322,8 +330,9 @@ function shellCaptureCreateDraft() {
   if (!form || !state.createDraft) return;
   const data = new FormData(form);
   const draft = state.createDraft;
-  draft.title = String(data.get("title") || "");
-  draft.description = String(data.get("description") || "");
+  if (data.has("title")) draft.title = String(data.get("title"));
+  if (data.has("description")) draft.description = String(data.get("description"));
+  if (data.has("quickText")) draft.quickText = String(data.get("quickText"));
   if (draft.kind === "task") {
     if (data.has("deadline")) draft.deadline = String(data.get("deadline") || "");
     if (data.has("deadlineTime")) draft.deadlineTime = String(data.get("deadlineTime") || "18:00");
@@ -332,7 +341,7 @@ function shellCaptureCreateDraft() {
   }
 }
 
-function shellOpenCreateDialog({ deadlineDate = "", returnFocus = "" } = {}) {
+function shellOpenCreateDialog({ deadlineDate = "", returnFocus = "", groupId } = {}) {
   if (shellCreateSaving) return;
   state.createResumed = Boolean(state.createDraft && shellHasCreateDraftValues(state.createDraft));
   if (!state.createResumed) {
@@ -343,6 +352,10 @@ function shellOpenCreateDialog({ deadlineDate = "", returnFocus = "" } = {}) {
   if (deadlineDate) {
     state.createDraft.kind = "task";
     state.createDraft.deadline = deadlineDate;
+  }
+  if (groupId !== undefined) {
+    state.createDraft.kind = "task";
+    state.createDraft.groupId = groupId;
   }
   shellCreateReturnFocus = returnFocus;
   state.createDraft.sectionOpen = "";
@@ -357,7 +370,9 @@ async function shellSubmitCreateDialog(event) {
   shellCaptureCreateDraft();
   const draft = state.createDraft;
   const quick = draft.kind === "quick";
-  const title = draft.title.trim();
+  const keepOpen = !quick && form.dataset.continue === "true";
+  delete form.dataset.continue;
+  const title = quick ? draft.quickText.trim().split(/\r?\n/, 1)[0].slice(0, 160) : draft.title.trim();
   if (!title) {
     state.createError = "请输入标题后再保存";
     shellRenderCreateDialog("#create-title");
@@ -376,10 +391,10 @@ async function shellSubmitCreateDialog(event) {
     return;
   }
   const task = makeTask(title);
-  task.description = draft.description.trim();
+  task.description = quick ? "" : draft.description.trim();
   task.groupId = state.taskGroups.some((group) => group.id === draft.groupId) ? draft.groupId : "";
   task.priority = quick ? "low" : draft.priority;
-  task.tags = normalizeTaskTags({ today: !quick && draft.today });
+  task.tags = normalizeTaskTags({ today: !quick && draft.today, blocked: !quick && draft.blocked, later: !quick && draft.later });
   task.recurrence = quick
     ? normalizeTaskRecurrence({})
     : normalizeTaskRecurrence({ ...draft.recurrence, lastCompletedOccurrence: "" });
@@ -389,11 +404,11 @@ async function shellSubmitCreateDialog(event) {
   }
   if (quick) {
     task.captureSource = "today-widget";
-    task.notes = draft.description.trim() || title;
+    task.notes = draft.quickText.trim();
     task.groupId = state.taskGroups.some((group) => group.id === draft.groupId) ? draft.groupId : "";
   }
   task.updatedAt = now();
-  const submit = form.querySelector('button[type="submit"]');
+  const submit = form.querySelector('.entry16-submit');
   const status = form.querySelector(".entry16-status");
   const focus = form.contains(document.activeElement) ? document.activeElement : form.querySelector("#create-title");
   const locked = [...form.querySelectorAll("button:not(:disabled), select:not(:disabled), input[type=checkbox]:not(:disabled), input[type=date]:not(:disabled), input[type=time]:not(:disabled)")];
@@ -427,6 +442,22 @@ async function shellSubmitCreateDialog(event) {
     if (form.isConnected && (document.activeElement === document.body || form.contains(document.activeElement))) {
       focus?.focus({ preventScroll: true });
     }
+    return;
+  }
+  if (keepOpen && form.isConnected) {
+    const { groupId, today } = draft;
+    state.createDraft = { ...shellCreateDraftFresh(), kind: "task", groupId, today };
+    shellCreateInitialValues = shellCreateDraftValues(state.createDraft);
+    state.createError = "";
+    state.createResumed = false;
+    if (!state.calendarOpen) {
+      revealCreatedTask(task);
+      state.taskPane = "flow";
+    }
+    save();
+    shellShowJourneyReceipt({ id: task.id, kind: "created", context: null, occurrence: "", date: loopTodayKey() });
+    shellRenderCreateDialog("#create-title");
+    form.ownerDocument.querySelector("#create-form .entry16-status").textContent = `已创建「${task.title}」 · 可继续下一条`;
     return;
   }
   state.createDraft = null;
@@ -531,29 +562,30 @@ function shellCompletionReadiness(taskId, trigger) {
   const quick = task.captureSource === "today-widget";
   const remaining = flatten(task.nodes).filter((node) => node.status !== "done");
   const hasConclusion = quick || Boolean(task.conclusion.trim());
+  const missing = Number(!hasConclusion) + Number(Boolean(remaining.length));
   const surface = shellMountSurface(
     `<section class="surface-popover entry16-panel journey17-ready" role="dialog" aria-modal="true" aria-labelledby="journey17-ready-title">
-      ${shellSurfaceHeader("完成任务前").replace("<h2>", '<h2 id="journey17-ready-title">')}
+      ${shellSurfaceHeader(`完成前还差 ${missing === 1 ? "1 步" : "两步"}`).replace("<h2>", '<h2 id="journey17-ready-title">')}
       <p class="journey17-task-name">${esc(task.title || "未命名任务")}</p>
       <ul class="journey17-checks">
-        <li class="${hasConclusion ? "ready" : ""}">${shellIcon(hasConclusion ? "check" : "circle")}
+        <li class="${hasConclusion ? "ready" : ""}">${shellIcon(hasConclusion ? "check" : "info")}
           <span><strong>处理结论</strong><small>${hasConclusion ? "已记录" : "还未记录结论"}</small></span>
-          ${hasConclusion ? "" : `<button type="button" data-journey17="conclusion" data-record="${escAttr(task.id)}">补充结论${shellIcon("arrow")}</button>`}
         </li>
-        <li class="${remaining.length ? "" : "ready"}">${shellIcon(remaining.length ? "circle" : "check")}
+        <li class="${remaining.length ? "" : "ready"}">${shellIcon(remaining.length ? "info" : "check")}
           <span><strong>处理流</strong><small>${remaining.length ? `${remaining.length} 个节点未完成` : flatten(task.nodes).length ? "所有节点已完成" : "暂无处理节点"}</small></span>
-          ${remaining.length ? `<button type="button" data-journey17="node" data-record="${escAttr(task.id)}" data-next-node="${escAttr(remaining[0].id)}">定位节点${shellIcon("arrow")}</button>` : ""}
         </li>
       </ul>
-      <p class="journey17-ready-hint">补齐后，再点击完成任务。</p>
-    </section>`,
-    trigger,
-    360,
-  );
+      <footer>
+        ${!hasConclusion && remaining.length ? `<button type="button" class="button" data-journey17="node" data-record="${escAttr(task.id)}" data-next-node="${escAttr(remaining[0].id)}">查看未完成节点</button>` : ""}
+        ${hasConclusion
+          ? `<button type="button" class="button primary" data-journey17="node" data-record="${escAttr(task.id)}" data-next-node="${escAttr(remaining[0]?.id || "")}">查看未完成节点</button>`
+          : `<button type="button" class="button primary" data-journey17="conclusion" data-record="${escAttr(task.id)}">去写结论</button>`}
+      </footer>
+    </section>`, trigger, 324);
   if (trigger?.hasAttribute("data-action")) {
     surface?.setAttribute("data-return-focus", `[data-action="toggle-task-done"][data-task-id="${task.id}"]`);
   }
-  surface?.querySelector("[data-journey17]")?.focus({ preventScroll: true });
+  surface?.querySelector(".primary")?.focus({ preventScroll: true });
 }
 
 /** The inline receipt the workspace renders after a create or a completion. */
@@ -724,6 +756,8 @@ function shellBindCreateDialog() {
     let focus;
     const action = button.dataset.entry16;
     if (button.dataset.composerType) {
+      if (button.dataset.composerType === "quick" && !draft.quickText) draft.quickText = draft.title;
+      if (button.dataset.composerType === "task" && !draft.title) draft.title = draft.quickText.trim().split(/\r?\n/, 1)[0].slice(0, 160);
       draft.kind = button.dataset.composerType;
       draft.sectionOpen = "";
       focus = "#create-title";
@@ -735,15 +769,21 @@ function shellBindCreateDialog() {
       draft.groupId = button.dataset.entry16Group;
       draft.sectionOpen = "";
       focus = '[data-entry16="group"]';
-    } else if (action === "today") {
-      draft.today = !draft.today;
-      focus = '[data-entry16="today"]';
+    } else if (["today", "blocked", "later"].includes(action)) {
+      draft[action] = !draft[action];
+      focus = `[data-entry16="${action}"]`;
     } else if (button.matches(".entry16-attribute[aria-expanded]")) {
       const opener = `[data-entry16="${action}"]`;
       draft.sectionOpen = draft.sectionOpen === action ? "" : action;
       focus = draft.sectionOpen
         ? action === "date" ? "#create-deadline" : '#entry16-section [aria-pressed="true"]'
         : opener;
+    } else if (action === "continue") {
+      event.stopPropagation();
+      const form = button.form;
+      form.dataset.continue = "true";
+      form.requestSubmit(form.querySelector(".entry16-submit"));
+      return;
     } else if (action === "cancel") {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -763,6 +803,7 @@ function shellBindCreateDialog() {
     }
     else return;
     event.preventDefault();
+    event.stopPropagation();
     event.stopImmediatePropagation();
     if (state.createError !== SHELL_CREATE_WRITE_ERROR) state.createError = "";
     shellRenderCreateDialog(focus);
@@ -772,7 +813,6 @@ function shellBindCreateDialog() {
     if (!draft || !isInside(event.target)) return;
     shellCaptureCreateDraft();
     const form = event.target.closest("#create-form");
-    form.querySelector(".entry16-discard").hidden = !shellHasCreateDraftValues(draft);
     if (!state.createError || state.createError === SHELL_CREATE_WRITE_ERROR) return;
     state.createError = "";
     document.querySelectorAll("#create-form .error").forEach((element) => { element.textContent = ""; });
@@ -819,10 +859,10 @@ function shellBindCreateDialog() {
       return;
     }
     const modified = event.metaKey || event.ctrlKey;
-    if (event.key === "Enter" && (event.target.id === "create-title" || (modified && !event.shiftKey && !event.altKey))) {
+    if (event.key === "Enter" && (event.target.matches("input#create-title") || (modified && !event.shiftKey && !event.altKey))) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      if (!event.shiftKey && !event.altKey && !event.repeat && !shellCreateSaving) form.requestSubmit();
+      if (!event.shiftKey && !event.altKey && !event.repeat && !shellCreateSaving) form.requestSubmit(form.querySelector(".entry16-submit"));
       return;
     }
     if (event.key !== "Tab") return;
@@ -1007,28 +1047,59 @@ function shellStatusMenu(trigger, nodeId) {
 }
 
 function shellNodeStatesManager() {
-  shellKnowledgeDialog('节点状态管理',`<div class="node-states-list"></div><div data-node-state-delete></div>
-    <form class="node-state-form"><input name="id" type="hidden"><label>状态名称<input name="name" maxlength="24" required autocomplete="off" placeholder="例如：等待中"></label><label>颜色<input name="color" type="color" value="#81735e"></label><div><button class="button" type="submit">新增状态</button><button class="button" type="button" data-cancel-state hidden>取消编辑</button></div></form><p class="node-state-error" role="alert"></p>`,
-    '<button class="button" data-action="close-dialog">关闭</button>',440,'[data-action="manage-node-states"]');
-  const form=document.querySelector('.node-state-form'),list=document.querySelector('.node-states-list'),error=document.querySelector('.node-state-error'),prompt=document.querySelector('[data-node-state-delete]');
-  const refresh=()=>{
-    list.innerHTML = nodeStatusSequence().map(status => `<div class="node-state-row">${shellNodeStatusChip(status)}${LoopNodeStates.customId(status)
-      ? `<button class="text-button" type="button" data-state-edit="${escAttr(status)}">编辑</button><button class="text-button" type="button" data-state-delete="${escAttr(status)}">删除</button>`
-      : '<small>默认</small>'}</div>`).join('');
+  const palette = [
+    ["紫色", "#6b5ce7"], ["砖红", "#b6402e"], ["蓝色", "#3651d4"], ["琥珀", "#c08a2b"],
+    ["松绿", "#2e7d6b"], ["梅紫", "#9b4d8a"], ["灰蓝", "#4e6e8e"], ["石灰", "#6f727a"],
+  ];
+  shellKnowledgeDialog('节点状态管理', `<div class="node-states-body">
+    <div class="node-states-list"></div><div data-node-state-delete></div>
+    <form class="node-state-form">
+      <input name="id" type="hidden"><input name="color" type="hidden" value="${palette[0][1]}">
+      <div class="node-state-swatches" role="group" aria-label="状态颜色">${palette.map(([name, color]) => `<button type="button" data-state-color="${color}" style="--swatch:${color}" aria-label="${name}" aria-pressed="false"></button>`).join("")}</div>
+      <div class="node-state-add"><input name="name" maxlength="24" required autocomplete="off" placeholder="例如：等待外部回复" aria-label="状态名称" aria-describedby="node-state-error"><button class="button primary" type="submit">新增状态</button><button class="button" type="button" data-cancel-state hidden>取消编辑</button></div>
+    </form><p class="node-state-error" id="node-state-error" role="alert"></p>
+  </div>`, '<button class="button" data-action="close-dialog">完成</button>', 460, '[data-action="manage-node-states"]');
+  const form = document.querySelector('.node-state-form');
+  const list = document.querySelector('.node-states-list');
+  const error = document.querySelector('.node-state-error');
+  const prompt = document.querySelector('[data-node-state-delete]');
+  const swatches = form.querySelector('.node-state-swatches');
+  const setColor = color => {
+    form.elements.color.value = color;
+    swatches.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.stateColor === color)));
   };
-  const reset=()=>{form.reset();form.elements.id.value='';error.textContent='';form.querySelector('[type=submit]').textContent='新增状态';form.querySelector('[data-cancel-state]').hidden=true;};
+  swatches.onclick = event => {
+    const color = event.target.closest('[data-state-color]')?.dataset.stateColor;
+    if (color) setColor(color);
+  };
+  const refresh = () => {
+    const row = (status, actions) => `<div class="node-state-row">${shellNodeStatusChip(status)}${actions}</div>`;
+    list.innerHTML = `<h3>内置状态</h3>${['todo', 'review', 'done'].map(status => row(status, '<small>内置</small>')).join('')}
+      <h3>自定义状态（${state.nodeStates.length}/24）</h3>${state.nodeStates.map(({ id }) => row(id,
+        `<button class="text-button" type="button" data-state-edit="${escAttr(id)}">编辑</button><button class="text-button" type="button" data-state-delete="${escAttr(id)}">删除</button>`)).join('')}`;
+  };
+  const reset = () => {
+    form.reset();
+    form.elements.id.value = '';
+    setColor(palette[0][1]);
+    error.textContent = '';
+    form.querySelector('[type=submit]').textContent = '新增状态';
+    form.querySelector('[data-cancel-state]').hidden = true;
+  };
   let composing=false;
   form.elements.name.addEventListener('compositionstart',()=>{composing=true;});
   form.elements.name.addEventListener('compositionend',()=>{composing=false;});
   form.elements.name.addEventListener('keydown',event=>{if(composing||event.isComposing||event.keyCode===229)event.stopImmediatePropagation();});
   let busy=false;
   const persist=async(change,done,rollback)=>{
-    if(busy)return;busy=true;error.textContent='';
-    form.elements.name.readOnly=true;form.elements.color.disabled=true;
+    if (busy) return;
+    busy = true;
+    error.textContent = "";
+    form.elements.name.readOnly=true;
     for(const button of document.querySelectorAll('.node-state-form button,.node-states-list button'))button.disabled=true;
     try{change();save();if(!(await flushSave()))throw new Error('保存失败，请重试');render();if(form.isConnected){done?.();refresh();}}
     catch(failure){rollback?.();if(rollback)save();if(error.isConnected){error.textContent=failure.message;refresh();}}
-    finally{busy=false;if(form.isConnected){form.elements.name.readOnly=false;form.elements.color.disabled=false;for(const button of document.querySelectorAll('.node-state-form button,.node-states-list button'))button.disabled=false;}}
+    finally{busy=false;if(form.isConnected){form.elements.name.readOnly=false;for(const button of document.querySelectorAll('.node-state-form button,.node-states-list button'))button.disabled=false;}}
   };
   form.onsubmit=event=>{
     event.preventDefault();if(busy||composing)return;
@@ -1046,22 +1117,33 @@ function shellNodeStatesManager() {
   };
   form.querySelector('[data-cancel-state]').onclick=reset;
   list.onclick=event=>{
+    event.stopPropagation();
     if(busy)return;
     const edit=event.target.closest('[data-state-edit]'),remove=event.target.closest('[data-state-delete]');
-    if(edit){const item=state.nodeStates.find(item=>item.id===edit.dataset.stateEdit);if(!item)return;form.elements.id.value=item.id;form.elements.name.value=item.name;form.elements.color.value=item.color;form.querySelector('[type=submit]').textContent='保存状态';form.querySelector('[data-cancel-state]').hidden=false;form.elements.name.focus();return;}
+    if(edit){const item=state.nodeStates.find(item=>item.id===edit.dataset.stateEdit);if(!item)return;form.elements.id.value=item.id;form.elements.name.value=item.name;setColor(item.color);form.querySelector('[type=submit]').textContent='保存状态';form.querySelector('[data-cancel-state]').hidden=false;form.elements.name.focus();return;}
     if(!remove)return;
     const stateId=remove.dataset.stateDelete,item=state.nodeStates.find(item=>item.id===stateId);if(!item)return;
     const matching=[];const scan=value=>{if(!value||typeof value!=='object')return;if(value.status===stateId)matching.push(value);for(const child of Object.values(value))if(child&&typeof child==='object')scan(child);};
     scan(state.tasks);scan(state.recentlyDeleted);
     prompt.innerHTML=`<p>删除「${esc(item.name)}」后，${matching.length} 个节点（含最近删除）将改为未完成。</p><button type="button" class="button" data-confirm-state-delete>删除并改为未完成</button><button type="button" class="button" data-cancel-state-delete>取消</button>`;
     prompt.querySelector('[data-cancel-state-delete]').onclick=()=>prompt.replaceChildren();
-    prompt.querySelector('[data-confirm-state-delete]').onclick=()=>void persist(()=>{
-      for(const node of matching){node.status='todo';node.completedAt='';node.statusChangedAt=node.updatedAt=now();}
-      state.nodeStates=state.nodeStates.filter(candidate=>candidate.id!==stateId);
-    },()=>{prompt.replaceChildren();if(form.elements.id.value===stateId)reset();});
+    prompt.querySelector('[data-confirm-state-delete]').onclick=()=>{
+      const previous = state.nodeStates;
+      const values = matching.map(node => [node, { status: node.status, completedAt: node.completedAt, updatedAt: node.updatedAt, statusChangedAt: node.statusChangedAt }]);
+      void persist(()=>{
+        const stamp = now();
+        for (const node of matching) Object.assign(node, { status: "todo", completedAt: "", statusChangedAt: stamp, updatedAt: stamp });
+        state.nodeStates = state.nodeStates.filter(candidate => candidate.id !== stateId);
+      }, () => { prompt.replaceChildren(); if (form.elements.id.value === stateId) reset(); }, () => {
+        state.nodeStates = previous;
+        for (const [node, snapshot] of values) if (node.status === "todo") Object.assign(node, snapshot);
+      });
+    };
     prompt.querySelector('[data-confirm-state-delete]').focus();
   };
-  refresh();form.elements.name.focus();
+  setColor(palette[0][1]);
+  refresh();
+  form.elements.name.focus();
 }
 
 // ------------------------------------------------------------
@@ -1806,36 +1888,61 @@ function shellApplyDeadline(date, time, reminder) {
 const DOCK_RECURRENCE_PRESETS = [["none", "不循环"], ["daily", "每天"], ["weekly", "每周"], ["monthly", "每月"]];
 const DOCK_RECURRENCE_UNITS = [["daily", "天"], ["weekly", "周"], ["monthly", "个月"], ["yearly", "年"]];
 const DOCK_LABELS = { schedule: "截止与循环", priority: "优先级", marks: "标记" };
-const DOCK_WIDTHS = { schedule: 288, priority: 180, marks: 152 };
+const DOCK_WIDTHS = { schedule: 316, priority: 244, marks: 244 };
+const DOCK_REMINDERS = [["none", "关闭"], ["0", "准时"], ["15", "提前 15 分"], ["60", "提前 1 小时"]];
 
 function shellDockDates() {
   const monday = loopNow();
   monday.setDate(monday.getDate() + 8 - (monday.getDay() || 7));
-  return [[loopTodayKey(), "今天", "18:00"], [shellCreateDate(1), "明天", "18:00"], [localDateKey(monday), "下周一", ""]];
+  return [[loopTodayKey(), "今天"], [shellCreateDate(1), "明天"], [localDateKey(monday), "下周一"]];
+}
+
+function shellDockSummary(task) {
+  const deadline = safeDate(task.deadlineAt);
+  const date = deadline ? `${localDateKey(deadline).slice(5).replace("-", "/")} ${shellTimeLabel(deadline)}` : "";
+  const cycle = recurrenceCompactLabel(task.recurrence);
+  return [date, cycle].filter(Boolean).join(" · ");
+}
+
+function shellDockReminderOptions(task) {
+  const current = String(normalizeDeadlineReminderMinutes(task.deadlineReminderMinutes) ?? "none");
+  const options = DOCK_REMINDERS.some(([value]) => value === current) ? DOCK_REMINDERS
+    : [...DOCK_REMINDERS, [current, deadlineReminderLabels[current]]];
+  return options.map(([value, label]) => `<button type="button" class="pp-chip" data-p="reminder" data-value="${value}" aria-pressed="${current === value}">${label}</button>`).join("");
 }
 
 function shellDockPanelMarkup(task, mode, custom) {
   const choice = (key, value, text, selected, cls = "pp-chip") => `<button type="button" class="${cls}${selected ? " on" : ""}" data-p="${key}" data-value="${value}" aria-pressed="${selected}">${text}</button>`;
+  const head = (summary = "") => `<header class="pp-head"><h2>${DOCK_LABELS[mode]}</h2>${summary}</header>`;
+  const option = (key, value, title, hint, selected) => choice(key, value,
+    `<i class="pp-dot ${value}"></i><span><strong>${title}</strong><small>${hint}</small></span>${selected ? shellIcon("check") : ""}`, selected, "pp-opt");
   if (mode === "priority") {
     const current = normalizePriority(task.priority);
-    return `<div class="pp-row"><span class="pp-lbl">优先级</span><div class="pp-seg" role="group" aria-label="优先级">${[["low", "低"], ["medium", "中"], ["high", "高"]].map(([value, label]) => choice("priority", value, label, current === value, value)).join("")}</div></div>`;
+    return head() + `<div class="pp-options">${[
+      ["high", "高", "优先推进、排在队列靠前"], ["medium", "中", "常规节奏处理"], ["low", "低", "有空再推进或可延后"],
+    ].map(([value, title, hint]) => option("priority", value, title, hint, current === value)).join("")}</div>`;
   }
   if (mode === "marks") {
     const tags = normalizeTaskTags(task.tags);
-    return `<div class="pp-row"><span class="pp-lbl">标记</span><div class="pp-chips">${choice("mark", "blocked", "卡住", tags.blocked, "pp-chip danger")}${choice("mark", "later", "稍后", tags.later)}</div></div>`;
+    return head(tags.blocked || tags.later ? '<button type="button" class="pp-clear" data-p="clear-marks">清除</button>' : "")
+      + `<div class="pp-options">${option("mark", "blocked", "卡住", "遇到阻塞或等待外部依赖", tags.blocked)}
+        ${option("mark", "later", "稍后", "暂缓推进，不占用当前精力", tags.later)}</div>`;
   }
   const deadline = safeDate(task.deadlineAt);
   const date = deadline ? localDateKey(deadline) : "";
   const rule = normalizeTaskRecurrence(task.recurrence);
-  const cycle = recurrenceCompactLabel(rule);
-  return `<div class="pp-row col">
+  return head(`<span data-dock-summary>${esc(shellDockSummary(task))}</span>`) + `<div class="pp-row col">
     <div class="pp-sub"><span class="pp-lbl">截止日期与时间</span><button type="button" class="pp-clear" data-p="clear-date" ${deadline ? "" : "hidden"}>清除</button></div>
-    <div class="pp-chips">${shellDockDates().map(([value, label]) => choice("date", value, label, date === value)).join("")}</div>
+    <div class="pp-quick-grid">${shellDockDates().map(([value, label]) => choice("date", value, `<b>${label}</b><small>${value.slice(5).replace("-", "/")}</small>`, date === value, "pp-quick")).join("")}</div>
     <div class="pp-inputs">
       <input class="pp-in" type="date" data-pi="date" value="${date}" aria-label="自定义截止日期">
       <input class="pp-in time" type="time" data-pi="time" value="${deadline ? shellTimeLabel(deadline) : ""}" aria-label="自定义截止时间">
     </div>
-    <div class="pp-sub pp-cycle"><span class="pp-lbl">循环</span><span data-dock-cycle-label>${esc(cycle)}</span></div>
+    <div class="pp-reminders" ${deadline ? "" : "hidden"}>
+      <span class="pp-lbl">提前提醒</span>
+      <div class="pp-chips" role="group" aria-label="提前提醒">${shellDockReminderOptions(task)}</div>
+    </div>
+    <div class="pp-sub pp-cycle"><span class="pp-lbl">循环规则</span></div>
     <div class="pp-chips">${DOCK_RECURRENCE_PRESETS.map(([value, label]) => choice("cycle", value, label, !custom && rule.frequency === value)).join("")}${choice("custom", "", "自定义", custom)}</div>
     ${custom ? `<div class="pp-custom">
       <div class="pp-inputs">
@@ -1845,7 +1952,7 @@ function shellDockPanelMarkup(task, mode, custom) {
       </div>
       ${rule.frequency === "weekly" ? `<div class="pp-wdays" role="group" aria-label="选择循环星期">${recurrenceWeekdayOrder.map((day) => choice("weekday", day, SHELL_WEEKDAY_LABELS[day], rule.weekdays.includes(day), "")).join("")}</div>` : ""}
     </div>` : ""}
-  </div>`;
+  </div><footer class="pp-foot"><small>更改实时生效</small><button type="button" class="button" data-p="close">完成</button></footer>`;
 }
 
 function shellLayoutDockPanel(surface) {
@@ -1898,14 +2005,15 @@ function shellOpenDockPanel(task, mode, trigger) {
         button.classList.toggle("on", selected);
       });
       const updated = normalizeTaskRecurrence(current.recurrence);
-      surface.querySelector("[data-dock-cycle-label]").textContent = recurrenceCompactLabel(updated);
+      surface.querySelector("[data-dock-summary]").textContent = shellDockSummary(current);
+      surface.querySelector(".pp-reminders").hidden = !deadline;
       const interval = surface.querySelector('[data-pi="interval"]');
       if (interval) interval.value = updated.interval;
     }
     render();
     if (!surface.isConnected) return;
     shellLayoutDockPanel(surface);
-    if (wasFocused) (surface.querySelector(control) || surface.querySelector('[data-pi="date"]'))?.focus({ preventScroll: true });
+    if (wasFocused) (surface.querySelector(`${control}:not([hidden])`) || surface.querySelector('[data-pi="date"], .pp-opt'))?.focus({ preventScroll: true });
   };
   const setCycle = (current, changes) => {
     const previous = normalizeTaskRecurrence(current.recurrence);
@@ -1917,16 +2025,20 @@ function shellOpenDockPanel(task, mode, trigger) {
     current.deadlineAt = stamp ? stamp.toISOString() : "";
   };
   surface.addEventListener("click", (event) => {
+    event.stopPropagation();
     const button = event.target.closest("[data-p]");
     if (!button) return;
     const value = button.dataset.value;
+    if (button.dataset.p === "close") { shellCloseOverlay(); return; }
     commit(button, (current) => {
       const recurrence = normalizeTaskRecurrence(current.recurrence);
       switch (button.dataset.p) {
         case "priority": current.priority = value; break;
-        case "mark": toggleTaskTag(current.id, value); break;
+        case "mark": current.tags = normalizeTaskTags({ ...current.tags, [value]: !current.tags[value] }); break;
+        case "clear-marks": current.tags = normalizeTaskTags({ ...current.tags, blocked: false, later: false }); break;
+        case "reminder": current.deadlineReminderMinutes = value === "none" ? null : Number(value); break;
         case "clear-date": setDeadline(current, "", ""); break;
-        case "date": setDeadline(current, value, current.deadlineAt ? shellTimeLabel(current.deadlineAt) : shellDockDates().find(([date]) => date === value)?.[2]); break;
+        case "date": setDeadline(current, value, current.deadlineAt ? shellTimeLabel(current.deadlineAt) : "18:00"); break;
         case "cycle":
           custom = false;
           setCycle(current, { frequency: value, interval: 1, weekdays: [], ...(value === "none" ? { anchorDate: "", lastCompletedOccurrence: "" } : {}) });
@@ -1943,6 +2055,7 @@ function shellOpenDockPanel(task, mode, trigger) {
         }
       }
     });
+    if (mode === "priority") shellCloseOverlay();
   });
   surface.addEventListener("change", (event) => {
     const input = event.target.closest("[data-pi]");

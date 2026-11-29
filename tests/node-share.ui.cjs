@@ -20,7 +20,7 @@ const node = (id, title, children = [], links = [], order = 0) => ({ id, title, 
     const openShare = async () => {
       await page.locator('.node-title[data-node-id=a]').click({ button: 'right' });
       await page.getByRole('menuitem', { name: '分享此节点…' }).click();
-      assert.equal(await page.locator('#task-share-scope').isVisible(), false);
+      assert.equal(await page.locator('[data-share-scope=node]').getAttribute('aria-pressed'), 'true');
       await page.locator('#task-share-adjust > summary').click();
     };
     const open = async () => { await openShare(); await page.locator('#task-share-relations').click(); await page.locator('.node-share-dialog').waitFor(); };
@@ -90,7 +90,7 @@ const node = (id, title, children = [], links = [], order = 0) => ({ id, title, 
     await output.click();
     await receipt.getByText(/已导出/).waitFor();
     assert.doesNotMatch(await fs.readFile(md, 'utf8'), /记录-/);
-    await page.locator('#task-share-format').selectOption('pdf');
+    await page.locator('#task-share-format [data-share-format=pdf]').click();
     await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, pdf);
     await output.click();
     await receipt.getByText(/已导出/).waitFor();

@@ -1,5 +1,5 @@
 const taskShareBridge = window.personalTaskTrack?.taskShare;
-const taskShareScopes = { full: '完整任务', brief: '任务简报', flow: '处理流', node: '节点／子树', notes: '知识笔记', custom: '自定义' };
+const taskShareScopes = { node: '当前节点与子树', full: '完整任务', flow: '仅处理流', brief: '任务简报', notes: '知识笔记' };
 const taskShareImages = new Map();
 const taskShareImagePending = new Set();
 
@@ -114,68 +114,100 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {
   let displayed = null;
   let referenceQuery = '';
   let statusMarkers = resume?.statusMarkers !== false;
+  let format = resume?.format ?? 'md';
+  let visiblePreset = resume?.visiblePreset;
+  let previewMode = 'rendered';
   const available = () => LoopTaskShare.candidates(snapshot.task, snapshot.documents, snapshot.tabIds);
   const startPreset = preset => {
-    if (preset === 'custom' && selection) { selection = { ...selection, preset }; return; }
+    visiblePreset = preset;
     selection = { preset, nodeId: preset === 'node' ? nodeId : '', childDepth: 'all', downstreamDepth: '0', records: preset === 'full',
       brief: preset === 'full' || preset === 'brief', flow: ['full', 'flow', 'node'].includes(preset),
       noteIds: preset === 'full' ? available().filter(note => note.defaultSelected).map(note => note.id)
-        : preset === 'notes' && noteId ? [noteId] : [], deadline: preset === 'full', priority: preset === 'full' };
+        : preset === 'notes' ? (noteId ? [noteId] : available().filter(note => note.defaultSelected).map(note => note.id)) : [], deadline: preset === 'full', priority: preset === 'full' };
   };
   if (resume) selection = resume.selection;
   else startPreset(nodeId ? 'node' : noteId ? 'notes' : 'full');
   const scopes = { ...taskShareScopes };
   if (!nodeId) delete scopes.node;
   const formats = {
-    md: { label: 'Markdown', hint: '用文本编辑器阅读', action: '导出 Markdown…' },
-    pack: { label: 'Loop 任务包', hint: '可在另一台设备的 Loop 中导入并编辑', action: '导出任务包…' },
-    pdf: { label: 'PDF', hint: '以固定版式阅读和打印', action: '导出 PDF…' },
-    png: { label: 'PNG 图片', hint: '将预览内容导出为图片', action: '导出图片…' },
+    md: { label: 'Markdown (.md)', hint: '通用纯文本，适合粘贴到文档或协作工具', action: '导出 .md' },
+    pack: { label: 'Loop 任务包 (.looptask)', hint: '保留层级、结论、笔记与附件，可在 Loop 中导入', action: '导出 .looptask' },
+    pdf: { label: 'PDF / 静态图片', hint: '适合直接阅读、打印或归档', action: '导出 PDF' },
+    png: { action: '导出图片' },
   };
-  const formatOptions = Object.fromEntries(Object.entries(formats).map(([key, format]) => [key, format.label]));
   const depthOptions = { all: '全部', 0: '不包含', 1: '1 层', 2: '2 层', 3: '3 层' };
   const sourceTitle = nodeId ? LoopNodeShare.indexNodes(snapshot.task.nodes).get(nodeId)?.title
     : noteId ? available().find(note => note.id === noteId)?.title : snapshot.task.title;
-  const initialFormat = resume?.format ?? 'md';
   const disclosure = (label, meta = '') => `<summary class="task-share-disclosure" tabindex="0"><span>${label}</span>${meta}${shellIcon('down')}</summary>`;
   shellKnowledgeDialog(`分享「${sourceTitle || "未命名"}」`, `
-    <div class="task-share-dialog-body task-share-send" data-task-share-dialog>
-      <div class="task-share-quick">
-        <label><input type="checkbox" id="task-share-conclusions" checked> 包含节点结论</label>
-        <label><input type="checkbox" id="task-share-status-markers" ${statusMarkers ? "checked" : ""}> 包含状态标记</label>
-        <label><input type="checkbox" id="task-share-include-notes" ${selection.noteIds.length ? "checked" : ""}> 包含知识笔记</label>
-      </div>
-      <details id="task-share-preview-details" class="task-share-preview" open>
-        ${disclosure('Markdown 预览', '<span id="task-share-size" class="task-share-meta"></span>')}
-        <p id="task-share-summary" role="status" aria-live="polite"></p>
-        <pre id="task-share-preview"></pre>
-        <div id="task-share-preview-lists"></div>
-      </details>
-      <details id="task-share-adjust" ${resume ? 'open' : ''}>
-        ${disclosure('更多范围与格式', '<span id="task-share-scope-label" class="task-share-meta"></span>')}
-        <div class="task-share-settings">
-          <div class="task-share-format-row">
-            <label for="task-share-format">导出格式<span id="task-share-format-hint"></span></label>
-            <select id="task-share-format" aria-describedby="task-share-format-hint">${taskShareOptions(formatOptions, initialFormat)}</select>
+    <div class="task-share-dialog-body task-share-send sh-body" data-task-share-dialog>
+      <aside class="sh-side" id="task-share-config" aria-label="分享配置">
+        <section class="sh-section">
+          <h3>分享范围</h3>
+          <div class="sh-presets" id="task-share-scope" role="group" aria-label="分享范围">
+            ${Object.entries(scopes).map(([key, label]) => `<button type="button" data-share-scope="${key}" aria-pressed="false">${esc(label)}</button>`).join('')}
           </div>
-          <label class="task-share-field">范围<select id="task-share-scope">${taskShareOptions(scopes, selection.preset)}</select></label>
-          <div id="task-share-options"></div>
-          <div class="task-share-tools">
-            <button class="text-button" id="task-share-refresh" type="button">刷新内容</button>
-            ${nodeId ? '<button class="text-button" id="task-share-relations" type="button">维护后续关联</button>' : ''}
+        </section>
+        <div class="task-share-quick sh-section" id="task-share-flow-options">
+          <h3>处理流选项</h3>
+          <label><input type="checkbox" id="task-share-conclusions" checked> 包含节点结论</label>
+          <label><input type="checkbox" id="task-share-status-markers" ${statusMarkers ? "checked" : ""}> 包含状态标记（[x] / [~]）</label>
+          ${nodeId ? `<div id="task-share-depth" class="task-share-fields"><label>子节点深度<select data-share-field="childDepth">${taskShareOptions(depthOptions, selection.childDepth)}</select></label><label>下游关联层数<select data-share-field="downstreamDepth">${taskShareOptions(depthOptions, selection.downstreamDepth)}</select></label></div>` : ''}
+        </div>
+        <section class="sh-section" id="task-share-note-section" hidden>
+          <h3 id="task-share-note-count"></h3>
+          <div class="task-share-notes" id="task-share-note-list"></div>
+        </section>
+        <section class="sh-section">
+          <h3>导出格式</h3>
+          <div class="sh-formats" id="task-share-format" role="group" aria-label="导出格式">
+            ${['md', 'pack', 'pdf'].map(key => `<button type="button" data-share-format="${key}" aria-pressed="false"><strong>${formats[key].label}</strong><small>${formats[key].hint}</small></button>`).join('')}
+          </div>
+          <div class="segmented sh-image-types" id="task-share-image-types" role="group" aria-label="静态文件类型" hidden>
+            <button type="button" data-share-format="pdf" aria-pressed="false">PDF</button>
+            <button type="button" data-share-format="png" aria-pressed="false">PNG</button>
+          </div>
+        </section>
+        <details id="task-share-adjust" ${resume ? 'open' : ''}>
+          ${disclosure('更多分享选项')}
+          <div class="task-share-settings">
+            <label class="node-share-check"><input type="checkbox" id="task-share-include-notes" ${selection.noteIds.length ? "checked" : ""}> 包含知识笔记</label>
+            <div id="task-share-options"></div>
+            <div class="task-share-tools">
+              <button class="text-button" id="task-share-refresh" type="button">刷新内容</button>
+              ${nodeId ? '<button class="text-button" id="task-share-relations" type="button">维护后续关联</button>' : ''}
+            </div>
+          </div>
+        </details>
+      </aside>
+      <section class="sh-preview" aria-label="实时预览">
+        <header class="sh-preview-bar">
+          <div class="segmented" id="task-share-preview-mode" role="group" aria-label="预览方式">
+            <button type="button" data-share-preview="rendered" aria-pressed="true">渲染预览</button>
+            <button type="button" data-share-preview="source" aria-pressed="false">Markdown 源码</button>
+          </div>
+          <span id="task-share-size" class="task-share-meta" aria-live="polite"></span>
+        </header>
+        <div class="sh-preview-scroll task-share-preview">
+          <p id="task-share-summary" role="status" aria-live="polite"></p>
+          <div id="task-share-rendered" class="sh-rendered markdown-preview"></div>
+          <pre id="task-share-preview" hidden></pre>
+          <div id="task-share-preview-lists"></div>
+          <div id="task-share-issues" hidden></div>
+          <div class="task-share-feedback">
+            <p id="task-share-error" class="error" role="alert" hidden></p>
+            <button class="text-button" id="task-share-retry" type="button" hidden>重试</button>
+            <p id="task-share-receipt" role="status" hidden></p>
+            <button class="text-button" id="task-share-reveal" type="button" hidden>在文件夹中显示</button>
           </div>
         </div>
-      </details>
-      <div id="task-share-issues" hidden></div>
-      <div class="task-share-feedback">
-        <p id="task-share-error" class="error" role="alert" hidden></p>
-        <button class="text-button" id="task-share-retry" type="button" hidden>重试</button>
-        <p id="task-share-receipt" role="status" hidden></p>
-        <button class="text-button" id="task-share-reveal" type="button" hidden>在文件夹中显示</button>
-      </div>
-    </div>`, '<button class="button" id="task-share-image" type="button" disabled>导出为图片</button><button class="button" id="task-share-export" type="button" disabled></button><button class="button primary" id="task-share-copy" type="button" disabled>复制 Markdown</button>', 554, returnFocus);
+      </section>
+    </div>`, '<span id="task-share-footer-hint"></span><button class="button" id="task-share-copy" type="button" disabled>复制 Markdown</button><button class="button primary" id="task-share-export" type="button" disabled></button>', 780, returnFocus);
   const dialog = document.querySelector('[data-task-share-dialog]').closest('[role="dialog"]');
   dialog.classList.add('task-share-send-dialog');
+  dialog.addEventListener('click', event => {
+    if (!event.target.closest('[data-action], a[href]')) event.stopPropagation();
+  });
   const get = suffix => dialog.querySelector(`#task-share-${suffix}`);
   const setError = (value, retry = false) => {
     get('error').textContent = value;
@@ -184,21 +216,29 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {
   };
   const checkbox = (name, title, checked) => `<label class="node-share-check"><input type="checkbox" data-share-field="${name}" ${checked ? 'checked' : ''}><span>${title}</span></label>`;
 
+  function relevantNotes() {
+    return available().filter(note => note.relation !== 'reference' || selection.noteIds.includes(note.id) || note.id === noteId);
+  }
+
   function syncOptions() {
-    get('scope').value = selection.preset;
-    get('scope-label').textContent = scopes[selection.preset];
-    get('format-hint').textContent = formats[get('format').value].hint;
+    const visual = ['pdf', 'png'].includes(format);
+    get('scope').querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.shareScope === visiblePreset)));
+    get('format').querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.shareFormat === (visual ? 'pdf' : format))));
+    get('image-types').hidden = !visual;
+    get('image-types').querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.shareFormat === format)));
+    get('footer-hint').textContent = format === 'pack' ? '在任务列表菜单选择「导入分享任务包…」即可恢复副本。' : '';
     get('options').querySelector('[data-share-field="records"]').disabled = !selection.flow;
     get('include-notes').checked = Boolean(selection.noteIds.length);
-    get('conclusions').disabled = !selection.flow;
+    get('flow-options').hidden = !selection.flow;
     get('conclusions').checked = selection.nodeConclusions !== false;
     if (nodeId) get('depth').hidden = !selection.nodeId || !selection.flow;
-    get('title-field').hidden = get('format').value !== 'pack' || selection.preset === 'full';
-    const selectedNotes=available().filter(note=>selection.noteIds.includes(note.id));
-    if (get('note-count')) get('note-count').textContent = `已选 ${selectedNotes.filter(note=>note.relation==='owned').length} 篇`;
+    get('title-field').hidden = format !== 'pack' || selection.preset === 'full';
+    const notes = relevantNotes();
+    get('note-section').hidden = !notes.length || !(['full', 'notes'].includes(visiblePreset) || selection.noteIds.length);
+    get('note-count').textContent = `包含笔记（${notes.filter(note => selection.noteIds.includes(note.id)).length}/${notes.length}）`;
     if (get('reference-count')) {
-      const count=selectedNotes.filter(note=>note.relation!=='owned').length;
-      get('reference-count').textContent=count?`已选 ${count} 篇`:'';
+      const count = available().filter(note => note.relation !== 'owned' && selection.noteIds.includes(note.id)).length;
+      get('reference-count').textContent = count ? `已选 ${count} 篇` : '';
     }
   }
 
@@ -215,24 +255,20 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {
   }
 
   function showOptions() {
-    const notes = available();
-    const notesOpen = get('notes')?.open;
-    const referencesOpen=get('references')?.open;
-    const owned=notes.filter(note=>note.relation==='owned');
+    const referencesOpen = get('references')?.open;
     get('options').innerHTML = `
       <div class="task-share-fields task-share-toggles">
         ${checkbox('brief', '任务简报', selection.brief)}${checkbox('flow', '处理流', selection.flow)}
         ${checkbox('records', '节点记录', selection.records)}
         ${checkbox('priority', '优先级', selection.priority)}${checkbox('deadline', '截止日期', selection.deadline)}
       </div>
-      ${nodeId ? `<div id="task-share-depth" class="task-share-fields"><label>子节点深度<select data-share-field="childDepth">${taskShareOptions(depthOptions, selection.childDepth)}</select></label><label>下游关联层数<select data-share-field="downstreamDepth">${taskShareOptions(depthOptions, selection.downstreamDepth)}</select></label></div>` : ''}
-      ${owned.length ? `<details id="task-share-notes" ${notesOpen ? 'open' : ''}>${disclosure('本任务笔记', '<span id="task-share-note-count" class="task-share-meta"></span>')}<div class="task-share-notes">${noteChoices(owned)}</div></details>` : ''}
       <details id="task-share-references" ${referencesOpen?'open':''}>
         ${disclosure('额外包含参考笔记','<span id="task-share-reference-count" class="task-share-meta"></span>')}
         <div class="kn-switcher-search task-share-note-search">${shellIcon('search')}<input id="task-share-reference-query" type="search" value="${escAttr(referenceQuery)}" placeholder="搜索其他知识笔记…" aria-label="搜索参考笔记"></div>
         <div class="task-share-notes" id="task-share-reference-list"></div>
       </details>
       <label class="task-share-title" id="task-share-title-field">导入后的任务名（可选）<input maxlength="200" data-share-field="title" value="${escAttr(selection.title || '')}" placeholder="自动取自分享内容"></label>`;
+    get('note-list').innerHTML = noteChoices(relevantNotes());
     syncOptions();
     showReferenceNotes();
   }
@@ -246,13 +282,11 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {
     const approved = get('allow-incomplete')?.checked === true;
     const missing = Boolean(preview?.issues.length) && !approved;
     const attachments = Boolean(preview?.files.length) && !approved;
-    const incomplete = missing || ['pdf', 'png'].includes(get('format').value) && attachments;
+    const incomplete = missing || ['pdf', 'png'].includes(format) && attachments;
     get('export').disabled = Boolean(busy || !preview || incomplete);
-    get('image').disabled = Boolean(busy || !preview || missing || attachments);
     get('copy').disabled = Boolean(busy || !preview || missing);
-    get('export').textContent = busy === 'export' ? '正在导出…' : get('format').value === 'md' ? '导出 .md' : formats[get('format').value].action;
-    get('format').disabled=Boolean(busy);
-    get('adjust').inert=Boolean(busy);
+    get('export').textContent = busy === 'export' ? '正在导出…' : formats[format].action;
+    get('config').inert=Boolean(busy);
     get('issues').inert=Boolean(busy);
     dialog.setAttribute('aria-busy',String(Boolean(busy)));
   }
@@ -269,9 +303,9 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {
       result.files.length && `${result.files.length} 个附件`,
     ];
     get('summary').textContent = summary.filter(Boolean).join(' · ');
-    get('preview-details').hidden = false;
-    get('size').textContent = `约 ${taskShareSize(result.bytes)}`;
+    get('size').textContent = `${count} 节点 · ${project.notes.length} 笔记 · 约 ${(result.bytes / 1024).toFixed(1)} KB`;
     get('preview').textContent = result.preview;
+    get('rendered').innerHTML = renderMarkdown(result.preview);
     const conflicts = available().filter(note => project.notes.some(item => item.id === note.id) && ['EXTERNAL_CHANGED', 'FILE_MISSING'].includes(note.documentState));
     const tree = taskShareNodeList(project.task.nodes);
     get('preview-lists').innerHTML = `
@@ -312,9 +346,12 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {
     get('issues').replaceChildren();
     get('issues').hidden = true;
     get('preview').textContent = '';
+    get('rendered').replaceChildren();
+    get('preview-lists').replaceChildren();
+    get('size').textContent = '';
     const project = LoopTaskShare.project(snapshot, {
       ...selection,
-      title: get('format').value === 'pack' && selection.preset !== 'full' ? selection.title : '',
+      title: format === 'pack' && selection.preset !== 'full' ? selection.title : '',
     });
     if (!project.task.nodes.length && !project.notes.length && !Object.hasOwn(project.task, 'description')) {
       get('summary').textContent = '请选择要分享的内容。';
@@ -335,11 +372,21 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {
     }, 150);
   }
 
-  get('scope').onchange = () => {
-    startPreset(get('scope').value);
+  get('scope').onclick = event => {
+    const preset = event.target.closest('[data-share-scope]')?.dataset.shareScope;
+    if (!preset) return;
+    event.stopPropagation();
+    startPreset(preset);
     showOptions();
-    if (selection.preset === 'notes' && !noteId && get('notes')) get('notes').open = true;
     queuePreview();
+  };
+  get('preview-mode').onclick = event => {
+    const mode = event.target.closest('[data-share-preview]')?.dataset.sharePreview;
+    if (!mode) return;
+    previewMode = mode;
+    get('preview-mode').querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.sharePreview === previewMode)));
+    get('rendered').hidden = previewMode !== 'rendered';
+    get('preview').hidden = previewMode !== 'source';
   };
   get('status-markers').onchange = () => { statusMarkers = get('status-markers').checked; queuePreview(); };
   get('conclusions').onchange = () => { selection.nodeConclusions = get('conclusions').checked; queuePreview(); };
@@ -349,20 +396,31 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {
     showOptions();
     queuePreview();
   };
-  get('format').onchange = () => {
+  get('format').onclick = get('image-types').onclick = event => {
+    const next = event.target.closest('[data-share-format]')?.dataset.shareFormat;
+    if (!next || next === format) return;
+    format = next;
     syncOptions();
     clearReceipt();
     if (selection.title) { queuePreview(); return; }
     if (preview) {
       setError('');
-      showPrepared(preview, displayed);
-    } else updateExportButton();
+      const approval = get('allow-incomplete');
+      if (approval) approval.checked = false;
+      updateExportButton();
+    }
   };
-  get('options').onchange = event => {
+  const changeOptions = event => {
     const { shareField, shareNote } = event.target.dataset;
-    if (shareField === 'title'||(!shareField&&!shareNote)) return;
+    if (shareField === 'title' || (!shareField && !shareNote)) return;
     if (shareField) selection[shareField] = event.target.type === 'checkbox' ? event.target.checked : event.target.value;
-    if (shareNote) selection.noteIds = event.target.checked ? [...selection.noteIds, shareNote] : selection.noteIds.filter(id => id !== shareNote);
+    if (shareNote) {
+      selection.noteIds = event.target.checked ? [...new Set([...selection.noteIds, shareNote])] : selection.noteIds.filter(id => id !== shareNote);
+      for (const input of dialog.querySelectorAll('input[data-share-note]')) {
+        if (input.dataset.shareNote === shareNote) input.checked = event.target.checked;
+      }
+      if (event.target.closest('#task-share-references')) get('note-list').innerHTML = noteChoices(relevantNotes());
+    }
     if (!selection.flow) {
       selection.records = false;
       get('options').querySelector('[data-share-field="records"]').checked = false;
@@ -371,6 +429,8 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {
     syncOptions();
     queuePreview();
   };
+  get('options').onchange = get('note-list').onchange = changeOptions;
+  if (nodeId) get('depth').onchange = changeOptions;
   get('options').oninput = event => {
     if(event.target.id==='task-share-reference-query'){
       referenceQuery=event.target.value;
@@ -406,13 +466,12 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {
   };
   get('retry').onclick = get('refresh').onclick = () => {
     snapshot = taskShareSnapshot(taskId, noteId) || snapshot;
-    if (selection.preset === 'full') selection.noteIds = available().filter(note => note.defaultSelected).map(note => note.id);
-    else selection.noteIds = available().filter(note => selection.noteIds.includes(note.id)).map(note => note.id);
+    selection.noteIds = available().filter(note => selection.noteIds.includes(note.id)).map(note => note.id);
     showOptions();
     queuePreview();
   };
   if (nodeId) get('relations').onclick = () => {
-    const settings = { selection, format: get('format').value, redactPaths, statusMarkers };
+    const settings = { selection, format, redactPaths, statusMarkers, visiblePreset };
     openNodeShare(taskId, nodeId, trigger, { onReturn: () => openTaskShare(taskId, { nodeId, trigger, resume: settings }) });
   };
   const exportShare = async (format) => {
@@ -434,8 +493,7 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {
     } catch (error) { if (dialog.isConnected) setError(taskShareFailure(error)); }
     finally { busy = ''; if (dialog.isConnected) updateExportButton(); }
   };
-  get('export').onclick = () => void exportShare(get('format').value);
-  get('image').onclick = () => void exportShare('png');
+  get('export').onclick = () => void exportShare(format);
   get('copy').onclick = async () => {
     if (!preview || get('copy').disabled) return;
     try {

@@ -325,23 +325,64 @@ function shellSettingsInfo(label, description, value) {
 
 function shellOpenEncryptedBackup() {
   if (!desktopDataBackup || dataBackupOperation.busy) return;
-  shellKnowledgeDialog("导出加密备份", `<form id="encrypted-backup-fields" class="prefs-backup-fields">
-    <p>设置备份密码。恢复此备份时需要相同密码。</p>
-    <label>备份密码<input type="password" name="password" autocomplete="new-password" required></label>
-    <label>再次输入<input type="password" name="confirmation" autocomplete="new-password" required></label>
-    <p role="alert" data-backup-validation></p><p role="status" data-backup-status="export"></p></form>`,
-    '<button type="button" class="button" data-action="close-dialog">取消</button><button type="submit" form="encrypted-backup-fields" class="button primary">导出</button>', 420, '[data-action="open-encrypted-backup"]');
+  const tasks = state.tasks.filter(task => !shellTaskIsNote(task)).length;
+  const notes = knowledgeAllDocuments().filter(document => !document.knowledgeNote?.isDeleted
+    && (document.notes?.trim() || document.content?.trim() || document.knowledgeNote?.filePath)).length;
+  shellKnowledgeDialog("导出加密备份", `<form id="encrypted-backup-fields" class="prefs-backup-fields" novalidate>
+    <p class="backup-scope">${shellIcon("download")}<span><b>${tasks}</b> 项任务、<b>${notes}</b> 篇知识笔记、处理历史与附件</span></p>
+    <p>恢复备份时需要此密码，Loop 不会保存它。</p>
+    <label for="encrypted-backup-password">备份密码</label>
+    <div class="backup-password-row">
+      <input id="encrypted-backup-password" type="password" name="password" autocomplete="new-password" placeholder="至少 6 位" required aria-describedby="encrypted-backup-validation">
+      <button type="button" class="text-button" data-backup-toggle aria-pressed="false">显示</button>
+    </div>
+    <label for="encrypted-backup-confirmation">再次输入</label>
+    <input id="encrypted-backup-confirmation" type="password" name="confirmation" autocomplete="new-password" required aria-describedby="encrypted-backup-validation">
+    <p role="status" id="encrypted-backup-validation" data-backup-validation></p><p role="status" data-backup-status="export"></p></form>`,
+    '<button type="button" class="button" data-action="close-dialog">取消</button><button type="submit" form="encrypted-backup-fields" class="button primary" disabled>导出加密备份</button>', 460, '[data-action="open-encrypted-backup"]');
   const form = document.querySelector("#encrypted-backup-fields");
-  form.elements.password.focus();
+  const { password, confirmation } = form.elements;
+  const submit = document.querySelector('button[form="encrypted-backup-fields"]');
+  const validation = form.querySelector("[data-backup-validation]");
+  const toggle = form.querySelector("[data-backup-toggle]");
+  let composing = false;
+  const validate = () => {
+    const short = password.value.length > 0 && password.value.length < 6;
+    const mismatch = Boolean(confirmation.value) && password.value !== confirmation.value;
+    const ready = password.value.length >= 6 && password.value === confirmation.value;
+    validation.textContent = short ? "密码长度需不少于 6 位。" : mismatch ? "两次输入的密码不一致。" : ready ? "两次输入一致。" : "";
+    validation.classList.toggle("is-valid", ready);
+    password.setAttribute("aria-invalid", String(short));
+    confirmation.setAttribute("aria-invalid", String(mismatch));
+    submit.disabled = !ready || dataBackupOperation.busy;
+    return ready;
+  };
+  toggle.onclick = event => {
+    event.stopPropagation();
+    const reveal = password.type === "password";
+    password.type = confirmation.type = reveal ? "text" : "password";
+    toggle.textContent = reveal ? "隐藏" : "显示";
+    toggle.setAttribute("aria-pressed", String(reveal));
+  };
+  form.addEventListener("input", validate);
+  form.addEventListener("compositionstart", () => { composing = true; });
+  form.addEventListener("compositionend", () => { composing = false; validate(); });
+  form.addEventListener("keydown", event => {
+    if (!composing && !event.isComposing && event.keyCode !== 229) return;
+    if (event.key === "Enter") shellIgnoreImplicitSubmit(form);
+    event.stopPropagation();
+  });
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    const password = form.elements.password.value;
-    const mismatch = password !== form.elements.confirmation.value;
-    form.querySelector("[data-backup-validation]").textContent = mismatch ? "两次输入的密码不一致。" : "";
-    if (mismatch || !password) return;
-    await runDataBackupAction("export", { password });
-    if (form.isConnected) form.reset();
+    if (composing || shellSuppressImplicitSubmit.has(form) || dataBackupOperation.busy || !validate()) return;
+    submit.disabled = password.readOnly = confirmation.readOnly = true;
+    const result = await runDataBackupAction("export", { password: password.value });
+    if (!form.isConnected) return;
+    password.readOnly = confirmation.readOnly = false;
+    if (result?.encrypted && !result.canceled) form.reset();
+    validate();
   });
+  password.focus();
 }
 
 function shellOpenBackupRestore() {
