@@ -253,35 +253,83 @@ function readTaskActivity(data, taskId, beforeId) {
   return { events, beforeId: null };
 }
 
-function restoreTaskActivityValue(data, { taskId, eventId, field, side }, now = new Date()) {
-  const event = data?.taskActivity?.find(item => item.id === eventId && item.taskId === taskId);
-  const restorable = event?.targetKind === "task" ? ["description", "hypothesis", "conclusion"].includes(field)
-    : event?.targetKind === "node" && ["note", "conclusion"].includes(field);
-  const change = event?.changes?.find(item => item.field === field);
-  const value = (side === "before" || side === "after" && event?.kind !== "deleted") && change?.[side];
-  const task = data?.tasks?.find(item => item.id === taskId);
-  const findNode = (nodes, id) => {
-    for (const node of nodes || []) {
-      if (node.id === id) return node;
-      const child = findNode(node.children, id);
-      if (child) return child;
+function activityNode(nodes, id) {
+  for (const node of nodes || []) {
+    if (node.id === id) return node;
+    const child = activityNode(node.children, id);
+    if (child) return child;
+  }
+  return null;
+}
+
+function activityRestoreValue(data, kind, field, value) {
+  if (kind === "task") {
+    if (["description", "hypothesis", "conclusion"].includes(field) && typeof value === "string") return value;
+    if (field === "deadlineAt" && typeof value === "string" && (!value || Number.isFinite(Date.parse(value)))) return value;
+    if (field === "tags" && Array.isArray(value) && value.every(tag => tagKinds.includes(tag))) {
+      return Object.fromEntries(tagKinds.map(tag => [tag, value.includes(tag)]));
     }
-    return null;
-  };
-  const target = event?.targetKind === "node" ? findNode(task?.nodes, event.targetId) : task;
-  if (!restorable || typeof value !== "string" || !task || !target) return null;
+  }
+  if (kind === "node") {
+    if (["note", "conclusion"].includes(field) && typeof value === "string") return value;
+    const status = value?.id || value;
+    if (field === "status" && (["todo", "done", "review"].includes(status) || data.nodeStates?.some(state => state.id === status))) return status;
+  }
+  return undefined;
+}
+
+function sameActivityRestoreValue(field, a, b) {
+  if (field === "tags") return tagKinds.every(tag => (Array.isArray(a) ? a.includes(tag) : Boolean(a?.[tag])) === b[tag]);
+  if (field === "deadlineAt" && a && b) return Date.parse(a) === Date.parse(b);
+  return (a ?? "") === b;
+}
+
+function restoreTaskActivityValue(data, { taskId, eventId, field, side, undo }, now = new Date()) {
+  const event = data?.taskActivity?.find(item => item.id === eventId && item.taskId === taskId);
+  const task = data?.tasks?.find(item => item.id === taskId);
+  if (!event || !task || (side !== "before" && (side !== "after" || event.kind === "deleted"))) return null;
+  if (undo && (side !== "before" || event.kind !== "restored-version")) return null;
+  const target = event.targetKind === "node" ? activityNode(task.nodes, event.targetId) : task;
+  if (!target) return null;
+  const changes = (event.changes || []).filter(change => field === undefined || change.field === field);
+  const patch = {};
+  let supported = 0;
+  for (const change of changes) {
+    const key = change.field;
+    const value = activityRestoreValue(data, event.targetKind, key, change[side]);
+    if (value === undefined) {
+      if (field !== undefined || undo) return null;
+      continue;
+    }
+    supported++;
+    if (undo) {
+      const expected = activityRestoreValue(data, event.targetKind, key, change.after);
+      if (expected === undefined || !sameActivityRestoreValue(key, target[key], expected)) return null;
+    }
+    if (!sameActivityRestoreValue(key, target[key], value)) patch[key] = value;
+  }
+  if (!supported) return null;
+  const fields = Object.keys(patch);
+  const receipt = { taskId, targetId: event.targetId, targetKind: event.targetKind, fields, patch,
+    ...(field === undefined ? {} : { field, value: patch[field] ?? target[field] }), updatedAt: target.updatedAt };
+  if (!fields.length) return { next: data, receipt };
   const updatedAt = now.toISOString();
-  const receipt = { taskId, field, value, updatedAt, targetId: event.targetId, targetKind: event.targetKind };
-  if (target[field] === value) return { next: data, receipt: { ...receipt, updatedAt: target.updatedAt } };
+  receipt.updatedAt = updatedAt;
+  patch.updatedAt = updatedAt;
+  if (event.targetKind === "node" && Object.hasOwn(patch, "status")) {
+    patch.statusChangedAt = updatedAt;
+    patch.completedAt = patch.status === "done" ? updatedAt : "";
+  }
+  if (event.targetKind === "task" && Object.hasOwn(patch, "hypothesis")) patch.hypothesisUpdatedAt = updatedAt;
   const replace = nodes => (nodes || []).map(node => {
-    if (node === target) return { ...node, [field]: value, updatedAt };
+    if (node === target) return { ...node, ...patch };
     if (!node.children?.length) return node;
     const children = replace(node.children);
     return children.some((child, index) => child !== node.children[index]) ? { ...node, children } : node;
   });
   const updatedTask = event.targetKind === "node"
     ? { ...task, nodes: replace(task.nodes), updatedAt }
-    : { ...task, [field]: value, updatedAt, ...(field === "hypothesis" ? { hypothesisUpdatedAt: updatedAt } : {}) };
+    : { ...task, ...patch };
   return { next: { ...data, tasks: data.tasks.map(item => item === task ? updatedTask : item) }, receipt };
 }
 

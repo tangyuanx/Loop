@@ -22,17 +22,14 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
   const row=id=>p.locator(`.flow-row[data-node-id="${id}"]`);
   const title=id=>p.locator(`.node-title[data-node-id="${id}"]`);
   const nav=p.locator('[data-flow-breadcrumb]');
-  const bar=p.locator('.flow-context-bar');
+  const bar=p.locator('.flow-pathbar');
   const settle=()=>p.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const resize=async (width,height)=>{
     const geometry=await resizeRepositoryWindow(app,p,width,height);
     console.log('Native flow test window: '+JSON.stringify(geometry));
   };
   const go=async id=>{
-    await row(id).evaluate(el=>{
-      const scroll=el.closest('.flow-scroll');
-      scroll.scrollTop+=el.getBoundingClientRect().top-scroll.getBoundingClientRect().top;
-    });
+    await title(id).click();
     await p.waitForFunction(id=>document.querySelector('[data-flow-breadcrumb]')?.dataset.currentNode===id,id);
   };
   const shot=async name=>{if(process.env.LOOP_REVIEW_OUTPUT){await fs.mkdir(process.env.LOOP_REVIEW_OUTPUT,{recursive:true});await p.screenshot({path:path.join(process.env.LOOP_REVIEW_OUTPUT,name+'.png')});}};
@@ -43,109 +40,93 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     const optionsButton=p.locator('[data-action="open-flow-options"]');
     const progress=p.locator('.pane-tab[data-pane="flow"] .pane-count');
     const tools=p.locator('.flow-toolbar .flow-tools');
-    assert.equal(await nav.isVisible(),false,'the path is hidden at the very top');
-    assert.equal(await progress.isVisible(),true,'the completed count is shown on the flow tab');
-    const toolsSlot=await tools.boundingBox();
+    assert.equal(await nav.isVisible(),true);
+    assert.equal(await progress.isVisible(),true);
+    assert.match(await nav.innerText(),/全部节点.*2\/1023 完成/s);
+    assert.match(await nav.innerText(),/1 待确认/);
     assert.deepEqual(await tools.locator('button').evaluateAll(buttons=>buttons.map(button=>button.dataset.action)),['open-flow-locator','open-flow-options','set-all-nodes-collapsed','set-all-nodes-collapsed','add-root-node']);
     assert.equal(await p.locator('.flow-line-number').count(),0);
-    const scrollTopEdge=(await scroll.boundingBox()).y;
-    const toolbarBottom=await p.locator('.flow-toolbar').evaluate(el=>el.getBoundingClientRect().bottom);
-    assert.ok(Math.abs(scrollTopEdge-toolbarBottom)<=1,'the node list starts directly after the toolbar');
+    const checkPinned=async()=>{
+      const geometry=await p.evaluate(()=>{
+        const pathbar=document.querySelector('.flow-pathbar'),tabs=document.querySelector('.tabs-bar'),scroll=document.querySelector('.flow-scroll');
+        const rect=pathbar.getBoundingClientRect();
+        return {top:rect.top,bottom:tabs.getBoundingClientRect().bottom,height:rect.height,scrollTop:scroll.getBoundingClientRect().top,position:getComputedStyle(pathbar).position};
+      });
+      assert.equal(geometry.height,34);
+      assert.equal(geometry.position,'sticky');
+      assert.ok(geometry.top>=geometry.bottom-0.5 && Math.abs(geometry.top-geometry.scrollTop)<1,JSON.stringify(geometry));
+    };
+    await checkPinned();
     const original=await p.evaluate(()=>structuredClone(shellActiveTask().nodes));
+    await bar.getByRole('button',{name:'定位待确认'}).click();
+    await p.waitForFunction(()=>state.selectedNodeId==='review-child');
+    assert.equal(await row('review-child').evaluate(el=>el.classList.contains('jump-flash')),true);
+    await checkPinned();
+    await bar.getByRole('button',{name:'全部',exact:true}).click();
+    assert.match(await nav.innerText(),/全部节点/);
+
     const conclusion=row('long').locator('.node-conclusion-preview');
     assert.equal(await conclusion.innerText(),long);
     assert.ok(await conclusion.evaluate(el=>el.clientHeight>=parseFloat(getComputedStyle(el).lineHeight)*11));
-    assert.equal(await conclusion.evaluate(el=>el.scrollHeight<=el.clientHeight+1),true,'unfinished conclusions are fully readable');
-    await p.mouse.move(10,10);
+    assert.equal(await conclusion.evaluate(el=>el.scrollHeight<=el.clientHeight+1),true);
     await go('deep-15');
-    assert.equal(await nav.isVisible(),true,'scrolling down reveals the path');
-    assert.equal((await scroll.boundingBox()).y,scrollTopEdge,'the navigation does not move the list');
-    const float=await bar.boundingBox();
-    assert.ok(float.width>0,'the path fills the toolbar slot');
-    assert.deepEqual(await tools.boundingBox(),toolsSlot,'the toolbar controls stay in place');
     const currentLabel=nav.locator('[aria-current="location"]');
-    await currentLabel.hover();
-    assert.equal(await currentLabel.getAttribute('title'),deepTitle(15),'the truncated path label exposes the complete title');
+    assert.equal(await currentLabel.getAttribute('title'),deepTitle(15));
+    assert.equal(await nav.locator('[data-flow-nav-id]').count(),3);
+    assert.match(await nav.locator('[data-flow-nav-id="deep-0"]').getAttribute('aria-label'),/^2 /);
+    await bar.getByRole('button',{name:'复制路径'}).click();
+    await p.getByText('已复制节点路径',{exact:true}).waitFor();
+    const copied=await app.evaluate(({clipboard})=>clipboard.readText());
+    assert.ok(copied.includes('2 '+deepTitle(0))&&copied.includes(' / 2.1.1 '+deepTitle(2)));
     await p.locator('[data-flow-nav-overflow]').click();
     assert.equal(await p.locator('.flow-navigation-menu [data-flow-nav-id]').count(),16);
-    await p.locator('.flow-navigation-menu [data-flow-nav-id="deep-6"]').focus();
-    await p.keyboard.press('Enter'); await p.waitForFunction(()=>!shellOverlayIsOpen());
-    await p.waitForFunction(()=>document.activeElement?.dataset.nodeId==='deep-6');
-    await p.waitForFunction(()=>document.querySelector('[data-flow-breadcrumb]').dataset.currentNode==='deep-6');
-    assert.ok((await title('deep-6').boundingBox()).y>=scrollTopEdge-1,'a jump puts the target at the top of the list');
+    await p.locator('.flow-navigation-menu [data-flow-nav-id="deep-6"]').press('Enter');
+    await p.waitForFunction(()=>!shellOverlayIsOpen() && document.activeElement?.dataset.nodeId==='deep-6');
+    assert.equal(await nav.getAttribute('data-current-node'),'deep-6');
 
     await go('deep-15');
-    await p.locator('[data-flow-nav-overflow]').click();
-    await scroll.evaluate(el=>{el.scrollTop=0;});
-    await nav.waitFor({state:'hidden'});
-    assert.equal(await progress.isVisible(),true,'returning to the top restores the count');
-    assert.deepEqual(await tools.boundingBox(),toolsSlot);
-    assert.equal(await p.locator('.flow-navigation-menu').count(),0,'returning to the top closes the full path');
-    assert.equal(await optionsButton.evaluate(el=>el===document.activeElement),true);
-    assert.equal((await scroll.boundingBox()).y,scrollTopEdge);
-    await shot('flow-at-top');
+    await bar.getByRole('button',{name:'专注分支'}).click();
+    assert.equal(await p.evaluate(()=>state.flowFocusBranchNodeId),'deep-14');
+    assert.equal(await p.locator('.flow-row').count(),2);
+    assert.match(await row('deep-14').locator('.node-gutter-zone').getAttribute('title'),/2(?:\.1){14}/);
+    await bar.getByRole('button',{name:'退出分支'}).click();
+    assert.equal(await row('branch-b').count(),1);
+    await bar.getByRole('button',{name:'专注分支'}).click();
+    await bar.getByRole('button',{name:'全部',exact:true}).click();
+    assert.equal(await row('branch-b').count(),1);
+    assert.equal(await nav.getAttribute('data-current-node'),'');
+    assert.deepEqual(await p.evaluate(()=>shellActiveTask().nodes),original);
 
-    await go('deep-15');
-    await p.locator('[data-flow-nav-overflow]').click();
-    await go('b-child');
-    assert.equal(await p.locator('.flow-navigation-menu').count(),0,'switching branches closes the old full path');
-    assert.equal(await nav.locator('[data-flow-nav-id="branch-b"]').evaluate(el=>el===document.activeElement),true,'keyboard focus returns to the new path');
-    await row('branch-b').locator('.collapse').focus();
-    await p.keyboard.press('Enter');
-    await p.waitForFunction(()=>!document.querySelector('[data-flow-breadcrumb]').textContent.includes('b-child'));
-    await row('b-child').waitFor({state:'detached'});
-    await row('branch-b').locator('.collapse').focus();
-    await p.keyboard.press('Enter');
-    await go('b-child');
-    assert.match(await nav.innerText(),/branch-b/);
-    await nav.locator('[data-flow-nav-id="branch-b"]').click();
-    await p.waitForFunction(()=>document.activeElement?.dataset.nodeId==='branch-b');
-    assert.deepEqual(await p.evaluate(()=>shellActiveTask().nodes),original,'reading/navigation never changes node data');
-
-    // Scroll does not rerender the production tree or detach an active editor.
+    // Scroll and ordinary selection retain the actual tree and editing controls.
     await go('long'); await row('long').locator('.node-conclusion-text').dblclick();
     const editor=p.locator('[data-shell-node-conclusion]');
     await editor.fill(long+'\n未提交的草稿');
-    await p.evaluate(()=>{globalThis.__flowEditor=document.querySelector('[data-shell-node-conclusion]');globalThis.__flowTree=document.querySelector('.flow-tree');});
-    await go('deep-15');
+    await p.evaluate(()=>{globalThis.__flowEditor=document.querySelector('[data-shell-node-conclusion]');globalThis.__flowTree=document.querySelector('.flow-tree');document.querySelector('.flow-scroll').scrollTop=2500;});
+    await settle();
+    await checkPinned();
     assert.equal(await p.evaluate(()=>document.querySelector('.flow-tree')===__flowTree&&document.querySelector('[data-shell-node-conclusion]')===__flowEditor),true);
     assert.equal(await editor.inputValue(),long+'\n未提交的草稿');
     await editor.press('Escape'); await editor.waitFor({state:'detached'});
-
-    // Repeated renders retain one runtime, and same-task viewports are kept.
-    await go('bulk-400');
-    assert.equal((await bar.boundingBox()).width,float.width,'a single short label keeps the same bar width as a deep path');
-    assert.equal((await bar.boundingBox()).height,float.height,'the bar stays one row tall');
-    const before=await p.locator('.flow-scroll').evaluate(el=>el.scrollTop);
+    await p.evaluate(()=>{document.querySelector('.flow-scroll').scrollTop=8000;});
+    const before=await scroll.evaluate(el=>el.scrollTop);
     await p.evaluate(()=>{render();render();render();}); await settle();
-    assert.ok(Math.abs(await p.locator('.flow-scroll').evaluate(el=>el.scrollTop)-before)<2);
-    assert.equal(await nav.getAttribute('data-current-node'),'bulk-400');
-    await go('deep-15');await p.locator('[data-flow-nav-overflow]').focus();
-    await p.evaluate(()=>{findNode(shellActiveTask().nodes,'deep-0').title+='（更新）';render();});await settle();
-    assert.equal(await p.locator('[data-flow-nav-overflow]').evaluate(el=>el===document.activeElement),true,'a model redraw restores keyboard focus after the path mounts');
+    assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-before)<2);
     await go('bulk-400');
-    await p.evaluate(()=>globalThis.__scrollTree=document.querySelector('.flow-tree'));
-    const metrics=await p.evaluate(async()=>{
-      const runtime=shellFlowNavigationRuntime,nav=document.querySelector('[data-flow-breadcrumb]'),scroll=document.querySelector('.flow-scroll');
-      const start=performance.now();
-      for(let i=0;i<20;i++){scroll.scrollTop+=29;await new Promise(requestAnimationFrame);}
-      await new Promise(requestAnimationFrame);
-      return {elapsed:performance.now()-start,sameTree:__scrollTree===document.querySelector('.flow-tree'),sameRuntime:runtime===shellFlowNavigationRuntime,current:nav.dataset.currentNode};
-    });
-    assert.ok(metrics.sameTree&&metrics.sameRuntime&&metrics.current.startsWith('bulk-'));
-    console.log('1000-node scroll sample (includes frame waits): '+JSON.stringify(metrics));
+    await p.evaluate(()=>{globalThis.__selectionTree=document.querySelector('.flow-tree');globalThis.__selectionTop=document.querySelector('.flow-scroll').scrollTop;});
+    await title('bulk-401').evaluate(el=>el.click());
+    assert.ok(await p.evaluate(()=>document.querySelector('.flow-tree')===__selectionTree&&document.querySelector('.flow-scroll').scrollTop===__selectionTop));
+    assert.equal(await nav.getAttribute('data-current-node'),'bulk-401');
 
-    // Current titles and parent links are read from the live model after edits.
-    await go('b-child'); await title('b-child').dblclick();
-    const rename=p.locator('[data-shell-node-rename]');await rename.fill('改名后的子节点');await rename.press('Enter');await rename.waitFor({state:'detached'});await settle();
+    await title('b-child').dblclick();
+    const rename=p.locator('[data-shell-node-rename]');await rename.fill('改名后的子节点');await rename.press('Enter');await rename.waitFor({state:'detached'});
     await go('b-child');assert.match(await nav.innerText(),/改名后的子节点/);
     await p.evaluate(()=>action({action:'move-node',nodeId:'b-child',direction:'out'}));await settle();
     await go('b-child');assert.doesNotMatch(await nav.innerText(),/branch-b/);
-    await p.evaluate(()=>{const t=shellActiveTask();t.nodes=removeNode(t.nodes,'b-child');render();});await settle();
+    await p.evaluate(()=>{const t=shellActiveTask();t.nodes=removeNode(t.nodes,'b-child');state.selectedNodeId='';render();});
     assert.doesNotMatch(await nav.innerText(),/改名后的子节点/);
 
     // Node shortcuts act on the selection only after the input has finished.
-    await go('branch-b'); await title('branch-b').click();
+    await go('branch-b');
     await p.keyboard.press('Shift+Enter');
     const draft = p.locator('[data-shell-node-draft]');
     const nodeCount = await p.evaluate(() => shellNodeList(shellActiveTask()).length);
@@ -229,13 +210,14 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
       await resize(width,720);
       await minimizeTaskInfo(p);await go('deep-15');await settle();
       const geometry=await p.evaluate(()=>{
-        const scroll=document.querySelector('.flow-scroll'),bar=document.querySelector('.flow-context-bar'),nav=document.querySelector('[data-flow-breadcrumb]');
+        const scroll=document.querySelector('.flow-scroll'),bar=document.querySelector('.flow-pathbar'),nav=document.querySelector('[data-flow-breadcrumb]');
         const title=document.querySelector('.node-title[data-node-id="deep-15"]');
         return {viewport:scroll.clientWidth,content:scroll.scrollWidth,title:title.clientWidth,bar:bar.getBoundingClientRect().height,barFits:bar.scrollWidth<=bar.clientWidth+1,navFits:nav.scrollWidth<=nav.clientWidth+1,bodyFits:document.documentElement.scrollWidth<=innerWidth,offset:getComputedStyle(title.closest('.flow-item')).getPropertyValue('--node-offset')};
       });
       assert.ok(geometry.title>=200&&geometry.bodyFits&&geometry.barFits&&geometry.navFits,JSON.stringify(geometry));
       assert.ok(geometry.content<=Math.max(geometry.viewport,460),JSON.stringify(geometry));
-      assert.equal(await nav.locator('button[aria-current]').evaluate(el=>getComputedStyle(el).display),'block','long path labels use actual text ellipsis rather than flex clipping');
+      assert.equal(await nav.locator('button[aria-current] .fp-txt').evaluate(el=>getComputedStyle(el).textOverflow),'ellipsis');
+      await checkPinned();
       for(const pane of ['flow','notes','history']){
         await p.locator(`.pane-tab[data-pane="${pane}"]`).click({trial:true});
       }
@@ -249,8 +231,10 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     const disk=JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8'));
     assert.ok(disk.tasks[0].history.some(entry=>entry[1]==='已有任务记录'));
     assert.equal(disk.tasks[0].nodes.find(n=>n.id==='long').conclusion,long);
-    await p.evaluate(()=>{state.activeTaskId='empty';render();});await settle();
-    assert.equal(await nav.isVisible(),false,'an empty task has no visible path');
+    await bar.getByRole('button',{name:'专注分支'}).click();
+    await p.evaluate(()=>{state.activeTaskId='empty';state.selectedNodeId='';render();});await settle();
+    assert.equal(await p.evaluate(()=>state.flowFocusBranchNodeId),'');
+    assert.match(await nav.innerText(),/0\/0 完成/);
     assert.equal(await nav.getAttribute('data-current-node'),'');
     assert.equal(await nav.locator('button').count(),0);
     assert.deepEqual(errors,[]);

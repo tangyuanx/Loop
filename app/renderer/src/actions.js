@@ -1201,163 +1201,152 @@ function shellFlowLocator(trigger) {
   });
 }
 
-// A view-only index over the mounted production tree. Scroll updates touch
-// only the breadcrumb; observers and cached offsets avoid a full tree render
-// (or a geometry scan) on every scroll event.
 let shellFlowNavigationRuntime = null;
 
 function shellBindFlowNavigation() {
-  const pane = document.querySelector('.flow-pane');
-  if (shellFlowNavigationRuntime?.pane === pane && pane) {
+  const pane = document.querySelector(".flow-pane");
+  if (pane && shellFlowNavigationRuntime?.pane === pane) {
     shellFlowNavigationRuntime.refresh();
     return;
   }
   shellFlowNavigationRuntime?.destroy();
   shellFlowNavigationRuntime = null;
   if (!pane) return;
-  const scroll = pane.querySelector('.flow-scroll');
-  const outline = pane.querySelector('.flow-outline');
-  const toolbar = pane.closest('.task-work-main')?.querySelector('.flow-toolbar');
-  if (!toolbar) return;
-  const nav = toolbar.querySelector('[data-flow-breadcrumb]');
-  const bar = toolbar.querySelector('.flow-context-bar');
-  const progress = toolbar.querySelector('.flow-progress');
-  const optionsButton = toolbar.querySelector('[data-action="open-flow-options"]');
-  if (!scroll || !outline || !nav || !bar || !progress || !optionsButton) return;
+  const scroll = pane.querySelector(".flow-scroll");
+  const bar = pane.querySelector("#flowPathbar");
+  const nav = bar?.querySelector("[data-flow-breadcrumb]");
+  const acts = bar?.querySelector(".fp-acts");
+  if (!scroll || !nav || !acts) return;
   const taskId = scroll.dataset.taskId;
   const controller = new AbortController();
-  const { signal } = controller;
-  let frame = 0, dirty = true, rows = [], nodes = new Map(), signature = '';
-  let restoreFocus = shellFlowFocus?.includes('data-flow-') ? { selector: shellFlowFocus, revision: renderViewportEpoch } : null;
-  const task = () => state.tasks.find(item => item.id === taskId);
-  const pathFor = id => {
-    const path = [];
-    for (let entry = nodes.get(id); entry; entry = nodes.get(entry.parent)) path.unshift(entry.node);
-    return path;
-  };
-  const pathSignature = path => JSON.stringify(path.map(node => node ? [node.id, node.title] : null));
-  const measure = () => {
-    nodes = new Map();
-    const stack = (task()?.nodes || []).map(node => ({ node, parent: null }));
-    while (stack.length) {
-      const entry = stack.pop();
-      nodes.set(entry.node.id, entry);
-      for (const node of entry.node.children || []) stack.push({ node, parent: entry.node.id });
+  const task = () => shellActiveTask()?.id === taskId ? shellActiveTask() : null;
+  let previous;
+  let flashTimer;
+
+  const refresh = () => {
+    const record = task();
+    if (!pane.isConnected || !record) return;
+    const view = shellFlowPathbarContent(record);
+    if (previous?.crumbs === view.crumbs && previous?.actions === view.actions) return;
+    const active = document.activeElement;
+    const menu = shellOverlay()?.querySelector(".flow-navigation-menu");
+    const restore = bar.contains(active) || menu?.contains(active);
+    const focusAttr = ["data-flow-nav-id", "data-flow-nav-overflow", "data-flow-path-action"].find(attr => active?.hasAttribute(attr));
+    const changedPath = menu && (menu.dataset.flowTaskId !== taskId || previous?.crumbs !== view.crumbs);
+    if (changedPath) shellCloseOverlay({ restoreFocus: false });
+    nav.dataset.currentNode = view.current;
+    if (previous?.crumbs !== view.crumbs) nav.innerHTML = view.crumbs;
+    if (previous?.actions !== view.actions) acts.innerHTML = view.actions;
+    previous = view;
+    if (restore && !active?.isConnected) {
+      const match = focusAttr && bar.querySelector(`[${focusAttr}="${CSS.escape(active.getAttribute(focusAttr))}"]`);
+      (match || bar.querySelector("button[aria-current], button") || pane.closest(".task-work-main")?.querySelector(".flow-options-trigger"))?.focus({ preventScroll: true });
     }
-    const top = scroll.getBoundingClientRect().top - scroll.scrollTop;
-    rows = [...outline.querySelectorAll('.flow-row[data-node-id]')].flatMap(row => {
-      if (row.closest('[inert]')) return [];
-      const rect = row.getBoundingClientRect();
-      return rect.height && nodes.has(row.dataset.nodeId) ? [{ id: row.dataset.nodeId, top: rect.top - top }] : [];
+  };
+
+  const reveal = id => {
+    const title = pane.querySelector(`.flow-row:not([inert]) .node-title[data-node-id="${CSS.escape(id)}"]`);
+    const row = title?.closest(".flow-row");
+    if (!row || row.closest("[inert]")) return;
+    const rowRect = row.getBoundingClientRect(), bounds = scroll.getBoundingClientRect();
+    const pinned = bar.offsetHeight;
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+    scroll.scrollTo({
+      top: scroll.scrollTop + rowRect.top + rowRect.height / 2 - bounds.top - (bounds.height + pinned) / 2,
+      behavior,
     });
-    dirty = false;
+    title.focus({ preventScroll: true });
+    pane.querySelector(".jump-flash")?.classList.remove("jump-flash");
+    row.classList.add("jump-flash");
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => row.classList.remove("jump-flash"), 800);
   };
-  const update = () => {
-    frame = 0;
-    if (!pane.isConnected) return;
-    if (dirty) measure();
-    const atStart = scroll.scrollTop <= 1;
-    const readingLine = scroll.scrollTop + 2;
-    let low = 0, high = rows.length;
-    while (low < high) {
-      const middle = (low + high) >>> 1;
-      if (rows[middle].top <= readingLine) low = middle + 1; else high = middle;
-    }
-    const current = rows[Math.max(0, low - 1)];
-    const path = current ? pathFor(current.id) : [];
-    nav.dataset.currentNode = current?.id || '';
-    const hidden = atStart || !current;
-    const focused = nav.contains(document.activeElement) ? document.activeElement.dataset.flowNavId || 'overflow' : null;
-    bar.hidden = hidden;
-    const width = bar.clientWidth;
-    const narrow = width < 480;
-    const shown = hidden ? [] : path.length > (narrow ? 2 : 4)
-      ? (width < 220 ? [null, path.at(-1)] : [path[0], null, ...(narrow ? path.slice(-1) : path.slice(-2))]) : path;
-    const surface = shellOverlay()?.querySelector('.flow-navigation-menu');
-    const stale = surface && (!shown.includes(null) || surface.dataset.flowTaskId !== taskId || surface.dataset.flowPath !== pathSignature(path));
-    const returnPathFocus = stale && surface.contains(document.activeElement);
-    if (stale) shellCloseOverlay({ restoreFocus: false });
-    progress.classList.toggle('is-hidden', !hidden);
-    if (hidden && (focused || returnPathFocus)) optionsButton.focus({ preventScroll: true });
-    const next = pathSignature(shown);
-    if (next === signature && !returnPathFocus) return;
-    signature = next;
-    nav.innerHTML = shown.length ? shown.map((node, index) => `${index ? shellIcon('chevron') : ''}${node
-      ? `<button type="button" data-flow-nav-id="${escAttr(node.id)}" title="${escAttr(node.title)}"${node.id === current.id ? ' aria-current="location"' : ''}>${esc(node.title || '未命名节点')}</button>`
-      : `<button type="button" data-flow-nav-overflow aria-haspopup="dialog" aria-expanded="${Boolean(surface?.isConnected)}" aria-label="查看完整节点路径" title="查看完整节点路径">${shellIcon('more')}</button>`}`).join('')
-      : '';
-    if (!hidden && (focused || returnPathFocus)) {
-      const match = focused && nav.querySelector(`[data-flow-nav-id="${CSS.escape(focused)}"]`);
-      (match || nav.querySelector('[data-flow-nav-overflow]') || nav.querySelector('button'))?.focus({ preventScroll: true });
-    }
-    if (restoreFocus) {
-      if (restoreFocus.revision === renderViewportEpoch && document.activeElement === document.body) nav.querySelector(restoreFocus.selector)?.focus({ preventScroll: true });
-      restoreFocus = null;
-    }
-  };
-  const schedule = (invalidate = false) => {
-    dirty ||= invalidate;
-    if (!frame) frame = requestAnimationFrame(update);
-  };
+
   const navigate = id => {
-    if (!pane.isConnected || shellActiveTask()?.id !== taskId || !task()) return;
-    const path = shellNodePath(task(), id);
-    if (!path.length) { shellCloseOverlay(); return; }
-    if (shellOverlayDismissBlocked()) return;
+    const record = task();
+    if (!pane.isConnected || !record || shellOverlayDismissBlocked()) return;
+    const path = shellNodePath(record, id);
+    if (!path.length) return;
     shellCloseOverlay({ restoreFocus: false });
-    let row = [...outline.querySelectorAll('.flow-row[data-node-id]')].find(row => row.dataset.nodeId === id && !row.closest('[inert]'));
-    if (!row) {
-      // A completed ancestor may be hidden by a filter while its unfinished
-      // descendants are visible. An explicit jump reveals that ancestor.
-      const node = path.at(-1);
-      if (node.status === 'done') shellHideCompletedNodes = false;
-      if (shellReviewOnly && !shellFlowHasReview(node)) shellReviewOnly = false;
-      path.slice(0, -1).forEach(node => { node.collapsed = false; });
-      render();
-      requestAnimationFrame(() => {
-        if (shellActiveTask()?.id === taskId) shellFlowNavigationRuntime?.navigate(id);
-      });
-      return;
-    }
-    const target = row.querySelector('.node-title, [data-shell-node-rename]');
-    const targetRect = target?.getBoundingClientRect() || row.getBoundingClientRect();
-    const bounds = scroll.getBoundingClientRect();
-    scroll.scrollTo({ top: row.getBoundingClientRect().top - bounds.top + scroll.scrollTop,
-      left: Math.max(0, scroll.scrollLeft + targetRect.left - bounds.left - 24), behavior: 'instant' });
-    target?.focus({ preventScroll: true });
-    schedule();
+    const node = path.at(-1);
+    const outsideBranch = state.flowFocusBranchNodeId && !path.some(ancestor => ancestor.id === state.flowFocusBranchNodeId);
+    const hidden = !shellFlowNodeVisible(node);
+    const needsRender = outsideBranch || hidden || path.slice(0, -1).some(ancestor => ancestor.collapsed);
+    if (outsideBranch) state.flowFocusBranchNodeId = "";
+    if (node.status === "done" && hidden) shellHideCompletedNodes = false;
+    if (shellReviewOnly && !shellFlowHasReview(node)) shellReviewOnly = false;
+    path.slice(0, -1).forEach(ancestor => { ancestor.collapsed = false; });
+    shellFinishNodeConclusionEdit(true);
+    shellSelectFlowNode(id);
+    if (needsRender) render();
+    const runtime = shellFlowNavigationRuntime;
+    requestAnimationFrame(() => {
+      if (state.activeTaskId === taskId && state.selectedNodeId === id) runtime?.reveal(id);
+    });
   };
+
   const openPath = trigger => {
-    const path = pathFor(nav.dataset.currentNode);
-    const surface = shellMountSurface(`<section class="surface-popover flow-path-menu flow-navigation-menu" role="dialog" aria-label="完整节点路径">${shellSurfaceHeader('节点路径')}${path.map((node, index) => `<button class="flow-result" type="button" data-flow-nav-id="${escAttr(node.id)}"><small>第 ${index + 1} 层</small><strong>${esc(node.title)}</strong></button>`).join('')}</section>`, trigger, 340);
+    const record = task();
+    if (!record) return;
+    const path = shellNumberedNodePath(record, nav.dataset.currentNode);
+    const surface = shellMountSurface(`<section class="surface-popover flow-path-menu flow-navigation-menu" role="dialog" aria-label="完整节点路径">
+      ${shellSurfaceHeader("节点路径")}${path.map(({ node, number }) => `<button class="flow-result" type="button" data-flow-nav-id="${escAttr(node.id)}"><small>${esc(number)}</small><strong>${esc(node.title)}</strong></button>`).join("")}</section>`, trigger, 340);
     if (!surface) return;
     surface.dataset.flowTaskId = taskId;
-    surface.dataset.flowPath = pathSignature(path);
-    surface.dataset.returnFocus = '[data-flow-nav-overflow]';
-    surface.addEventListener('click', event => {
-      const button = event.target.closest('[data-flow-nav-id]');
+    surface.dataset.returnFocus = "[data-flow-nav-overflow]";
+    surface.addEventListener("click", event => {
+      const button = event.target.closest("[data-flow-nav-id]");
       if (!button) return;
-      event.preventDefault(); event.stopPropagation();
-      shellFlowNavigationRuntime?.navigate(button.dataset.flowNavId);
+      event.stopPropagation();
+      navigate(button.dataset.flowNavId);
     });
   };
-  nav.addEventListener('click', event => {
-    const button = event.target.closest('[data-flow-nav-id], [data-flow-nav-overflow]');
-    if (!button || shellOverlayDismissBlocked()) return;
-    event.preventDefault(); event.stopPropagation();
-    if (button.hasAttribute('data-flow-nav-id')) navigate(button.dataset.flowNavId);
-    else openPath(button);
-  }, { signal });
-  scroll.addEventListener('scroll', () => schedule(), { passive: true, signal });
-  const resized = new ResizeObserver(() => schedule(true));
-  resized.observe(scroll); resized.observe(outline); resized.observe(toolbar);
-  const mutated = new MutationObserver(() => schedule(true));
-  mutated.observe(outline, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class', 'style', 'inert'] });
-  shellFlowNavigationRuntime = { pane, navigate, refresh: () => schedule(true), destroy() {
-    controller.abort(); resized.disconnect(); mutated.disconnect();
-    if (frame) cancelAnimationFrame(frame);
+
+  bar.addEventListener("click", async event => {
+    const button = event.target.closest("button");
+    const record = task();
+    if (!button || !record || shellOverlayDismissBlocked()) return;
+    event.stopPropagation();
+    if (button.dataset.flowNavId) return navigate(button.dataset.flowNavId);
+    if (button.hasAttribute("data-flow-nav-overflow")) return openPath(button);
+    const action = button.dataset.flowPathAction;
+    if (action === "review") {
+      const next = shellNodeList(record).find(node => node.status === "review");
+      if (next) navigate(next.id);
+    } else if (action === "root" || action === "branch") {
+      shellFinishNodeConclusionEdit(true);
+      const branch = action === "branch" && !state.flowFocusBranchNodeId ? findNode(record.nodes, button.dataset.nodeId) : null;
+      state.flowFocusBranchNodeId = branch?.id || "";
+      if (action === "root") shellSelectFlowNode("");
+      if (branch) branch.collapsed = false;
+      render();
+      const selected = state.selectedNodeId;
+      const runtime = shellFlowNavigationRuntime;
+      requestAnimationFrame(() => {
+        if (state.activeTaskId !== taskId) return;
+        if (selected) runtime?.reveal(selected);
+        else {
+          const bar = document.querySelector("#flowPathbar");
+          if (bar) bar.closest(".flow-scroll").scrollTop = 0;
+          (bar?.querySelector("button") || document.querySelector(".flow-options-trigger"))?.focus({ preventScroll: true });
+        }
+      });
+    } else if (action === "copy") {
+      const path = shellNumberedNodePath(record, nav.dataset.currentNode).map(({ node, number }) => `${number} ${node.title || "未命名节点"}`).join(" / ");
+      if (!path) return;
+      try {
+        await navigator.clipboard.writeText(path);
+        shellToast("已复制节点路径");
+      } catch {
+        showWorkspaceError("无法写入剪贴板，请重试。");
+      }
+    }
+  }, { signal: controller.signal });
+  shellFlowNavigationRuntime = { pane, navigate, reveal, refresh, destroy() {
+    controller.abort();
+    clearTimeout(flashTimer);
   } };
-  schedule(true);
+  refresh();
 }
 
 // ------------------------------------------------------------
@@ -2470,6 +2459,9 @@ async function shellAction(data, event) {
       } catch { shellToast("无法写入剪贴板"); }
       return true;
     }
+    case "undo-task-activity":
+      await shellUndoTaskActivity();
+      return true;
     case "show-task-history":
       shellCloseTaskMenu();
       state.taskPane = "history";
@@ -2566,7 +2558,8 @@ async function shellAction(data, event) {
       return true;
     case "set-all-nodes-collapsed":
       if (!task) return true;
-      setAllNodesCollapsed(task.id, data.value === "true");
+      const branch = state.flowFocusBranchNodeId && findNode(task.nodes, state.flowFocusBranchNodeId);
+      setAllNodesCollapsed(task.id, data.value === "true", branch ? [branch] : task.nodes);
       save();
       return true;
     case "select-flow-node":
