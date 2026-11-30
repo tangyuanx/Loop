@@ -11,18 +11,6 @@
 //   DRAFT / SAVED / DIRTY / EXTERNAL_CHANGED / FILE_MISSING / READ_ONLY
 // ============================================================
 
-(function installKnowledgeFooterNoticeStyles() {
-  const id = "loop-knowledge-footer-notice";
-  if (!document.head || typeof document.getElementById !== "function" || document.getElementById(id)) return;
-  const style = document.createElement("style");
-  style.id = id;
-  style.textContent = `
-.knowledge-feature-caution {flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; color: #ad6262; font-size: calc(10px * var(--font-scale,1)); font-weight: 400;}
-:root[data-theme="dark"] .knowledge-feature-caution {color: #cc8c8c;}
-`;
-  document.head.appendChild(style);
-})();
-
 Object.assign(SHELL_ICON_PATHS, {
   knowledgeTable: "M3 3h18v18H3zM3 9h18M9 3v18",
   knowledgeCode: "m8 7-5 5 5 5m8-10 5 5-5 5m-2-14-4 18",
@@ -123,10 +111,21 @@ function knowledgeRelativePath(note) {
   return LoopKnowledgeCore.relativePathBetween(directory,filePath,desktopPlatform) || filePath.split('/').at(-1);
 }
 
-async function knowledgeCopyPath(note) {
+async function knowledgeRevealFile(note) {
+  const path = note?.knowledgeNote?.filePath;
+  if (!path) return;
   try {
-    await navigator.clipboard.writeText(knowledgeRelativePath(note));
-    shellToast('已复制相对路径');
+    if (await desktopKnowledgeFile?.reveal?.(path)) return;
+  } catch { /* The desktop file service may be unavailable. */ }
+  showWorkspaceError('无法显示笔记文件');
+}
+
+async function knowledgeCopyPath(note, absolute = false) {
+  const path = absolute ? note.knowledgeNote?.filePath : knowledgeRelativePath(note);
+  if (!path) return;
+  try {
+    await navigator.clipboard.writeText(path);
+    shellToast(absolute ? '已复制绝对路径' : '已复制相对路径');
   } catch {
     shellToast('无法复制笔记路径');
   }
@@ -210,13 +209,10 @@ function renderKnowledgeDocument(task, owner, tabs = true) {
             </div>
           </div>
         </div>
-      <footer class="knowledge-footer">
-        <span class="kn-save-receipt" role="status" data-kn-receipt>正在读取保存状态…</span>
-        <div class="knowledge-footer-meta">
-          <span data-kn-mode-status></span>
-        </div>
+      <div class="kn-save-feedback">
+        <span class="kn-save-receipt" role="status" data-kn-receipt hidden></span>
         <button class="button" type="button" data-note-save data-action="save-knowledge" data-task-id="${escAttr(task.id)}" title="保存笔记">${shellIcon("check")}保存</button>
-      </footer>
+      </div>
       </div>
     </section>`;
 }

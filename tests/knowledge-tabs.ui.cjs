@@ -177,11 +177,23 @@ async function until(check) {
       assert.equal(await input.inputValue(), '笔记标题已修改');
       await page.keyboard.press('Escape');
       await page.waitForFunction(() => document.activeElement.dataset.knDocument === 'main');
+      await tab('draft').click();
+      await active('draft');
       await tab('main').click({button:'right'});
       const menu=page.getByRole('menu',{name:'笔记页签操作'});
-      await menu.getByRole('menuitem',{name:'复制相对路径'}).click();
-      await page.getByText('已复制相对路径',{exact:true}).waitFor();
-      assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),'笔记标题已修改.md');
+      await menu.getByRole('menuitem',{name:'复制绝对路径'}).click();
+      await page.getByText('已复制绝对路径',{exact:true}).waitFor();
+      assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),renamedPath);
+      await app.evaluate(({shell})=>{shell.showItemInFolder=file=>{globalThis.__revealedTabFile=file;};});
+      await tab('main').click({button:'right'});
+      await menu.getByRole('menuitem',{name:'打开所在文件夹'}).click();
+      await until(async()=>await app.evaluate(()=>globalThis.__revealedTabFile)===renamedPath);
+      await active('draft');
+      await tab('draft').click({button:'right'});
+      for(const name of ['复制绝对路径','打开所在文件夹']) assert.ok(await menu.getByRole('menuitem',{name}).isDisabled());
+      await page.keyboard.press('Escape');
+      await tab('main').click();
+      await active('main');
     });
     await test('equal tab widths and themed document surfaces', async () => {
       const samples = [];

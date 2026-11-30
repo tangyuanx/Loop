@@ -56,7 +56,9 @@ function neutral(css,label) {
   await wb.mode(p,'edit');
   await p.keyboard.press('ControlOrMeta+/');
   await p.waitForFunction(()=>knowledgeCurrentEntry()?.mode==='source');
-  assert.equal(await p.locator('[data-kn-mode-status]').innerText(),'源码');
+  await wb.more(p);
+  assert.equal(await p.locator('[data-wb-mode=source]').getAttribute('aria-checked'),'true');
+  await p.keyboard.press('Escape');
   await p.keyboard.press('ControlOrMeta+/');
   await p.waitForFunction(()=>knowledgeCurrentEntry()?.mode==='edit');
   await p.locator('[data-wb-action="focus"]').click();assert.equal(await p.locator('.navigation').isVisible(),false);await p.keyboard.press('Escape');assert.equal(await p.locator('.navigation').isVisible(),true);

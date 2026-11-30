@@ -62,7 +62,6 @@ function knowledgeActivateSide(side) {
   }
   if (changed) { knowledgeResourceEpoch++; save(); }
   knowledgeSyncFocus();
-  knowledgeUpdateModeStatus();
   for (const binding of knowledgeToolbarBindings.values()) binding.schedule();
   if (changed) knowledgeQueueConflictPrompt();
 }
@@ -176,7 +175,6 @@ function knowledgeBindSplit() {
     const next=Math.max(.26,Math.min(.74,ratio));
     layout.style.setProperty('--kn-left',next*100+'%');
     divider.setAttribute('aria-valuenow',String(Math.round(next*100)));
-    knowledgeUpdateModeStatus(next);
     return next;
   };
   const commit = ratio => {
@@ -251,11 +249,13 @@ document.addEventListener('contextmenu',event=>{
   const note=knowledgeFindDocument(tab.dataset.knDocument);if(!note)return;
   const split=knowledgeSplitLayout(),other=split?.leftTabs.includes(note.id)?'right':'left';
   const multiple=state.knowledgeWorkspace.openIds.length>1, noteId=escAttr(note.id);
+  const unbound=note.knowledgeNote?.filePath?'':'disabled title="请先将笔记保存为文件"';
   const menu=shellMountSurface(`<div class="surface-popover kn-split-menu" role="menu" aria-label="笔记页签操作">
     <button type="button" class="button" role="menuitem" data-kn-tab-action="rename">重命名 <small>双击</small></button>
     ${multiple?`<button type="button" class="button" role="menuitem" data-kn-split-note="${noteId}" data-side="left">在左侧分屏打开</button><button type="button" class="button" role="menuitem" data-kn-split-note="${noteId}" data-side="right">在右侧分屏打开</button>`:''}
     ${split?`<button type="button" class="button" role="menuitem" data-kn-move-tab="${noteId}" data-side="${other}">移动到${other==='left'?'左':'右'}栏</button><button type="button" class="button" role="menuitem" data-kn-layout="merge">合并为单栏</button>`:''}
-    <button type="button" class="button" role="menuitem" data-kn-tab-action="copy-path">复制相对路径</button>
+    <button type="button" class="button" role="menuitem" data-kn-tab-action="reveal-file" ${unbound || (!desktopKnowledgeFile?.reveal ? 'disabled' : '')}>打开所在文件夹</button>
+    <button type="button" class="button" role="menuitem" data-kn-tab-action="copy-path" ${unbound}>复制绝对路径</button>
     <div class="menu-divider"></div>
     ${multiple?'<button type="button" class="button" role="menuitem" data-kn-tab-action="close-others">关闭其他页签</button>':''}
     <button type="button" class="button" role="menuitem" data-kn-tab-action="close">关闭页签</button></div>`,tab,210);
@@ -267,9 +267,10 @@ document.addEventListener('contextmenu',event=>{
   menu.addEventListener('click',click=>{
     const action=click.target.closest('[data-kn-tab-action]')?.dataset.knTabAction;
     if(!action)return;
-    shellCloseOverlay({restoreFocus:action==='copy-path'});
+    shellCloseOverlay({restoreFocus:action==='copy-path'||action==='reveal-file'});
     if(action==='rename')knowledgeRename(note,tab);
-    if(action==='copy-path')void knowledgeCopyPath(note);
+    if(action==='copy-path')void knowledgeCopyPath(note,true);
+    if(action==='reveal-file')void knowledgeRevealFile(note);
     if(action==='close')knowledgeRequestClose(note.id,tab);
     if(action==='close-others')knowledgeCloseOtherTabs(note);
   });
@@ -404,7 +405,7 @@ function knowledgeScheduleResourceView() {
 }
 function knowledgeBindResources() {
   const surface=document.querySelector('.knowledge-note-surface'),item=knowledgeActiveResource();
-  for(const el of surface?.querySelectorAll(':scope > .knowledge-body,:scope > .knowledge-note-actions,:scope > .knowledge-footer,:scope > .kn-empty-document')||[])el.toggleAttribute('hidden',Boolean(item));
+  for(const el of surface?.querySelectorAll(':scope > .knowledge-body,:scope > .knowledge-note-actions,:scope > .kn-save-feedback,:scope > .kn-empty-document')||[])el.toggleAttribute('hidden',Boolean(item));
   let panel=surface?.querySelector('.kn-resource');
   if(!item)panel?.remove();
   else if(surface&&panel?.dataset.resourceId!==item.id){
@@ -439,34 +440,6 @@ window.addEventListener('keydown',event=>{if(event.key==='BrowserBack'&&state.ta
 window.addEventListener('resize',knowledgeScheduleResourceView);document.addEventListener('scroll',knowledgeScheduleResourceView,true);
 if(typeof MutationObserver==='function')new MutationObserver(knowledgeScheduleResourceView).observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['class','hidden']});
 
-function knowledgeToolbarContentUnder(actions, surface) {
-  const body=surface.querySelector('.knowledge-body'),content=body?.querySelector('.knowledge-rich-host');
-  if(!content)return false;
-  const bounds=actions.getBoundingClientRect(),viewport=body.getBoundingClientRect();
-  const hit={left:Math.max(bounds.left,viewport.left),right:Math.min(bounds.right,viewport.right),top:Math.max(bounds.top,viewport.top),bottom:Math.min(bounds.bottom,viewport.bottom)};
-  if(hit.right<=hit.left||hit.bottom<=hit.top)return false;
-  const intersects=rect=>rect.width>0&&rect.height>0&&rect.right>hit.left&&rect.left<hit.right&&rect.bottom>hit.top&&rect.top<hit.bottom;
-  for(const block of content.querySelectorAll('table,pre,img,.kn-mermaid,.kn-callout,.kn-frontmatter,.kn-embed,hr')){
-    if(block.getClientRects().length&&intersects(block.getBoundingClientRect()))return true;
-  }
-  // A CodeMirror line spans the whole column even when its text is short.
-  // Measure painted text ranges, so empty space never raises the toolbar.
-  const roots=content.querySelectorAll('.cm-line,.kn-reading>*,[contenteditable="true"]>*,.kn-live-widget');
-  const visited=new Set(),range=document.createRange();
-  for(const root of roots){
-    if(!intersects(root.getBoundingClientRect()))continue;
-    const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let node;
-    while((node=walker.nextNode())){
-      if(visited.has(node)||!node.nodeValue.trim()||node.parentElement.closest('button,svg,script,style,[hidden]'))continue;
-      visited.add(node);
-      if(getComputedStyle(node.parentElement).visibility==='hidden')continue;
-      range.selectNodeContents(node);
-      for(const rect of range.getClientRects())if(intersects(rect))return true;
-    }
-  }
-  return false;
-}
-
 function knowledgeBindToolbar() {
   for (const [surface, old] of knowledgeToolbarBindings) if (!surface.isConnected) {
     old.resize.disconnect();old.mutations.disconnect();old.controller.abort();cancelAnimationFrame(old.frame);
@@ -488,8 +461,6 @@ function knowledgeBindToolbar() {
       const task=knowledgeFindDocument(taskId);
       if(task)knowledgeUpdateOutlineActive(task);
     }
-    const footer=surface.querySelector('.knowledge-footer-meta');
-    if(footer)footer.toggleAttribute('data-over-content',knowledgeToolbarContentUnder(footer,surface));
   };
   const schedule=()=>{if(!binding.frame)binding.frame=requestAnimationFrame(update);};
   const resize=new ResizeObserver(schedule),mutations=new MutationObserver(schedule);
@@ -1252,17 +1223,6 @@ function knowledgeUpdateChrome(task) {
   pane.querySelector('[data-note-recovery]')?.remove();
 }
 
-function knowledgeUpdateModeStatus(ratio) {
-  const split=knowledgeSplitLayout(),mod=/Mac/.test(navigator.platform)?'⌘':'Ctrl+';
-  for(const target of document.querySelectorAll('[data-kn-mode-status]')){
-    const side=target.closest('[data-kn-side]')?.dataset.knSide;
-    const mode=shellKnowledgeMode(target.closest('.knowledge-pane').dataset.taskId);
-    const percent=Math.round((ratio??split?.ratio??.5)*100);
-    const label={edit:'富文本',source:'源码',preview:'阅读'}[mode];
-    target.textContent=side?`分屏 ${percent}/${100-percent} · ${side==='left'?'左栏':'右栏'} · ${label}`:label;
-    target.title=`${mod}F 查找 · ${mod}/ 切换富文本与源码 · ${mod}Shift+F 专注`;
-  }
-}
 // Names used by the old draft hooks now have one implementation and one state.
 function note23EvaluateDraft(task) { knowledgeUpdateChrome(task); }
 function note23UpdateChrome(task) { knowledgeUpdateChrome(task); }
@@ -1919,7 +1879,6 @@ shellBindKnowledge = function() {
   knowledgeBindResources();
   knowledgeBindSplit();
   knowledgeSyncFocus();
-  knowledgeUpdateModeStatus();
   const task=knowledgeActiveDocument();if(!task||!document.querySelector('.knowledge-pane'))return;
   for(const pane of document.querySelectorAll('.knowledge-pane[data-task-id]')){
     const note=knowledgeFindDocument(pane.dataset.taskId);if(!note)continue;

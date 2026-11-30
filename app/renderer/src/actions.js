@@ -3171,8 +3171,7 @@ async function shellAction(data, event) {
       shellKnowledgeFileInfo(knowledgeActiveDocument());
       return true;
     case "reveal-knowledge-file": {
-      const filePath = knowledgeActiveDocument()?.knowledgeNote?.filePath;
-      if (filePath && !await desktopKnowledgeFile?.reveal?.(filePath)) showWorkspaceError("无法显示当前笔记文件");
+      await knowledgeRevealFile(knowledgeActiveDocument());
       shellCloseOverlay();
       return true;
     }

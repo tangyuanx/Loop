@@ -153,9 +153,14 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     assert.equal(await p.evaluate(() => state.selectedNodeId), created);
     await p.keyboard.press('Shift+Tab');
     const originalIndex = await p.evaluate(id => shellActiveTask().nodes.findIndex(node => node.id === id), created);
+    // Both moves offer Undo, but only after the disk acknowledges each move.
+    assert.equal(await p.evaluate(()=>flushSave()),true);
+    const previousUndo=await p.evaluateHandle(()=>recovery26Undo);
     await p.keyboard.press('Alt+ArrowUp');
     assert.equal(await p.evaluate(id => shellActiveTask().nodes.findIndex(node => node.id === id), created), originalIndex - 1);
-    await p.locator('[data-recovery26="undo"]').click();
+    await p.waitForFunction(previous=>Boolean(recovery26Undo)&&recovery26Undo!==previous,previousUndo);
+    await previousUndo.dispose();
+    await p.locator('.workspace-feedback').filter({hasText:'已移动节点'}).locator('[data-recovery26="undo"]').click();
     await p.waitForFunction(({ id, index }) => shellActiveTask().nodes[index].id === id, { id: created, index: originalIndex });
     await title(created).click();
     const next = await p.evaluate(id => shellVisibleFlowTitles()[shellVisibleFlowTitles().findIndex(el => el.dataset.nodeId === id) + 1].dataset.nodeId, created);

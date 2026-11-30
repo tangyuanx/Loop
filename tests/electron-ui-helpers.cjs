@@ -49,7 +49,11 @@ async function resizeRepositoryWindow(app, page, width, height) {
       void window.webContents.executeJavaScript(`globalThis.loopTestWindowResize = ${JSON.stringify({ sequence, nativeSize })}`);
     }, 50);
     return true;
-  }, { size: [width, height], sequence });
+  }, { size: [width, height], sequence }).catch(error => {
+    // Windows can discard the inspector reply during a native resize. The
+    // renderer acknowledgement below, not that reply, proves this call ran.
+    if (!error.message.includes('Resulting promise was garbage collected')) throw error;
+  });
   await page.waitForFunction(sequence => globalThis.loopTestWindowResize?.sequence === sequence, sequence);
   return page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
     resolve({ nativeSize: globalThis.loopTestWindowResize.nativeSize, viewport: [innerWidth, innerHeight] });
