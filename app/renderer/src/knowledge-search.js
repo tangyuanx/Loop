@@ -146,7 +146,7 @@ export class KnowledgeFind {
       <button type="button" name="next" aria-label="下一处匹配" title="下一处匹配（Enter）">${icon('down')}</button>
       <button type="button" name="close" aria-label="关闭查找" title="关闭查找（Esc）">${icon('close')}</button>
     </div><div class="kn-replace-row" hidden>
-      <input type="text" name="replace" aria-label="替换为" placeholder="替换为" autocomplete="off" spellcheck="false"/>
+      <div class="kn-find-field"><input type="text" name="replace" aria-label="替换为" placeholder="替换为" autocomplete="off" spellcheck="false"/></div>
       <button type="button" name="replaceNext" title="替换当前匹配">替换</button><button type="button" name="replaceAll">全部替换</button>
     </div>`;
     this.input=this.dom.querySelector('[name=search]');this.replacement=this.dom.querySelector('[name=replace]');this.count=this.dom.querySelector('output');

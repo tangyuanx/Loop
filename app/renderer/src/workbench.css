@@ -32,7 +32,7 @@ body .workspace .knowledge-header .tabs-bar{border:0;padding:0;gap:22px;min-heig
 .wb-submenu{width:200px!important;z-index:1001}
 .wb-menu-list{max-height:calc(100vh - 30px);overflow:auto}
 .wb-menu:focus{outline:none}
-.wb-menu button[role=menuitem]{width:100%;display:flex;align-items:center;justify-content:flex-start;gap:8px;padding:6px 9px;min-height:30px;font:var(--type-12)/1.45 var(--sans);border:0;border-radius:5px;white-space:nowrap;background:transparent;color:var(--text)}
+.wb-menu button:is([role=menuitem],[role=menuitemradio]){width:100%;display:flex;align-items:center;justify-content:flex-start;gap:8px;padding:6px 9px;min-height:30px;font:var(--type-12)/1.45 var(--sans);border:0;border-radius:5px;white-space:nowrap;background:transparent;color:var(--text)}
 .wb-menu button>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .wb-menu button>svg{margin-left:auto;width:13px;height:13px;color:var(--secondary)}
 .wb-menu kbd{border:0;padding:0;margin-left:auto;font-family:var(--font-mono);font-size:var(--type-11);color:var(--workspace-muted);white-space:nowrap}

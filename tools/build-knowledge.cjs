@@ -2,7 +2,7 @@ const esbuild = require('esbuild');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 (async () => {
-  await esbuild.build({entryPoints:['app/renderer/src/knowledge-editor.entry.js'], bundle:true, minify:true,
+  await esbuild.build({entryPoints:['app/renderer/src/knowledge-tiptap.entry.js'], bundle:true, minify:true,
     // Keep generated multiline strings escaped, so rebuilt vendor code has no
     // incidental end-of-line spaces (without editing generated assets by hand).
     supported:{'template-literal':false},

@@ -110,9 +110,12 @@ async function exportedWindow(file, fn) {
             throw Error('Missing rendered text: '+value);
           }
           const image=root.querySelector('img[alt="终端截图"]'),r=image.getBoundingClientRect();
+          const inlineImage=root.querySelector('img[alt="行内图标"]').getBoundingClientRect();
           return {lines:['测试第一行','测试第二行','测试第三行','现在在哪里？','测试第四行','测试第五行'].map(text),
             image:{left:r.left,top:r.top,bottom:r.bottom,width:r.width,height:r.height},
-            inline:[text('同行图片'),text('后面文字')],breaks:root.querySelectorAll('br').length};
+            inline:[text('同行图片'),text('后面文字')],
+            inlineImage:{left:inlineImage.left,top:inlineImage.top,right:inlineImage.right,bottom:inlineImage.bottom,width:inlineImage.width},
+            breaks:root.querySelectorAll('br').length};
         });
       }
       function separated(result) {
@@ -121,13 +124,20 @@ async function exportedWindow(file, fn) {
         assert.ok(result.lines[3].top>=result.image.bottom-1,'text after an image begins on the next line');
         assert.ok(Math.abs(result.lines[0].left-result.image.left)<2,'standalone image aligns with text');
         assert.ok(Math.abs(result.inline[0].top-result.inline[1].top)<2,'same-source-line image and text remain inline');
+        assert.ok(result.image.width>0&&result.image.height>0&&result.inlineImage.width>0,'both attachments have a visible size');
+        assert.ok(result.inline[0].left<result.inlineImage.left&&result.inlineImage.right<=result.inline[1].left+1&&
+          result.inlineImage.top<result.inline[0].bottom&&result.inlineImage.bottom>result.inline[0].top,'the inline attachment renders between both text fragments');
       }
       for(const theme of ['light','dark'])for(const size of [[1024,820],[1440,960]]){
         await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(...size),size);
         await page.evaluate(theme=>{state.theme=theme;render();},theme);
         for(const value of ['edit','preview']){
-          await mode(value);const scope=value==='edit'?'.cm-content':'.kn-reading';
-          await page.waitForFunction(scope=>{const img=document.querySelector(scope+' img[alt="终端截图"]');return img?.complete&&img.naturalWidth>0},scope);
+          await mode(value);const scope=value==='edit'?'.kn-tiptap-content':'.kn-reading';
+          await page.locator(scope).waitFor();
+          await page.waitForFunction(scope=>['终端截图','行内图标'].every(alt=>{
+            const img=document.querySelector(`${scope} img[alt="${alt}"]`);
+            return img?.complete&&img.naturalWidth>0;
+          }),scope);
           const result=await layout(scope);await shot(`E11-${theme}-${size[0]}-${value}`);separated(result);
           assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),lineBreaks);
           observations.push({theme,width:size[0],mode:value,...result});
@@ -155,7 +165,16 @@ async function exportedWindow(file, fn) {
         assert.ok(result.top>=result.texts.find(r=>r.label==='测试第三行').bottom-1);assert.ok(result.texts.find(r=>r.label==='现在在哪里？').top>=result.bottom-1);
         await tab.screenshot({path:path.join(out,'E11-export-html.png'),fullPage:true});
       });
-      await mode('source');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),lineBreaks);
+      await mode('source');
+      const sourceContent=page.locator('.kn-tiptap-source .cm-content');
+      await sourceContent.press('ControlOrMeta+a');
+      const selectedSource=await sourceContent.evaluate(content=>{
+        const {doc,selection:{main}}=knowledgeCurrentEntry().source.state;
+        return {focused:document.activeElement===content,from:main.from,to:main.to,text:doc.sliceString(main.from,main.to)};
+      });
+      const normalized=lineBreaks.replace(/\r\n/g,'\n');
+      assert.deepEqual(selectedSource,{focused:true,from:0,to:normalized.length,text:normalized});
+      assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),lineBreaks);
       assert.equal((await page.evaluate(()=>saveKnowledgeTask('f'))).success,true);assert.equal(await fs.readFile(linesFile,'utf8'),lineBreaks);
       return {observations,structures,outputs,sourceUnchanged:true};
     });
@@ -197,252 +216,443 @@ async function exportedWindow(file, fn) {
         assert.equal(data.buttons,0);assert.equal(data.collapsed,0);assert.match(data.embedded,/旧嵌入内容/);assert.equal(data.ending,true);return {...data,requests};
       });await json('rich-offline-observation',observation);return {outputs,observation};
     });
-    /* 使用性回归：点击必须落在用户看到的那一行。判据不取自 CodeMirror 的
-       高度图（它正是可能出错的一方），而是 DOM 真值：caretRangeFromPoint →
-       posAtDOM 得到的源码行。块级控件（代码块、表格、提示框）与图片附近的
-       行都要覆盖，并且点击点取在行的下半部——这正是"点到某一行、光标却掉到
-       下一行"最容易出现的坐标。 */
-    const clickLine = async (label, side = 'text') => {
-      // The probe must see the line the way the user does: fully on screen. A line
-      // clipped by the footer would make a lower-half click land outside the
-      // editor surface, which says nothing about the editor's own mapping.
-      for (let attempt = 0; attempt < 4; attempt++) {
-        const state = await page.evaluate(label => {
-          const view = knowledgeCurrentEntry().view;
-          const line = [...view.contentDOM.querySelectorAll('.cm-line')].find(el => el.textContent.trim() === label);
-          if (!line) return 'unrendered';
-          const r = line.getBoundingClientRect();
-          const body = (document.querySelector('.knowledge-body') || view.scrollDOM).getBoundingClientRect();
-          return r.top < body.top + 24 || r.bottom > body.bottom - 64 ? 'clipped' : 'visible';
-        }, label);
-        if (state === 'visible') break;
-        await page.evaluate(label => {
-          const entry = knowledgeCurrentEntry(), view = entry.view;
-          const el = [...view.contentDOM.querySelectorAll('.cm-line')].find(line => line.textContent.trim() === label);
-          if (el) { el.scrollIntoView({ block: 'center' }); return; }
-          // A line far outside the rendered viewport is not in the DOM at all:
-          // scroll to its source position so CodeMirror materializes it.
-          const index = view.state.doc.toString().split('\n').findIndex(line => line.trim() === label);
-          if (index >= 0) entry.locate(view.state.doc.line(index + 1).from);
-        }, label);
-        await page.waitForTimeout(180);
+    const richContent = () => page.locator('.kn-tiptap-content');
+    // Markdown soft breaks can put multiple visual lines in one ProseMirror
+    // paragraph. Use the rendered text range to hit the lower half of a line.
+    const lineProbe = async (label, side, scroll) => richContent().evaluate(async (root, { label, side, scroll }) => {
+      const view = knowledgeCurrentEntry().tiptap.view;
+      const body = root.closest('.knowledge-body');
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node; (node = walker.nextNode());) {
+        const offset = node.data.indexOf(label);
+        if (offset < 0) continue;
+        const paragraph = node.parentElement.closest('p');
+        if (!paragraph) continue;
+        const range = document.createRange();
+        range.setStart(node, offset);
+        range.setEnd(node, offset + label.length);
+        let rect = range.getBoundingClientRect();
+        const viewport = body.getBoundingClientRect();
+        const scrollTop = viewport.top + body.clientTop;
+        const top = Math.max(0, scrollTop), bottom = Math.min(innerHeight, scrollTop + body.clientHeight);
+        if (scroll && (rect.top < top + 24 || rect.bottom > bottom - 48)) {
+          body.scrollTo({ top: body.scrollTop + (rect.top + rect.bottom - top - bottom) / 2, behavior: 'instant' });
+        }
+        // Let scroll-driven toolbar and editor layout updates finish before hit-testing.
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        rect = range.getBoundingClientRect();
+        const x = side === 'right' ? paragraph.getBoundingClientRect().right - 14 : rect.left + rect.width / 2;
+        const y = rect.top + rect.height * 0.5;
+        return {
+          x, y, from: view.posAtDOM(node, offset), to: view.posAtDOM(node, offset + label.length),
+          hitLine: rect.width > 0 && range.getClientRects().length === 1 &&
+            rect.top >= top && rect.bottom <= bottom && paragraph.contains(document.elementFromPoint(x, y)) &&
+            (side !== 'right' || x > rect.right),
+        };
       }
-      const box = await page.evaluate(([label, side]) => {
-        const view = knowledgeCurrentEntry().view;
-        const line = [...view.contentDOM.querySelectorAll('.cm-line')].find(el => el.textContent.trim() === label);
-        if (!line) return null;
-        const r = line.getBoundingClientRect(), content = view.contentDOM.getBoundingClientRect();
-        const source = view.state.doc.lineAt(view.posAtDOM(line, 0)).number;
-        const x = side === 'right' ? Math.min(content.right - 14, r.right + 60) : Math.min(r.left + 40, content.right - 24);
-        return { line: source, x, y: r.top + r.height * 0.75, top: r.top, bottom: r.bottom, screenX: x };
-      }, [label, side]);
-      assert.ok(box, `找不到渲染行「${label}」`);
-      const onLine = await page.evaluate(([x, y]) => {
-        const hit = document.elementFromPoint(x, y);
-        return Boolean(hit && (hit.closest('.cm-line') || hit.closest('.cm-content')));
-      }, [box.x, box.y]);
-      assert.ok(onLine, `点击坐标必须仍落在「${label}」这一行的 DOM 上`);
+      throw Error('找不到渲染行「' + label + '」');
+    }, { label, side, scroll });
+    let lastClick = null;
+    const clickLine = async (label, side = 'text', scroll = true) => {
+      const box = await lineProbe(label, side, scroll);
+      assert.ok(box.hitLine, `点击坐标必须落在「${label}」这一行的 DOM 上`);
+      if (lastClick && Date.now() - lastClick.time < 550 && Math.hypot(box.x - lastClick.x, box.y - lastClick.y) < 16) {
+        await page.waitForTimeout(550);
+      }
+      lastClick = { x: box.x, y: box.y, time: Date.now() };
       await page.mouse.click(box.x, box.y);
-      await page.waitForTimeout(150);
-      const actual = await page.evaluate(() => {
-        const entry = knowledgeCurrentEntry(), view = entry.view;
-        const pos = entry.getSelection().start, caret = view.coordsAtPos(pos);
-        return { line: view.state.doc.lineAt(pos).number, caretTop: caret?.top ?? null, caretBottom: caret?.bottom ?? null };
+      // ProseMirror may synchronize the browser selection after the mouse event.
+      try {
+        await page.waitForFunction(({ from, to }) => {
+          const view = knowledgeCurrentEntry()?.tiptap.view;
+          const selection = view?.state.selection;
+          return document.activeElement === view?.dom && selection?.empty && selection.$head.parent.isTextblock &&
+            selection.head >= from && selection.head <= to;
+        }, box, { timeout: 4000 });
+      } catch (err) {
+        const diag = await page.evaluate(({ x, y }) => {
+          const view = knowledgeCurrentEntry()?.tiptap.view;
+          const sel = view?.state.selection;
+          const hit = document.elementFromPoint(x, y);
+          return {
+            active: document.activeElement?.className || document.activeElement?.tagName,
+            hit: hit ? `${hit.tagName}.${hit.className}` : null,
+            head: sel?.head, anchor: sel?.anchor, empty: sel?.empty,
+            parentText: sel?.$head?.parent?.textContent?.slice(0, 30),
+          };
+        }, box);
+        throw new Error(`clickLine(${label}) timeout: box=${JSON.stringify(box)} diag=${JSON.stringify(diag)}`);
+      }
+      const actual = await richContent().evaluate(root => {
+        const view = knowledgeCurrentEntry().tiptap.view;
+        const { selection } = view.state;
+        const caret = view.coordsAtPos(selection.head);
+        return { pos: selection.head, collapsed: selection.empty && selection.$head.parent.isTextblock,
+          focused: document.activeElement === root, top: caret.top, bottom: caret.bottom };
       });
-      assert.equal(actual.line, box.line, `点击「${label}」后光标应落在第 ${box.line} 行，实际第 ${actual.line} 行`);
-      assert.ok(actual.caretTop !== null && actual.caretTop <= box.y + 2 && actual.caretBottom >= box.y - 2,
-        `「${label}」的光标绘制位置（${Math.round(actual.caretTop)}–${Math.round(actual.caretBottom)}）必须与点击位置 ${Math.round(box.y)} 同行`);
-      return { label, side, expected: box.line, actual: actual.line, caret: [Math.round(actual.caretTop), Math.round(actual.caretBottom)], y: Math.round(box.y) };
+      assert.ok(actual.focused && actual.collapsed, `点击「${label}」必须在正文建立编辑光标`);
+      assert.ok(actual.pos >= box.from && actual.pos <= box.to,
+        `「${label}」的光标位置 ${actual.pos} 必须在目标范围 ${box.from}–${box.to} 内`);
+      assert.ok(actual.top <= box.y + 2 && actual.bottom >= box.y - 2,
+        `「${label}」的光标绘制位置 ${actual.top}–${actual.bottom} 必须与点击位置 ${box.y} 同行`);
+      assert.equal(await page.evaluate(() => knowledgeCurrentEntry().getMarkdown()), lineBreaks, '点击本身不得改写源文件');
+
+      const marker = '〔定位〕';
+      const offset = actual.pos - box.from;
+      const expected = label.slice(0, offset) + marker + label.slice(offset);
+      await page.keyboard.insertText(marker);
+      try {
+        await page.waitForFunction(({ from, to, expected }) => {
+          const { doc } = knowledgeCurrentEntry().tiptap.state;
+          return doc.textBetween(from, to) === expected;
+        }, { from: box.from, to: box.to + marker.length, expected });
+        assert.equal(await richContent().getByText(expected, { exact: false }).count(), 1, '输入必须在所点击的行渲染');
+      } finally {
+        await page.keyboard.press('ControlOrMeta+z');
+      }
+      await page.waitForFunction(markdown => knowledgeCurrentEntry().getMarkdown() === markdown, lineBreaks);
+      return { label, side, expectedRange: [box.from, box.to], actual: actual.pos, caret: [actual.top, actual.bottom], y: box.y };
     };
     await test('E13-caret-lands-on-the-clicked-line-below-images-and-blocks', async () => {
       await choose('f'); await mode('edit');
+      await page.waitForFunction(() => {
+        const image = document.querySelector('.kn-tiptap-content img[alt="终端截图"]');
+        return image?.complete && image.naturalWidth > 0;
+      });
       const observations = [];
-      // 图片、表格、代码块之后的行：这些行此前会被块级替换装饰整体上移一行。
       for (const label of ['现在在哪里？', '测试第四行', '测试第五行', '下一行', '下一段', '列表续行', '引用续行', '表格与代码之后', '结束行']) {
-        if (!await page.locator('.cm-content').getByText(label, { exact: true }).count()) continue;
         observations.push(await clickLine(label));
       }
-      for (const label of ['测试第五行', '列表续行', '表格与代码之后']) {
-        if (!await page.locator('.cm-content').getByText(label, { exact: true }).count()) continue;
-        observations.push(await clickLine(label, 'right'));
-      }
-      // 图片所在行之后的第一行正文，必须仍能点中它自己。
-      assert.ok(observations.length >= 9, '点击探针过少，说明目标行没有渲染出来');
-      assert.equal(await page.evaluate(() => knowledgeCurrentEntry().getMarkdown()), lineBreaks, '点击本身不得改写源文件');
+      for (const label of ['测试第五行', '列表续行', '表格与代码之后']) observations.push(await clickLine(label, 'right'));
+      assert.equal(observations.length, 12);
+      assert.equal(await page.evaluate(() => knowledgeCurrentEntry().getMarkdown()), lineBreaks);
       return observations;
     });
-    /* 滚动之后重建视口装饰，是这个编辑器另一处高风险路径：控件在视口内重新生成，
-       高度图与 DOM 更容易错位。判据同上，全部使用 DOM 真值。 */
     await test('E14-caret-follows-the-clicked-line-after-scrolling', async () => {
       await choose('f'); await mode('edit');
       const body = page.locator('.knowledge-body');
-      await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
-      await page.waitForTimeout(900);
-      const visible = await page.evaluate(() => {
-        const view = knowledgeCurrentEntry().view;
-        const content = view.contentDOM.getBoundingClientRect();
-        const widgets = [...view.contentDOM.querySelectorAll('.kn-live-widget')].map(w => w.getBoundingClientRect());
-        return [...view.contentDOM.querySelectorAll('.cm-line')]
-          .map(el => ({ el, text: el.textContent.trim(), r: el.getBoundingClientRect() }))
-          .filter(({ el, text, r }) => text.length > 1 && r.height > 8 && r.top > content.top + 30 && r.bottom < content.bottom - 70 &&
-            !el.querySelector('.kn-live-widget,input,img,.kn-task-box'))
-          // Lines below a rendered block are exactly the ones the height map
-          // used to misplace after the viewport rebuilt while scrolling.
-          .filter(({ r }) => widgets.some(w => w.bottom <= r.top + 1))
-          .map(({ text }) => text);
+      const scrollTop = await body.evaluate(el => {
+        el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });
+        return el.scrollTop;
       });
-      assert.ok(visible.length >= 6, `滚动后块控件下方应有足够多的行可测，实际 ${visible.length} 行`);
+      assert.ok(scrollTop > 0, '必须实际滚动正文');
+      const candidates = ['表格与代码之后', '结束行', ...Array.from({ length: 8 }, (_, i) => `尾部第${i + 1}行`)];
+      const visible = [];
+      const code = await richContent().locator('pre').boundingBox();
+      assert.ok(code, '代码块必须已渲染');
+      for (const label of candidates) {
+        const probe = await lineProbe(label, 'text', false);
+        if (probe.hitLine && probe.y >= code.y + code.height) visible.push(label);
+      }
+      assert.ok(visible.length >= 6, `滚动后代码块下方应有至少 6 行可测，实际 ${visible.length} 行`);
       const observations = [];
-      for (const text of visible.slice(0, 6)) observations.push(await clickLine(text));
-      // 再滚回上部并重复一次，覆盖相反的滚动方向。
-      await body.evaluate(el => { el.scrollTop = 0; });
-      await page.waitForTimeout(700);
+      for (const label of visible.slice(0, 6)) observations.push(await clickLine(label, 'text', false));
+      // Repeat after scrolling in the opposite direction.
+      assert.equal(await body.evaluate(el => {
+        el.scrollTo({ top: 0, behavior: 'instant' });
+        return el.scrollTop;
+      }), 0);
       for (const label of ['下一段', '引用续行', '表格与代码之后']) observations.push(await clickLine(label));
+      assert.equal(await page.evaluate(() => knowledgeCurrentEntry().getMarkdown()), lineBreaks);
       return observations;
     });
-    /* 表格行列操作回归：增删行列后 Markdown 形状、格子文本、保存与重开都一致；
-       空单元格写入必须保持 "| 值 |" 的标准间距；表格后紧跟的正文不得被吞掉。 */
+    const tableMenu = () => page.locator('.kn-tiptap-cell-menu');
+    const tableToolbar = () => page.locator('.kn-tiptap-table-toolbar');
+    // Tiptap puts header and body rows in the same tbody. Count native rows
+    // and logical columns, and record every cell's text, spans and alignment.
+    const tableShape = table => [...table.rows].map(row => [...row.cells].map(cell => ({
+      tag: cell.localName, text: [...cell.querySelectorAll('p')].map(p => p.textContent),
+      rowspan: cell.rowSpan, colspan: cell.colSpan, align: cell.style.textAlign,
+    })));
     await test('E15-table-row-and-column-edits-survive-save-and-reopen', async () => {
       await choose('h'); await mode('edit');
-      await page.waitForSelector('.kn-table-widget table');
-      const shape = () => page.evaluate(() => {
-        const entry = knowledgeCurrentEntry(), markdown = entry.getMarkdown();
-        const table = LoopKnowledgeCore.tableAt(markdown, Math.max(0, markdown.search(/^\|/m)));
-        const widget = document.querySelector('.kn-table-widget');
-        return { markdown, rows: table?.rows.length ?? null, columns: table?.rows[0].length ?? null,
-          cells: table?.rows.map(row => row.join('|')) ?? null,
-          domRows: widget?.querySelectorAll('table tr').length ?? null, domColumns: widget?.querySelector('table tr')?.cells.length ?? null };
+      const table = richContent().locator('table');
+      await table.waitFor();
+      const rows = table.locator('tr');
+      const firstCell = rows.nth(1).locator('td').first();
+      const shape = () => table.evaluate(tableShape);
+      const markdown = () => page.evaluate(() => knowledgeCurrentEntry().getMarkdown());
+      const pipeShape = () => page.evaluate(() => {
+        const text = knowledgeCurrentEntry().getMarkdown();
+        const parsed = LoopKnowledgeCore.tableAt(text, text.search(/^\|/m));
+        return parsed?.rows.map(row => row.length);
       });
+      const assertSize = async (rowCount, columns) => {
+        const current = await shape();
+        assert.equal(current.length, rowCount);
+        assert.deepEqual(current.map(row => row.reduce((width, cell) => width + cell.colspan, 0)),
+          Array(rowCount).fill(columns));
+        assert.deepEqual(await pipeShape(), Array(rowCount + 1).fill(columns), 'Markdown 必须保留表头分隔行和每行列数');
+      };
+      const openMenu = async (target, position) => {
+        await target.click({ button: 'right', position });
+        assert.equal(await page.locator('.wb-context-menu').count(), 0, '原生表格的右键菜单必须优先于正文菜单');
+        await tableMenu().waitFor();
+      };
+      const command = async (target, name, role = 'menuitem') => {
+        await openMenu(target);
+        await tableMenu().getByRole(role, { name, exact: true }).click();
+        await tableMenu().waitFor({ state: 'detached' });
+      };
+      const caretIn = cell => cell.evaluate(el => {
+        const selection = window.getSelection();
+        return selection.isCollapsed && el.contains(selection.anchorNode);
+      });
+
       const initial = await shape();
-      assert.deepEqual({ rows: initial.rows, columns: initial.columns }, { rows: 4, columns: 2 }, JSON.stringify(initial));
-      // 无链接的 Ctrl+Enter 保留当前单元格。插入行走表格的行菜单。
-      const firstCell = page.locator('.kn-table-widget tbody tr').first().locator('td').first();
-      const editor = page.locator('.kn-table-cell-editor');
+      await assertSize(3, 2);
+      const secondCell = rows.nth(1).locator('td').last();
+      await firstCell.scrollIntoViewIfNeeded();
+      const dragStart = await firstCell.boundingBox(), dragEnd = await secondCell.boundingBox();
+      assert.ok(dragStart && dragEnd, '拖选的两个单元格必须可见');
+      await page.mouse.move(dragStart.x + 14, dragStart.y + dragStart.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(dragEnd.x + 14, dragEnd.y + dragEnd.height / 2, { steps: 5 });
+      await page.mouse.up();
+      assert.equal(await table.locator('td.selectedCell').count(), 2, '拖动必须选中两个单元格');
+      // Hit the cell padding, and check that the command still sees the range.
+      await openMenu(secondCell, { x: 4, y: 4 });
+      assert.equal(await table.locator('td.selectedCell').count(), 2, '右键点击单元格必须保留拖选范围');
+      assert.ok(await tableMenu().getByRole('menuitem', { name: '合并单元格' }).isEnabled());
+      await page.keyboard.press('Escape');
+      await tableMenu().waitFor({ state: 'detached' });
+
       await firstCell.click();
-      await editor.press('Control+Enter');
-      assert.match(await editor.getAttribute('aria-label'), /第1行，第1列/);
-      assert.equal((await shape()).rows, initial.rows);
-      await editor.press('Enter');
-      await editor.waitFor({ state: 'detached' });
-      await firstCell.click({ button: 'right' });
-      await page.locator('.kn-table-menu [data-table-command="row-menu"]').click();
-      await page.locator('.kn-table-menu [data-table-command="row-add"]').click();
-      await page.locator('.kn-table-widget tbody tr').nth(1).locator('td').first().click();
-      assert.match(await editor.getAttribute('aria-label'), /第2行，第1列/);
+      await page.keyboard.press('ControlOrMeta+Enter');
+      await firstCell.locator('br:not(.ProseMirror-trailingBreak)').waitFor({ state: 'attached' });
+      assert.ok(await caretIn(firstCell), '快捷换行后光标仍在当前单元格');
+      assert.equal(await rows.count(), 3);
+      await page.keyboard.press('ControlOrMeta+z');
+      assert.equal(await markdown(), tableSource);
+      assert.deepEqual(await shape(), initial);
+
+      await command(firstCell.locator('p'), '下方插入行');
+      const inserted = rows.nth(2).locator('td');
+      await inserted.first().click();
+      assert.ok(await caretIn(inserted.first()));
       await page.keyboard.insertText('丙');
-      await editor.press('Tab');
+      await page.keyboard.press('Tab');
+      assert.ok(await caretIn(inserted.last()), 'Tab 必须进入新增行的下一列');
       await page.keyboard.insertText('三');
-      await editor.press('Enter');
-      await editor.waitFor({ state: 'detached' });
-      let current = await shape();
-      assert.deepEqual({ rows: current.rows, columns: current.columns }, { rows: 5, columns: 2 }, JSON.stringify(current));
-      assert.match(current.markdown, /^\| 丙 \| 三 \|$/m, `新增行必须保持标准单元格间距\n${current.markdown}`);
-      // 悬停 + 按钮增加一列。
-      await page.locator('.kn-table-widget th').first().hover();
-      await page.locator('.kn-table-add-column').click({ force: true });
-      await page.waitForTimeout(400);
-      current = await shape();
-      assert.deepEqual({ rows: current.rows, columns: current.columns }, { rows: 5, columns: 3 }, JSON.stringify(current));
-      assert.match(current.markdown, /^\| 项目 \| 内容 \|  \|$/m, `新增列必须补齐表头\n${current.markdown}`);
-      // 行菜单删除一行，列菜单删除一列。
-      await page.locator('.kn-table-widget tbody tr').last().locator('td').first().click({ button: 'right' });
-      await page.locator('.kn-table-menu [data-table-command="row-menu"]').click();
-      await page.locator('.kn-table-menu [data-table-command="row-delete"]').click();
-      await page.waitForTimeout(400);
-      assert.deepEqual((({ rows, columns }) => ({ rows, columns }))(await shape()), { rows: 4, columns: 3 });
-      await page.locator('.kn-table-widget th').last().click({ button: 'right' });
-      await page.locator('.kn-table-menu [data-table-command="column-menu"]').click();
-      await page.locator('.kn-table-menu [data-table-command="column-delete"]').click();
-      await page.waitForTimeout(400);
-      current = await shape();
-      assert.deepEqual({ rows: current.rows, columns: current.columns }, { rows: 4, columns: 2 }, JSON.stringify(current));
-      assert.ok(!current.markdown.includes('乙'), '删除的行不得残留');
-      // 空行之后的正文必须仍是正文行，并且可以点击定位。
-      const following = page.locator('.cm-content').getByText('表格后正文。', { exact: true }).first();
+      await assertSize(4, 2);
+      assert.match(await markdown(), /^\| 丙 \| 三 \|$/m, '新增行必须保持标准单元格间距');
+
+      await table.locator('th').last().click();
+      await tableToolbar().getByRole('button', { name: '右侧插列', exact: true }).click();
+      await assertSize(4, 3);
+      assert.match(await markdown(), /^\| 项目 \| 内容 \|  \|$/m, '新增列必须补齐表头');
+      await command(rows.last().locator('td').first(), '删除当前行');
+      await assertSize(3, 3);
+      await command(table.locator('th').last(), '删除当前列');
+      await assertSize(3, 2);
+      assert.ok(!(await markdown()).includes('乙'), '删除的行不得残留');
+
+      await inserted.first().click();
+      await inserted.last().click({ modifiers: ['Shift'] });
+      assert.equal(await table.locator('td.selectedCell').count(), 2, '必须通过桌面交互选中两个待合并的单元格');
+      await command(inserted.first(), '合并单元格');
+      await command(inserted.first(), '居中', 'menuitemradio');
+      const expected = [
+        initial[0], initial[1],
+        [{ tag: 'td', text: ['丙', '三'], rowspan: 1, colspan: 2, align: 'center' }],
+      ];
+      assert.deepEqual(await shape(), expected);
+      assert.equal(await inserted.first().evaluate(cell => getComputedStyle(cell).textAlign), 'center');
+
+      const following = richContent().locator('p').filter({ hasText: /^表格后正文。$/ });
       assert.equal(await following.count(), 1, '表格后紧跟的正文必须仍然渲染为正文行');
       await following.click();
-      assert.equal(await page.evaluate(() => { const e = knowledgeCurrentEntry(); return e.view.state.doc.lineAt(e.getSelection().start).text; }), '表格后正文。');
-      // 保存到文件：磁盘字节与重新解析出的表格形状都必须一致。
-      const saved = current.markdown;
+      assert.ok(await caretIn(following), '表格后的正文必须可点击定位');
+      assert.equal(await page.evaluate(() => knowledgeCurrentEntry().tiptap.state.selection.$head.parent.textContent), '表格后正文。');
+
+      const saved = await markdown();
       assert.equal((await page.evaluate(() => saveKnowledgeTask('h'))).success, true);
       const diskText = await fs.readFile(tableFile, 'utf8');
       assert.equal(diskText, saved, '保存必须逐字节写入本次编辑结果');
-      const reparsed = await page.evaluate(text => {
-        const table = LoopKnowledgeCore.tableAt(text, Math.max(0, text.search(/^\|/m)));
-        return { rows: table?.rows.length ?? null, columns: table?.rows[0].length ?? null, cells: table?.rows.map(row => row.join('|')) ?? null };
+      const parsed = await page.evaluate(text => {
+        const start = text.indexOf('<table data-loop-table="1"');
+        const parsed = LoopKnowledgeCore.parseSpanTable(text.slice(start));
+        return parsed && { height: parsed.height, width: parsed.width, merged: parsed.cells.find(cell => cell.cols === 2) };
       }, diskText);
-      assert.deepEqual({ rows: reparsed.rows, columns: reparsed.columns }, { rows: 4, columns: 2 }, JSON.stringify(reparsed));
-      // 关闭并重新打开笔记：编辑器重新挂载后必须渲染同样的表格与正文。
-      await page.evaluate(() => {
-        const session = state.knowledgeWorkspace;
-        session.openIds = session.openIds.filter(id => id !== 'h');
-        if (session.activeId === 'h') session.activeId = '';
-        render();
-      });
-      await page.evaluate(() => knowledgeAttach(knowledgeFindDocument('h')));
-      await page.waitForSelector('.kn-table-widget table');
-      await page.waitForTimeout(300);
+      assert.equal(parsed?.height, 3);
+      assert.equal(parsed?.width, 2);
+      assert.equal(parsed.merged?.row, 2);
+      assert.equal(parsed.merged?.col, 0);
+      assert.equal(parsed.merged?.rows, 1);
+      assert.equal(parsed.merged?.value, '<p>丙</p><p>三</p>');
+      assert.match(diskText, /<td colspan="2" style="text-align:center"><p>丙<\/p><p>三<\/p><\/td>/);
+      assert.match(diskText, /<\/table>\n\n表格后正文。/);
+
+      await page.locator('[data-kn-detach="h"]').click();
+      await page.locator('[data-kn-document="h"]').waitFor({ state: 'detached' });
+      await table.waitFor({ state: 'detached' });
+      await page.locator('[data-kn-reopen][data-owner-id="h"]').click();
+      await page.waitForFunction(() => knowledgeCurrentEntry('h')?.root.isConnected);
+      await mode('edit');
+      await table.waitFor();
+      assert.equal(await markdown(), saved, '重新打开后的正文必须与保存时一致');
       const reopened = await shape();
-      assert.equal(reopened.markdown, saved, '重新打开后的正文必须与保存时一致');
-      assert.deepEqual({ rows: reopened.rows, columns: reopened.columns }, { rows: 4, columns: 2 }, JSON.stringify(reopened));
-      return { initial: { rows: initial.rows, columns: initial.columns }, saved, reparsed: { rows: reparsed.rows, columns: reparsed.columns }, reopened: { rows: reopened.rows, columns: reopened.columns } };
+      assert.deepEqual(reopened, expected);
+      assert.equal(await following.count(), 1);
+      // Reopening a tab can reuse the editor. Read the actual file through IPC
+      // and verify the same table in a fresh editor instance as well.
+      const reopenedTable = await table.elementHandle();
+      assert.equal((await page.evaluate(async () => { const r = await reloadKnowledgeTask('h'); render(); return r; })).success, true);
+      await table.waitFor();
+      assert.equal(await reopenedTable.evaluate(el => el.isConnected), false);
+      assert.equal(await markdown(), saved);
+      assert.deepEqual(await shape(), expected);
+      assert.equal(await following.count(), 1);
+      return { initial, saved, reparsed: parsed, reopened };
     });
     /* 长期界面规则：输入控件（含搜索、标题改名、富文本、表格单元格）不得出现
        绿色 border/outline/外圈/光晕，外层容器的 :focus-within 也不能间接加回；
        明暗主题都要成立。判据取渲染后的计算样式。 */
     await test('E16-inputs-never-show-a-green-focus-ring', async () => {
-      const greenish = value => {
-        const match = String(value).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-        if (!match) return false;
-        const [r, g, b] = [Number(match[1]), Number(match[2]), Number(match[3])];
-        return g > r + 12 && g > b + 8;
-      };
-      const audit = async label => page.evaluate(({ label, greenish }) => {
-        const green = new Function('value', `return (${greenish})(value)`);
-        const rows = [];
-        const check = (el, role) => {
-          if (!el) return;
-          const style = getComputedStyle(el);
-          const shadows = style.boxShadow === 'none' ? [] : style.boxShadow.match(/rgba?\([^)]*\)/g) || [];
-          const borders = ['borderTopColor', 'borderRightColor', 'borderBottomColor', 'borderLeftColor']
-            .filter(k => parseFloat(style[k.replace('Color', 'Width')]) > 0 && green(style[k])).map(k => k + '=' + style[k]);
-          if (borders.length || green(style.outlineColor) && style.outlineStyle !== 'none' || shadows.some(green)) {
-            rows.push({ label, role, cls: String(el.className).slice(0, 60), borders, outline: style.outlineStyle + ' ' + style.outlineColor, shadow: style.boxShadow });
-          }
-        };
-        for (const el of document.querySelectorAll('input, textarea, select, [contenteditable="true"], .cm-content, .kn-table-cell-editor')) check(el, 'control');
-        for (const el of document.querySelectorAll('.list-search, .kn-find-field, .kn-switcher-search, .widget-capture, .recovery26-search, .control22-field')) check(el, 'wrapper');
-        return rows;
-      }, { label, greenish: greenish.toString() });
       const violations = [];
+      const audit = async label => {
+        violations.push(...await page.evaluate(label => {
+          const context = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+          const colors = new Map();
+          const green = color => {
+            if (colors.has(color)) return colors.get(color);
+            // Chromium can serialize color-mix() as color(srgb ...).
+            // Convert computed colors to RGBA before evaluating the tint.
+            context.clearRect(0, 0, 1, 1);
+            context.fillStyle = 'transparent';
+            context.fillStyle = color;
+            context.fillRect(0, 0, 1, 1);
+            const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data;
+            const greenish = alpha > 0 && g > r + 12 && g > b + 8;
+            colors.set(color, greenish);
+            return greenish;
+          };
+          const check = (element, pseudo) => {
+            const style = getComputedStyle(element, pseudo);
+            if (pseudo && (style.content === 'none' || style.content === 'normal')) return [];
+            const borders = ['Top', 'Right', 'Bottom', 'Left'].filter(side =>
+              parseFloat(style[`border${side}Width`]) > 0 &&
+              !['none', 'hidden'].includes(style[`border${side}Style`]) && green(style[`border${side}Color`]));
+            const outline = parseFloat(style.outlineWidth) > 0 && style.outlineStyle !== 'none' && green(style.outlineColor);
+            const shadow = [style.boxShadow, style.filter]
+              .flatMap(value => value.match(/(?:rgba?|hsla?|hwb|color|lab|lch|oklab|oklch)\([^)]*\)/g) || [])
+              .some(green);
+            return borders.length || outline || shadow ? [{
+              label, element: element.tagName, cls: String(element.className).slice(0, 100), pseudo,
+              borders, outline: style.outline, shadow: style.boxShadow, filter: style.filter,
+            }] : [];
+          };
+          const selector = [
+            'input:not([type="hidden"]), textarea, select, [contenteditable="true"]',
+            '.list-search, .kn-find-field, .kn-switcher-search, .widget-capture, .recovery26-search, .control22-field',
+            '.kn-tiptap-content, .kn-tiptap-source .cm-content, .kn-tiptap-content :is(td, th)',
+            '.kn-tiptap-cell-menu, .kn-tiptap-cell-menu button, .kn-tiptap-table-toolbar, .kn-tiptap-table-toolbar button',
+          ].join(', ');
+          const elements = new Set();
+          for (const control of document.querySelectorAll(selector)) {
+            if (!control.getClientRects().length || getComputedStyle(control).visibility !== 'visible') continue;
+            for (let el = control; el; el = el.parentElement) elements.add(el);
+          }
+          return [...elements].flatMap(el => [null, '::before', '::after'].flatMap(pseudo => check(el, pseudo)));
+        }, label));
+      };
+      const focusField = async (field, label) => {
+        await field.hover();
+        await audit(label + '-hover');
+        await field.focus();
+        assert.ok(await field.evaluate(el => el === document.activeElement), label + ' 必须获得焦点');
+        await audit(label + '-focus');
+      };
       for (const theme of ['light', 'dark']) {
         await page.evaluate(theme => { state.theme = theme; render(); }, theme);
-        await page.waitForTimeout(250);
-        await choose('f');
-        await page.locator('.list-search input').focus();
-        violations.push(...await audit(`${theme}-search`));
+        assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+        await choose('f'); await mode('edit');
+        await audit(`${theme}-default`);
+        await page.locator('[data-action="open-list-search"]').click();
+        const listSearch = page.locator('.task-list-pane .list-search input');
+        await focusField(listSearch, `${theme}-search`);
+        await listSearch.press('Escape');
+        await listSearch.waitFor({ state: 'hidden' });
+        await focusField(richContent(), `${theme}-editor`);
+        await mode('source');
+        await focusField(page.locator('.kn-tiptap-source .cm-content'), `${theme}-source`);
+        await mode('edit');
+
         await page.locator('[data-kn-action="find"]').click();
-        await page.locator('.kn-find input').first().focus();
-        violations.push(...await audit(`${theme}-find`));
+        const find = page.locator('.kn-find');
+        const search = find.locator('input[name="search"]');
+        const expand = find.getByRole('button', { name: '展开替换' });
+        await focusField(search, `${theme}-find`);
+        await expand.press('Tab');
+        assert.ok(await search.evaluate(el => el === document.activeElement && el.matches(':focus-visible')));
+        await audit(`${theme}-find-keyboard`);
+        await expand.click();
+        await focusField(find.locator('input[name="replace"]'), `${theme}-replace`);
         await page.keyboard.press('Escape');
-        await page.locator('.kn-table-widget tbody td').first().click();
-        await page.locator('.kn-table-cell-editor').waitFor();
-        violations.push(...await audit(`${theme}-table-cell`));
+        await find.waitFor({ state: 'hidden' });
+
+        const table = richContent().locator('table');
+        const header = table.locator('th').first(), cell = table.locator('td').first();
+        await table.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        for (const [label, target] of [['table-header', header], ['table-cell', cell]]) {
+          await target.hover();
+          await audit(`${theme}-${label}-hover`);
+          await target.click();
+          assert.ok(await target.evaluate(el => {
+            const selection = window.getSelection();
+            return document.activeElement === el.closest('.kn-tiptap-content') &&
+              selection.isCollapsed && el.contains(selection.anchorNode);
+          }), label + ' 必须在原生单元格中建立编辑光标');
+          await audit(`${theme}-${label}-focus`);
+        }
+        const toolbar = tableToolbar();
+        await toolbar.waitFor();
+        const insertBefore = toolbar.getByRole('button', { name: '上方插行', exact: true });
+        await insertBefore.hover();
+        await audit(`${theme}-table-toolbar-hover`);
+        await insertBefore.press('Tab');
+        assert.ok(await toolbar.getByRole('button', { name: '下方插行', exact: true })
+          .evaluate(el => document.activeElement === el && el.matches(':focus-visible')));
+        await audit(`${theme}-table-toolbar-keyboard`);
+
+        await cell.click({ button: 'right' });
+        const menu = tableMenu();
+        await menu.waitFor();
+        assert.ok(await menu.evaluate(el => el.contains(document.activeElement)));
+        await audit(`${theme}-table-menu`);
+        await menu.getByRole('menuitemradio', { name: '右对齐', exact: true }).hover();
+        await audit(`${theme}-table-menu-hover`);
+        await page.keyboard.press('ArrowDown');
+        assert.ok(await menu.evaluate(el => el.contains(document.activeElement) && document.activeElement.matches(':focus-visible')));
+        await audit(`${theme}-table-menu-keyboard`);
         await page.keyboard.press('Escape');
+        await menu.waitFor({ state: 'detached' });
+
+        await page.locator('[data-wb-action="more"]').click();
+        await page.locator('.wb-more-menu [data-kn-action="switcher"]').click();
+        await focusField(page.locator('#kn-switcher-query'), `${theme}-switcher`);
+        await page.keyboard.press('Escape');
+        await page.locator('#kn-switcher-query').waitFor({ state: 'detached' });
         await page.locator('[data-wb-action="more"]').click();
         await page.locator('.wb-more-menu [data-kn-action="rename"]').click();
-        await page.locator('#kn-rename-title').focus();
-        violations.push(...await audit(`${theme}-rename`));
+        await focusField(page.locator('#kn-rename-title'), `${theme}-rename`);
         await page.keyboard.press('Escape');
+        await page.locator('#kn-rename-title').waitFor({ state: 'detached' });
+
+        const settings = page.locator('[data-current-settings]');
         await page.locator('[data-action="toggle-settings"]').click();
-        await page.waitForTimeout(400);
-        violations.push(...await audit(`${theme}-settings`));
+        await settings.waitFor();
+        await audit(`${theme}-settings`);
+        for (const field of await settings.locator(':is(input:not([type="hidden"]), textarea, select):enabled:visible').all()) {
+          await focusField(field, `${theme}-settings-field`);
+        }
         await page.locator('[data-action="toggle-settings"]').click();
-        await page.waitForTimeout(250);
+        await settings.waitFor({ state: 'hidden' });
       }
-      assert.deepEqual(violations, [], '输入控件不得出现绿色焦点：' + JSON.stringify(violations));
       await page.evaluate(() => { state.theme = 'light'; render(); });
-      return { auditedThemes: ['light', 'dark'], surfaces: ['search', 'find', 'table-cell', 'rename', 'settings'] };
+      assert.deepEqual(violations, [], '输入控件不得出现绿色焦点：' + JSON.stringify(violations));
+      return { auditedThemes: ['light', 'dark'],
+        surfaces: ['search', 'editor', 'source', 'find', 'replace', 'table-header', 'table-cell', 'table-toolbar', 'table-menu', 'switcher', 'rename', 'settings'] };
     });
     await test('E08-snapshot-cancel-failure',async()=>{
       await choose('a');const original=await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown());

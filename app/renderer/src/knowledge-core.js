@@ -335,6 +335,10 @@
     const align=opening[1].split(''),cells=[];
     let at=opening[0].length,row=0;
     const occupied=[];
+    const cellWidth='(?:0|[1-9]\\d{0,15})';
+    const widths=' data-colwidth="('+cellWidth+'(?:,'+cellWidth+'){0,999})"';
+    const cellAlign=' style="text-align:(?:left|center|right)"';
+    const cellOpen=new RegExp('^\\s*<(th|td)(?: rowspan="([1-9]\\d{0,4})")?(?: colspan="([1-9]\\d{0,3})")?(?:'+widths+')?(?:'+cellAlign+')?(?:'+widths+')?>');
     const take=pattern=>{
       const match=pattern.exec(source.slice(at));
       if(match)at+=match[0].length;
@@ -345,10 +349,12 @@
       let col=0;
       occupied[row]??=[];
       while(true){
-        const opening=take(tag==='th'?/^\s*<th(?: rowspan="([1-9]\d{0,4})")?(?: colspan="([1-9]\d{0,3})")?(?: style="text-align:(?:left|center|right)")?>/:/^\s*<td(?: rowspan="([1-9]\d{0,4})")?(?: colspan="([1-9]\d{0,3})")?(?: style="text-align:(?:left|center|right)")?>/);
+        const opening=take(cellOpen);
         if(!opening)break;
         while(occupied[row][col])col++;
-        const rows=Number(opening[1]||1),cols=Number(opening[2]||1);
+        const [,cellTag,rowspan,colspan,beforeAlign,afterAlign]=opening;
+        const rows=Number(rowspan||1),cols=Number(colspan||1);
+        if(cellTag!==tag||beforeAlign&&afterAlign||(beforeAlign||afterAlign)?.split(',').length>cols)return false;
         if(col+cols>align.length||row+rows>rowLimit||row===0&&rows!==1)return false;
         const end=source.indexOf('</'+tag+'>',at);
         if(end<0)return false;

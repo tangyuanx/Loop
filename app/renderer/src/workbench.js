@@ -143,13 +143,15 @@ function workbenchClearFormat(entry) {
   for(const [action,token] of [['bold','**'],['italic','*'],['strike','~~'],['highlight','=='],['inline','`']])if(range.from>=token.length&&doc.sliceString(range.from-token.length,range.from)===token&&doc.sliceString(range.to,range.to+token.length)===token){entry.format(action);return;}
 }
 document.addEventListener('pointerover',event=>{
-  if(!document.querySelector('.wb-context-menu'))return;const button=event.target.closest('[role=menuitem]');if(!button?.closest('.wb-menu'))return;
-  if(button.dataset.wbSub)workbenchSubmenu(button);else workbenchClearChildren(Number(button.closest('[data-wb-depth]').dataset.wbDepth)+1);
+  if(!document.querySelector('.wb-context-menu'))return;const button=event.target.closest('[role=menuitem]'),menu=button?.closest('[data-wb-depth]');if(!menu)return;
+  if(button.dataset.wbSub)workbenchSubmenu(button);else workbenchClearChildren(Number(menu.dataset.wbDepth)+1);
 });
 document.addEventListener('contextmenu',event=>{
   const host=event.target.closest('.knowledge-pane .kn-editor-host');
   const cellInput=event.target.closest('.kn-table-cell-editor');
   if(!host||(!cellInput&&event.target.closest('.kn-vditor,input,textarea,select,img,[data-note-target]'))||event.isComposing)return;
+  // The document capture listener runs before the editor's table menu handler.
+  if(event.target.closest('.kn-tiptap-content :is(td,th)'))return;
   const pane=host.closest('[data-kn-side]');if(pane)knowledgeActivateSide(pane.dataset.knSide);
   const entry=knowledgeCurrentEntry();if(!entry||entry.root!==host||entry.view.composing)return;
   const widget=event.target.closest('.kn-table-widget');

@@ -1,0 +1,1832 @@
+import { Editor, Extension, Mark, createDocument } from '@tiptap/core';
+import { StarterKit } from '@tiptap/starter-kit';
+import { Image } from '@tiptap/extension-image';
+import { Link } from '@tiptap/extension-link';
+import { Placeholder } from '@tiptap/extension-placeholder';
+import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table';
+import { TaskList } from '@tiptap/extension-task-list';
+import { TaskItem } from '@tiptap/extension-task-item';
+import { AllSelection, Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
+import {
+  CellSelection, TableMap, TableView, cellAround, columnResizingPluginKey, findTable,
+  goToNextCell, selectionCell, isInTable, updateColumnsOnResize,
+} from '@tiptap/pm/tables';
+import { DOMParser } from '@tiptap/pm/model';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
+import { closeHistory, undoDepth, redoDepth } from '@tiptap/pm/history';
+import { EditorState, Transaction, MapMode, Text } from '@codemirror/state';
+import { EditorView, keymap, drawSelection, placeholder as sourcePlaceholder } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, undo, redo, undoDepth as sourceUndoDepth, redoDepth as sourceRedoDepth } from '@codemirror/commands';
+import { markdown } from '@codemirror/lang-markdown';
+import { yamlFrontmatter } from '@codemirror/lang-yaml';
+import { ensureSyntaxTree } from '@codemirror/language';
+import { GFM } from '@lezer/markdown';
+import { SearchQuery } from '@codemirror/search';
+import { documentFormat } from './knowledge-format.js';
+import { KnowledgeFind, knowledgeFindMarks } from './knowledge-search.js';
+import { markdownToTiptapHTML, tiptapJSONToMarkdown, normalizeTableColwidths } from './knowledge-tiptap-markdown.js';
+
+const modes = ['edit', 'source', 'preview'];
+const savedImageReferencesKey = new PluginKey('loopSavedImageReferences');
+const richFindKey = new PluginKey('loopTiptapFind');
+const emptySearch = new SearchQuery({ search: '' });
+const mermaidExample = 'flowchart LR\n  A[开始] --> B[处理]\n  B --> C[完成]';
+const alignments = ['left', 'center', 'right'];
+const cellMinWidth = 56;
+const imageType = /^image\/(?:png|jpeg|gif|webp|avif|bmp)$/i;
+const imageReference = /^(?:https?:|task-image:|loop-asset:)|^(?![a-z][a-z\d+.-]*:|\/\/)/i;
+const modeAliases = {
+  inline: 'inlineCode', bullet: 'bulletList', ordered: 'orderedList', task: 'taskList',
+  quote: 'blockquote', code: 'codeBlock', rule: 'hr',
+};
+const formatCommands = {
+  bold: 'toggleBold', italic: 'toggleItalic', strike: 'toggleStrike', inlineCode: 'toggleCode', highlight: 'toggleHighlight',
+  bulletList: 'toggleBulletList', orderedList: 'toggleOrderedList', taskList: 'toggleTaskList',
+  blockquote: 'toggleBlockquote', codeBlock: 'toggleCodeBlock', hr: 'setHorizontalRule',
+  undo: 'undo', redo: 'redo', unlink: 'unsetLink',
+};
+const tableCommands = {
+  'merge-cells': 'mergeCells', 'split-cell': 'splitCell',
+  'row-before': 'addRowBefore', 'row-add': 'addRowAfter', 'row-delete': 'deleteRow',
+  'column-before': 'addColumnBefore', 'column-add': 'addColumnAfter', 'column-delete': 'deleteColumn',
+  delete: 'deleteTable',
+};
+const tableButtons = [
+  ['merge-cells', '合并', '合并单元格'], ['split-cell', '拆分', '拆分单元格'],
+  ['row-before', '上方插行'], ['row-add', '下方插行'], ['row-delete', '删行'],
+  ['column-before', '左侧插列'], ['column-add', '右侧插列'], ['column-delete', '删列'],
+  ['align', '左对齐', null, 'left'], ['align', '居中', null, 'center'], ['align', '右对齐', null, 'right'],
+  ['delete', '删除表格'],
+];
+const cellMenuGroups = [
+  [['merge-cells', '合并单元格'], ['split-cell', '拆分单元格']],
+  [['align', '左对齐', 'left'], ['align', '居中', 'center'], ['align', '右对齐', 'right']],
+  [['row-before', '上方插入行'], ['row-add', '下方插入行'], ['row-delete', '删除当前行'],
+    ['column-before', '左侧插入列'], ['column-add', '右侧插入列'], ['column-delete', '删除当前列']],
+  [['delete', '删除表格']],
+];
+const normalizedAlignment = value => alignments.includes(value) ? value : null;
+const clamp = (value, max) => Math.max(0, Math.min(max, Number(value) || 0));
+const scrollBehavior = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+
+const highlight = Mark.create({
+  name: 'highlight',
+  parseHTML: () => [{ tag: 'mark' }],
+  renderHTML: () => ['mark', 0],
+  addCommands() {
+    return { toggleHighlight: () => ({ commands }) => commands.toggleMark(this.name) };
+  },
+});
+
+function richMatches(doc, query) {
+  if (!query?.valid) return [];
+  const matches = [];
+  doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    let text = '', start = pos + 1;
+    function collect() {
+      if (!text) return;
+      for (const match of query.getCursor(Text.of(text.split('\n')))) {
+        matches.push({ ...match, from: start + match.from, to: start + match.to });
+      }
+      text = '';
+    }
+    node.forEach((child, offset) => {
+      if (child.isText) text += child.text;
+      else if (child.type.name === 'hardBreak') text += '\n';
+      else {
+        collect();
+        start = pos + 1 + offset + child.nodeSize;
+      }
+    });
+    collect();
+    return false;
+  });
+  return matches;
+}
+
+function richFindPlugin() {
+  return new Plugin({
+    key: richFindKey,
+    state: {
+      init: () => ({ query: null, matches: [], index: -1, decorations: DecorationSet.empty }),
+      apply(tr, previous) {
+        const query = tr.getMeta(richFindKey) ?? previous.query;
+        if (!query?.valid && !previous.query?.valid && query === previous.query) return previous;
+        if (!tr.docChanged && !tr.selectionSet && query === previous.query) return previous;
+        const matches = tr.docChanged || query !== previous.query ? richMatches(tr.doc, query) : previous.matches;
+        const index = tr.selection instanceof TextSelection
+          ? matches.findIndex(match => match.from === tr.selection.from && match.to === tr.selection.to) : -1;
+        if (matches === previous.matches && index === previous.index) return previous;
+        const marks = matches.map(({ from, to }, i) => {
+          const className = i === index ? 'kn-tiptap-find-current' : 'kn-tiptap-find-match';
+          if (from !== to) return Decoration.inline(from, to, { class: className });
+          return Decoration.widget(from, () => {
+            const mark = document.createElement('span');
+            mark.className = className + ' kn-find-empty';
+            return mark;
+          }, { key: className });
+        });
+        return { query, matches, index, decorations: DecorationSet.create(tr.doc, marks) };
+      },
+    },
+    props: { decorations: state => richFindKey.getState(state).decorations },
+  });
+}
+
+export class TiptapFind extends KnowledgeFind {
+  open(query, options) {
+    const locate = options?.locate ?? query != null;
+    if (this.owner.mode === 'edit' && query == null) query = this.owner.selectedText();
+    super.open(locate ? String(query ?? '') : query, { locate });
+    if (!locate && this.index < 0) this.move(1, true);
+  }
+
+  syncQuery(query = this.active ? this.query() : emptySearch) {
+    if (this.owner.mode !== 'edit') {
+      super.syncQuery(this.owner.mode === 'preview' ? emptySearch : query);
+      return;
+    }
+    const { state, view } = this.owner.tiptap;
+    if (!query.eq(richFindKey.getState(state).query ?? {})) view.dispatch(state.tr.setMeta(richFindKey, query));
+  }
+
+  update(force) {
+    if (this.owner.mode !== 'edit') return super.update(force);
+    const { matches, index, query } = richFindKey.getState(this.owner.tiptap.state);
+    this.clearHighlights();
+    this.cachedReading = null;
+    this.matches = matches;
+    this.index = index;
+    const invalid = Boolean(query?.search && !query.valid);
+    this.input.setAttribute('aria-invalid', String(invalid));
+    this.count.textContent = invalid ? '无效正则' : !query?.search ? '' : !matches.length ? '无结果' : `${index + 1}/${matches.length}`;
+    this.count.title = matches.length ? `共 ${matches.length} 处匹配` : this.count.textContent;
+    this.dom.dataset.empty = String(Boolean(query?.search && !matches.length));
+    for (const name of ['previous', 'next', 'replaceNext', 'replaceAll']) {
+      this.dom.querySelector(`[name=${name}]`).disabled = !matches.length;
+    }
+    this.dom.querySelector('[name=toggleReplace]').title = this.dom.querySelector('.kn-replace-row').hidden ? '展开替换' : '收起替换';
+  }
+
+  selectSource(match) {
+    if (this.owner.mode !== 'edit') return super.selectSource(match);
+    this.owner.setSelection({ start: match.from, end: match.to });
+    this.reveal();
+  }
+
+  reveal() {
+    if (this.owner.mode !== 'edit') return super.reveal();
+    const match = this.matches[this.index];
+    if (!match) return;
+    const { view } = this.owner.tiptap;
+    const { node } = view.domAtPos(match.from);
+    const element = node.nodeType === 1 ? node : node.parentElement;
+    const tableWrapper = element.closest('.tableWrapper');
+    if (tableWrapper) {
+      const { left, right } = tableWrapper.getBoundingClientRect();
+      const rect = view.coordsAtPos(match.from);
+      if (rect.left < left || rect.right > right) {
+        tableWrapper.scrollLeft += rect.left < left ? rect.left - left : rect.right - right;
+      }
+    }
+    this.owner.scrollToTop(view.coordsAtPos(match.from).top, { nearest: true });
+  }
+
+  replace(all) {
+    if (this.owner.mode !== 'edit') return super.replace(all);
+    if (this.composing || this.owner.composing || !this.matches.length) return;
+    const current = this.matches[this.index];
+    if (!all && !current) { this.move(1, true); return; }
+    const { state, view } = this.owner.tiptap;
+    const engine = this.query(this.replacement.value).create();
+    const tr = closeHistory(state.tr);
+    const matches = all ? this.matches.slice().reverse() : [current];
+    for (const match of matches) {
+      if (!match.precise) continue;
+      tr.insertText(engine.getReplacement(match), match.from, match.to);
+    }
+    if (!tr.docChanged) return;
+    if (!all && this.matches.length > 1) {
+      const next = this.matches[this.wrap(this.index + 1)];
+      const from = tr.mapping.map(next.from, 1), to = tr.mapping.map(next.to, -1);
+      tr.setSelection(TextSelection.create(tr.doc, from, Math.max(from, to)));
+    }
+    view.dispatch(tr);
+    if (!all) this.reveal();
+  }
+}
+
+function alignedCell(extension) {
+  return extension.extend({
+    addAttributes() {
+      const { align, colwidth, ...parent } = this.parent();
+      return {
+        ...parent,
+        colwidth: {
+          ...colwidth,
+          parseHTML: element => {
+            const widths = element.getAttribute('colwidth') || element.getAttribute('data-colwidth');
+            const span = Math.max(1, Math.min(1000, Number(element.getAttribute('colspan')) || 1));
+            const parsed = normalizeTableColwidths(widths?.split(',').slice(0, span) ?? colwidth.parseHTML(element));
+            return parsed && Array.from({ length: span }, (_, index) => parsed[index] ?? 0);
+          },
+          renderHTML: ({ colwidth: widths }) => widths?.length ? { colwidth: widths.join(',') } : {},
+        },
+        textAlign: {
+          default: null,
+          parseHTML: element => [element.style.textAlign, element.getAttribute('data-align'), element.getAttribute('align')]
+            .map(value => normalizedAlignment(value?.trim().toLowerCase())).find(Boolean) ?? null,
+          renderHTML: ({ textAlign }) => normalizedAlignment(textAlign) ? { style: 'text-align:' + textAlign } : {},
+        },
+      };
+    },
+  });
+}
+
+function writeColumnWidths(tr, table, widths, initialize = false) {
+  if (!widths) return;
+  const map = TableMap.get(table.node);
+  for (const offset of new Set(map.map)) {
+    const node = table.node.nodeAt(offset);
+    if (!node) continue;
+    const { colwidth, colspan } = node.attrs;
+    const first = map.colCount(offset);
+    const next = Array.from({ length: colspan }, (_, index) => {
+      const prior = colwidth?.[index] || 0;
+      return (initialize && prior) || widths[first + index] || prior;
+    });
+    if (next.some((width, index) => width !== (colwidth?.[index] || 0))) {
+      tr.setNodeAttribute(table.start + offset, 'colwidth', next);
+    }
+  }
+}
+
+function independentColumnResizing() {
+  let cancel;
+  return new Plugin({
+    key: new PluginKey('loopIndependentColumnResizing'),
+    view: () => ({ destroy: () => cancel?.(false) }),
+    props: {
+      handleDOMEvents: {
+        mousedown(view, event) {
+          const { state } = view;
+          const resize = columnResizingPluginKey.getState(state);
+          if (event.button !== 0 || !view.editable || view.composing || !resize ||
+              resize.activeHandle < 0 || resize.dragging) return false;
+
+          const $cell = state.doc.resolve(resize.activeHandle);
+          const table = findTable($cell);
+          if (!table) return false;
+          const element = view.nodeDOM(table.pos)?.querySelector(':scope > table');
+          const colgroup = element?.querySelector(':scope > colgroup');
+          const map = TableMap.get(table.node);
+          if (colgroup?.children.length !== map.width) return false;
+          const column = map.colCount($cell.pos - table.start) + $cell.nodeAfter.attrs.colspan - 1;
+          const needsWidths = !element.style.width;
+          const widths = Array.from(colgroup.children, col => needsWidths
+            ? Math.round(col.getBoundingClientRect().width)
+            : Number.parseInt(col.style.width, 10));
+          if (widths.some(width => !Number.isFinite(width) || width <= 0)) return false;
+
+          // Freeze the rendered widths in the drag preview. Write them to the
+          // document with the final width so undo also restores automatic sizing.
+          const preview = state.tr;
+          if (needsWidths) writeColumnWidths(preview, table, widths);
+          const fixedTable = preview.doc.nodeAt(table.pos);
+          const startX = event.clientX;
+          const startWidth = widths[column];
+          const win = view.dom.ownerDocument.defaultView;
+          const widthAt = x => Math.max(cellMinWidth, Math.round(startWidth + x - startX));
+          const display = width => updateColumnsOnResize(fixedTable, colgroup, element, cellMinWidth, column, width);
+
+          function finish(width, resetHandle = true) {
+            win.removeEventListener('mousemove', move);
+            win.removeEventListener('mouseup', release);
+            win.removeEventListener('blur', blur);
+            cancel = null;
+            const current = view.state;
+            const unchanged = current.doc === state.doc;
+            const tr = current.tr;
+            if (resetHandle && unchanged && width !== startWidth) {
+              writeColumnWidths(tr, table, needsWidths
+                ? widths.map((size, index) => index === column ? width : size)
+                : { [column]: width });
+            }
+            if (unchanged && !tr.docChanged) updateColumnsOnResize(table.node, colgroup, element, cellMinWidth);
+            if (resetHandle) {
+              tr.setMeta(columnResizingPluginKey, { setDragging: null });
+              view.dispatch(tr.docChanged ? closeHistory(tr) : tr.setMeta('skipTrailingNode', true));
+            }
+          }
+
+          function move(event) {
+            if (view.state.doc !== state.doc) return finish(startWidth);
+            if (!(event.buttons & 1)) return release(event);
+            display(widthAt(event.clientX));
+          }
+
+          function release(event) {
+            finish(event.clientX === startX ? startWidth : widthAt(event.clientX));
+          }
+
+          function blur() { finish(startWidth); }
+
+          event.preventDefault();
+          cancel = resetHandle => finish(startWidth, resetHandle);
+          view.dispatch(state.tr.setMeta('skipTrailingNode', true)
+            .setMeta(columnResizingPluginKey, { setDragging: { startX, startWidth } }));
+          display(startWidth);
+          win.addEventListener('mousemove', move);
+          win.addEventListener('mouseup', release);
+          win.addEventListener('blur', blur);
+          return true;
+        },
+      },
+    },
+  });
+}
+
+function moveTableCaret(direction) {
+  return () => ({ state, dispatch }) => goToNextCell(direction)(state, dispatch && (tr => {
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, tr.selection.to)));
+  }));
+}
+
+const KnowledgeTable = Table.extend({
+  addCommands() {
+    return {
+      ...this.parent(),
+      goToNextCell: moveTableCaret(1),
+      goToPreviousCell: moveTableCaret(-1),
+    };
+  },
+  addProseMirrorPlugins() {
+    return [independentColumnResizing(), ...this.parent()];
+  },
+}).configure({ resizable: true, lastColumnResizable: true, allowTableNodeSelection: true, cellMinWidth, View: TableView });
+
+function paintImage(image, attrs, options, safeURL) {
+  const raw = attrs.src ?? '';
+  const display = options.resolveImage?.(options.noteId, raw) || (/^https?:/i.test(raw) ? raw : '');
+  const resolved = safeURL(display, true);
+  image.setAttribute('data-loop-src', raw);
+  image.setAttribute('alt', attrs.alt ?? '');
+  const layout = options.imageLayout?.(attrs.title) ?? { title: attrs.title, width: 0, align: 'left' };
+  if (layout.title) image.setAttribute('title', layout.title);
+  else image.removeAttribute('title');
+  if (layout.width) image.setAttribute('width', layout.width);
+  else image.removeAttribute('width');
+  image.setAttribute('data-loop-align', layout.align);
+  if (resolved) image.setAttribute('src', resolved);
+  else image.removeAttribute('src');
+}
+
+function knowledgeImage(options, safeURL) {
+  return Image.extend({
+    addAttributes() {
+      const parent = this.parent();
+      return {
+        ...parent,
+        src: {
+          ...parent.src,
+          parseHTML: element => {
+            const raw = element.getAttribute('data-loop-src') ?? element.getAttribute('src') ?? '';
+            return imageReference.test(raw) ? raw : null;
+          },
+          renderHTML: ({ src }) => src ? { src, 'data-loop-src': src } : {},
+        },
+      };
+    },
+    parseHTML() {
+      return [{ tag: 'img[data-loop-src]' }, ...this.parent()];
+    },
+    addNodeView() {
+      return ({ node }) => {
+        const image = document.createElement('img');
+        image.draggable = true;
+        paintImage(image, node.attrs, options, safeURL);
+        return {
+          dom: image,
+          update(next) {
+            if (next.type !== node.type) return false;
+            paintImage(image, next.attrs, options, safeURL);
+            return true;
+          },
+        };
+      };
+    },
+  }).configure({ inline: true });
+}
+
+export function knowledgeExtensions(options, safeURL, savedReferences = new Map()) {
+  return [
+    StarterKit.configure({ link: false, underline: false }),
+    Extension.create({
+      name: 'loopSoftBreak',
+      addGlobalAttributes() {
+        return [{ types: ['hardBreak'], attributes: {
+          soft: {
+            default: false,
+            parseHTML: element => element.getAttribute('data-loop-soft-break') === '1',
+            renderHTML: ({ soft }) => soft ? { 'data-loop-soft-break': '1' } : {},
+          },
+        } }];
+      },
+    }),
+    KnowledgeTable,
+    TableRow, alignedCell(TableHeader), alignedCell(TableCell),
+    TaskList, TaskItem.configure({ nested: true, HTMLAttributes: { 'data-type': 'taskItem' } }),
+    highlight,
+    knowledgeImage(options, safeURL),
+    Link.extend({
+      addAttributes() {
+        return {
+          ...this.parent(),
+          title: { default: null, parseHTML: element => element.getAttribute('title') },
+        };
+      },
+    }).configure({ openOnClick: false, autolink: false, linkOnPaste: false }),
+    Placeholder.configure({ placeholder: options.placeholder || '' }),
+    Extension.create({ name: 'loopTiptapFind', addProseMirrorPlugins: () => [richFindPlugin()] }),
+    Extension.create({
+      name: 'savedImageReferences',
+      addProseMirrorPlugins() {
+        return [new Plugin({
+          key: savedImageReferencesKey,
+          appendTransaction(transactions, _before, state) {
+            if (!savedReferences.size || !transactions.some(tr => tr.docChanged)) return null;
+            const tr = updateImageNodes(state.tr, savedReferences);
+            return tr.docChanged ? tr.setMeta('addToHistory', false) : null;
+          },
+        })];
+      },
+    }),
+  ];
+}
+
+function imageFromMarkdown(markdown, schema) {
+  const doc = createDocument(markdownToTiptapHTML(markdown), schema);
+  const block = doc.firstChild;
+  const image = block?.firstChild;
+  return doc.childCount === 1 && block.childCount === 1 && image?.type.name === 'image' && image.attrs.src ? image : null;
+}
+
+function viewportScroll(root) {
+  return root.closest('.knowledge-body') || document.scrollingElement;
+}
+
+export class TiptapKnowledgeEditor {
+  constructor(options, { createRenderer, safeURL, instances }) {
+    this.options = options;
+    this.safeURL = safeURL;
+    this.instances = instances;
+    this.root = options.root;
+    this.originalMarkdown = String(options.sourceMarkdown ?? options.markdown ?? '');
+    this.lastReported = this.originalMarkdown;
+    this.events = new AbortController();
+    this.uploads = new Set();
+    this.pendingAssets = [];
+    this.savedReferences = new Map();
+    this.renderer = createRenderer(options);
+    this.root.classList.add('kn-editor-host', 'kn-tiptap-host');
+    this.editHost = this.surface('div', 'kn-edit-surface kn-tiptap-surface');
+    this.sourceHost = this.surface('div', 'kn-tiptap-source');
+    this.readHost = this.surface('article', 'kn-reading kn-rendered');
+    this.readHost.tabIndex = 0;
+    this.readHost.setAttribute('aria-label', '阅读笔记');
+    this.toolbar = this.createTableToolbar();
+    this.status = this.surface('div', 'kn-tiptap-upload-status');
+    this.status.setAttribute('role', 'status');
+    this.root.replaceChildren(this.editHost, this.sourceHost, this.readHost, this.toolbar, this.status);
+
+    this.tiptap = new Editor({
+      element: this.editHost,
+      injectCSS: false,
+      extensions: knowledgeExtensions(options, safeURL, this.savedReferences),
+      content: markdownToTiptapHTML(this.originalMarkdown),
+      editorProps: {
+        attributes: { class: 'kn-tiptap-content', role: 'textbox', 'aria-multiline': 'true', 'aria-label': '编辑笔记', 'data-enhanced': 'true' },
+        handleDOMEvents: {
+          mousedown: (_view, event) => this.preserveContextSelection(event),
+          compositionstart: () => { this.ime = true; return false; },
+          compositionend: () => { this.finishComposition(); return false; },
+          paste: (view, event) => this.transferImages(event, event.clipboardData),
+          drop: (view, event) => this.transferImages(event, event.dataTransfer, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos),
+        },
+      },
+      onTransaction: ({ transaction, appendedTransactions }) => {
+        const transactions = [transaction, ...(appendedTransactions ?? [])];
+        for (const tr of transactions) {
+          for (const job of this.uploads) if (job.surface === 'edit') job.pos = tr.mapping.map(job.pos, 1);
+        }
+        if (transactions.some(tr => tr.docChanged || tr.selectionSet || tr.storedMarksSet)) {
+          this.queueToolbar();
+          if (!this.loading && !this.composing) this.options.onSelectionChange?.();
+        }
+        if (this.mode === 'edit' && !this.loading && this.find?.active &&
+            transactions.some(tr => tr.docChanged || tr.selectionSet)) this.find.update();
+      },
+      onUpdate: () => this.reportChange(),
+    });
+    this.applyLegacyWidths();
+    this.baseline = this.tiptap.state.doc;
+    this.sourceFormat = this.core.sourceFormat(this.originalMarkdown);
+    this.source = new EditorView({
+      parent: this.sourceHost,
+      state: EditorState.create({
+        doc: this.sourceFormat.text,
+        extensions: [
+          history(), drawSelection(), EditorView.lineWrapping,
+          yamlFrontmatter({ content: markdown({ extensions: [GFM] }) }), ...knowledgeFindMarks,
+          sourcePlaceholder(options.placeholder || ''),
+          EditorView.contentAttributes.of({ 'aria-label': 'Markdown 源码' }),
+          keymap.of([...defaultKeymap, ...historyKeymap]),
+          EditorView.domEventHandlers({
+            compositionstart: () => { this.ime = true; },
+            compositionend: () => { this.finishComposition(); },
+          }),
+          EditorView.updateListener.of(update => this.onSourceUpdate(update)),
+        ],
+      }),
+    });
+
+    const owner = this;
+    this.view = {
+      get dom() { return owner.mode === 'edit' ? owner.tiptap.view.dom : owner.mode === 'source' ? owner.source.dom : owner.readHost; },
+      get composing() { return owner.composing; },
+      get contentDOM() { return owner.mode === 'source' ? owner.source.contentDOM : owner.tiptap.view.dom; },
+      get state() {
+        if (owner.mode !== 'edit') return owner.source.state;
+        const { doc, selection } = owner.tiptap.state;
+        return { doc, selection: { main: selection } };
+      },
+      focus: () => this.focusEditingSurface(),
+      dispatch: spec => {
+        if (this.mode !== 'edit') this.source.dispatch(spec);
+        else if (spec.selection) this.setSelection({ start: spec.selection.anchor, end: spec.selection.head });
+      },
+      posAtCoords: point => this.mode === 'edit'
+        ? this.tiptap.view.posAtCoords({ left: point.x, top: point.y })?.pos ?? null
+        : this.source.posAtCoords(point),
+      coordsAtPos: pos => this.mode === 'edit' ? this.tiptap.view.coordsAtPos(pos)
+        : this.mode === 'source' ? this.source.coordsAtPos(pos) : null,
+    };
+    const signal = this.events.signal;
+    this.root.addEventListener('keydown', event => this.shortcuts(event), { signal });
+    this.root.addEventListener('click', event => this.handleLinkClick(event), { signal });
+    this.root.addEventListener('contextmenu', event => this.handleContextMenu(event), { signal, capture: true });
+    window.addEventListener('scroll', () => this.queueToolbar(), { signal, capture: true, passive: true });
+    window.addEventListener('resize', () => this.queueToolbar(), { signal });
+    const layout = new ResizeObserver(() => this.queueToolbar());
+    layout.observe(this.root);
+    signal.addEventListener('abort', () => layout.disconnect(), { once: true });
+    this.setMode(options.mode);
+    this.find = new TiptapFind(this);
+    this.find.attach();
+    instances.set(this.root, this);
+  }
+
+  get core() { return window.LoopKnowledgeCore; }
+
+  surface(tag, className) {
+    const element = document.createElement(tag);
+    element.className = className;
+    return element;
+  }
+
+  get composing() {
+    return Boolean(this.ime || (this.mode === 'edit' ? this.tiptap?.view.composing : this.source?.composing));
+  }
+
+  finishComposition() {
+    this.ime = false;
+    clearTimeout(this.compositionTimer);
+    this.compositionTimer = setTimeout(() => {
+      if (this.destroyed || this.ime) return;
+      if (this.composing) { this.finishComposition(); return; }
+      this.reportChange();
+      if (this.pendingAssets.length) this.acceptSavedAssetReferences(this.pendingAssets.splice(0));
+      for (const job of this.uploads) if (job.image) this.insertUploadedImage(job);
+      if (this.requestedMode) {
+        const mode = this.requestedMode;
+        this.requestedMode = null;
+        this.setMode(mode);
+      }
+      this.options.onSelectionChange?.();
+    }, 25);
+  }
+
+  onSourceUpdate(update) {
+    if (update.docChanged) {
+      const breaks = new Map();
+      for (const [pos, ending] of this.sourceFormat.breaks) {
+        const next = update.changes.mapPos(pos, 1, MapMode.TrackAfter);
+        if (next !== null) breaks.set(next, ending);
+      }
+      this.sourceFormat = { ...this.sourceFormat, breaks };
+      for (const job of this.uploads) if (job.surface === 'source') job.pos = update.changes.mapPos(job.pos, 1);
+      if (!this.loading) this.reportChange();
+    }
+    if ((update.selectionSet || update.docChanged) && !this.loading && !this.composing) this.options.onSelectionChange?.();
+    if (this.mode === 'source' && !this.loading && this.find?.active) this.find.update();
+  }
+
+  reportChange() {
+    if (this.destroyed || this.loading || this.composing || !this.mode) return;
+    const markdown = this.getMarkdown();
+    if (markdown === this.lastReported) return;
+    this.lastReported = markdown;
+    this.options.onChange?.(markdown);
+  }
+
+  getMarkdown() {
+    if (this.composing) return this.lastReported;
+    return this.mode === 'edit' ? this.editMarkdown() : this.sourceMarkdown();
+  }
+
+  editMarkdown() {
+    const { doc } = this.tiptap.state;
+    if (doc.eq(this.baseline)) return this.originalMarkdown;
+    if (this.serializedDoc !== doc) {
+      this.serializedDoc = doc;
+      this.serializedMarkdown = tiptapJSONToMarkdown(this.tiptap.getJSON(), { originalMarkdown: this.originalMarkdown });
+    }
+    return this.serializedMarkdown;
+  }
+
+  getEditorText() { return this.core.sourceFormat(this.getMarkdown()).text; }
+
+  sourceMarkdown() {
+    return this.core.serializeSource(this.source.state.doc.toString(), this.sourceFormat);
+  }
+
+  syncSource(markdown) {
+    const format = this.core.sourceFormat(markdown);
+    const doc = this.source.state.doc.toString();
+    if (doc !== format.text) {
+      // Replace only the changed range, so selections and pending image anchors
+      // outside it stay where the user left them.
+      let from = 0;
+      while (from < doc.length && doc[from] === format.text[from]) from++;
+      let to = doc.length, end = format.text.length;
+      while (to > from && end > from && doc[to - 1] === format.text[end - 1]) { to--; end--; }
+      this.source.dispatch({ changes: { from, to, insert: format.text.slice(from, end) }, annotations: Transaction.addToHistory.of(false) });
+    }
+    this.sourceFormat = format;
+  }
+
+  setMode(mode = 'edit') {
+    if (!modes.includes(mode)) mode = 'edit';
+    if (this.composing) { this.requestedMode = mode; return; }
+    if (this.destroyed) return;
+    this.find?.attach();
+    if (this.mode === mode) return;
+    this.closeCellMenu();
+    const previous = this.mode;
+    const focused = this.root.contains(document.activeElement) && !this.find?.dom.contains(document.activeElement);
+    this.loading = true;
+    try {
+      if (previous === 'edit') this.syncSource(this.getMarkdown());
+      const text = this.sourceMarkdown();
+      if (mode === 'edit' && text !== this.editMarkdown()) this.loadEdit(text);
+      this.mode = mode;
+      this.root.dataset.mode = mode;
+      this.editHost.hidden = mode !== 'edit';
+      this.sourceHost.hidden = mode !== 'source';
+      this.readHost.hidden = mode !== 'preview';
+      if (mode === 'preview') this.renderReading();
+      if (mode === 'source') this.source.requestMeasure();
+    } finally {
+      this.loading = false;
+    }
+    if (focused) this.focusEditingSurface();
+    if (this.find) {
+      this.find.syncQuery();
+      this.find.update(true);
+      if (this.find.active && this.find.index < 0) this.find.move(1, true);
+    }
+    this.queueToolbar();
+    this.options.onSelectionChange?.();
+  }
+
+  loadEdit(markdown) {
+    // Source edits are a history boundary in the rich surface.
+    const { state, view } = this.tiptap;
+    const next = createDocument(markdownToTiptapHTML(markdown), state.schema);
+    if (!state.doc.eq(next)) {
+      const tr = closeHistory(state.tr.replaceWith(0, state.doc.content.size, next.content));
+      tr.setSelection(Selection.near(tr.doc.resolve(clamp(state.selection.head, tr.doc.content.size))));
+      view.dispatch(tr);
+    }
+    this.originalMarkdown = markdown;
+    this.baseline = this.tiptap.state.doc;
+    this.serializedDoc = null;
+  }
+
+  renderReading() {
+    this.readHost.innerHTML = readingWithTables(this.renderer, this.getEditorText(), this.options, this.safeURL, this.core);
+    for (const box of this.readHost.querySelectorAll('input[type="checkbox"]')) box.disabled = true;
+    if (this.find?.active && !this.loading) this.find.update(true);
+    const rendered = this.readHost.firstChild;
+    void this.renderer.enhance(this.readHost).then(() => {
+      if (!this.destroyed && this.mode === 'preview' && this.find?.active && this.readHost.firstChild === rendered) this.find.update(true);
+    });
+  }
+
+  handleLinkClick(event) {
+    if (this.mode === 'preview' && this.readHost.contains(event.target)) {
+      const wiki = event.target.closest('[data-note-target]');
+      if (wiki) {
+        event.preventDefault();
+        this.options.onOpenLink?.({ target: wiki.dataset.noteTarget, anchor: wiki.dataset.noteAnchor });
+        return;
+      }
+    } else if (this.mode !== 'edit' || !this.editHost.contains(event.target)) return;
+    const link = event.target.closest('a[href]');
+    if (!link) return;
+    event.preventDefault();
+    if (this.mode === 'edit' && !(event.metaKey || event.ctrlKey)) return;
+    const href = this.safeURL(link.dataset.relativeNote || link.getAttribute('href'));
+    if (!href) return;
+    if (href.startsWith('#')) {
+      let anchor = href.slice(1);
+      try { anchor = decodeURIComponent(anchor); } catch { /* Use the original fragment. */ }
+      this.locateAnchor(anchor);
+    } else if (/^(https?:|mailto:)/i.test(href)) this.options.onExternalLink?.(href);
+    else this.options.onRelativeLink?.(href);
+  }
+
+  preserveContextSelection(event) {
+    if (event.button !== 2 && !(event.button === 0 && event.ctrlKey && /Mac/.test(navigator.platform))) return false;
+    if (!event.target.closest?.('td,th,img')) return false;
+    // Block native caret placement and ProseMirror's resize/drag handlers.
+    event.preventDefault();
+    return true;
+  }
+
+  handleContextMenu(event) {
+    if (this.composing || event.isComposing) return;
+    const edit = this.mode === 'edit' && this.editHost.contains(event.target);
+    const preview = this.mode === 'preview' && this.readHost.contains(event.target);
+    if (!edit && !preview) return;
+    const image = event.target.closest('img:not(.ProseMirror-separator)');
+    const cell = edit && event.target.closest('td,th');
+    if (!image && !cell) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const point = { x: event.clientX, y: event.clientY };
+    if (image) {
+      this.closeCellMenu();
+      this.options.onImageMenu?.(image, point, () => this.copyImage(image), edit ? this.editImageLayout(image) : null);
+    } else {
+      const { view } = this.tiptap;
+      const { state } = view;
+      const $cell = cellAround(state.doc.resolve(view.posAtDOM(cell, 0)));
+      if (!$cell) return;
+      this.selectContextCell($cell, point);
+      this.openCellMenu(point);
+    }
+  }
+
+  selectContextCell($cell, point) {
+    const { state, view } = this.tiptap;
+    const { selection, doc } = state;
+    if (selection instanceof CellSelection) {
+      let selected = false;
+      selection.forEachCell((_node, pos) => { if (pos === $cell.pos) selected = true; });
+      if (selected) return;
+    }
+    const hit = view.posAtCoords({ left: point.x, top: point.y });
+    const $hit = hit && doc.resolve(hit.pos);
+    const inside = $hit && cellAround($hit)?.pos === $cell.pos;
+    let next = inside && Selection.findFrom($hit, 1, true);
+    if (!next || cellAround(next.$head)?.pos !== $cell.pos) next = Selection.findFrom(doc.resolve($cell.pos + 1), 1, true);
+    if (!next || cellAround(next.$head)?.pos !== $cell.pos) next = new CellSelection($cell);
+    if (!next.eq(selection)) view.dispatch(state.tr.setSelection(next));
+  }
+
+  cellAlignment() {
+    const { state } = this.tiptap;
+    if (!isInTable(state)) return null;
+    const values = new Set();
+    if (state.selection instanceof CellSelection) {
+      state.selection.forEachCell(node => values.add(node.attrs.textAlign ?? 'left'));
+    } else values.add(selectionCell(state).nodeAfter.attrs.textAlign ?? 'left');
+    return values.size === 1 ? values.values().next().value : null;
+  }
+
+  openCellMenu(point) {
+    this.closeCellMenu();
+    const menu = this.surface('div', 'surface-popover wb-menu kn-tiptap-cell-menu');
+    const list = this.surface('div', 'wb-menu-list');
+    const can = this.tiptap.can();
+    const alignment = this.cellAlignment();
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', '表格操作');
+    menu.setAttribute('data-light-dismiss', '');
+    menu.append(list);
+    const enabled = [];
+    for (const [index, group] of cellMenuGroups.entries()) {
+      if (index > 0) {
+        const divider = this.surface('div', 'menu-divider');
+        divider.setAttribute('role', 'separator');
+        list.append(divider);
+      }
+      for (const [operation, label, value] of group) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        const text = document.createElement('span');
+        text.textContent = label;
+        button.append(text);
+        button.setAttribute('role', value ? 'menuitemradio' : 'menuitem');
+        button.tabIndex = -1;
+        if (value) {
+          const checked = alignment === value;
+          button.setAttribute('aria-checked', String(checked));
+          if (checked) button.insertAdjacentHTML('beforeend', window.shellIcon('check'));
+        } else button.disabled = !can[tableCommands[operation]]();
+        if (!button.disabled) enabled.push(button);
+        button.addEventListener('mousedown', event => event.preventDefault());
+        button.addEventListener('click', () => {
+          this.closeCellMenu(true);
+          this.table(operation, value);
+        });
+        list.append(button);
+      }
+    }
+    const events = new AbortController();
+    const { signal } = events;
+    this.cellMenu = { menu, events };
+    const overlay = document.getElementById('overlay');
+    if (overlay?.firstElementChild) window.shellCloseOverlay?.({ restoreFocus: false });
+    (overlay && !overlay.firstElementChild ? overlay : document.body).append(menu);
+    menu.style.left = Math.max(8, Math.min(point.x, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(point.y, window.innerHeight - menu.offsetHeight - 8)) + 'px';
+    const focus = button => {
+      for (const item of enabled) item.tabIndex = Number(item === button) - 1;
+      button?.focus({ preventScroll: true });
+      if (button) {
+        const bounds = button.getBoundingClientRect(), box = list.getBoundingClientRect();
+        if (bounds.top < box.top) list.scrollTop += bounds.top - box.top;
+        else if (bounds.bottom > box.bottom) list.scrollTop += bounds.bottom - box.bottom;
+      }
+    };
+    window.addEventListener('keydown', event => {
+      if (!menu.contains(event.target)) return;
+      const { key } = event;
+      if (key === 'Tab') { this.closeCellMenu(true); return; }
+      if (!['Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (key === 'Escape') this.closeCellMenu(true);
+      else {
+        const active = enabled.indexOf(document.activeElement);
+        const index = key === 'Home' ? 0 : key === 'End' ? enabled.length - 1
+          : (active + (key === 'ArrowDown' ? 1 : -1) + enabled.length) % enabled.length;
+        focus(enabled[index]);
+      }
+    }, { signal, capture: true });
+    window.addEventListener('pointerdown', event => {
+      if (!menu.contains(event.target)) this.closeCellMenu();
+    }, { signal, capture: true });
+    window.addEventListener('resize', () => this.closeCellMenu(true), { signal });
+    window.addEventListener('blur', () => this.closeCellMenu(), { signal });
+    focus(enabled[0]);
+  }
+
+  closeCellMenu(restoreFocus = false) {
+    if (!this.cellMenu) return;
+    const { menu, events } = this.cellMenu;
+    this.cellMenu = null;
+    events.abort();
+    menu.remove();
+    if (restoreFocus && this.root.isConnected) this.focusEditingSurface();
+  }
+
+  editImageLayout(image) {
+    const findImage = () => {
+      if (!image.isConnected || this.mode !== 'edit' || this.composing) return null;
+      const { state, view } = this.tiptap;
+      const pos = view.posAtDOM(image, 0);
+      const node = state.doc.nodeAt(pos);
+      return node?.type.name === 'image' ? { state, view, pos, node } : null;
+    };
+    const imageNode = findImage();
+    const layout = this.options.imageLayout?.(imageNode?.node.attrs.title);
+    if (!imageNode || !layout) return null;
+    return {
+      ...layout,
+      set: ({ align }) => {
+        const current = findImage();
+        if (!current || !normalizedAlignment(align)) return;
+        const { state, view, pos, node } = current;
+        const { title, width } = this.options.imageLayout(node.attrs.title);
+        const suffix = `[loop-image ${width ? 'width=' + width + ' ' : ''}align=${align}]`;
+        view.dispatch(state.tr.setNodeAttribute(pos, 'title', [title, suffix].filter(Boolean).join(' ')));
+      },
+      remove: image.closest('td,th') ? () => {
+        const current = findImage();
+        if (current) current.view.dispatch(current.state.tr.delete(current.pos, current.pos + current.node.nodeSize));
+      } : null,
+    };
+  }
+
+  async copyImage(image) {
+    try {
+      let source = image.currentSrc || image.src;
+      const copy = data => window.personalTaskTrack?.clipboard?.copyImage(data);
+      const rasterize = async picture => {
+        await picture.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = picture.naturalWidth;
+        canvas.height = picture.naturalHeight;
+        canvas.getContext('2d').drawImage(picture, 0, 0);
+        return canvas.toDataURL('image/png');
+      };
+      if (!/^(?:data:image\/(?:png|jpeg|gif|webp|avif|bmp);|https?:\/\/)/i.test(source)) source = await rasterize(image);
+      let result = await copy(source);
+      if (result?.code === 'RASTERIZE_SVG') {
+        const url = this.safeURL(result.source, true);
+        if (!url) throw new Error('这张图片无法安全转换');
+        const image = new Image();
+        image.src = url;
+        result = await copy(await rasterize(image));
+      }
+      if (!result?.success) throw new Error(result?.message || '当前环境无法复制图片');
+      this.options.onFeedback?.('已复制图片');
+      return true;
+    } catch (error) {
+      this.options.onFeedback?.(error.message || '复制图片失败');
+      return false;
+    }
+  }
+
+  shortcuts(event) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || this.composing) return;
+    const key = event.key.toLowerCase();
+    const mod = (event.metaKey || event.ctrlKey) && !event.altKey;
+    if (key === 'escape' && this.find.active) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.find.clear(true);
+      return;
+    }
+    if (key === 'f3' || (mod && key === 'g')) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.find.step(event.shiftKey ? -1 : 1);
+      return;
+    }
+    if (!mod || event.shiftKey || !['s', '/', 'f'].includes(key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (key === 's') this.options.onSave?.();
+    else if (key === 'f') this.openSearch();
+    else {
+      const mode = this.mode === 'source' ? 'edit' : 'source';
+      if (this.options.onModeChange) this.options.onModeChange(mode);
+      else this.setMode(mode);
+    }
+  }
+
+  focusEditingSurface() {
+    if (this.mode === 'edit') this.tiptap.view.focus();
+    else if (this.mode === 'source') this.source.focus();
+    else this.readHost.focus({ preventScroll: true });
+  }
+
+  getSelection() {
+    const selection = this.view.state.selection.main;
+    return { start: selection.anchor, end: selection.head, mode: this.mode,
+      bookmark: this.mode === 'edit' ? selection.getBookmark() : null,
+      doc: this.view.state.doc };
+  }
+
+  setSelection(range) {
+    if (!range || this.composing) return;
+    if (this.mode === 'edit') {
+      const { view, state } = this.tiptap;
+      const { doc } = state;
+      const anchor = clamp(range.start, doc.content.size);
+      const head = clamp(range.end ?? range.start, doc.content.size);
+      const selection = range.doc === doc && range.bookmark ? range.bookmark.resolve(doc)
+        : TextSelection.between(doc.resolve(anchor), doc.resolve(head));
+      if (!selection.eq(state.selection)) view.dispatch(state.tr.setSelection(selection));
+    } else {
+      const length = this.source.state.doc.length;
+      this.source.dispatch({ selection: { anchor: clamp(range.start, length), head: clamp(range.end ?? range.start, length) } });
+    }
+  }
+
+  restoreSelection(range) {
+    if (range?.mode && range.mode !== this.mode) return;
+    this.setSelection(range);
+    this.focusEditingSurface();
+  }
+
+  captureNavigationState() {
+    const scroll = viewportScroll(this.root);
+    return { selection: this.getSelection(), top: scroll?.scrollTop, left: scroll?.scrollLeft };
+  }
+
+  restoreNavigationState(saved) {
+    if (!saved || this.destroyed) return;
+    if (saved.selection?.mode === this.mode) this.setSelection(saved.selection);
+    viewportScroll(this.root)?.scrollTo(saved.left ?? 0, saved.top ?? 0);
+  }
+
+  selectedText() {
+    const { state } = this.view;
+    const { from, to } = state.selection.main;
+    if (this.mode !== 'edit') return state.doc.sliceString(from, to);
+    const selection = this.tiptap.state.selection;
+    if (selection instanceof CellSelection) {
+      const rows = [];
+      selection.content().content.forEach(row => {
+        const cells = [];
+        row.forEach(cell => cells.push(cell.textContent));
+        rows.push(cells.join('\t'));
+      });
+      return rows.join('\n');
+    }
+    return state.doc.textBetween(from, to, '\n');
+  }
+
+  selectEditingSurface() {
+    if (this.composing) return;
+    if (this.mode === 'edit') {
+      const { state, view } = this.tiptap;
+      view.dispatch(state.tr.setSelection(new AllSelection(state.doc)));
+    } else if (this.mode === 'source') this.setSelection({ start: 0, end: this.source.state.doc.length });
+    this.focusEditingSurface();
+  }
+
+  insertText(text) {
+    if (this.mode === 'preview' || this.composing) return false;
+    if (this.mode === 'source') {
+      this.source.dispatch(this.source.state.replaceSelection(String(text)));
+    } else {
+      const { state, view } = this.tiptap;
+      const lines = String(text).split(/\r\n?|\n/);
+      let tr = state.tr.insertText(lines[0]);
+      for (const line of lines.slice(1)) {
+        if (tr.selection.$from.parent.type.spec.code) tr.insertText('\n' + line);
+        else if (tr.selection.$from.parent.canReplaceWith(tr.selection.$from.index(), tr.selection.$from.index(), state.schema.nodes.hardBreak)) {
+          tr.replaceSelectionWith(state.schema.nodes.hardBreak.create(), false).insertText(line);
+        } else tr.insertText(' ' + line);
+      }
+      if (tr.docChanged) view.dispatch(tr.scrollIntoView());
+    }
+    this.focusEditingSurface();
+    return true;
+  }
+
+  selectedLink() {
+    if (this.mode === 'source') {
+      const { doc, selection: { main } } = this.source.state;
+      const link = window.LoopShareMarkdown?.scan(doc.toString()).find(ref => ref.kind === 'link' && !ref.image &&
+        !ref.definition && main.from >= ref.from && main.to <= ref.to);
+      return link ? { ...link, href: link.destination } : null;
+    }
+    if (this.mode !== 'edit' || !this.tiptap.isActive('link')) return null;
+    return this.tiptap.getAttributes('link');
+  }
+
+  canLinkSelection() {
+    return this.mode === 'source' || (this.mode === 'edit' && !(this.tiptap.state.selection instanceof CellSelection) && !this.tiptap.isActive('codeBlock'));
+  }
+
+  clearInlineFormat() { return this.format('clear'); }
+
+  getFormatState() {
+    if (this.mode === 'preview') return { heading: '0', undo: false, redo: false };
+    if (this.mode === 'source') {
+      const { state } = this.source;
+      const { head } = state.selection.main;
+      const names = [];
+      for (let node = ensureSyntaxTree(state, head)?.resolveInner(head, -1); node; node = node.parent) names.push(node.name);
+      const inline = names.includes('InlineCode');
+      return {
+        bold: names.includes('StrongEmphasis'), italic: names.includes('Emphasis'), strike: names.includes('Strikethrough'),
+        inline, inlineCode: inline, highlight: /==[^=]*$/.test(state.doc.sliceString(state.doc.lineAt(head).from, head)) &&
+          /^[^=]*==/.test(state.doc.sliceString(head, state.doc.lineAt(head).to)),
+        heading: names.find(name => /^(?:ATX|Setext)Heading[1-6]$/.test(name))?.slice(-1) ?? '0',
+        bullet: names.includes('BulletList'), ordered: names.includes('OrderedList'), task: names.includes('Task'),
+        quote: names.includes('Blockquote'),
+        code: names.includes('FencedCode') || names.includes('CodeBlock'), link: names.includes('Link'),
+        undo: !!sourceUndoDepth(state), redo: !!sourceRedoDepth(state),
+      };
+    }
+    const { tiptap } = this;
+    const inline = tiptap.isActive('code');
+    return {
+      bold: tiptap.isActive('bold'), italic: tiptap.isActive('italic'), strike: tiptap.isActive('strike'),
+      inline, inlineCode: inline, highlight: tiptap.isActive('highlight'), heading: String(tiptap.getAttributes('heading').level || 0),
+      bullet: tiptap.isActive('bulletList'), ordered: tiptap.isActive('orderedList'), task: tiptap.isActive('taskList'),
+      quote: tiptap.isActive('blockquote'), code: tiptap.isActive('codeBlock'), link: tiptap.isActive('link'),
+      undo: !!undoDepth(tiptap.state), redo: !!redoDepth(tiptap.state),
+    };
+  }
+
+  format(action, value) {
+    if (this.mode === 'preview' || this.composing) return false;
+    action = modeAliases[action] || action;
+    if (action === 'table') return this.table('insert', value);
+    if (this.mode === 'source') return this.formatSource(action, value);
+    const { commands } = this.tiptap;
+    let applied;
+    if (action === 'heading') {
+      const level = Number(value);
+      applied = level ? commands.setHeading({ level: clamp(level, 6) || 1 }) : commands.setParagraph();
+    } else if (action === 'link') {
+      const href = this.safeURL(value);
+      if (!href || !this.canLinkSelection()) return false;
+      const { state, view } = this.tiptap;
+      if (state.selection.empty) {
+        const { from } = state.selection;
+        view.dispatch(state.tr.insertText(href).addMark(from, from + href.length, state.schema.marks.link.create({ href })));
+        applied = true;
+      } else applied = commands.setLink({ href });
+    } else if (action === 'clear') applied = commands.unsetAllMarks();
+    else if (action === 'diagram') applied = commands.insertContent({
+      type: 'codeBlock', attrs: { language: 'mermaid' }, content: [{ type: 'text', text: mermaidExample }],
+    });
+    else if (action === 'image') {
+      const image = imageFromMarkdown(value, this.tiptap.schema);
+      applied = !!image && commands.setImage(image.attrs);
+    } else if (action === 'indent' || action === 'outdent') {
+      const item = this.tiptap.isActive('taskItem') ? 'taskItem' : 'listItem';
+      applied = action === 'indent' ? commands.sinkListItem(item) : commands.liftListItem(item);
+    } else if (formatCommands[action]) applied = commands[formatCommands[action]]();
+    else return false;
+    if (applied) this.focusEditingSurface();
+    return applied;
+  }
+
+  formatSource(action, value) {
+    const { source } = this;
+    if (action === 'undo' || action === 'redo') {
+      const applied = (action === 'undo' ? undo : redo)(source);
+      source.focus();
+      return applied;
+    }
+    const { doc, selection: { main } } = source.state;
+    const text = doc.sliceString(main.from, main.to);
+    const marks = { bold: '**', italic: '*', strike: '~~', inlineCode: '`', highlight: '==' };
+    const prefix = { bulletList: '- ', taskList: '- [ ] ', blockquote: '> ' };
+    if (action === 'unlink') {
+      const link = this.selectedLink();
+      if (!link) return false;
+      const project = pos => link.from + clamp(pos - link.labelFrom, link.labelTo - link.labelFrom);
+      source.dispatch({
+        changes: { from: link.from, to: link.to, insert: doc.sliceString(link.labelFrom, link.labelTo) },
+        selection: { anchor: project(main.anchor), head: project(main.head) }, userEvent: 'input.format',
+      });
+      source.focus();
+      return true;
+    }
+    if (action === 'indent' || action === 'outdent') {
+      const first = doc.lineAt(main.from).number, last = doc.lineAt(Math.max(main.from, main.to - 1)).number;
+      const changes = [];
+      for (let number = first; number <= last; number++) {
+        const line = doc.line(number);
+        const indent = /^(?: {1,2}|\t)/.exec(line.text)?.[0] ?? '';
+        if (action === 'indent') changes.push({ from: line.from, insert: '  ' });
+        else if (indent) changes.push({ from: line.from, to: line.from + indent.length });
+      }
+      if (!changes.length) return false;
+      source.dispatch({ changes, userEvent: 'input.format' });
+      source.focus();
+      return true;
+    }
+    if (marks[action]) {
+      const marker = marks[action];
+      const wrapped = doc.sliceString(Math.max(0, main.from - marker.length), main.from) === marker &&
+        doc.sliceString(main.to, main.to + marker.length) === marker;
+      const from = wrapped ? main.from - marker.length : main.from;
+      const to = wrapped ? main.to + marker.length : main.to;
+      const anchor = wrapped ? from : from + marker.length;
+      source.dispatch({ changes: { from, to, insert: wrapped ? text : marker + text + marker },
+        selection: { anchor, head: anchor + text.length }, userEvent: 'input.format' });
+      source.focus();
+      return true;
+    }
+    if (action === 'heading' || action === 'orderedList' || prefix[action]) {
+      const first = doc.lineAt(main.from), last = doc.lineAt(Math.max(main.from, main.to - 1));
+      const level = clamp(value, 6);
+      const changes = [];
+      for (let line = first.number; line <= last.number; line++) {
+        const current = doc.line(line);
+        const marker = /^(\s*)(?:#{1,6} +|[-*+] +(?:\[[ xX]\] +)?|\d+[.)] +|> *)?/.exec(current.text);
+        const next = action === 'heading' ? (level ? '#'.repeat(level) + ' ' : '')
+          : action === 'orderedList' ? (line - first.number + 1) + '. ' : prefix[action];
+        changes.push({ from: current.from + marker[1].length, to: current.from + marker[0].length, insert: next });
+      }
+      source.dispatch({ changes, userEvent: 'input.format' });
+      source.focus();
+      return true;
+    }
+    if (action === 'link' && this.safeURL(value)) return this.insertText('[' + (text || value).replace(/[\[\]\\]/g, '\\$&') + '](' + value.replace(/[()\\]/g, '\\$&') + ')');
+    if (action === 'codeBlock') {
+      const fence = '`'.repeat(Math.max(3, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length + 1)));
+      return this.insertText('\n\n' + fence + '\n' + text + '\n' + fence + '\n\n');
+    }
+    if (action === 'hr') return this.insertText('\n\n---\n\n');
+    if (action === 'diagram') return this.insertText('\n\n```mermaid\n' + mermaidExample + '\n```\n\n');
+    if (action === 'image' && value) return this.insertText(value);
+    if (action === 'clear' && text) return this.insertText(text.replace(/(\*\*|~~|`+|==|\*)(\S(?:[\s\S]*?\S)?)\1/g, '$2'));
+    return false;
+  }
+
+  currentTable(pos = this.tiptap.state.selection.head) {
+    const { doc, selection } = this.tiptap.state;
+    if (selection.node?.type.name === 'table' && pos === selection.head) {
+      return { node: selection.node, pos: selection.from, start: selection.from + 1 };
+    }
+    return findTable(doc.resolve(clamp(pos, doc.content.size)));
+  }
+
+  table(operation, index, value) {
+    if (this.mode === 'preview' || this.composing) return false;
+    const { tiptap } = this;
+    const { commands } = tiptap;
+    let applied;
+    if (operation === 'insert') {
+      const config = index && typeof index === 'object' ? index : { rows: index, cols: value };
+      const rows = Math.round(clamp(config.rows ?? 3, 100)) || 1;
+      const cols = Math.round(clamp(config.cols ?? 2, 30)) || 1;
+      const withHeaderRow = config.withHeaderRow !== false;
+      if (this.mode === 'source') {
+        if (!withHeaderRow) return false;
+        const row = (length, content) => '| ' + Array(length).fill(content).join(' | ') + ' |';
+        const lines = [row(cols, '列'), row(cols, '---'), ...Array(rows - 1).fill(row(cols, ''))];
+        return this.insertText('\n\n' + lines.join('\n') + '\n\n');
+      }
+      applied = commands.insertTable({ rows, cols, withHeaderRow });
+    } else if (this.mode === 'source' || !this.currentTable()) return false;
+    else if (operation === 'align') applied = this.alignCells(value ?? index);
+    else if (operation === 'cell') applied = this.replaceCellText(String(value ?? ''));
+    else if (operation === 'delete' && tiptap.state.selection.node?.type.name === 'table') applied = commands.deleteSelection();
+    else if (tableCommands[operation]) applied = commands[tableCommands[operation]]();
+    if (applied) this.focusEditingSurface();
+    return !!applied;
+  }
+
+  replaceCellText(value) {
+    const { state, view } = this.tiptap;
+    if (!isInTable(state)) return false;
+    const cell = selectionCell(state);
+    const text = value ? state.schema.text(value) : null;
+    const paragraph = state.schema.nodes.paragraph.create(null, text);
+    const tr = state.tr.replaceWith(cell.pos + 1, cell.pos + cell.nodeAfter.nodeSize - 1, paragraph);
+    view.dispatch(tr);
+    return true;
+  }
+
+  alignCells(value) {
+    const alignment = normalizedAlignment(value);
+    if (!alignment) return false;
+    const { selection } = this.tiptap.state;
+    if (!(selection instanceof CellSelection)) return this.tiptap.commands.setCellAttribute('textAlign', alignment);
+    const positions = [];
+    selection.forEachCell((node, pos) => {
+      if (node.attrs.textAlign !== alignment) positions.push(pos);
+    });
+    if (!positions.length) return false;
+    // setCellAttribute short-circuits when the head cell already has the
+    // requested value. Apply the official command per differing cell.
+    const chain = this.tiptap.chain();
+    for (const pos of positions) chain.setCellSelection({ anchorCell: pos }).setCellAttribute('textAlign', alignment);
+    return chain.setCellSelection({ anchorCell: selection.$anchorCell.pos, headCell: selection.$headCell.pos }).run();
+  }
+
+  createTableToolbar() {
+    const toolbar = this.surface('div', 'kn-tiptap-table-toolbar');
+    toolbar.hidden = true;
+    toolbar.setAttribute('role', 'group');
+    toolbar.setAttribute('aria-label', '表格操作');
+    this.tableButtons = tableButtons.map(([operation, label, description, value]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.title = description || label;
+      if (description) button.setAttribute('aria-label', description);
+      if (value) button.setAttribute('aria-pressed', 'false');
+      button.addEventListener('mousedown', event => event.preventDefault());
+      button.addEventListener('click', () => this.table(operation, value));
+      toolbar.append(button);
+      return { button, operation, value };
+    });
+    return toolbar;
+  }
+
+  queueToolbar() {
+    if (!this.toolbar || this.destroyed || this.toolbarFrame) return;
+    this.toolbarFrame = requestAnimationFrame(() => {
+      this.toolbarFrame = 0;
+      this.updateToolbar();
+    });
+  }
+
+  updateToolbar() {
+    const table = this.mode === 'edit' && this.currentTable();
+    const wrapper = table && this.tiptap.view.nodeDOM(table.pos);
+    const viewport = viewportScroll(this.root)?.getBoundingClientRect();
+    if (!wrapper?.isConnected || !wrapper.getClientRects().length || !viewport) {
+      this.toolbar.hidden = true;
+      return;
+    }
+    const bounds = wrapper.getBoundingClientRect();
+    const tableTop = wrapper.querySelector('table').getBoundingClientRect().top;
+    const top = Math.max(0, viewport.top) + 8;
+    const bottom = Math.min(window.innerHeight, viewport.bottom);
+    if (bounds.bottom <= top || tableTop >= bottom) {
+      this.toolbar.hidden = true;
+      return;
+    }
+    const { selection } = this.tiptap.state;
+    const can = this.tiptap.can();
+    const inCell = isInTable(this.tiptap.state);
+    const alignment = inCell ? selectionCell(this.tiptap.state).nodeAfter?.attrs.textAlign : null;
+    for (const { button, operation, value } of this.tableButtons) {
+      if (value) {
+        button.disabled = !inCell;
+        button.setAttribute('aria-pressed', String(alignment === value));
+      } else {
+        button.disabled = operation === 'delete' && selection.node?.type.name === 'table' ? false : !can[tableCommands[operation]]();
+      }
+    }
+    this.toolbar.hidden = false;
+    const root = this.root.getBoundingClientRect();
+    this.toolbar.style.left = bounds.left - root.left + 'px';
+    this.toolbar.style.maxWidth = bounds.width + 'px';
+    const toolbarTop = tableTop - this.toolbar.offsetHeight - 5;
+    this.toolbar.hidden = toolbarTop < top;
+    this.toolbar.style.top = toolbarTop - root.top + 'px';
+  }
+
+  // The shell's precise table dialog works with logical row/column indices.
+  tableAt(pos) {
+    if (this.mode !== 'edit') return null;
+    const table = this.currentTable(pos);
+    if (!table) return null;
+    const map = TableMap.get(table.node);
+    const grid = Array.from({ length: map.height }, (_, row) => Array.from({ length: map.width }, (_, column) => {
+      const offset = map.map[row * map.width + column];
+      const node = table.node.nodeAt(offset);
+      return { from: table.start + offset + 2, to: table.start + offset + node.nodeSize - 2, value: node.textContent,
+        align: node.attrs.textAlign };
+    }));
+    const row = grid.findIndex(cells => cells.some(cell => pos >= cell.from && pos <= cell.to));
+    const rows = grid.map(cells => cells.map(cell => cell.value));
+    rows.splice(1, 0, grid[0].map(cell => ({ center: ':---:', right: '---:' })[cell.align] || '---'));
+    return { from: table.pos, to: table.pos + table.node.nodeSize, span: true, grid, rows, row: row > 0 ? row + 1 : 0 };
+  }
+
+  get tableColumn() {
+    if (this.mode !== 'edit' || !isInTable(this.tiptap.state)) return 0;
+    const table = this.currentTable();
+    return table ? TableMap.get(table.node).colCount(selectionCell(this.tiptap.state).pos - table.start) : 0;
+  }
+
+  tableIndex(pos) {
+    let index = 0;
+    this.tiptap.state.doc.descendants((node, offset) => { if (node.type.name === 'table' && offset < pos) index++; });
+    return index;
+  }
+
+  resizeTableColumn(column, width) {
+    const table = this.currentTable();
+    if (this.mode !== 'edit' || this.composing || !table) return false;
+    const { state, view } = this.tiptap;
+    const tr = state.tr;
+    writeColumnWidths(tr, table, { [column]: Math.round(clamp(width, 1600)) });
+    if (tr.docChanged) view.dispatch(tr);
+    return tr.docChanged;
+  }
+
+  applyLegacyWidths() {
+    const widths = this.options.tableColumnWidths;
+    if (!widths?.length) return;
+    const { state, view } = this.tiptap;
+    const tr = state.tr;
+    let index = 0;
+    state.doc.descendants((node, pos) => {
+      if (node.type.name === 'table') writeColumnWidths(tr, { node, start: pos + 1 }, widths[index++], true);
+    });
+    if (tr.docChanged) view.dispatch(tr.setMeta('addToHistory', false));
+  }
+
+  decodeCell(text) { return { text }; }
+  finishTableCell() {}
+
+  formatDocument(rules) {
+    if (this.composing) return null;
+    const state = EditorState.create({ doc: this.getEditorText(), extensions: [yamlFrontmatter({ content: markdown() })] });
+    const result = documentFormat(state, rules);
+    if (!result?.changes.length) return result;
+    if (this.mode === 'edit') {
+      const next = state.update({ changes: result.changes }).state.doc.toString();
+      this.loading = true;
+      try { this.loadEdit(next); } finally { this.loading = false; }
+      this.reportChange();
+      if (this.find?.active) this.find.update();
+    } else {
+      this.source.dispatch({ changes: result.changes, userEvent: 'input.format' });
+      if (this.mode === 'preview') this.renderReading();
+    }
+    return result;
+  }
+
+  richLocations(lines) {
+    const { state } = this.tiptap;
+    if (this.locationCache?.doc === state.doc && this.locationCache.lines === lines) return this.locationCache.entries;
+    const template = document.createElement('template');
+    template.innerHTML = markdownToTiptapHTML(lines.toString(), { sourceLines: true });
+    const nodes = Array.from(template.content.querySelectorAll('[data-loop-source-line]'));
+    const points = nodes.map(node => ({ node, offset: 0 }));
+    DOMParser.fromSchema(state.schema).parse(template.content, { findPositions: points });
+    const entries = points.flatMap(({ node, pos }) => {
+      const line = Number(node.dataset.loopSourceLine);
+      return pos == null || pos > state.doc.content.size || line >= lines.lines ? [] : [{ line, pos, tag: node.tagName }];
+    });
+    this.locationCache = { doc: state.doc, lines, entries };
+    return entries;
+  }
+
+  navigationLines() {
+    if (this.mode !== 'edit') return this.source.state.doc;
+    const markdown = this.editMarkdown();
+    if (this.navigationMarkdown !== markdown) {
+      this.navigationMarkdown = markdown;
+      this.navigationText = Text.of(this.core.sourceFormat(markdown).text.split('\n'));
+    }
+    return this.navigationText;
+  }
+
+  readingLocations() {
+    const source = this.source.state.doc;
+    if (this.readingLocationCache?.source === source && this.readingLocationCache.firstChild === this.readHost.firstChild) {
+      return this.readingLocationCache.entries;
+    }
+    const entries = Array.from(this.readHost.querySelectorAll('[data-source-line]'))
+      .filter(element => !element.closest('.kn-embed-body'))
+      .map(element => ({ line: Number(element.dataset.sourceLine), tag: element.tagName, element }));
+    // The shared preview renderer omits location attributes on fences and
+    // tables. Pair their source tokens with rendered blocks in document order.
+    const template = document.createElement('template');
+    template.innerHTML = markdownToTiptapHTML(source.toString(), { sourceLines: true, frontmatter: 'external' });
+    for (const [tag, selector] of [['pre', '.kn-code,.kn-mermaid,pre:not(.kn-code pre,.kn-mermaid pre)'],
+      ['table', 'table'], ['hr', 'hr']]) {
+      const tokens = template.content.querySelectorAll(`${tag}[data-loop-source-line]`);
+      const elements = Array.from(this.readHost.querySelectorAll(selector))
+        .filter(element => !element.closest('.kn-embed-body,.kn-frontmatter,td,th'));
+      if (tokens.length !== elements.length) continue;
+      elements.forEach((element, index) => entries.push({
+        line: Number(tokens[index].dataset.loopSourceLine), tag: element.tagName, element,
+      }));
+    }
+    const valid = entries.filter(({ line }) => Number.isInteger(line) && line >= 0 && line < source.lines);
+    valid.sort((a, b) => a.line - b.line);
+    this.readingLocationCache = { source, firstChild: this.readHost.firstChild, entries: valid };
+    return valid;
+  }
+
+  locationAt(offset, headingOnly = false) {
+    const lines = this.navigationLines();
+    const line = lines.lineAt(clamp(offset, lines.length));
+    if (this.mode === 'source') return { top: this.source.documentTop + this.source.lineBlockAt(clamp(offset, lines.length)).top };
+    const entries = this.mode === 'edit' ? this.richLocations(lines) : this.readingLocations();
+    const heading = entries.find(entry => entry.line === line.number - 1 && /^H[1-6]$/.test(entry.tag));
+    const entry = heading ?? (!headingOnly && entries.findLast(entry => entry.line <= line.number - 1));
+    if (this.mode === 'preview') {
+      const element = entry?.element ?? (!headingOnly && this.readHost);
+      return element ? { top: element.getBoundingClientRect().top } : null;
+    }
+    if (headingOnly && !entry) return null;
+    const { state, view } = this.tiptap;
+    let pos = entry?.pos ?? 0;
+    const $pos = state.doc.resolve(pos);
+    if ($pos.parent.isTextblock && !headingOnly) {
+      const block = $pos.parent.textBetween(0, $pos.parent.content.size, '\n', '\ufffc');
+      let within = 0;
+      const fragment = line.text.trim();
+      if (entry && line.number - 1 > entry.line && fragment) within = Math.max(0, block.indexOf(fragment));
+      const prefix = heading ? /^\s*#{1,6}\s+/.exec(line.text)?.[0].length ?? 0 : 0;
+      pos = $pos.start() + clamp(within + offset - line.from - prefix, $pos.parent.content.size);
+    }
+    return { pos, top: view.coordsAtPos(pos).top };
+  }
+
+  headingAtHeight(headings, top) {
+    if (this.destroyed || !headings?.length) return -1;
+    if (this.mode === 'source') {
+      const offset = this.source.lineBlockAtHeight(top - this.source.documentTop).from;
+      return headings.findLastIndex(heading => heading.offset <= offset);
+    }
+    if (this.mode === 'edit' && (!this.tiptap || this.tiptap.isDestroyed || !this.tiptap.isMounted)) return -1;
+    const lines = this.navigationLines();
+    const entries = this.mode === 'edit' ? this.richLocations(lines) : this.readingLocations();
+    const visible = entries.findLast(entry => /^H[1-6]$/.test(entry.tag) && (entry.element
+      ? entry.element.getBoundingClientRect().top : this.tiptap.view.coordsAtPos(entry.pos).top) <= top);
+    if (!visible) return -1;
+    return headings.findLastIndex(heading => heading.offset <= lines.line(visible.line + 1).from);
+  }
+
+  scrollToTop(top, { body = viewportScroll(this.root), nearest = false } = {}) {
+    if (!body) return false;
+    const viewport = body.getBoundingClientRect();
+    const tools = this.root.closest('.knowledge-pane')?.querySelector('.knowledge-note-actions');
+    const upper = Math.max(viewport.top + 36, (tools?.getBoundingClientRect().bottom ?? 0) + 4);
+    if (!nearest || top < upper || top > viewport.bottom - 24) {
+      body.scrollBy({ top: top - upper, behavior: scrollBehavior() });
+    }
+    return true;
+  }
+
+  scrollToHeading(pos, body) {
+    if (this.composing) return false;
+    const location = this.locationAt(pos, true);
+    return location ? this.scrollToTop(location.top, { body }) : false;
+  }
+
+  locate(pos) {
+    if (this.composing) return false;
+    const offset = clamp(pos, this.navigationLines().length);
+    const location = this.locationAt(offset);
+    if (!location) return false;
+    if (this.mode === 'source') this.setSelection({ start: offset });
+    else if (this.mode === 'edit') this.setSelection({ start: location.pos });
+    if (this.mode !== 'preview') this.focusEditingSurface();
+    return this.scrollToTop(location.top);
+  }
+
+  locateAnchor(anchor) {
+    if (this.composing) return false;
+    if (this.mode === 'preview' && anchor) {
+      const element = Array.from(this.readHost.querySelectorAll('[id]'))
+        .find(element => element.id === anchor && !element.closest('.kn-embed-body'));
+      if (element) return this.scrollToTop(element.getBoundingClientRect().top);
+    }
+    const pos = this.core.anchorOffset(this.getEditorText(), anchor);
+    if (typeof pos === 'number' && pos >= 0) return this.locate(pos);
+    return false;
+  }
+
+  openSearch(query, options) {
+    this.find.open(query, options);
+  }
+
+  transferImages(event, data, pos) {
+    const files = Array.from(data?.files || []).filter(file => /^image\//i.test(file.type));
+    if (!files.length && data?.items) {
+      for (const item of data.items) {
+        if (!/^image\//i.test(item.type)) continue;
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (!files.length) return false;
+    event.preventDefault();
+    void this.uploadFiles(files, null, pos);
+    return true;
+  }
+
+  async uploadFiles(files, _cell, pos) {
+    // Keep each insertion point mapped while the earlier files are staged.
+    const jobs = Array.from(files ?? [], file => ({ file, ...this.uploadAnchor(pos) }));
+    for (const job of jobs) this.uploads.add(job);
+    for (const job of jobs) await this.upload(job.file, undefined, job);
+  }
+
+  uploadAnchor(pos) {
+    return this.mode === 'edit'
+      ? { surface: 'edit', pos: pos ?? this.tiptap.state.selection.head }
+      : { surface: 'source', pos: pos ?? this.source.state.selection.main.head };
+  }
+
+  async upload(file, pos, job = { file, ...this.uploadAnchor(pos) }) {
+    if (this.destroyed || this.mode === 'preview' && !this.uploads.has(job)) return false;
+    this.uploads.add(job);
+    this.status.textContent = '正在上传图片…';
+    try {
+      if (!imageType.test(file.type)) throw new Error('不支持的图片格式');
+      if (file.size > 20 * 1024 * 1024) throw new Error('图片不能超过 20 MB');
+      if (!this.options.uploadImage) throw new Error('图片上传不可用');
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('读取图片失败'));
+        reader.readAsDataURL(file);
+      });
+      if (this.destroyed) return false;
+      job.markdown = await this.options.uploadImage(dataUrl, file.name);
+      if (this.destroyed) return false;
+      job.image = imageFromMarkdown(job.markdown, this.tiptap.schema);
+      if (!job.image) throw new Error('图片上传未返回有效引用');
+      if (!this.composing) this.insertUploadedImage(job);
+      return true;
+    } catch (error) {
+      this.uploads.delete(job);
+      this.status.textContent = this.uploads.size ? '正在上传图片…' : '';
+      this.options.onFeedback?.(error.message || '图片上传失败');
+      return false;
+    }
+  }
+
+  insertUploadedImage(job) {
+    this.uploads.delete(job);
+    if (this.mode === 'edit') {
+      const { state, view } = this.tiptap;
+      const pos = job.surface === 'edit' ? job.pos : state.selection.head;
+      const selection = Selection.near(state.doc.resolve(clamp(pos, state.doc.content.size)));
+      const tr = closeHistory(state.tr.replaceRangeWith(selection.from, selection.to, job.image));
+      view.dispatch(tr);
+    } else {
+      const { state } = this.source;
+      const pos = job.surface === 'source' ? job.pos : state.selection.main.head;
+      this.source.dispatch({ changes: { from: pos, insert: '\n\n' + job.markdown.trim() + '\n\n' }, userEvent: 'input.image' });
+      if (this.mode === 'preview') this.renderReading();
+    }
+    this.status.textContent = this.uploads.size ? '正在上传图片…' : '';
+  }
+
+  acceptSavedAssetReferences(assets) {
+    if (!assets?.length || this.destroyed) return;
+    if (this.composing) { this.pendingAssets.push(...assets); return; }
+    const references = new Map(assets.filter(asset => asset.source && asset.relativePath && asset.source !== asset.relativePath)
+      .map(asset => [asset.source, asset.relativePath]));
+    if (!references.size) return;
+    for (const [source, path] of references) this.savedReferences.set(source, path);
+    this.loading = true;
+    try {
+      if (this.mode === 'edit') {
+        const { state, view } = this.tiptap;
+        const clean = state.doc.eq(this.baseline);
+        const tr = updateImageNodes(state.tr, references);
+        if (tr.docChanged) view.dispatch(tr.setMeta('addToHistory', false));
+        this.originalMarkdown = replaceImageReferences(this.originalMarkdown, references, this.core);
+        if (clean) this.baseline = this.tiptap.state.doc;
+        this.serializedDoc = null;
+        this.syncSource(this.getMarkdown());
+      } else {
+        const changes = imageReferenceChanges(this.source.state.doc.toString(), references, this.core);
+        if (changes.length) this.source.dispatch({ changes, annotations: Transaction.addToHistory.of(false) });
+        if (this.mode === 'preview') this.renderReading();
+      }
+      this.lastReported = this.getMarkdown();
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  refresh() {
+    if (this.destroyed) return;
+    if (this.mode === 'preview') this.renderReading();
+    const { state, view } = this.tiptap;
+    state.doc.descendants((node, pos) => {
+      if (node.type.name !== 'image') return;
+      const image = view.nodeDOM(pos);
+      if (image) paintImage(image, node.attrs, this.options, this.safeURL);
+    });
+    if (this.mode === 'source') this.source.requestMeasure();
+    this.queueToolbar();
+  }
+
+  destroy() {
+    if (this.destroyed) return Promise.resolve();
+    this.destroyed = true;
+    this.closeCellMenu();
+    this.find.destroy();
+    this.events.abort();
+    clearTimeout(this.compositionTimer);
+    cancelAnimationFrame(this.toolbarFrame);
+    this.uploads.clear();
+    this.tiptap.destroy();
+    this.source.destroy();
+    this.instances.delete(this.root);
+    this.root.replaceChildren();
+    return Promise.resolve();
+  }
+}
+
+function updateImageNodes(tr, references) {
+  tr.doc.descendants((node, pos) => {
+    const replacement = node.type.name === 'image' && references.get(node.attrs.src);
+    if (replacement && replacement !== node.attrs.src) tr.setNodeAttribute(pos, 'src', replacement);
+  });
+  return tr;
+}
+
+function imageReferenceChanges(markdown, references, core) {
+  const scan = window.LoopShareMarkdown?.scan(markdown) ?? [];
+  const edits = new Map();
+  for (const ref of scan) {
+    const path = ref.image && references.get(ref.destination);
+    if (!path || !Number.isInteger(ref.destinationFrom)) continue;
+    const encoded = path.replace(ref.html || markdown[ref.destinationFrom - 1] === '<' ? /[\u0000-\u0020<>\\]/g : /[\u0000-\u0020<>()\\]/g,
+      character => '%' + character.charCodeAt(0).toString(16).padStart(2, '0').toUpperCase());
+    const replacement = ref.html ? core.escapeTableAttribute(encoded) : encoded;
+    edits.set(ref.destinationFrom, { to: ref.destinationTo, replacement });
+  }
+  for (const ref of core.imageReferences(markdown)) {
+    const path = references.get(ref.url);
+    if (path && !edits.has(ref.from)) edits.set(ref.from, { to: ref.to, replacement: ref.html ? core.escapeTableAttribute(path) : path });
+  }
+  for (const { from, html } of noteTables(markdown, core)) {
+    for (const match of html.matchAll(/<img\b[^>]*?\bsrc="([^"]*)"[^>]*>/gi)) {
+      const raw = decodeAttribute(match[1]);
+      const path = references.get(raw);
+      if (!path) continue;
+      const start = from + match.index + match[0].indexOf('src="') + 5;
+      edits.set(start, { to: start + match[1].length, replacement: core.escapeTableAttribute(path) });
+    }
+  }
+  return [...edits].sort(([a], [b]) => a - b)
+    .map(([from, { to, replacement }]) => ({ from, to, insert: replacement }));
+}
+
+function replaceImageReferences(markdown, references, core) {
+  for (const { from, to, insert } of imageReferenceChanges(markdown, references, core).reverse()) {
+    markdown = markdown.slice(0, from) + insert + markdown.slice(to);
+  }
+  return markdown;
+}
+
+function decodeAttribute(value) {
+  const element = document.createElement('textarea');
+  element.innerHTML = value.replace(/</g, '&lt;');
+  return element.value;
+}
+
+function noteTables(source, core, pattern = /^<table data-loop-table="1" data-align="[lcr]+">[\s\S]*?<\/table>/gm) {
+  if (!/<table\b/i.test(source)) return [];
+  const excluded = core.excludedRanges(source);
+  return [...source.matchAll(pattern)]
+    .filter(match => !excluded.some(([from, to]) => from <= match.index && match.index < to))
+    .map(match => ({ from: match.index, html: match[0] }));
+}
+
+function readingWithTables(renderer, source, options, safeURL, core) {
+  const tables = noteTables(source, core, /^<table(?=\s|>)[^\n>]*>[\s\S]*?<\/table>/gim).filter(({ html }) =>
+    /\s(?:data-)?colwidth\s*=|<col(?:group)?\b/i.test(html) ||
+    (html.startsWith('<table data-loop-table="1"') && (/<\/p>\s*<p>/i.test(html) || !core.parseSpanTable(html))));
+  if (!tables.length) return renderer.render(source, { noteId: options.noteId, stack: [options.noteId] });
+  // Retain pixel widths and paragraph boundaries from the editor's table
+  // markup while keeping the shared renderer's source line mapping.
+  let prefix = 'LoopReadingTable';
+  while (source.includes(prefix)) prefix += 'X';
+  let marked = source;
+  const offsetLines = new Map();
+  for (let index = tables.length - 1; index >= 0; index--) {
+    const { from, html } = tables[index];
+    const marker = prefix + index;
+    offsetLines.set(marker, index);
+    marked = marked.slice(0, from) + marker + html.replace(/[^\n]/g, '') + marked.slice(from + html.length);
+  }
+  const reading = document.createElement('template');
+  reading.innerHTML = renderer.render(marked, { noteId: options.noteId, stack: [options.noteId] });
+  for (const paragraph of reading.content.querySelectorAll('p')) {
+    const index = offsetLines.get(paragraph.textContent);
+    if (index === undefined) continue;
+    const content = document.createElement('template');
+    content.innerHTML = markdownToTiptapHTML(tables[index].html);
+    const table = content.content.querySelector('table');
+    if (!table) continue;
+    for (const image of table.querySelectorAll('img')) {
+      paintImage(image, { src: image.getAttribute('src'), alt: image.alt, title: image.title }, options, safeURL);
+    }
+    for (const link of table.querySelectorAll('a[href]')) {
+      if (!safeURL(link.getAttribute('href'))) link.removeAttribute('href');
+    }
+    const columns = document.createElement('colgroup');
+    let measured = 0;
+    let automatic = 0;
+    for (const cell of table.rows[0]?.cells ?? []) {
+      const widths = cell.getAttribute('colwidth')?.split(',') ?? [];
+      for (let index = 0; index < cell.colSpan; index++) {
+        const col = document.createElement('col');
+        const width = Number(widths[index]);
+        if (width > 0) {
+          col.style.width = width + 'px';
+          measured += width;
+        } else {
+          automatic++;
+        }
+        columns.append(col);
+      }
+    }
+    if (measured) {
+      table.prepend(columns);
+      if (automatic) table.style.minWidth = measured + automatic * cellMinWidth + 'px';
+      else table.style.width = measured + 'px';
+    }
+    const wrapper = document.createElement('div');
+    wrapper.className = 'kn-tiptap-reading-table';
+    wrapper.dataset.sourceLine = paragraph.dataset.sourceLine;
+    wrapper.append(table);
+    paragraph.replaceWith(wrapper);
+  }
+  return reading.innerHTML;
+}

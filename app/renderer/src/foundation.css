@@ -464,8 +464,8 @@ body :is(
   .node-conclusion-editor,
   #knowledge-source,
   .kn-table-cell-editor,
-  .ProseMirror,
-  [contenteditable="true"]:not(.cm-content)
+  .ProseMirror:not(.kn-tiptap-content),
+  [contenteditable="true"]:not(.cm-content):not(.kn-tiptap-content)
 ):is(:focus, :focus-visible) {
   background-color: transparent;
   border-color: transparent;
@@ -711,7 +711,7 @@ html[data-os="windows"][data-theme="dark"] {
 }
 
 html[data-os="windows"] body :is(.task-title, .task-title .title-edit, .settings-document h2,
-  .knowledge-pane .kn-rendered :is(h1, h2), .knowledge-pane .kn-heading:is(.kn-h1, .kn-h2)) {
+  .knowledge-pane :is(.kn-rendered, .kn-tiptap-content) :is(h1, h2)) {
   font-weight: 700;
 }
 
