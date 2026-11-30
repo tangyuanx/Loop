@@ -7,7 +7,7 @@ const {readKnowledgeDocument}=require('../app/main/knowledge-file.cjs');
 const mod=process.platform==='darwin'?'Meta':'Control';
 const redo=process.platform==='darwin'?'Meta+Shift+z':'Control+y';
 const notes=Array.from({length:24},(_,i)=>[
-  `## 表格 ${i}`,'',`| 表头 ${i} | 说明 |`,'| --- | --- |',
+  `## 表格 ${i}`,'',`| 表头 ${i} | ${i===0?'说明<br>第二行<br>第三行':'说明'} |`,'| --- | --- |',
   ...Array.from({length:12+i%4*8},(_,r)=>`| 项目 ${i}-${r} | ${r%3?'普通文字':'**粗体**<br>第二行'} |`),
   '',`表格 ${i} 后的正文。`,'',
 ].join('\n')).join('\n');
@@ -21,85 +21,110 @@ async function main(){
     notes,knowledgeNote:{...disk,title:'多表格稳定性',documentState:'SAVED',dirty:false,tableRowHeights:[[180,0]]},
   })]},'table-headers',process.env.LOOP_APP_EXECUTABLE);
   const {page,app,errors}=run,results=[];
-  const settle=()=>page.waitForTimeout(250);
-  const widget=index=>page.locator('.kn-table-widget').filter({has:page.locator('th').filter({hasText:new RegExp(`^表头 ${index}$`)})});
+  const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
+  const table=(index,mode='edit')=>page.locator(`${mode==='edit'?'.kn-tiptap-content':'.kn-reading'} table`)
+    .filter({has:page.locator('th').filter({hasText:new RegExp(`^表头 ${index}$`)})});
+  const bodyCell=(index,row)=>table(index).locator('tr:has(> td)').nth(row).locator('td').first();
+  const header=(index,mode)=>table(index,mode).locator(mode==='preview'?'thead':'tr').first();
+  const resizer=page.getByRole('separator',{name:'调整行高',exact:true});
+  const menu=page.getByRole('menu',{name:'表格操作',exact:true});
   const source=()=>page.evaluate(()=>knowledgeCurrentEntry().getEditorText());
   async function reveal(index){
-    await page.evaluate(index=>{
-      const e=knowledgeCurrentEntry(),at=e.getEditorText().indexOf(`| 表头 ${index} |`);
-      if(at<0)throw Error('Missing table');
-      e.view.dispatch({selection:{anchor:at},scrollIntoView:true});
-    },index);
-    await widget(index).waitFor();await settle();
-    const cell=widget(index).locator('tbody tr').nth(8).locator('td').first();
-    await cell.scrollIntoViewIfNeeded();await settle();
+    const cell=bodyCell(index,8);
+    await cell.scrollIntoViewIfNeeded();
     await cell.evaluate(cell=>{
       const b=cell.closest('.knowledge-body'),r=cell.getBoundingClientRect(),v=b.getBoundingClientRect();
       b.scrollTop+=r.top-v.top-b.clientHeight/2;
     });await settle();
   }
   async function observe(index,label,action){
-    await page.evaluate(index=>{
-      const e=knowledgeCurrentEntry(),b=e.root.closest('.knowledge-body');
-      if(e.tableScrollHost!==b||!b.isConnected)throw Error('Table headers must follow the live scroll container');
+    await table(index).evaluate(t=>{
+      const b=t.closest('.knowledge-body');
+      if(!b?.isConnected||b!==knowledgeCurrentEntry().root.closest('.knowledge-body'))throw Error('Table headers must follow the live scroll container');
       window.headerFrames=[];
       const sample=()=>{
-        const t=[...e.root.querySelectorAll('.kn-table-widget table')].find(t=>t.querySelector('th')?.textContent===`表头 ${index}`);
-        const cell=t?.tBodies[0]?.rows[8]?.cells[0],h=t?.tHead;
+        const cell=t.rows[9]?.cells[0],h=t.rows[0];
         headerFrames.push({scroll:b.scrollTop,height:b.scrollHeight,cell:cell?.getBoundingClientRect().top,
-          table:t?.getBoundingClientRect().top,header:h?.getBoundingClientRect().top});
+          table:t.getBoundingClientRect().top,header:h?.getBoundingClientRect().top,
+          live:t.isConnected&&h?.hasAttribute('data-table-pinned')});
         window.headerFrame=requestAnimationFrame(sample);
       };sample();
-    },index);
+    });
     await action();await settle();
     const frames=await page.evaluate(()=>{cancelAnimationFrame(headerFrame);return headerFrames;});
     const before=frames[0],after=frames.at(-1);
     results.push({label,before,after,frames});
     await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify({results,errors},null,2));
     assert.ok(frames.length>2,label+' sampled painted frames');
+    assert.ok(frames.every(frame=>frame.live),label+' kept the live header pinned');
     for(const key of ['scroll','height','cell','table','header']){
       assert.ok(frames.every(frame=>Number.isFinite(frame[key])&&Math.abs(frame[key]-before[key])<=1),
         `${label}: ${key} moved ${before[key]} → ${after[key]}`);
     }
   }
   try{
-    await page.locator('[data-pane=notes]').click();await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);
-    await page.evaluate(()=>document.fonts.ready);
-    const firstHeader=widget(0).locator('thead tr');
-    assert.equal(await firstHeader.evaluate(row=>row.style.height),'');
-    const headerMenu=widget(0).locator('[data-table-handle="row"][data-index="0"]');
-    await headerMenu.press('Enter');
-    await page.getByRole('menu',{name:'表头行操作'}).waitFor();
-    assert.equal(await page.locator('.kn-table-menu [data-table-command="row-fit"]').count(),0);
+    await page.locator('[data-pane=notes]').click();await table(0).waitFor();
+    await page.evaluate(()=>document.fonts.ready.then(()=>true));
+    const fitHeader=async mode=>{
+      const measure=await header(0,mode).evaluate(row=>{
+        const cell=row.querySelectorAll('th')[1],r=cell.getBoundingClientRect();
+        const range=document.createRange();range.selectNodeContents(cell);
+        const text=range.getBoundingClientRect();
+        return {inlineHeight:row.style.height,height:r.height,lines:cell.querySelectorAll('br').length,
+          fits:text.top>=r.top&&text.bottom<=r.bottom&&cell.clientHeight>=cell.scrollHeight-1};
+      });
+      assert.equal(measure.inlineHeight,'');
+      assert.equal(measure.lines,2);
+      assert.ok(measure.height<180&&measure.fits,mode+' header fits three lines at its natural height');
+    };
+    await fitHeader('edit');
+    await header(0,'edit').locator('th').first().click({button:'right'});
+    await menu.waitFor();
+    assert.equal(await menu.getByRole('menuitem',{name:'自动行高',exact:true}).count(),0);
+    assert.equal(await resizer.count(),0);
     await page.keyboard.press('Escape');
+    await menu.waitFor({state:'detached'});
+    await page.evaluate(()=>knowledgeCurrentEntry().setMode('preview'));
+    await fitHeader('preview');
+    await page.evaluate(()=>knowledgeCurrentEntry().setMode('edit'));
     for(const [theme,size,index] of [['light',[1280,850],17],['dark',[1024,768],20]]){
       await resizeRepositoryWindow(app,page,...size);
       await page.evaluate(theme=>{state.theme=theme;render();},theme);
-      // Measure several preceding tables, then let CodeMirror virtualize them.
-      // The edited document creates equal, unmounted widget instances; a save
-      // refresh must retain their measured heights as well as the active table.
+      // Visit every table before editing so the checks cover their settled
+      // heights as well as the live header and row around the caret.
       for(let warm=0;warm<24;warm++)await reveal(warm);
       await reveal(index);
-      const cell=widget(index).locator('tbody tr').nth(8).locator('td').first();
-      const activeEditor=cell.locator('.kn-table-cell-editor:focus');
+      const cell=bodyCell(index,8);
+      const caretIn=target=>target.evaluate(cell=>{
+        const selection=getSelection();return selection.isCollapsed&&cell.contains(selection.anchorNode)&&
+          document.activeElement===cell.closest('.kn-tiptap-content');
+      });
       const initial=await source();
-      assert.equal(await widget(index).locator('.kn-table-row-resizer[data-row="0"]').count(),0);
-      assert.equal(await widget(index).locator('.kn-table-row-resizer[data-row="8"]').count(),1);
       await observe(index,theme+' cell click',async()=>{
-        await cell.click();
-        await activeEditor.waitFor();
+        await cell.locator('p').click();
+        assert.ok(await caretIn(cell));
+        await resizer.waitFor();
+        const grip=await resizer.boundingBox(),row=await cell.boundingBox();
+        assert.ok(Math.abs(grip.y+grip.height/2-row.y-row.height)<=1,'the body-row resize handle follows the edited row');
       });
       await observe(index,theme+' input',async()=>{
-        await activeEditor.press('End');
+        await page.keyboard.press(process.platform==='darwin'?'Meta+ArrowRight':'End');
+        assert.ok(await caretIn(cell));
         await page.keyboard.insertText('X');
         await page.waitForFunction(initial=>knowledgeCurrentEntry()?.getEditorText()!==initial,initial);
       });
-      assert.notEqual(await source(),initial);
+      const edited=await source();
+      assert.notEqual(edited,initial);
       await observe(index,theme+' save refresh',()=>page.evaluate(()=>saveKnowledgeTask(knowledgeActiveDocument().id)));
       assert.equal(await fs.readFile(file,'utf8'),await source());
       await observe(index,theme+' undo',()=>page.keyboard.press(mod+'+z'));assert.equal(await source(),initial);
       await observe(index,theme+' redo',()=>page.keyboard.press(redo));
-      await observe(index,theme+' finish',()=>page.keyboard.press('Enter'));
+      assert.equal(await source(),edited);
+      await observe(index,theme+' finish',async()=>{
+        await page.keyboard.press('Tab');
+        assert.ok(await caretIn(table(index).locator('tr:has(> td)').nth(8).locator('td').nth(1)));
+        assert.equal(await source(),edited);
+      });
       for(let i=0;i<3;i++)await observe(index,`${theme} repeated refresh ${i}`,()=>page.evaluate(()=>knowledgeCurrentEntry().refresh()));
       await page.screenshot({path:path.join(evidence,theme+'.png')});
       // A pinned header returns to its first row when scrolling back up, and
@@ -107,19 +132,23 @@ async function main(){
       for(const mode of ['preview','edit']){
         await page.evaluate(mode=>knowledgeCurrentEntry().setMode(mode),mode);await settle();
         if(mode==='edit')await reveal(index);
-        const table=mode==='preview'?page.locator('.kn-reading table').nth(index):widget(index).locator('table');
-        await table.evaluate(t=>{
+        const current=table(index,mode),head=header(index,mode);
+        await current.evaluate(t=>{
           const b=t.closest('.knowledge-body'),r=t.getBoundingClientRect();
           b.scrollTop+=r.top-b.getBoundingClientRect().top+r.height/2;
         });await settle();
-        const position=await table.evaluate(t=>({header:t.tHead.getBoundingClientRect().top,viewport:t.closest('.knowledge-body').getBoundingClientRect().top}));
-        assert.ok(Math.abs(position.header-position.viewport)<=2,mode+' header pinned: '+JSON.stringify(position));
-        await table.evaluate(t=>t.scrollIntoView({block:'start'}));await settle();
-        const reset=await table.locator('thead').evaluate(h=>({
+        const position=await head.evaluate(h=>({header:h.getBoundingClientRect().top,viewport:h.closest('.knowledge-body').getBoundingClientRect().top,
+          pinned:h.hasAttribute('data-table-pinned')}));
+        assert.ok(position.pinned&&Math.abs(position.header-position.viewport)<=2,mode+' header pinned: '+JSON.stringify(position));
+        await current.evaluate(t=>{
+          const body=t.closest('.knowledge-body');body.scrollTop+=t.getBoundingClientRect().top-body.getBoundingClientRect().top-8;
+        });await settle();
+        const reset=await head.evaluate(h=>({
           offset:parseFloat(h.style.translate.split(' ')[1])||0,
-          top:h.getBoundingClientRect().top-h.parentElement.getBoundingClientRect().top,
+          top:h.getBoundingClientRect().top-h.closest('table').getBoundingClientRect().top,
+          pinned:h.hasAttribute('data-table-pinned'),
         }));
-        assert.ok(Math.abs(reset.offset)<=1&&Math.abs(reset.top)<=1,mode+' header returned to first row');
+        assert.ok(!reset.pinned&&Math.abs(reset.offset)<=1&&Math.abs(reset.top)<=1,mode+' header returned to first row');
       }
     }
     assert.deepEqual(errors,[]);

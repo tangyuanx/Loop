@@ -1,7 +1,10 @@
 import MarkdownIt from 'markdown-it';
 import mark from 'markdown-it-mark';
+import core from './knowledge-core.js';
+import { installTableMarkdown } from './knowledge-table-markdown.js';
 
 const markdown = new MarkdownIt({ html: true }).use(mark);
+installTableMarkdown(markdown, core);
 const { escapeHtml, unescapeAll } = markdown.utils;
 const frontmatterLanguage = 'loop-yaml-frontmatter';
 const frontmatterPattern = /^\uFEFF?---[ \t]*(?:\r\n|\r|\n)(?:[\s\S]*?(?:\r\n|\r|\n))?(?:---|\.\.\.)[ \t]*(?:\r\n|\r|\n|$)/;
@@ -68,6 +71,23 @@ markdown.renderer.rules.html_block = (tokens, index, _options, env) => {
 markdown.renderer.rules.hardbreak = () => '<br />';
 // Keep Loop's one-line-per-source-line layout without serializing soft breaks as hard breaks.
 markdown.renderer.rules.softbreak = () => '<br data-loop-soft-break="1" />';
+
+markdown.core.ruler.before('inline', 'tiptap_callouts', ({ tokens }) => {
+  for (let index = 0; index < tokens.length; index++) {
+    const [quote, paragraph, inline, close] = tokens.slice(index, index + 4);
+    if (quote.type !== 'blockquote_open' || paragraph?.type !== 'paragraph_open' || inline?.type !== 'inline') continue;
+    const callout = /^\[!([a-z][\w-]*)\]([+-]?)[ \t]*([^\n]*)(?:\n|$)/i.exec(inline.content);
+    if (!callout) continue;
+    const [, type, fold, title] = callout;
+    quote.attrSet('data-loop-callout', type);
+    if (fold) quote.attrSet('data-loop-callout-fold', fold);
+    if (title) quote.attrSet('data-loop-callout-title', title);
+    inline.content = inline.content.slice(callout[0].length);
+    if (!inline.content && close?.type === 'paragraph_close' && tokens[index + 4]?.type !== 'blockquote_close') {
+      tokens.splice(index + 1, 3);
+    }
+  }
+});
 
 // Tiptap task lists contain task items exclusively. Split mixed Markdown lists
 // into consecutive runs so regular list items and task items keep their order.
@@ -199,9 +219,14 @@ function cleanHTML(html, sourceLines = false) {
   const tables = [];
   let offset = 0;
   let ignored = null;
+  let legacyBreak = false;
 
   for (const match of html.matchAll(htmlTokens())) {
-    if (!ignored) output.push(html.slice(offset, match.index).replace(/</g, '&lt;'));
+    if (!ignored) {
+      const text = html.slice(offset, match.index);
+      output.push((legacyBreak ? text.replace(/^&#(?:10|x0*a);/i, '') : text).replace(/</g, '&lt;'));
+    }
+    legacyBreak = false;
     offset = match.index + match[0].length;
     const [, closing, name, attributes] = match;
     if (!name) continue;
@@ -226,7 +251,7 @@ function cleanHTML(html, sourceLines = false) {
     let safeAttrs = '';
     if (tag === 'table') {
       const columns = /^[lcr]+$/.test(attrs['data-align']) ? attrs['data-align'] : '';
-      tables.push({ columns, widths: [], layout: rowLayout() });
+      tables.push({ columns, widths: [], layout: rowLayout(), legacy: attrs['data-loop-table'] === '1' });
       safeAttrs = attr('data-loop-table', attrs['data-loop-table'] === '1' ? '1' : null) +
         attr('data-align', columns || null);
     } else if (tag === 'col' && table) {
@@ -252,6 +277,9 @@ function cleanHTML(html, sourceLines = false) {
     } else if (tag === 'a' || tag === 'img') {
       safeAttrs = mediaAttributes(tag === 'a' ? 'href' : 'src', attrs);
       if (safeAttrs === null) continue;
+    } else if (tag === 'blockquote' && /^[a-z][\w-]*$/i.test(attrs['data-loop-callout'])) {
+      safeAttrs = calloutAttributes({ callout: attrs['data-loop-callout'],
+        calloutTitle: attrs['data-loop-callout-title'], calloutFold: /^[+-]$/.test(attrs['data-loop-callout-fold']) ? attrs['data-loop-callout-fold'] : null });
     } else if (tag === 'ol') {
       const start = Number(attrs.start);
       safeAttrs = attr('start', /^-?\d{1,9}$/.test(attrs.start) && start !== 1 ? start : null);
@@ -261,8 +289,9 @@ function cleanHTML(html, sourceLines = false) {
       safeAttrs = ` data-type="taskItem" data-checked="${attrs['data-checked'] === 'true'}"`;
     } else if (tag === 'code') {
       safeAttrs = attr('class', attrs.class?.split(/\s+/).find(name => /^language-.+/.test(name)));
-    } else if (tag === 'br' && attrs['data-loop-soft-break'] === '1') {
-      safeAttrs = ' data-loop-soft-break="1"';
+    } else if (tag === 'br') {
+      legacyBreak = Boolean(table?.legacy);
+      if (attrs['data-loop-soft-break'] === '1') safeAttrs = ' data-loop-soft-break="1"';
     }
     if (sourceLines && /^\d+$/.test(attrs[sourceLineAttr])) safeAttrs += attr(sourceLineAttr, attrs[sourceLineAttr]);
     if (htmlTags.has(tag)) output.push(`<${tag}${safeAttrs}${voidTags.has(tag) ? ' /' : ''}>`);
@@ -274,6 +303,8 @@ function cleanHTML(html, sourceLines = false) {
 const spanAttributes = (rowspan, colspan) => attr('rowspan', rowspan > 1 ? rowspan : null) +
   attr('colspan', colspan > 1 ? colspan : null);
 const alignStyle = align => attr('style', align ? 'text-align:' + align : null);
+const calloutAttributes = attrs => attr('data-loop-callout', attrs?.callout) +
+  attr('data-loop-callout-title', attrs?.calloutTitle) + attr('data-loop-callout-fold', attrs?.calloutFold);
 
 /**
  * YAML frontmatter travels in a leading codeBlock with a reserved language so
@@ -441,7 +472,7 @@ function blockHTML(node) {
       const tag = 'h' + headingLevel(node);
       return `<${tag}>${renderInline(children, 'html')}</${tag}>`;
     }
-    case 'blockquote': return `<blockquote>${children.map(blockHTML).join('')}</blockquote>`;
+    case 'blockquote': return `<blockquote${calloutAttributes(node.attrs)}>${children.map(blockHTML).join('')}</blockquote>`;
     case 'bulletList':
     case 'orderedList':
     case 'taskList': return listHTML(node);
@@ -478,8 +509,19 @@ function simpleCell(entry, row, headerAlign) {
     entry.cell.type === (row === 0 ? 'tableHeader' : 'tableCell') &&
     entry.align === headerAlign &&
     children.length === 1 && children[0].type === 'paragraph' &&
-    content(children[0]).every(node => node.type !== 'hardBreak' &&
-      !/[\r\n]/.test(node.text ?? '') && !/[\r\n]/.test(node.attrs?.alt ?? ''));
+    content(children[0]).every(node =>
+      !node.attrs?.soft && !/[\r\n]/.test(node.text ?? '') && !/[\r\n]/.test(node.attrs?.alt ?? ''));
+}
+
+function pipeCell(cell) {
+  const nodes = content(content(cell)[0]);
+  const value = nodes.some(node => node.type === 'hardBreak')
+    ? renderInline(nodes, 'inlineHTML').replace(/<br \/>/g, '<br>')
+    : inlineMarkdown(nodes);
+  if (!value.includes('\\`')) return core.escapeTablePipes(value);
+  const unescaped = value.replace(/\\`/g, '`');
+  const safe = cleanHTML(markdown.renderInline(unescaped)) === cleanHTML(markdown.renderInline(value)) ? unescaped : value;
+  return core.escapeTablePipes(safe);
 }
 
 function serializeTable(node, forceHTML = false) {
@@ -488,8 +530,7 @@ function serializeTable(node, forceHTML = false) {
   if (!header?.length) return '';
   if (!forceHTML && rows.every((row, index) => row.length === header.length &&
       row.every((cell, column) => simpleCell(cell, index, header[column].align)))) {
-    const values = rows.map(row => row.map(({ cell }) =>
-      inlineMarkdown(content(content(cell)[0])).replace(/\|/g, '\\|')));
+    const values = rows.map(row => row.map(({ cell }) => pipeCell(cell)));
     const delimiters = { left: ':---', center: ':---:', right: '---:' };
     values.splice(1, 0, header.map(({ align }) => delimiters[align] ?? '---'));
     return values.map(row => '| ' + row.join(' | ') + ' |').join('\n');
@@ -529,8 +570,11 @@ function blockMarkdown(node, alternateListMarker) {
         .replace(/^(\d{1,9})([.)])(?=\s|$)/gm, '$1\\$2');
     }
     case 'heading': return '#'.repeat(headingLevel(node)) + ' ' + inlineMarkdown(children).replace(/#+\s*$/, value => value.replace(/#/g, '\\#'));
-    case 'blockquote':
-      return markdownBlocks(children).split('\n').map(line => line ? '> ' + line : '>').join('\n');
+    case 'blockquote': {
+      const { callout, calloutTitle, calloutFold } = node.attrs ?? {};
+      const marker = callout ? `> [!${callout}]${calloutFold ?? ''}${calloutTitle ? ' ' + calloutTitle : ''}\n>\n` : '';
+      return marker + markdownBlocks(children).split('\n').map(line => line ? '> ' + line : '>').join('\n');
+    }
     case 'bulletList':
     case 'orderedList':
     case 'taskList': {

@@ -17,7 +17,7 @@ async function commit(){await page.locator('#kn-rename-commit').click();await pa
 async function snapshot(id){return page.evaluate(id=>{const t=state.tasks.find(t=>t.id===id);return {notes:t.notes,noteId:t.knowledgeNote.noteId,filePath:t.knowledgeNote.filePath,title:t.knowledgeNote.title,aliases:t.knowledgeNote.aliases,taskTitle:t.title}},id)}
 async function presentation(){return page.evaluate(()=>({hint:document.querySelector('[data-note-save]')?.title,receipt:document.querySelector('[data-kn-receipt]')?.textContent,state:document.querySelector('[data-kn-receipt]')?.dataset.state,model:knowledgeSavePresentation(shellActiveTask())}))}
 async function menuLabel(){await page.keyboard.press('Escape');await page.locator('[data-action="knowledge-file-menu"]').click();const label=await page.locator('[data-knowledge-save-label]').innerText();await page.keyboard.press('Escape');return label}
-async function edit(text){await page.evaluate(text=>{const e=knowledgeCurrentEntry();e.view.dispatch({changes:{from:e.view.state.doc.length,insert:text},userEvent:'input'})},text)}
+async function edit(text){await page.evaluate(text=>{const e=knowledgeCurrentEntry();if(e.mode==='source')e.source.dispatch({changes:{from:e.source.state.doc.length,insert:text},userEvent:'input'});else e.tiptap.chain().setTextSelection(e.tiptap.state.doc.content.size).insertContent(text).run()},text)}
 async function fault(value){await app.evaluate((_e,value)=>{global.__s3Fault=value},value)}
 async function release(){await app.evaluate(()=>{global.__s3Release?.();global.__s3Release=null;global.__s3Blocked=false;global.__s3Fault={}})}
 (async()=>{

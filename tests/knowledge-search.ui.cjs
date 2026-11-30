@@ -6,15 +6,30 @@ const {readTaskData,writeTaskData}=require('../app/main/storage.cjs');
 const {readKnowledgeDocument}=require('../app/main/knowledge-file.cjs');
 const source=path.resolve(__dirname,'..'),results=[],errors=[];
 const original='# 行内查找验收\n\n测试第一行，测试第二处。\n\n中文 **测试** 与 Test test tester。\n\n'+Array.from({length:65},(_,i)=>`第 ${i+1} 行普通内容。`).join('\n')+'\n\n末尾测试，定位到对应行。\n';
+const rich='.kn-tiptap-content',sourceEditor='.kn-tiptap-source .cm-content';
+const writeFixture=markdown=>page.evaluate(markdown=>{
+ const entry=knowledgeCurrentEntry(),mode=entry.mode;
+ entry.setMode('source');
+ const {source}=entry;
+ source.dispatch({changes:{from:0,to:source.state.doc.length,insert:markdown},selection:{anchor:0}});
+ entry.setMode(mode);
+},markdown);
 const readMatch=()=>page.evaluate(()=>{
- const e=knowledgeCurrentEntry(),range=[...CSS.highlights.get(e.find.highlightKey+'-active')||[]][0];
+ const e=knowledgeCurrentEntry(),match=e.find.matches[e.find.index];
+ const range=e.mode==='edit'?(match&&e.find.matchRange(match)):[...CSS.highlights.get(e.find.highlightKey+'-active')||[]][0];
  if(!range)return null;
  const rect=range.getBoundingClientRect(),body=e.root.closest('.knowledge-body').getBoundingClientRect();
  const tools=e.find.dom.closest('.knowledge-note-actions').getBoundingClientRect();
  const covered=rect.left<tools.right&&rect.right>tools.left&&rect.top<tools.bottom&&rect.bottom>tools.top;
- const cell=range.startContainer.parentElement.closest('th,td');
- return {text:range.toString(),offset:range.startOffset,row:cell?.parentElement.rowIndex,column:cell?.cellIndex,
-   visible:rect.width>0&&rect.top>=body.top&&rect.bottom<=body.bottom&&rect.left>=body.left&&rect.right<=body.right&&!covered};
+ const start=range.startContainer,cell=(start.nodeType===1?start:start.parentElement).closest('th,td');
+ const wrapper=cell?.closest('.tableWrapper, .kn-tiptap-reading-table')?.getBoundingClientRect();
+ const table=cell?.closest('table'),header=table?.tHead??table?.rows[0];
+ const behindHeader=header?.hasAttribute('data-table-pinned')&&!header.contains(cell)&&rect.top<header.getBoundingClientRect().bottom;
+ const prefix=cell&&document.createRange();
+ if(prefix){prefix.selectNodeContents(cell);prefix.setEnd(start,range.startOffset);}
+ return {text:range.toString(),offset:prefix?prefix.toString().length:range.startOffset,row:cell?.parentElement.rowIndex,column:cell?.cellIndex,
+   visible:rect.width>0&&rect.top>=body.top&&rect.bottom<=body.bottom&&rect.left>=body.left&&rect.right<=body.right&&
+     (!wrapper||rect.left>=wrapper.left&&rect.right<=wrapper.right)&&!covered&&!behindHeader};
 });
 const afterScroll=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
 let app,page,out;
@@ -51,7 +66,8 @@ async function test(id,fn){try{await fn();results.push({id,status:'PASS'});}catc
    await page.keyboard.press('Escape');
    assert.equal(await input.isVisible(),false);assert.equal(await page.locator('[data-kn-action=find]').getAttribute('aria-expanded'),'false');
    await mode('source');assert.equal(await input.isVisible(),false);await openFind();assert.equal(await page.locator('[data-kn-action=find]').getAttribute('aria-expanded'),'true');
-   await input.fill('测试');assert.equal(await count.innerText(),'1/4');assert.ok(await page.locator('.cm-searchMatch').count()>=3);assert.equal(await page.locator('[role=dialog]').count(),0);
+   await page.locator(sourceEditor).waitFor();
+   await input.fill('测试');assert.equal(await count.innerText(),'1/4');assert.ok(await page.locator(`${sourceEditor} .cm-searchMatch`).count()>=3);assert.equal(await page.locator('[role=dialog]').count(),0);
    assert.equal(await input.evaluate(el=>el===document.activeElement),true);
    await input.press('Enter');assert.equal(await count.innerText(),'2/4');
    assert.equal(await page.locator('.kn-find [name=next]').evaluate(el=>el===document.activeElement),true);
@@ -77,8 +93,8 @@ async function test(id,fn){try{await fn();results.push({id,status:'PASS'});}catc
    await page.locator('.kn-find [name=close]').click();assert.equal(await input.inputValue(),'');assert.equal(await input.isVisible(),false);assert.equal(await page.locator('.cm-searchMatch').count(),0);
   });
   await test('S04-shortcut-reattach-modes-and-reading',async()=>{
-   await mode('edit');await page.locator('.cm-content').focus();await page.keyboard.press('Control+f');assert.equal(await input.isVisible(),true);assert.equal(await input.evaluate(el=>el===document.activeElement),true);
-   await input.press('Escape');assert.equal(await input.isVisible(),false);await page.locator('.cm-content').focus();await page.keyboard.press(process.platform==='darwin'?'Meta+f':'Control+f');assert.equal(await input.evaluate(el=>el===document.activeElement),true);
+   await mode('edit');await page.locator(rich).focus();await page.keyboard.press('Control+f');assert.equal(await input.isVisible(),true);assert.equal(await input.evaluate(el=>el===document.activeElement),true);
+   await input.press('Escape');assert.equal(await input.isVisible(),false);await page.locator(rich).focus();await page.keyboard.press(process.platform==='darwin'?'Meta+f':'Control+f');assert.equal(await input.evaluate(el=>el===document.activeElement),true);
    await input.fill('测试');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().mode),'edit');
    await page.evaluate(()=>window.__searchView=knowledgeCurrentEntry().view);
    await mode('preview');assert.equal(await input.inputValue(),'测试');assert.match(await count.innerText(),/\/4$/);assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().view===window.__searchView),true);
@@ -104,9 +120,10 @@ async function test(id,fn){try{await fn();results.push({id,status:'PASS'});}catc
   });
   await test('S07-rendered-table-and-reading-replacement',async()=>{
    await mode('edit');
-   await page.evaluate(()=>{const e=knowledgeCurrentEntry();e.view.dispatch({changes:{from:0,to:e.view.state.doc.length,insert:'# 表格查找\n\n| 名称 | 状态 |\n| --- | --- |\n| 匹配单元格 | 保留 |\n'}});});
-   await openFind();await input.fill('匹配单元格');assert.equal(await count.innerText(),'1/1');assert.ok(await page.locator('.kn-table-widget').count()>0);
-   assert.equal(await page.evaluate(()=>CSS.highlights.get(knowledgeCurrentEntry().find.highlightKey).size),1);
+   await writeFixture('# 表格查找\n\n| 名称 | 状态 |\n| --- | --- |\n| 匹配单元格 | 保留 |\n');
+   await openFind();await input.fill('匹配单元格');assert.equal(await count.innerText(),'1/1');assert.ok(await page.locator(`${rich} table`).count()>0);
+   assert.equal(await page.locator(`${rich} .kn-tiptap-find-current, ${rich} .kn-tiptap-find-match`).count(),1);
+   assert.equal(await page.locator(`${rich} td .kn-tiptap-find-current`).innerText(),'匹配单元格');
    await mode('preview');await input.fill('匹配单元格');assert.equal(await count.innerText(),'1/1');
    await page.locator('.kn-find [name=toggleReplace]').click();assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().mode),'source');
    await page.locator('.kn-find [name=replace]').fill('已替换单元格');await page.locator('.kn-find [name=replaceAll]').click();assert.match(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),/已替换单元格/);
@@ -120,7 +137,8 @@ async function test(id,fn){try{await fn();results.push({id,status:'PASS'});}catc
    const frame=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
    const short='# 阅读记录\n\n短正文不会从工具下方经过。\n\n测试，测试。\n';
    for(const theme of ['light','dark']){
-    await page.evaluate(({theme,short})=>{state.theme=theme;render();const e=knowledgeCurrentEntry();e.view.dispatch({changes:{from:0,to:e.view.state.doc.length,insert:short}});window.__floatingView=e.view;},{theme,short});
+    await page.evaluate(theme=>{state.theme=theme;render();window.__floatingView=knowledgeCurrentEntry().view;},theme);
+    await writeFixture(short);
     await frame();
     await page.locator('.knowledge-body').evaluate(body=>{body.scrollTop=0;});
     await page.waitForFunction(()=>{
@@ -145,9 +163,9 @@ async function test(id,fn){try{await fn();results.push({id,status:'PASS'});}catc
     });
     assert.equal(inline,true);
     await input.evaluate(el=>el.blur());
-    const neutral=await page.locator('.kn-find-field').evaluate(el=>getComputedStyle(el).backgroundColor);
+    const neutral=await page.locator('.kn-find-field').first().evaluate(el=>getComputedStyle(el).backgroundColor);
     await input.focus();
-    const focused=await page.locator('.kn-find-field').evaluate(el=>{const s=getComputedStyle(el),i=getComputedStyle(el.querySelector('input'));return {background:s.backgroundColor,border:s.borderColor,shadow:s.boxShadow,inputBackground:i.backgroundColor,outline:i.outlineStyle};});
+    const focused=await page.locator('.kn-find-field').first().evaluate(el=>{const s=getComputedStyle(el),i=getComputedStyle(el.querySelector('input'));return {background:s.backgroundColor,border:s.borderColor,shadow:s.boxShadow,inputBackground:i.backgroundColor,outline:i.outlineStyle};});
     assert.equal(focused.background,neutral);assert.equal(focused.border,'rgba(0, 0, 0, 0)');assert.equal(focused.inputBackground,'rgba(0, 0, 0, 0)');assert.equal(focused.outline,'none');
     assert.match(focused.shadow,/^rgb\((110, 110, 110|150, 150, 150|142, 143, 149|140, 141, 148|114, 115, 122)\) 0px -1px 0px 0px inset$/);
     await input.fill('测试');assert.equal(await count.innerText(),'1/2');
@@ -161,10 +179,11 @@ async function test(id,fn){try{await fn();results.push({id,status:'PASS'});}catc
    await page.getByRole('button',{name:'关闭大纲',exact:true}).click();
    await page.locator('.kn-side-panel').waitFor({state:'detached'});
    await wb.width(page,'full');
-   await page.evaluate(()=>{const e=knowledgeCurrentEntry();e.view.dispatch({changes:{from:0,to:e.view.state.doc.length,insert:'# '+('宽正文从工具下方经过，显示轻微悬浮底色。'.repeat(6))+'\n\n'+Array.from({length:35},(_,i)=>`第 ${i+1} 段测试正文滚动。\n`).join('\n')}});document.querySelector('.knowledge-body').scrollTop=0;});
+   await writeFixture('# '+('宽正文从工具下方经过，显示轻微悬浮底色。'.repeat(6))+'\n\n'+Array.from({length:35},(_,i)=>`第 ${i+1} 段测试正文滚动。\n`).join('\n'));
+   await page.locator('.knowledge-body').evaluate(body=>{body.scrollTop=0;});
    await frame();
    await page.locator('.knowledge-body').evaluate(body=>{
-    const line=body.querySelector('.cm-line').getBoundingClientRect();
+    const line=body.querySelector('.kn-tiptap-content h1').getBoundingClientRect();
     const tools=body.querySelector('.knowledge-note-actions').getBoundingClientRect();
     body.scrollTop+=Math.max(8,line.top-tools.top+4);
    });
@@ -198,7 +217,7 @@ async function test(id,fn){try{await fn();results.push({id,status:'PASS'});}catc
    const check=async(index,offset)=>{
     assert.equal(await count.innerText(),`${index}/3`);
     assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().view.state.selection.main.from),offset);
-    assert.equal(await page.locator('.cm-searchMatch-selected').innerText(),'aa');
+   assert.equal(await page.locator(`${sourceEditor} .cm-searchMatch-selected`).innerText(),'aa');
    };
    await check(1,2);
    await input.press('Enter');await check(2,4);
@@ -227,27 +246,32 @@ async function test(id,fn){try{await fn();results.push({id,status:'PASS'});}catc
    rows[53]='| 末段 | 普通文字 | **定位**与定位 |';
    const filler=Array.from({length:160},(_,i)=>`第 ${i+1} 段普通正文。`+'用于拉开查找结果的测试内容。'.repeat(6));
    const markdown=['# 定位标题','','- 列表里的定位','',...filler,'','| 行号 | 说明 | 内容 |','| --- | --- | --- |',...rows,''].join('\n');
-   await page.evaluate(text=>{
-    const e=knowledgeCurrentEntry();
-    e.view.dispatch({changes:{from:0,to:e.view.state.doc.length,insert:text},selection:{anchor:0}});
-   },markdown);
+   await writeFixture(markdown);
+   const table=page.locator(`${rich} table`);
+   assert.equal(await table.locator('tr').count(),56);
+   assert.equal(await table.evaluate(table=>{
+    const entry=knowledgeCurrentEntry(),{view}=entry.tiptap;
+    entry.setSelection({start:view.posAtDOM(table.rows[0].cells[1].querySelector('p'),0)});
+    const resized=entry.resizeTableColumn(1,1300);
+    entry.setSelection({start:1});
+    return resized;
+   }),true);
+   assert.equal(await table.locator('col').nth(1).evaluate(col=>Math.round(col.getBoundingClientRect().width)),1300);
    const snapshot=()=>page.evaluate(()=>{
     const task=knowledgeActiveDocument(),entry=knowledgeCurrentEntry();
     return {markdown:entry.getMarkdown(),dirty:task.knowledgeNote.dirty,documentState:task.knowledgeNote.documentState};
    });
    const before=await snapshot();
    await openFind();await input.fill('定位');assert.equal(await count.innerText(),'1/4');
-   assert.equal(await page.locator('.kn-heading .cm-searchMatch-selected').innerText(),'定位');
-   const automaticMatch=page.locator('.cm-selectionMatch:not(.cm-searchMatch)').first();
-   if(await automaticMatch.count())assert.equal(await automaticMatch.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
+   assert.equal(await page.locator(`${rich} h1 .kn-tiptap-find-current`).innerText(),'定位');
+   assert.equal(await page.locator(`${rich} .kn-tiptap-find-match`).count(),3);
+   assert.equal(await page.locator(`${rich} .cm-selectionMatch:not(.cm-searchMatch)`).count(),0);
    await input.press('Enter');assert.equal(await count.innerText(),'2/4');
-   assert.equal(await page.locator('.cm-searchMatch-selected').innerText(),'定位');
+   assert.equal(await page.locator(`${rich} li .kn-tiptap-find-current`).innerText(),'定位');
    await input.press('Enter');assert.equal(await count.innerText(),'3/4');await afterScroll();
-   await page.waitForFunction(()=>document.querySelector('.kn-table-widget table')?.rows.length===56);
-   await page.evaluate(()=>knowledgeCurrentEntry().resizeTableColumn(1,1300,document.querySelector('.kn-table-widget')));
+   assert.equal(await table.locator('td .kn-tiptap-find-current').innerText(),'定位');
    await input.press('Shift+Enter');assert.equal(await count.innerText(),'2/4');
-   // Simulate a late layout adjustment from the virtualized widget being
-   // measured again. The current result must end up visible after it settles.
+   // Simulate a late layout adjustment while the current match is being revealed.
    await input.evaluate(el=>el.addEventListener('keydown',()=>{
     requestAnimationFrame(()=>requestAnimationFrame(()=>{
      const body=document.querySelector('.knowledge-body');
@@ -256,21 +280,22 @@ async function test(id,fn){try{await fn();results.push({id,status:'PASS'});}catc
    },{once:true}));
    await input.press('Enter');assert.equal(await count.innerText(),'3/4');await afterScroll();
    await page.waitForFunction(()=>{
-    const e=knowledgeCurrentEntry(),range=[...CSS.highlights.get(e.find.highlightKey+'-active')||[]][0];
+    const e=knowledgeCurrentEntry(),match=e.find.matches[e.find.index],range=match&&e.find.matchRange(match);
     if(!range)return false;
     const hit=range.getBoundingClientRect(),body=e.root.closest('.knowledge-body').getBoundingClientRect();
     return hit.width>0&&hit.top>=body.top&&hit.bottom<=body.bottom&&hit.left>=body.left&&hit.right<=body.right;
    });
    assert.deepEqual(await readMatch(),{text:'定位',offset:0,row:54,column:2,visible:true});
    await page.locator('.kn-find [name=next]').click();assert.equal(await count.innerText(),'4/4');await afterScroll();
-   assert.deepEqual(await readMatch(),{text:'定位',offset:1,row:54,column:2,visible:true});
+   assert.deepEqual(await readMatch(),{text:'定位',offset:3,row:54,column:2,visible:true});
    assert.deepEqual(await snapshot(),before);
    // Change an earlier occurrence while find remains open, shifting all table offsets.
-   await page.evaluate(()=>{const e=knowledgeCurrentEntry(),to=e.getEditorText().indexOf('定位标题')+2;e.view.dispatch({changes:{from:to-2,to,insert:'重新命名'}});});
+   await page.evaluate(()=>{const {state,view}=knowledgeCurrentEntry().tiptap;view.dispatch(state.tr.insertText('重新命名',1,3));});
    assert.equal(await count.innerText(),'3/3');
    await input.press('Shift+Enter');assert.equal(await count.innerText(),'2/3');await afterScroll();
    assert.deepEqual(await readMatch(),{text:'定位',offset:0,row:54,column:2,visible:true});
    await input.press('Escape');
+   assert.equal(await page.locator(`${rich} .kn-tiptap-find-current, ${rich} .kn-tiptap-find-match`).count(),0);
    assert.equal(await page.evaluate(()=>CSS.highlights.has(knowledgeCurrentEntry().find.highlightKey)),false);
   });
   await test('S12-search-preserves-saved-file-and-undo-history',async()=>{

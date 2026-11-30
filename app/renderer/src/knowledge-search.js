@@ -115,7 +115,12 @@ function revealRect(rect,element,body,tools) {
     }
   }
   const box=body.getBoundingClientRect(),toolbar=tools?.getBoundingClientRect();
-  const upper=toolbar&&left<toolbar.right&&right>toolbar.left?Math.max(box.top,toolbar.bottom+4):box.top;
+  let upper=toolbar&&left<toolbar.right&&right>toolbar.left?Math.max(box.top,toolbar.bottom+4):box.top;
+  const row=element.closest('tr'),table=row?.closest('table');
+  const header=table?.tHead??table?.rows[0];
+  if(header?.hasAttribute('data-table-pinned')&&!header.contains(row)){
+    upper=Math.max(upper,header.getBoundingClientRect().bottom+2);
+  }
   const lower=box.top+body.clientHeight;
   if(top<upper-1||bottom>lower+1){
     const before=body.scrollTop;
@@ -280,14 +285,14 @@ export class KnowledgeFind {
     this.reveal();
   }
 
+  matchRange(match){return match.range||this.widgetRanges?.get(match);}
+
   reveal(){
     cancelAnimationFrame(this.revealFrame);
     const owner=this.owner,doc=owner.view.state.doc,mode=owner.mode,index=this.index,query=this.query();
     const match=this.matches[index];
     if(!match)return;
-    // A far-away table may still be source lines on the first frame.
-    // CodeMirror mounts and measures the widget in later viewport updates,
-    // and its own scroll effect can move the pane again during that process.
+    // Scrolling and view measurements can adjust the layout on later frames.
     const deadline=performance.now()+450;
     let settled=0;
     const frame=()=>{
@@ -295,10 +300,10 @@ export class KnowledgeFind {
       if(!this.active||!current||!owner.root.isConnected||owner.mode!==mode||owner.view.state.doc!==doc||this.index!==index||!query.eq(this.query()))return;
       const pane=owner.root.closest('.knowledge-pane'),body=owner.root.closest('.knowledge-body');
       const tools=pane?.querySelector('.knowledge-note-actions');
-      const range=current.range||this.widgetRanges?.get(current);
+      const range=this.matchRange(current);
       let stable=false;
       if(range){
-        const rect=[...range.getClientRects()].find(rect=>rect.width&&rect.height);
+        const rect=[...range.getClientRects()].find(rect=>rect.width&&rect.height)||range.getBoundingClientRect();
         stable=revealRect(rect,range.startContainer.parentElement,body,tools);
       }else if(!this.renderedRoot()){
         const {view}=owner;
@@ -306,7 +311,7 @@ export class KnowledgeFind {
         const rect=start&&end&&Math.abs(start.top-end.top)<start.bottom-start.top
           ?{...start,left:Math.min(start.left,end.left),right:Math.max(start.right,end.right)}:start;
         stable=revealRect(rect,view.contentDOM,body,tools);
-        if(mode==='edit'&&this.inSourceTable(match.from))stable=false;
+        if(mode==='edit'&&!owner.tiptap&&this.inSourceTable(match.from))stable=false;
       }
       settled=stable?settled+1:0;
       if(settled<3&&performance.now()<deadline)this.revealFrame=requestAnimationFrame(frame);

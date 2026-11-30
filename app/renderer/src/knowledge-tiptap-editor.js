@@ -1,5 +1,6 @@
 import { Editor, Extension, Mark, createDocument } from '@tiptap/core';
 import { StarterKit } from '@tiptap/starter-kit';
+import { Blockquote } from '@tiptap/extension-blockquote';
 import { Image } from '@tiptap/extension-image';
 import { Link } from '@tiptap/extension-link';
 import { Placeholder } from '@tiptap/extension-placeholder';
@@ -9,9 +10,9 @@ import { TaskItem } from '@tiptap/extension-task-item';
 import { AllSelection, Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
 import {
   CellSelection, TableMap, TableView, cellAround, columnResizingPluginKey, findTable,
-  goToNextCell, selectionCell, isInTable, updateColumnsOnResize,
+  goToNextCell, selectionCell, selectedRect, isInTable, handlePaste, updateColumnsOnResize,
 } from '@tiptap/pm/tables';
-import { DOMParser } from '@tiptap/pm/model';
+import { DOMParser, Fragment, Slice } from '@tiptap/pm/model';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { closeHistory, undoDepth, redoDepth } from '@tiptap/pm/history';
 import { EditorState, Transaction, MapMode, Text } from '@codemirror/state';
@@ -25,6 +26,7 @@ import { SearchQuery } from '@codemirror/search';
 import { documentFormat } from './knowledge-format.js';
 import { KnowledgeFind, knowledgeFindMarks } from './knowledge-search.js';
 import { markdownToTiptapHTML, tiptapJSONToMarkdown, normalizeTableColwidths } from './knowledge-tiptap-markdown.js';
+import { clipboardTable, copyTableGrid } from './knowledge-table-clipboard.js';
 
 const modes = ['edit', 'source', 'preview'];
 const savedImageReferencesKey = new PluginKey('loopSavedImageReferences');
@@ -175,22 +177,15 @@ export class TiptapFind extends KnowledgeFind {
     this.reveal();
   }
 
-  reveal() {
-    if (this.owner.mode !== 'edit') return super.reveal();
-    const match = this.matches[this.index];
-    if (!match) return;
+  matchRange(match) {
+    if (this.owner.mode !== 'edit') return super.matchRange(match);
     const { view } = this.owner.tiptap;
-    const { node } = view.domAtPos(match.from);
-    const element = node.nodeType === 1 ? node : node.parentElement;
-    const tableWrapper = element.closest('.tableWrapper');
-    if (tableWrapper) {
-      const { left, right } = tableWrapper.getBoundingClientRect();
-      const rect = view.coordsAtPos(match.from);
-      if (rect.left < left || rect.right > right) {
-        tableWrapper.scrollLeft += rect.left < left ? rect.left - left : rect.right - right;
-      }
-    }
-    this.owner.scrollToTop(view.coordsAtPos(match.from).top, { nearest: true });
+    const start = view.domAtPos(match.from, 1);
+    const end = match.from === match.to ? start : view.domAtPos(match.to, -1);
+    const range = document.createRange();
+    range.setStart(start.node, start.offset);
+    range.setEnd(end.node, end.offset);
+    return range;
   }
 
   replace(all) {
@@ -366,6 +361,100 @@ const KnowledgeTable = Table.extend({
   },
 }).configure({ resizable: true, lastColumnResizable: true, allowTableNodeSelection: true, cellMinWidth, View: TableView });
 
+const KnowledgeRow = TableRow.extend({
+  addNodeView() {
+    return () => {
+      const dom = document.createElement('tr');
+      return { dom, contentDOM: dom, ignoreMutation: mutation => mutation.type === 'attributes' && mutation.target === dom &&
+        ['style', 'data-table-pinned'].includes(mutation.attributeName) };
+    };
+  },
+});
+
+const KnowledgeQuote = Blockquote.extend({
+  addAttributes() {
+    return Object.fromEntries(Object.entries({ callout: 'data-loop-callout', calloutTitle: 'data-loop-callout-title',
+      calloutFold: 'data-loop-callout-fold' }).map(([name, attribute]) => [name, {
+      default: null, parseHTML: element => element.getAttribute(attribute),
+      renderHTML: attrs => attrs[name] ? { [attribute]: attrs[name] } : {},
+    }]));
+  },
+  addNodeView() {
+    return ({ node }) => {
+      const dom = document.createElement('blockquote');
+      if (!node.attrs.callout) return { dom, contentDOM: dom };
+      dom.className = 'kn-callout';
+      const title = document.createElement('span');
+      title.className = 'kn-callout-title';
+      title.contentEditable = 'false';
+      title.textContent = node.attrs.calloutTitle || node.attrs.callout.toUpperCase();
+      const contentDOM = document.createElement('div');
+      dom.append(title, contentDOM);
+      return { dom, contentDOM, ignoreMutation: mutation => title.contains(mutation.target) };
+    };
+  },
+});
+
+function pasteTableGrid(view, event) {
+  const data = event.clipboardData;
+  const html = data?.getData('text/html') ?? '';
+  // ProseMirror's native format and merged HTML tables retain their own structure.
+  if (/\b(?:data-pm-slice|colspan|rowspan)\s*=/i.test(html)) return false;
+  const grid = clipboardTable(data);
+  if (!grid) return false;
+  const { state } = view;
+  const { table, tableRow, tableHeader, tableCell, paragraph, hardBreak } = state.schema.nodes;
+  const inTable = isInTable(state);
+  const width = Math.max(...grid.map(row => row.length));
+  const rows = grid.map((row, index) => tableRow.create(null, Array.from({ length: width }, (_, column) => {
+    const inline = (row[column] ?? '').split('\n').flatMap((line, index) => [
+      ...(index ? [hardBreak.create()] : []), ...(line ? [state.schema.text(line)] : []),
+    ]);
+    const cell = index === 0 && !inTable ? tableHeader : tableCell;
+    return cell.create(null, paragraph.create(null, inline));
+  })));
+  event.preventDefault();
+  if (inTable) return handlePaste(view, event, new Slice(Fragment.fromArray(rows), 0, 0));
+  view.dispatch(closeHistory(state.tr.replaceSelectionWith(table.create(null, rows))).scrollIntoView());
+  return true;
+}
+
+function copyCellSelection(view, event) {
+  const { state } = view;
+  if (!(state.selection instanceof CellSelection) || !event.clipboardData) return false;
+  const { table, map, left, right, top, bottom } = selectedRect(state);
+  const copied = new Set();
+  const rows = Array.from({ length: bottom - top }, (_, row) => Array.from({ length: right - left }, (_, column) => {
+    const offset = map.map[(top + row) * map.width + left + column];
+    if (copied.has(offset)) return '';
+    copied.add(offset);
+    const cell = table.nodeAt(offset);
+    return cell.textBetween(0, cell.content.size, '\n', node => node.type.name === 'hardBreak' ? '\n' : node.attrs.alt ?? '');
+  }));
+  event.preventDefault();
+  copyTableGrid(event.clipboardData, rows);
+  return true;
+}
+
+function tableSelectionKeys(view, event) {
+  if (event.isComposing || view.composing) return false;
+  const { state } = view;
+  const { selection } = state;
+  if (event.key === 'Escape' && selection instanceof CellSelection) {
+    const caret = Selection.findFrom(state.doc.resolve(selection.$headCell.pos + 1), 1, true);
+    if (caret) view.dispatch(state.tr.setSelection(caret));
+    return !!caret;
+  }
+  if (event.key.toLowerCase() !== 'a' || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return false;
+  const cell = cellAround(selection.$from);
+  if (!cell || cell.pos !== cellAround(selection.$to)?.pos) return false;
+  const within = TextSelection.between(state.doc.resolve(cell.pos + 1),
+    state.doc.resolve(cell.pos + cell.nodeAfter.nodeSize - 1));
+  if (within.eq(selection)) return false;
+  view.dispatch(state.tr.setSelection(within));
+  return true;
+}
+
 function paintImage(image, attrs, options, safeURL) {
   const raw = attrs.src ?? '';
   const display = options.resolveImage?.(options.noteId, raw) || (/^https?:/i.test(raw) ? raw : '');
@@ -421,7 +510,8 @@ function knowledgeImage(options, safeURL) {
 
 export function knowledgeExtensions(options, safeURL, savedReferences = new Map()) {
   return [
-    StarterKit.configure({ link: false, underline: false }),
+    StarterKit.configure({ blockquote: false, link: false, underline: false }),
+    KnowledgeQuote,
     Extension.create({
       name: 'loopSoftBreak',
       addGlobalAttributes() {
@@ -435,7 +525,7 @@ export function knowledgeExtensions(options, safeURL, savedReferences = new Map(
       },
     }),
     KnowledgeTable,
-    TableRow, alignedCell(TableHeader), alignedCell(TableCell),
+    KnowledgeRow, alignedCell(TableHeader).configure({ HTMLAttributes: { scope: 'col' } }), alignedCell(TableCell),
     TaskList, TaskItem.configure({ nested: true, HTMLAttributes: { 'data-type': 'taskItem' } }),
     highlight,
     knowledgeImage(options, safeURL),
@@ -476,6 +566,11 @@ function viewportScroll(root) {
   return root.closest('.knowledge-body') || document.scrollingElement;
 }
 
+const renderedColumnWidths = table => Array.from(table?.querySelectorAll(':scope > colgroup > col') ?? [],
+  col => Math.round(col.getBoundingClientRect().width));
+const isHeaderRow = row => row?.rowIndex === 0 && row.cells.length > 0 && [...row.cells].every(cell => cell.tagName === 'TH');
+const tableHeader = table => table.tHead ?? (isHeaderRow(table.rows[0]) ? table.rows[0] : null);
+
 export class TiptapKnowledgeEditor {
   constructor(options, { createRenderer, safeURL, instances }) {
     this.options = options;
@@ -496,9 +591,10 @@ export class TiptapKnowledgeEditor {
     this.readHost.tabIndex = 0;
     this.readHost.setAttribute('aria-label', '阅读笔记');
     this.toolbar = this.createTableToolbar();
+    this.rowResizer = this.createRowResizer();
     this.status = this.surface('div', 'kn-tiptap-upload-status');
     this.status.setAttribute('role', 'status');
-    this.root.replaceChildren(this.editHost, this.sourceHost, this.readHost, this.toolbar, this.status);
+    this.root.replaceChildren(this.editHost, this.sourceHost, this.readHost, this.toolbar, this.rowResizer, this.status);
 
     this.tiptap = new Editor({
       element: this.editHost,
@@ -507,11 +603,13 @@ export class TiptapKnowledgeEditor {
       content: markdownToTiptapHTML(this.originalMarkdown),
       editorProps: {
         attributes: { class: 'kn-tiptap-content', role: 'textbox', 'aria-multiline': 'true', 'aria-label': '编辑笔记', 'data-enhanced': 'true' },
+        handleKeyDown: tableSelectionKeys,
         handleDOMEvents: {
           mousedown: (_view, event) => this.preserveContextSelection(event),
           compositionstart: () => { this.ime = true; return false; },
           compositionend: () => { this.finishComposition(); return false; },
-          paste: (view, event) => this.transferImages(event, event.clipboardData),
+          paste: (view, event) => this.transferImages(event, event.clipboardData) || pasteTableGrid(view, event),
+          copy: copyCellSelection,
           drop: (view, event) => this.transferImages(event, event.dataTransfer, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos),
         },
       },
@@ -726,7 +824,15 @@ export class TiptapKnowledgeEditor {
 
   renderReading() {
     this.readHost.innerHTML = readingWithTables(this.renderer, this.getEditorText(), this.options, this.safeURL, this.core);
+    for (const table of this.readHost.querySelectorAll('table')) {
+      if (table.parentElement.classList.contains('kn-tiptap-reading-table') || table.closest('.kn-embed-body')) continue;
+      const wrapper = this.surface('div', 'kn-tiptap-reading-table');
+      if (table.dataset.sourceLine !== undefined) wrapper.dataset.sourceLine = table.dataset.sourceLine;
+      table.replaceWith(wrapper);
+      wrapper.append(table);
+    }
     for (const box of this.readHost.querySelectorAll('input[type="checkbox"]')) box.disabled = true;
+    this.updateTableLayout();
     if (this.find?.active && !this.loading) this.find.update(true);
     const rendered = this.readHost.firstChild;
     void this.renderer.enhance(this.readHost).then(() => {
@@ -827,7 +933,9 @@ export class TiptapKnowledgeEditor {
     menu.setAttribute('data-light-dismiss', '');
     menu.append(list);
     const enabled = [];
-    for (const [index, group] of cellMenuGroups.entries()) {
+    const row = this.activeTableRow();
+    const groups = row && !isHeaderRow(row) ? [...cellMenuGroups, [['row-fit', '自动行高']]] : cellMenuGroups;
+    for (const [index, group] of groups.entries()) {
       if (index > 0) {
         const divider = this.surface('div', 'menu-divider');
         divider.setAttribute('role', 'separator');
@@ -845,7 +953,7 @@ export class TiptapKnowledgeEditor {
           const checked = alignment === value;
           button.setAttribute('aria-checked', String(checked));
           if (checked) button.insertAdjacentHTML('beforeend', window.shellIcon('check'));
-        } else button.disabled = !can[tableCommands[operation]]();
+        } else button.disabled = operation === 'row-fit' ? !row.style.height : !can[tableCommands[operation]]();
         if (!button.disabled) enabled.push(button);
         button.addEventListener('mousedown', event => event.preventDefault());
         button.addEventListener('click', () => {
@@ -1267,6 +1375,19 @@ export class TiptapKnowledgeEditor {
     } else if (this.mode === 'source' || !this.currentTable()) return false;
     else if (operation === 'align') applied = this.alignCells(value ?? index);
     else if (operation === 'cell') applied = this.replaceCellText(String(value ?? ''));
+    else if (operation === 'row-fit') applied = this.setRowHeight(this.activeTableRow(), 0);
+    else if (operation === 'merge-cells' && this.root && tiptap.can().mergeCells()) {
+      const { top, bottom } = selectedRect(tiptap.state);
+      const table = this.currentTable();
+      const element = tiptap.view.nodeDOM(table.pos)?.querySelector(':scope > table');
+      const widths = !element?.style.width ? renderedColumnWidths(element) : [];
+      const freeze = widths.length && widths.every(width => width > 0) &&
+        (bottom - top > 1 || Math.max(...widths) - Math.min(...widths) > 1);
+      applied = tiptap.chain().command(({ tr }) => {
+        if (freeze) writeColumnWidths(tr, table, widths);
+        return true;
+      }).mergeCells().run();
+    }
     else if (operation === 'delete' && tiptap.state.selection.node?.type.name === 'table') applied = commands.deleteSelection();
     else if (tableCommands[operation]) applied = commands[tableCommands[operation]]();
     if (applied) this.focusEditingSurface();
@@ -1325,8 +1446,124 @@ export class TiptapKnowledgeEditor {
     if (!this.toolbar || this.destroyed || this.toolbarFrame) return;
     this.toolbarFrame = requestAnimationFrame(() => {
       this.toolbarFrame = 0;
+      this.updateTableLayout();
       this.updateToolbar();
     });
+  }
+
+  updateTableLayout() {
+    const target = this.rowResizer;
+    if (this.mode === 'source' || !this.root.isConnected) { target.hidden = true; return; }
+    const body = viewportScroll(this.root);
+    if (!body) { target.hidden = true; return; }
+    const host = this.mode === 'preview' ? this.readHost : this.editHost;
+    const viewport = body.getBoundingClientRect();
+    const top = viewport.top + body.clientTop;
+    const tables = [...host.querySelectorAll('table')].filter(table => !table.closest('.kn-embed-body'));
+    if (this.appliedRowHeightsHost !== host || this.appliedRowHeightsDoc !== this.tiptap.state.doc ||
+        this.appliedRowHeightsFirstTable !== tables[0] || this.appliedRowHeights !== this.options.tableRowHeights) {
+      this.appliedRowHeightsHost = host;
+      this.appliedRowHeightsDoc = this.tiptap.state.doc;
+      this.appliedRowHeightsFirstTable = tables[0];
+      this.appliedRowHeights = this.options.tableRowHeights;
+      if (this.appliedRowHeights?.length) tables.forEach((table, index) => {
+        [...table.rows].forEach(row => {
+          const height = isHeaderRow(row) || row.parentElement === table.tHead ? 0 : this.appliedRowHeights[index]?.[row.rowIndex];
+          const value = height ? height + 'px' : '';
+          if (row.style.height !== value) row.style.height = value;
+        });
+      });
+    }
+    const headers = tables.flatMap(table => {
+      const header = tableHeader(table);
+      if (!header) return [];
+      const bounds = table.getBoundingClientRect();
+      const offset = bounds.bottom > top && bounds.top < viewport.bottom
+        ? Math.max(0, Math.min(top - bounds.top, bounds.height - header.offsetHeight)) : 0;
+      return [[header, offset]];
+    });
+    for (const [header, offset] of headers) {
+      const translate = offset ? `0px ${offset}px` : '';
+      if (header.style.translate === translate) continue;
+      header.toggleAttribute('data-table-pinned', offset > 0);
+      header.style.translate = translate;
+    }
+    const row = this.activeTableRow();
+    if (!row || isHeaderRow(row)) { target.hidden = true; return; }
+    const rect = row.getBoundingClientRect(), root = this.root.getBoundingClientRect();
+    const wrapper = row.closest('.tableWrapper').getBoundingClientRect();
+    const header = tableHeader(row.closest('table'));
+    if (rect.bottom <= (header?.hasAttribute('data-table-pinned') ? header.getBoundingClientRect().bottom : top) ||
+        rect.bottom >= viewport.bottom) { target.hidden = true; return; }
+    target.style.left = Math.max(rect.left, wrapper.left) - root.left + 'px';
+    target.style.top = rect.bottom - root.top + 'px';
+    target.setAttribute('aria-valuenow', String(Math.round(rect.height)));
+    target.hidden = false;
+  }
+
+  activeTableRow() {
+    if (this.mode !== 'edit' || !isInTable(this.tiptap.state)) return null;
+    return this.tiptap.view.nodeDOM(selectionCell(this.tiptap.state).pos)?.closest('tr');
+  }
+
+  setRowHeight(row, value) {
+    if (!row?.isConnected || isHeaderRow(row)) return false;
+    const table = this.currentTable();
+    if (!table) return false;
+    const height = value ? Math.max(32, Math.round(clamp(value, 1600))) : 0;
+    const index = this.tableIndex(table.pos);
+    const heights = [...(this.options.tableRowHeights ?? [])];
+    const rows = [...(heights[index] ?? [])];
+    rows[row.rowIndex] = height;
+    heights[index] = rows;
+    this.options.tableRowHeights = heights;
+    row.style.height = height ? height + 'px' : '';
+    this.options.onTableRowHeightsChange?.(heights);
+    this.queueToolbar();
+    return true;
+  }
+
+  createRowResizer() {
+    const handle = this.surface('div', 'kn-tiptap-row-resizer');
+    handle.hidden = true;
+    handle.tabIndex = 0;
+    handle.setAttribute('role', 'separator');
+    handle.setAttribute('aria-label', '调整行高');
+    handle.setAttribute('aria-orientation', 'horizontal');
+    handle.setAttribute('aria-valuemin', '32');
+    handle.setAttribute('aria-valuemax', '1600');
+    handle.addEventListener('keydown', event => {
+      if (!['ArrowUp', 'ArrowDown', 'Home'].includes(event.key)) return;
+      const row = this.activeTableRow();
+      if (!row) return;
+      event.preventDefault();
+      this.setRowHeight(row, event.key === 'Home' ? 0 : row.offsetHeight + (event.key === 'ArrowDown' ? 8 : -8));
+    });
+    handle.addEventListener('pointerdown', event => {
+      const row = this.activeTableRow();
+      if (event.button !== 0 || !row || !event.isPrimary) return;
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      this.rowResize = { row, start: event.clientY, height: row.offsetHeight, original: row.style.height };
+    });
+    handle.addEventListener('pointermove', event => {
+      const drag = this.rowResize;
+      if (!drag) return;
+      drag.row.style.height = Math.max(32, Math.round(clamp(drag.height + event.clientY - drag.start, 1600))) + 'px';
+      this.queueToolbar();
+    });
+    handle.addEventListener('pointerup', event => {
+      const drag = this.rowResize;
+      if (drag && event.clientY !== drag.start) this.setRowHeight(drag.row, drag.height + event.clientY - drag.start);
+      else if (drag) drag.row.style.height = drag.original;
+      this.rowResize = null;
+    });
+    handle.addEventListener('lostpointercapture', () => {
+      if (this.rowResize) this.rowResize.row.style.height = this.rowResize.original;
+      this.rowResize = null;
+      this.queueToolbar();
+    });
+    return handle;
   }
 
   updateToolbar() {
@@ -1401,7 +1638,12 @@ export class TiptapKnowledgeEditor {
     if (this.mode !== 'edit' || this.composing || !table) return false;
     const { state, view } = this.tiptap;
     const tr = state.tr;
-    writeColumnWidths(tr, table, { [column]: Math.round(clamp(width, 1600)) });
+    const element = this.root && view.nodeDOM(table.pos)?.querySelector(':scope > table');
+    const widths = element && !element.style.width ? renderedColumnWidths(element) : [];
+    const next = Math.round(clamp(width, 1600));
+    if (widths[column] === next) return false;
+    writeColumnWidths(tr, table, widths.length && widths.every(size => size > 0)
+      ? widths.map((size, index) => index === column ? next : size) : { [column]: next });
     if (tr.docChanged) view.dispatch(tr);
     return tr.docChanged;
   }
@@ -1794,6 +2036,7 @@ function readingWithTables(renderer, source, options, safeURL, core) {
     content.innerHTML = markdownToTiptapHTML(tables[index].html);
     const table = content.content.querySelector('table');
     if (!table) continue;
+    for (const cell of table.tHead?.querySelectorAll('th') ?? []) cell.scope = 'col';
     for (const image of table.querySelectorAll('img')) {
       paintImage(image, { src: image.getAttribute('src'), alt: image.alt, title: image.title }, options, safeURL);
     }

@@ -59,6 +59,7 @@ const mergeLayout = [
 
 const columnWidths = table => table.locator('colgroup col').evaluateAll(columns =>
   columns.map(column => Math.round(column.getBoundingClientRect().width)));
+const bodyRows = table => table.locator('tr:has(> td)');
 
 async function main() {
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'loop-table-report-'));
@@ -80,8 +81,18 @@ async function main() {
     assert.equal(windowGeometry.nativeSize[0], 1280, JSON.stringify(windowGeometry));
     assert.ok(windowGeometry.viewport[0] >= 1024, JSON.stringify(windowGeometry));
     await page.locator('[data-pane=notes]').click();
-    const widgets = page.locator('.kn-table-widget');
-    const editorField = page.locator('.kn-table-cell-editor:focus');
+    const editorField = page.locator('.kn-tiptap-content');
+    const tables = editorField.locator('table');
+    const menu = page.locator('.kn-tiptap-cell-menu');
+    const command = async (target, name, position) => {
+      await target.click({ button: 'right', position });
+      await menu.getByRole('menuitem', { name, exact: true }).click();
+      await menu.waitFor({ state: 'detached' });
+    };
+    const caretIn = cell => cell.evaluate(node => {
+      const selection = getSelection();
+      return selection.isCollapsed && node.contains(selection.anchorNode);
+    });
     const source = () => page.evaluate(() => knowledgeCurrentEntry().getEditorText());
     const mode = value => page.evaluate(value => knowledgeCurrentEntry().setMode(value), value);
     const save = async () => {
@@ -91,26 +102,29 @@ async function main() {
     };
     const fixture = markdown => page.evaluate(markdown => {
       const editor = knowledgeCurrentEntry();
-      editor.finishTableCell();
-      editor.view.dispatch({ changes: { from: 0, to: editor.view.state.doc.length, insert: markdown }, selection: { anchor: 0 } });
+      editor.setMode('source');
+      const { source } = editor;
+      source.dispatch({ changes: { from: 0, to: source.state.doc.length, insert: markdown }, selection: { anchor: 0 } });
+      editor.setMode('edit');
+      editor.setSelection({ start: 0 });
       editor.root.closest('.knowledge-body').scrollTop = 0;
     }, markdown);
     const scrollToMiddle = async table => {
-      await table.locator('tbody tr').nth(100).locator('td').first().scrollIntoViewIfNeeded();
+      await bodyRows(table).nth(100).locator('td').first().scrollIntoViewIfNeeded();
       await page.waitForFunction(() => {
-        const header = document.querySelector('.kn-edit-surface:not([hidden]) .kn-table-widget thead, .kn-reading:not([hidden]) thead');
-        if (!header?.hasAttribute('data-table-pinned')) return false;
+        const header = document.querySelector('.kn-edit-surface:not([hidden]) .kn-tiptap-content tr[data-table-pinned], .kn-reading:not([hidden]) thead[data-table-pinned]');
+        if (!header) return false;
         const top = header.closest('.knowledge-body').getBoundingClientRect().top;
         return Math.abs(header.getBoundingClientRect().top - top) <= 2;
       });
     };
-    await widgets.first().waitFor();
-    assert.equal(await widgets.first().locator('tbody tr').count(), 200, 'full table before any scrolling');
-    assert.equal(await widgets.first().locator('th[scope=col]').count(), 20);
-    const height = await widgets.first().locator('table').evaluate(table => table.offsetHeight);
-    await scrollToMiddle(widgets.first());
-    assert.equal(await widgets.first().locator('tbody tr').count(), 200);
-    assert.equal(await widgets.first().locator('table').evaluate(table => table.offsetHeight), height);
+    await tables.first().waitFor();
+    assert.equal(await bodyRows(tables.first()).count(), 200, 'full table before any scrolling');
+    assert.equal(await tables.first().locator('th[scope=col]').count(), 20);
+    const height = await tables.first().evaluate(table => table.offsetHeight);
+    await scrollToMiddle(tables.first());
+    assert.equal(await bodyRows(tables.first()).count(), 200);
+    assert.equal(await tables.first().evaluate(table => table.offsetHeight), height);
     await mode('preview');
     const reading = page.locator('.kn-reading table').first();
     assert.equal(await reading.locator('tbody tr').count(), 200);
@@ -118,28 +132,31 @@ async function main() {
     await scrollToMiddle(reading);
     await mode('edit');
     await fixture(nested);
-    await page.waitForFunction(() => document.querySelectorAll('.kn-table-widget').length === 4);
+    await page.waitForFunction(() => document.querySelectorAll('.kn-tiptap-content table').length === 4);
     assert.equal(await page.locator('.milkdown-fallback').count(), 0);
-    assert.equal(await page.locator('.kn-callout-title').textContent(), '提示');
-    const bodyCell = (table, r, c) => widgets.nth(table).locator('tbody tr').nth(r).locator('td').nth(c);
+    assert.equal(await editorField.locator('.kn-callout-title').textContent(), '提示');
+    const bodyCell = (table, r, c) => bodyRows(tables.nth(table)).nth(r).locator('td').nth(c);
     const expectSource = text => page.waitForFunction(text => knowledgeCurrentEntry().getEditorText().includes(text), text);
     for (const [table, prefix, name] of [[0, '> ', '引用'], [1, '> ', '提示'], [2, '  ', '列表']]) {
-      await widgets.nth(table).hover();
-      await widgets.nth(table).locator('[data-table-action=row-add]').click();
+      await command(bodyCell(table, 0, 0), '下方插入行');
       await expectSource(prefix + '|  |  |');
-      assert.equal(await widgets.nth(table).locator('tbody tr').count(), 2);
-      await widgets.nth(table).locator('[data-table-action=column-add]').click();
+      assert.equal(await bodyRows(tables.nth(table)).count(), 2);
+      await command(tables.nth(table).locator('th').last(), '右侧插入列');
       await expectSource(prefix + `| ${name} A | ${name} B |  |`);
-      assert.equal(await widgets.nth(table).locator('th[scope=col]').count(), 3);
+      assert.equal(await tables.nth(table).locator('th[scope=col]').count(), 3);
     }
     for (const [index, delimiter] of ['`','``','```','`'].entries()) {
       const cell = bodyCell(3, index, 0);
       assert.equal(await cell.locator('code').textContent(), 'x|y');
-      await cell.click();
-      await editorField.press('ControlOrMeta+a');
+      await cell.locator('code').click();
+      await page.keyboard.press('ControlOrMeta+a');
+      assert.equal(await cell.evaluate(node => {
+        const selection = getSelection();
+        return node.contains(selection.anchorNode) && node.contains(selection.focusNode) && selection.toString() === 'x|y';
+      }), true);
       await page.keyboard.insertText('替换' + index);
-      await editorField.press('Enter');
-      await editorField.waitFor({ state: 'detached' });
+      await page.keyboard.press('Tab');
+      assert.ok(await caretIn(bodyCell(3, index, 1)));
       assert.equal(await cell.textContent(), '替换' + index, delimiter + ' code delimiter');
       assert.equal(await bodyCell(3, index, 1).textContent(), ['单', '双', '三', '已转义'][index]);
     }
@@ -152,14 +169,14 @@ async function main() {
 
     const small = '# 合并与粘贴\n\n| A | B |\n| - | - |\n| **alpha** text | beta |\n| gamma | delta |';
     await fixture(small);
-    const table = widgets.first();
+    const table = tables.first();
     const cell = (r, c) => bodyCell(0, r, c);
     const drag = async (from, to) => {
       await page.mouse.move(from.x, from.y); await page.mouse.down();
       await page.mouse.move(to.x, to.y, { steps: 15 }); await page.mouse.up();
     };
     await cell(0, 0).click();
-    const [first, last] = await editorField.locator('strong').evaluate(node => {
+    const [first, last] = await cell(0, 0).locator('strong').evaluate(node => {
       const text = node.firstChild;
       return [0, 4].map(offset => {
         const range = new Range(); range.setStart(text, offset); range.collapse(true);
@@ -168,11 +185,12 @@ async function main() {
       });
     });
     await drag(first, last);
-    assert.ok(await editorField.evaluate(field => {
+    assert.ok(await cell(0, 0).evaluate(field => {
       const selection = getSelection();
       return selection.toString().length > 0 && field.contains(selection.anchorNode) && field.contains(selection.focusNode);
     }), 'text selection stays inside an active cell');
-    assert.equal(await table.locator('[data-table-range]').count(), 0);
+    const selectedCells = table.locator('td.selectedCell');
+    assert.equal(await selectedCells.count(), 0);
     const center = async locator => {
       const box = await locator.boundingBox();
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -181,14 +199,14 @@ async function main() {
     // in the previous cell would invoke the OS text drag instead.
     const rangeStart = cell(1,0);
     await rangeStart.click();
-    await rangeStart.locator('.kn-table-cell-editor:focus').waitFor();
+    assert.ok(await caretIn(rangeStart));
     await drag(await center(rangeStart), await center(cell(0,1)));
-    assert.equal(await table.locator('[data-table-range]').count(), 4, 'drag from the active editor selects four cells');
-    assert.equal(await editorField.count(), 0);
+    assert.equal(await selectedCells.count(), 4, 'drag from the active editor selects four cells');
+    assert.ok(await editorField.evaluate(el => el.classList.contains('ProseMirror-hideselection')));
     await page.keyboard.press('Escape');
-    assert.equal(await table.locator('[data-table-range]').count(), 0);
+    assert.equal(await selectedCells.count(), 0);
     await drag(await center(cell(1,1)), await center(cell(0,0)));
-    assert.equal(await table.locator('[data-table-range]').count(), 4, 'drag also starts from a rendered cell');
+    assert.equal(await selectedCells.count(), 4, 'drag also starts from a rendered cell');
     // Give the clipboard event a local DataTransfer so it never overwrites the host clipboard.
     const copied = await table.evaluate(target => {
       const clipboardData = new DataTransfer();
@@ -197,11 +215,10 @@ async function main() {
     });
     assert.equal(copied[0], 'alpha text\tbeta\ngamma\tdelta');
     assert.match(copied[1], /<td>alpha text<\/td><td>beta<\/td>/);
-    await cell(1,1).click({ button: 'right' });
-    await page.locator('[data-table-command=merge-cells]').click();
+    await command(cell(1,1), '合并单元格');
     await table.locator('td[rowspan="2"][colspan="2"]').waitFor();
     assert.equal(await table.locator('th[scope=col]').count(), 2);
-    assert.match(await source(), /<strong>alpha<\/strong> text<br>beta<br>gamma<br>delta/);
+    assert.match(await source(), /<strong>alpha<\/strong> text<\/p><p>beta<\/p><p>gamma<\/p><p>delta/);
 
     const paste = async (target, entries) => target.evaluate((node, entries) => {
       const clipboardData = new DataTransfer();
@@ -214,18 +231,21 @@ async function main() {
       [{ 'text/html': '<table><tr><th>Name</th><th>Value</th></tr><tr><td>Lead</td><td>a<br>b<script>ignored()</script></td></tr></table>' }, '| Lead | a<br>b |'],
     ]) {
       await fixture('');
-      await paste(page.locator('.cm-content:visible'), entries);
+      await editorField.focus();
+      await paste(editorField, entries);
       await expectSource(expected);
-      assert.equal(await widgets.first().locator('tbody td').first().textContent(), 'Lead');
+      assert.equal(await bodyCell(0, 0, 0).textContent(), 'Lead');
     }
     for (const [entries, expected] of [
       [{ 'text/plain': 'Lead,"a,b"\nNext,last' }, '| Lead | a,b |\n| Next | last |'],
       [{ 'text/html': '<table><tr><td>Lead</td><td>a|b</td></tr><tr><td>Next</td><td>last</td></tr></table>' }, '| Lead | a\\|b |\n| Next | last |'],
     ]) {
       await fixture(small);
+      await cell(0,0).waitFor();
+      await page.waitForTimeout(550);
       await cell(0,0).click();
-      await editorField.press('End');
-      await paste(editorField, entries);
+      assert.ok(await caretIn(cell(0,0)));
+      await paste(cell(0,0), entries);
       await expectSource(expected);
       assert.equal(await cell(1,1).textContent(), 'last');
     }
@@ -235,18 +255,17 @@ async function main() {
     await page.evaluate(() => document.fonts.ready.then(() => true));
     try {
       await page.waitForFunction(() => {
-        const table = document.querySelector('.kn-edit-surface:not([hidden]) .kn-table-widget table');
-        if (table?.querySelector('thead th')?.textContent.trim() !== '项目') return false;
+        const table = document.querySelector('.kn-edit-surface:not([hidden]) .kn-tiptap-content table');
+        if (table?.rows[0]?.cells[0]?.textContent.trim() !== '项目') return false;
         const widths = Array.from(table.querySelectorAll('colgroup col'), column => Math.round(column.getBoundingClientRect().width));
         return widths.length === 3 && widths[1] > widths[0] + 50;
       });
     } catch (error) {
-      console.error('Automatic table column geometry:', await table.evaluate(widget => {
-        const table = widget.querySelector('table');
+      console.error('Automatic table column geometry:', await table.evaluate(table => {
         return {
-          viewport: [innerWidth, innerHeight], widget: widget.clientWidth, table: table?.clientWidth,
-          headings: [...widget.querySelectorAll('thead th')].map(cell => [cell.textContent, cell.clientWidth]),
-          columns: [...widget.querySelectorAll('colgroup col')].map(col => [col.style.width, col.getBoundingClientRect().width]),
+          viewport: [innerWidth, innerHeight], wrapper: table.parentElement.clientWidth, table: table.clientWidth,
+          headings: [...table.rows[0].cells].map(cell => [cell.textContent, cell.clientWidth]),
+          columns: [...table.querySelectorAll('colgroup col')].map(col => [col.style.width, col.getBoundingClientRect().width]),
         };
       }));
       throw error;
@@ -256,19 +275,22 @@ async function main() {
     const mergeRectangle = async () => {
       await cell(0,0).click({ position: { x: 9, y: 9 } });
       await cell(1,1).click({ position: { x: 9, y: 9 }, modifiers: ['Shift'] });
-      await cell(1,1).click({ position: { x: 9, y: 9 }, button: 'right' });
-      await page.locator('[data-table-command=merge-cells]').click();
+      assert.equal(await selectedCells.count(), 4);
+      await command(cell(1,1), '合并单元格', { x: 9, y: 9 });
       const merged = table.locator('td[rowspan="2"][colspan="2"]');
       await merged.waitFor();
-      await editorField.press('Enter');
-      await editorField.waitFor({ state: 'detached' });
+      await page.keyboard.press('Tab');
+      assert.equal(await selectedCells.count(), 0);
+      assert.ok(await caretIn(cell(0,1)));
       return merged;
     };
     const merged = await mergeRectangle();
     assert.deepEqual(await columnWidths(table), originalWidths);
-    assert.equal(await merged.locator('br').count(), 5, await merged.innerHTML());
-    assert.match(await source(), /合并甲<br><br>原有空行<br>这/);
-    assert.doesNotMatch(await source(), /<br><br>合并乙/);
+    const hardBreaks = 'br:not(.ProseMirror-trailingBreak)';
+    assert.equal(await merged.locator(hardBreaks).count(), 2, await merged.innerHTML());
+    assert.deepEqual(await merged.locator(':scope > p').allTextContents(), ['合并甲原有空行', wideText, '合并乙', wideText]);
+    assert.match(await source(), /合并甲<br\s*\/?><br\s*\/?>原有空行<\/p><p>这/);
+    assert.doesNotMatch(await source(), /(?:<br\s*\/?>){2}合并乙|<p><\/p><p>合并乙/);
     await mode('preview');
     assert.deepEqual(await columnWidths(reading), originalWidths);
     await mode('edit');
@@ -278,9 +300,11 @@ async function main() {
 
     await page.evaluate(() => {
       const editor = knowledgeCurrentEntry(), body = editor.root.closest('.knowledge-body'), samples = [];
+      const rich = editor.tiptap.view.dom, merged = rich.querySelector('td[rowspan="2"][colspan="2"]');
       function sample() {
         samples.push({ top: body.scrollTop, height: body.scrollHeight,
-          raw: Array.from(editor.view.contentDOM.querySelectorAll('.cm-line')).some(line => line.textContent.includes('<table data-loop-table=')) });
+          raw: !editor.sourceHost.hidden || rich.textContent.includes('<table data-loop-table='),
+          merged: rich.contains(merged) && merged.getBoundingClientRect().height > 0 });
         window.tableScrollProbe.frame = requestAnimationFrame(sample);
       }
       window.tableScrollProbe = { samples };
@@ -301,6 +325,7 @@ async function main() {
     assert.ok(Math.max(...frames.map(frame => frame.top)) > 9000, 'wheel reached deeply past the table');
     assert.ok(frames.at(-1).top < 100, 'wheel returned to the table');
     assert.ok(frames.every(frame => !frame.raw), 'scroll never exposes the merged table source');
+    assert.ok(frames.every(frame => frame.merged), 'scroll keeps the native merged table mounted');
     const heights = frames.map(frame => frame.height);
     const shortest = Math.min(...heights);
     const tallest = Math.max(...heights);
@@ -308,16 +333,24 @@ async function main() {
       JSON.stringify({ shortest: frames.find(frame => frame.height === shortest), tallest: frames.find(frame => frame.height === tallest) }));
     assert.deepEqual(await columnWidths(table), originalWidths);
 
-    await merged.click({ button: 'right', position: { x: 9, y: 9 } });
-    await page.locator('[data-table-command=split-cell]').click();
-    await table.locator('table:not([data-loop-table])').waitFor();
+    await command(merged, '拆分单元格', { x: 9, y: 9 });
+    await merged.waitFor({ state: 'detached' });
+    assert.deepEqual(await bodyRows(table).evaluateAll(rows => rows.slice(0, 2).map(row => row.cells.length)), [3, 3]);
     assert.deepEqual(await columnWidths(table), originalWidths);
-    assert.equal(await page.evaluate(() => {
-      const entry = knowledgeCurrentEntry(), widget = entry.root.querySelector('.kn-table-widget');
-      return entry.resizeTableColumn(1, 275, widget);
-    }), true);
+    const heading = table.locator('th').nth(1);
+    await heading.scrollIntoViewIfNeeded();
+    const handle = await heading.evaluate(cell => {
+      const wrapper = cell.closest('.tableWrapper');
+      const bounds = wrapper.getBoundingClientRect(), right = cell.getBoundingClientRect().right;
+      if (right > bounds.right - 8) wrapper.scrollLeft += right - bounds.right + 8;
+      const box = cell.getBoundingClientRect();
+      return { x: box.right - 2, y: box.top + box.height / 2 };
+    });
+    await page.mouse.move(handle.x, handle.y);
+    await page.locator('.kn-tiptap-content.resize-cursor').waitFor();
+    await drag(handle, { x: handle.x + 275 - originalWidths[1], y: handle.y });
     const customWidths = await columnWidths(table);
-    assert.equal(customWidths[1], 275);
+    assert.deepEqual(customWidths, [originalWidths[0], 275, originalWidths[2]]);
     await mergeRectangle();
     assert.deepEqual(await columnWidths(table), customWidths);
     await save();
@@ -325,14 +358,23 @@ async function main() {
     const documentId = await page.evaluate(() => knowledgeActiveDocument().id);
     const data = await readTaskData(run.profile);
     const savedNote = [...data.knowledgeDocuments, ...data.tasks].find(note => note.id === documentId);
-    assert.deepEqual(savedNote?.knowledgeNote.tableColumnWidths[0], customWidths);
     const savedMerge = await source();
-    const legacyMerge = savedMerge.replace('合并甲<br><br>原有空行', '合并甲<br>&#10;<br>&#10;原有空行');
+    assert.equal(savedNote?.notes, savedMerge);
+    const widthsOnDisk = await page.evaluate(text => {
+      const fragment = text.slice(text.indexOf('<table data-loop-table="1"'));
+      if (!LoopKnowledgeCore.parseSpanTable(fragment)) return null;
+      const table = new DOMParser().parseFromString(fragment, 'text/html').querySelector('table');
+      return Array.from(table.tHead.rows[0].cells, cell => Number(cell.getAttribute('data-colwidth')));
+    }, savedNote.notes);
+    assert.deepEqual(widthsOnDisk, customWidths);
+    const legacyMerge = savedMerge.replace(/(<td rowspan="2" colspan="2"[^>]*>)<p>(.*?)<\/p>(<\/td>)/s,
+      (_whole, open, value, close) => open + value.replace(/<\/p><p>|<br\s*\/?>/g, '<br>&#10;') + close);
     assert.notEqual(legacyMerge, savedMerge);
     await fixture(legacyMerge);
-    assert.equal(await table.locator('td[rowspan="2"][colspan="2"] br').count(), 5);
+    assert.equal(await merged.locator(hardBreaks).count(), 5);
     await mode('preview');
     assert.equal(await reading.locator('td[rowspan="2"][colspan="2"] br').count(), 5);
+    assert.deepEqual(await columnWidths(reading), customWidths);
     assert.equal(await source(), legacyMerge, 'rendering historical merges preserves the saved source');
     assert.deepEqual(errors, []);
     assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), run.profile);

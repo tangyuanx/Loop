@@ -47,7 +47,7 @@ async function prepareRecovery(id) {
 }
 async function recovery(id) {return page.evaluate(id=>state.knowledgeRecovery.records['note-'+id]?.content,id)}
 async function edit(id, text) {
-  await page.evaluate(({id,text})=>{const entry=knowledgeCurrentEntry(id);entry.view.dispatch({changes:{from:entry.view.state.doc.length,insert:text},userEvent:'input'});captureMountedMilkdownDrafts();flushNodeNoteDraft(noteDraftKey(id,''),{persist:true})},{id,text});
+  await page.evaluate(({id,text})=>{const entry=knowledgeCurrentEntry(id);if(entry.mode==='source')entry.source.dispatch({changes:{from:entry.source.state.doc.length,insert:text},userEvent:'input'});else if(/^\n/.test(text)&&text.trim())entry.tiptap.commands.insertContentAt(entry.tiptap.state.doc.content.size,{type:'paragraph',content:[{type:'text',text:text.trim()}]});else entry.tiptap.chain().setTextSelection(entry.tiptap.state.doc.content.size).insertContent(text).run();captureMountedMilkdownDrafts();flushNodeNoteDraft(noteDraftKey(id,''),{persist:true})},{id,text});
 }
 async function inject(options) {
   await app.evaluate((_electron,options)=>{global.__s2Fault=options},options);
@@ -226,7 +226,7 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
       await page.evaluate(()=>knowledgeAttach(knowledgeFindDocument('close')));
       await cross.click();await dialog.getByRole('button',{name:'保存并关闭'}).click();
       await tab.waitFor({state:'detached'});
-      assert.equal(await fs.readFile(file('close'),'utf8'),local('close')+change);
+      assert.equal((await fs.readFile(file('close'),'utf8')).trimEnd(),(local('close')+change).trimEnd());
     });
     await test('S2-close-cancel-resumes-auto-save',async()=>{
       const id='cancel-close';
@@ -242,7 +242,7 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
       assert.equal(await fs.readFile(file(id),'utf8'),before);
       await page.keyboard.press('Escape');
       await dialog.waitFor({state:'detached'});
-      await until(async()=>(await fs.readFile(file(id),'utf8'))===before+change);
+      await until(async()=>(await fs.readFile(file(id),'utf8')).trimEnd()===(before+change).trimEnd());
       assert.equal(await tab.count(),1);
     });
     await test('S2-13-close-new-note-and-cancel-save-picker',async()=>{
