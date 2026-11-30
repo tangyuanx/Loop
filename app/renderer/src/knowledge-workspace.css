@@ -59,7 +59,7 @@ body.wb-focus:has(.knowledge-pane) .task-work-main > .brief,
 body.wb-focus:has(.knowledge-pane) .task-work-main > .tabs-bar { display: none !important; }
 
 .knowledge-note-surface { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
-.knowledge-note-surface > :is(.knowledge-body, .knowledge-note-actions, .knowledge-footer, .kn-empty-document)[hidden] { display: none; }
+.knowledge-note-surface > :is(.knowledge-body, .knowledge-note-actions, .kn-save-feedback, .kn-empty-document)[hidden] { display: none; }
 .kn-empty-document.kn-empty { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 0; min-height: 0; padding: 46px 24px 24px; overflow: auto; }
 .kn-empty h3 { margin: 0 0 6px; color: var(--text); font-size: var(--type-15, 15px); font-weight: 600; }
 .kn-empty p { margin: 0 0 16px; font-size: var(--type-13); }
@@ -261,55 +261,29 @@ body .knowledge-note-actions .kn-find-field {
 .knowledge-pane :is(.kn-reading, .cm-content) ::selection { background: var(--kn-selection); color: inherit; }
 .knowledge-pane .kn-table-controls-layer [data-drop-target] { background: var(--kn-selection); }
 
-/* Unified 36px Knowledge Footer aligned with nav-bottom and list-foot */
-body[data-notebook23-enabled] .knowledge-footer {
-  position: relative;
-  inset: auto;
+/* Only actionable save feedback floats over the note; no persistent footer row. */
+.kn-save-feedback {
+  position: absolute;
+  inset-inline-end: 14px;
+  bottom: 10px;
   z-index: 7;
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: var(--footer-height, 36px);
-  min-height: var(--footer-height, 36px);
-  flex-shrink: 0;
-  padding: 0 18px;
-  border: 0;
-  border-top: 1px solid var(--workspace-line);
-  background: var(--canvas);
+  gap: 6px;
+  max-width: calc(100% - 28px);
+  pointer-events: none;
+}
+.kn-save-feedback > :not([hidden]) {
   pointer-events: auto;
-}
-.knowledge-footer > * { pointer-events: auto; }
-.knowledge-footer .knowledge-footer-meta {
-  min-width: 0;
-  margin-left: auto;
   padding: 4px 8px;
-  border-radius: 6px;
-  background: transparent;
-  font-family: var(--font-mono);
-  color: var(--workspace-muted);
-}
-.knowledge-footer .knowledge-footer-meta [data-kn-mode-status] { display: block; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.knowledge-footer .knowledge-footer-meta[data-over-content] {
-  background: color-mix(in srgb, var(--surface-raised) 88%, transparent);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 2px 8px rgb(0 0 0 / 8%), 0 0 0 1px var(--border-float);
-}
-.knowledge-footer .wb-global-status:not([hidden]) { max-width: 55%; padding: 4px 8px; border-radius: 6px; background: var(--surface-raised); box-shadow: var(--shadow-xs); }
-.knowledge-footer .kn-save-receipt:not([hidden]) { max-width: min(60%, 460px); padding: 5px 8px; border-radius: 6px; background: var(--surface-raised); box-shadow: var(--shadow-xs); }
-.knowledge-footer [data-note-save] {
-  min-height: 24px;
-  height: 24px;
-  padding: 2px 7px;
-  border: 0;
   border-radius: 5px;
-  background: transparent;
-  color: var(--workspace-muted);
-  box-shadow: none;
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-xs);
   font-size: var(--type-11);
 }
-.knowledge-footer [data-note-save]:hover { background: var(--hover); color: var(--text); }
-.knowledge-footer .kn-save-receipt { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-.knowledge-footer .kn-save-receipt:is([data-state="failed"], [data-state="conflict"]) { color: var(--orange); white-space: normal; overflow-wrap: anywhere; }
+.kn-save-feedback > [hidden] { display: none; }
+.kn-save-feedback .kn-save-receipt { color: var(--orange); white-space: normal; overflow-wrap: anywhere; }
+.kn-save-feedback [data-note-save] { flex-shrink: 0; color: var(--secondary); }
 .knowledge-pane .knowledge-notice { padding-inline: 32px; gap: 8px 16px; flex-wrap: wrap; }
 .knowledge-pane .knowledge-notice > span { min-width: 0; overflow-wrap: anywhere; }
 .knowledge-pane .knowledge-notice > div { flex-shrink: 0; }
@@ -431,7 +405,6 @@ body .kn-document-tab .kn-document-close:hover { color: var(--text); background:
 @container (max-width: 700px) {
   .kn-document-bar { --kn-tab-max-width: 156px; padding-inline: 16px; }
   .knowledge-pane :is(.knowledge-tools, .knowledge-notice) { padding-inline: 24px; }
-  body[data-notebook23-enabled] .knowledge-footer { inset-inline: 12px; gap: 8px; }
 }
 @container (max-width: 520px) {
   .knowledge-note-actions { right: 10px; max-width: calc(100% - 20px); }
