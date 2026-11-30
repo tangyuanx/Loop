@@ -1,6 +1,7 @@
 node_modules/
 release/
 dist/
+prototypes/
 .planning/
 .local-review/
 build/*.iconset/
