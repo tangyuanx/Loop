@@ -159,15 +159,28 @@ async function main(){
       return {text:window.getSelection().toString(),inCode:selection.$head.parent.type.name==='codeBlock'&&element.contains(window.getSelection().anchorNode)};
     });
     assert.ok(selection.inCode&&selection.text.trim(),'double-click selects a word inside the rendered code');
-    await page.keyboard.press('ArrowRight');
-    const point=await page.evaluate(()=>{
+    const codeElement=await code.elementHandle();
+    await observe(code,'code caret after ArrowRight',async()=>{
+      await page.keyboard.press('ArrowRight');
+      // Chromium updates the native selection before ProseMirror processes it.
+      // Synchronize both before reading the caret or sending the next key.
+      await page.waitForFunction(element=>{
+        const {view,state:{selection}}=knowledgeCurrentEntry().tiptap;
+        const native=window.getSelection();
+        return native.isCollapsed&&element.contains(native.anchorNode)&&view.hasFocus()&&
+          selection.empty&&selection.$head.parent.type.name==='codeBlock'&&
+          selection.head===view.posAtDOM(native.anchorNode,native.anchorOffset);
+      },codeElement);
+    });
+    await codeElement.dispose();
+    const point=await code.evaluate(()=>{
       const {selection}=knowledgeCurrentEntry().tiptap.state;
-      return {empty:selection.empty,offset:selection.$head.parentOffset,text:selection.$head.parent.textContent};
+      return {empty:selection.empty,offset:selection.$head.parentOffset,text:selection.$head.parent.textContent,type:selection.$head.parent.type.name};
     });
     const codeStart=beforeCodeClick.indexOf('const value0 = 20;');
     const codeEnd=beforeCodeClick.indexOf('```',codeStart);
     const codeOffset=codeStart+point.offset;
-    assert.ok(point.empty&&point.text.startsWith('const value0 = 20;')&&codeOffset>=codeStart&&codeOffset<codeEnd,'double-click places the caret inside the code');
+    assert.ok(point.empty&&point.text.startsWith('const value0 = 20;')&&codeOffset>=codeStart&&codeOffset<codeEnd,`double-click places the caret inside the code: ${JSON.stringify(point)}`);
     await page.keyboard.type('X');
     assert.equal(await source(),beforeCodeClick.slice(0,codeOffset)+'X'+beforeCodeClick.slice(codeOffset));
     for(const mode of ['source','preview','edit']){
