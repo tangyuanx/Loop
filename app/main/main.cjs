@@ -8,7 +8,7 @@
  *   - Manage application menu
  */
 
-const { app, BrowserWindow, WebContentsView, Menu, Notification, clipboard, dialog, globalShortcut, ipcMain, nativeImage, net, screen, shell } = require("electron");
+const { app, BrowserWindow, WebContentsView, Menu, Notification, clipboard, dialog, globalShortcut, ipcMain, nativeImage, net, powerMonitor, screen, shell } = require("electron");
 const {registerKnowledgeResources}=require('./knowledge-resources.cjs');
 
 // Match the bundled Chinese outlines with grayscale coverage on Windows.
@@ -1328,9 +1328,17 @@ app.whenReady().then(async () => {
     installDirectory: process.platform === "win32" ? path.dirname(process.execPath) : "",
     prepareInstall: requestUpdateInstallPreparation,
     onInstallFailure: resetUpdateInstallPreparation,
+    openReleasePage: (url) => {
+      if (typeof url === "string" && url.startsWith("https://github.com/tangyuanx/Loop/releases")) {
+        return shell.openExternal(url);
+      }
+      return undefined;
+    },
   });
   platformUpdater.on("error", resetUpdateInstallPreparation);
   updateController.registerIpc();
+  app.on("browser-window-focus", () => void updateController?.checkOnActivity());
+  powerMonitor?.on?.("resume", () => void updateController?.checkOnActivity());
   createMenu();
   createWindow();
   if (!workspaceProtection && workspaceUpgradeResult?.status === "warning" && workspaceUpgradeResult.fresh) {

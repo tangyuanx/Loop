@@ -815,6 +815,33 @@ body button.preview-date.is-preview { color: #3651d4; }
 .upd-notes ul{margin:0;padding-left:16px}
 .upd-notes li{margin:2px 0}
 
+/* 软件内主动更新提示浮层（对齐 loop-redesign-v2 原型） */
+.upd-prompt{
+  position:fixed;right:18px;bottom:18px;width:348px;max-width:calc(100vw - 36px);z-index:26;
+  background:var(--surface-raised);border-radius:11px;box-shadow:var(--surface-shadow);padding:13px 14px 12px;
+  color:var(--workspace-text);
+}
+.upd-prompt.is-enter{animation:upd-prompt-in .2s cubic-bezier(.2,.8,.2,1)}
+@keyframes upd-prompt-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
+.upd-prompt-h{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:6px}
+.upd-prompt-t{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap;font-size:13px;font-weight:580;color:var(--workspace-text)}
+.upd-prompt-dot{width:7px;height:7px;border-radius:50%;background:var(--accent-position);flex:none}
+.upd-prompt-dot.ok{background:var(--status-done)}
+.upd-prompt-dot.err{background:var(--status-danger)}
+.upd-prompt-ver{font:11px var(--font-mono);padding:1px 6px;border-radius:99px;background:var(--accent-position-soft);color:var(--accent-position)}
+.upd-prompt-summary{margin:0 0 10px;font-size:12px;line-height:1.55;color:var(--workspace-muted)}
+.upd-prompt-meta{display:flex;justify-content:space-between;margin-top:5px;font:11px var(--font-mono);color:var(--workspace-muted)}
+.upd-prompt-f{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:10px}
+.upd-prompt-fl{display:flex;align-items:center;gap:2px}
+.upd-prompt .set-btn{height:28px;padding:0 10px;font-size:12px;min-height:28px}
+.upd-prompt .upd-prompt-close{
+  height:22px;width:22px;min-width:22px;padding:0;border:0;border-radius:6px;background:transparent;
+  color:var(--workspace-muted);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
+}
+.upd-prompt .upd-prompt-close:hover{background:var(--workspace-hover);color:var(--workspace-text)}
+.upd-prompt .upd-prompt-close:focus-visible,
+.upd-prompt .set-btn:focus-visible{outline:1.5px solid var(--focus-line);outline-offset:1px}
+
 /* 帮助、反馈与 FAQ */
 .fb{padding:14px 0}
 .fb-label{display:block;font-size:11.5px;color:var(--muted);margin-bottom:5px}

@@ -1,19 +1,26 @@
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { CancellationToken } = require("electron-updater");
 const { notesFromUpdateInfo, fetchUpdateReleaseNotes } = require("./update-release-notes.cjs");
 
 const UPDATE_CHANNELS = Object.freeze({
   getState: "app-update:get-state",
   setAutomaticChecks: "app-update:set-automatic-checks",
+  setActivePrompt: "app-update:set-active-prompt",
+  setSkippedVersion: "app-update:set-skipped-version",
   check: "app-update:check",
   download: "app-update:download",
+  cancelDownload: "app-update:cancel-download",
   install: "app-update:install",
+  openReleasePage: "app-update:open-release-page",
   state: "app-update:state",
 });
 
 const DEFAULT_STARTUP_DELAY_MS = 25_000;
-const DEFAULT_INTERVAL_MS = 6 * 60 * 60 * 1_000;
+const DEFAULT_INTERVAL_MS = 2 * 60 * 60 * 1_000;
+const DEFAULT_ACTIVITY_COOLDOWN_MS = 30 * 60 * 1_000;
 const PREFERENCES_FILE = "update-preferences.json";
+const REPOSITORY_RELEASES_BASE = "https://github.com/tangyuanx/Loop/releases";
 
 function createUpdateController({
   app,
@@ -24,10 +31,12 @@ function createUpdateController({
   installDirectory = "",
   startupDelayMs = DEFAULT_STARTUP_DELAY_MS,
   intervalMs = DEFAULT_INTERVAL_MS,
+  activityCooldownMs = DEFAULT_ACTIVITY_COOLDOWN_MS,
   fileSystem = fs,
   prepareInstall = async () => true,
   onInstallFailure = () => {},
   fetchReleaseNotes = null,
+  openReleasePage = null,
 } = {}) {
   if (!app || !BrowserWindow || !ipcMain || !autoUpdater) {
     throw new TypeError("Updater controller requires Electron app, BrowserWindow, ipcMain, and autoUpdater.");
@@ -43,6 +52,8 @@ function createUpdateController({
     macInstaller,
     unsupportedReason: supported ? "" : unsupportedReason,
     automaticChecks: true,
+    activePrompt: true,
+    skippedVersion: "",
     currentVersion: sanitizeVersion(app.getVersion?.()),
     version: "",
     releaseDate: "",
@@ -67,6 +78,8 @@ function createUpdateController({
   let installInFlight = null;
   let preferenceQueue = Promise.resolve();
   let notesRequest = 0;
+  let lastCheckAttemptAt = 0;
+  let activeCancellationToken = null;
 
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
@@ -98,21 +111,26 @@ function createUpdateController({
   async function loadPreferences() {
     try {
       const parsed = JSON.parse(await fileSystem.readFile(preferencesPath(), "utf8"));
-      if (typeof parsed.automaticChecks === "boolean") {
-        updateState({ automaticChecks: parsed.automaticChecks }, { broadcast: false });
-      }
+      const patch = {};
+      if (typeof parsed.automaticChecks === "boolean") patch.automaticChecks = parsed.automaticChecks;
+      if (typeof parsed.activePrompt === "boolean") patch.activePrompt = parsed.activePrompt;
+      if (typeof parsed.skippedVersion === "string") patch.skippedVersion = sanitizeVersion(parsed.skippedVersion);
+      if (Object.keys(patch).length) updateState(patch, { broadcast: false });
     } catch (error) {
       if (error?.code !== "ENOENT") console.warn("Unable to read update preferences.", safeErrorCode(error));
     }
   }
 
-  async function savePreferences(automaticChecks) {
+  async function savePreferences({ automaticChecks, activePrompt, skippedVersion }) {
     const temporary = `${preferencesPath()}.tmp`;
+    const payload = { automaticChecks };
+    if (activePrompt === false) payload.activePrompt = false;
+    if (skippedVersion) payload.skippedVersion = skippedVersion;
     try {
       await fileSystem.mkdir(app.getPath("userData"), { recursive: true });
       await fileSystem.writeFile(
         temporary,
-        `${JSON.stringify({ automaticChecks }, null, 2)}\n`,
+        `${JSON.stringify(payload, null, 2)}\n`,
         "utf8",
       );
       await fileSystem.rename(temporary, preferencesPath());
@@ -138,27 +156,53 @@ function createUpdateController({
     intervalTimer.unref?.();
   }
 
-  function setAutomaticChecks(value) {
+  function updatePreferences(patchFn) {
     const operation = preferenceQueue.then(async () => {
-      const automaticChecks = value === true;
+      const next = patchFn({
+        automaticChecks: state.automaticChecks,
+        activePrompt: state.activePrompt,
+        skippedVersion: state.skippedVersion,
+      });
       try {
-        await savePreferences(automaticChecks);
+        await savePreferences(next);
       } catch (error) {
         updateState({ preferenceError: safeErrorCode(error) });
         throw error;
       }
-      updateState({ automaticChecks, preferenceError: "" });
-      if (automaticChecks) scheduleAutomaticChecks(1_500);
-      else clearSchedule();
+      const automaticChanged = next.automaticChecks !== state.automaticChecks;
+      updateState({ ...next, preferenceError: "" });
+      if (automaticChanged) {
+        if (next.automaticChecks) scheduleAutomaticChecks(1_500);
+        else clearSchedule();
+      }
       return getState();
     });
     preferenceQueue = operation.catch(() => {});
     return operation;
   }
 
+  function setAutomaticChecks(value) {
+    return updatePreferences((current) => ({ ...current, automaticChecks: value === true }));
+  }
+
+  function setActivePrompt(value) {
+    return updatePreferences((current) => ({ ...current, activePrompt: value === true }));
+  }
+
+  function setSkippedVersion(value) {
+    return updatePreferences((current) => ({ ...current, skippedVersion: sanitizeVersion(value) }));
+  }
+
+  function checkOnActivity() {
+    if (!supported || !state.automaticChecks) return Promise.resolve(getState());
+    if (Date.now() - lastCheckAttemptAt < Math.max(0, activityCooldownMs)) return Promise.resolve(getState());
+    return checkForUpdates("automatic");
+  }
+
   async function checkForUpdates(source = "manual") {
     if (!supported || checkInFlight || ["checking", "downloading", "downloaded", "preparing", "installing"].includes(state.status)) return getState();
     checkInFlight = true;
+    lastCheckAttemptAt = Date.now();
     notesRequest += 1;
     updateState({
       status: "checking",
@@ -187,15 +231,46 @@ function createUpdateController({
     if (!supported || !(state.status === "available"
       || (state.status === "error" && state.retryAction === "download" && state.version))) return getState();
     userApprovedInstall = false;
+    const token = !macInstaller && typeof CancellationToken === "function" ? new CancellationToken() : null;
+    activeCancellationToken = token;
     updateState({ status: "downloading", errorCode: "", percent: 0, retryAction: "download" });
     try {
-      await autoUpdater.downloadUpdate();
-      if (macInstaller && state.status === "downloaded") return await installUpdate();
+      await (token ? autoUpdater.downloadUpdate(token) : autoUpdater.downloadUpdate());
     } catch (error) {
       userApprovedInstall = false;
-      setError(error);
+      if (token?.cancelled) {
+        updateState({ status: "available", percent: 0, transferred: 0, bytesPerSecond: 0, errorCode: "" });
+      } else {
+        setError(error);
+      }
+    } finally {
+      if (activeCancellationToken === token) activeCancellationToken = null;
     }
     return getState();
+  }
+
+  function cancelDownload() {
+    if (!supported || state.status !== "downloading") return getState();
+    let cancelled = false;
+    if (typeof autoUpdater.cancelDownload === "function") {
+      cancelled = Boolean(autoUpdater.cancelDownload());
+    } else if (activeCancellationToken && typeof activeCancellationToken.cancel === "function") {
+      activeCancellationToken.cancel();
+      cancelled = true;
+    }
+    if (!cancelled || !macInstaller) {
+      userApprovedInstall = false;
+      updateState({ status: "available", percent: 0, transferred: 0, bytesPerSecond: 0, errorCode: "" });
+    }
+    return getState();
+  }
+
+  async function openRelease(version = state.version) {
+    if (typeof openReleasePage !== "function") return false;
+    const clean = sanitizeVersion(version);
+    const url = clean ? `${REPOSITORY_RELEASES_BASE}/tag/v${clean}` : REPOSITORY_RELEASES_BASE;
+    await openReleasePage(url);
+    return true;
   }
 
   function installUpdate() {
@@ -325,9 +400,13 @@ function createUpdateController({
   function registerIpc() {
     ipcMain.handle(UPDATE_CHANNELS.getState, () => getState());
     ipcMain.handle(UPDATE_CHANNELS.setAutomaticChecks, (_event, value) => setAutomaticChecks(value));
+    ipcMain.handle(UPDATE_CHANNELS.setActivePrompt, (_event, value) => setActivePrompt(value));
+    ipcMain.handle(UPDATE_CHANNELS.setSkippedVersion, (_event, value) => setSkippedVersion(value));
     ipcMain.handle(UPDATE_CHANNELS.check, () => checkForUpdates("manual"));
     ipcMain.handle(UPDATE_CHANNELS.download, () => downloadUpdate());
+    ipcMain.handle(UPDATE_CHANNELS.cancelDownload, () => cancelDownload());
     ipcMain.handle(UPDATE_CHANNELS.install, () => installUpdate());
+    ipcMain.handle(UPDATE_CHANNELS.openReleasePage, (_event, version) => openRelease(version));
   }
 
   async function start({ schedule = true } = {}) {
@@ -350,9 +429,14 @@ function createUpdateController({
     stop,
     getState,
     setAutomaticChecks,
+    setActivePrompt,
+    setSkippedVersion,
+    checkOnActivity,
     checkForUpdates,
     downloadUpdate,
+    cancelDownload,
     installUpdate,
+    openRelease,
   };
 }
 

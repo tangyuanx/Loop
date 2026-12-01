@@ -34,8 +34,9 @@ function releaseInstaller(release, currentVersion, arch) {
   return { name, url, size: asset.size, sha256: asset.digest.slice(7).toLowerCase(), version };
 }
 
-function requestInstaller(request, originalUrl) {
-  const signal = AbortSignal.timeout(30 * 60_000);
+function requestInstaller(request, originalUrl, cancelSignal = null) {
+  const timeoutSignal = AbortSignal.timeout(30 * 60_000);
+  const signal = cancelSignal ? AbortSignal.any([timeoutSignal, cancelSignal]) : timeoutSignal;
   return new Promise((resolve, reject) => {
     // Electron net.fetch rejects manual redirects. ClientRequest lets us
     // inspect each destination before following the download.
@@ -45,9 +46,13 @@ function requestInstaller(request, originalUrl) {
       reject(error);
       download.abort();
     };
-    const timeout = () => fail(signal.reason);
-    signal.addEventListener("abort", timeout, { once: true });
-    download.once("close", () => signal.removeEventListener("abort", timeout));
+    const onAbort = () => fail(signal.reason || updateError("UPDATE_CANCELLED"));
+    if (signal.aborted) {
+      onAbort();
+      return;
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+    download.once("close", () => signal.removeEventListener("abort", onAbort));
     download.on("redirect", (_status, _method, location) => {
       const url = URL.parse(location);
       if (++redirects > 5 || !url || url.protocol !== "https:" || url.username || url.password || url.port || !DOWNLOAD_HOSTS.has(url.hostname)) {
@@ -151,15 +156,30 @@ function createMacInstallerUpdater({ app, fetch, request, profile = "", quaranti
   const updater = new EventEmitter();
   let asset;
   let downloaded;
+  let lastEtag = "";
+  let cachedRelease = null;
+  let activeDownloadAbort = null;
 
   updater.checkForUpdates = async () => {
-    asset = null;
+    const headers = { Accept: "application/vnd.github+json" };
+    if (lastEtag && cachedRelease) headers["If-None-Match"] = lastEtag;
     const response = await fetch(LATEST_RELEASE, {
-      headers: { Accept: "application/vnd.github+json" }, redirect: "error", signal: AbortSignal.timeout(15_000),
+      headers, redirect: "error", signal: AbortSignal.timeout(15_000),
     });
-    if (response.status === 404) throw updateError("UPDATE_RELEASE_NOT_FOUND");
-    if (!response.ok) throw new Error(`Release check HTTP ${response.status}`);
-    const release = await response.json();
+    let release;
+    if (response.status === 304 && cachedRelease) {
+      release = cachedRelease;
+    } else {
+      asset = null;
+      if (response.status === 404) throw updateError("UPDATE_RELEASE_NOT_FOUND");
+      if (!response.ok) throw new Error(`Release check HTTP ${response.status}`);
+      release = await response.json();
+      const etag = response.headers?.get?.("etag");
+      if (etag) {
+        lastEtag = etag;
+        cachedRelease = release;
+      }
+    }
     asset = releaseInstaller(release, app.getVersion(), architecture);
     if (!asset) {
       updater.emit("update-not-available");
@@ -170,12 +190,20 @@ function createMacInstallerUpdater({ app, fetch, request, profile = "", quaranti
     });
   };
 
+  updater.cancelDownload = () => {
+    if (!activeDownloadAbort) return false;
+    activeDownloadAbort.abort(updateError("UPDATE_CANCELLED"));
+    return true;
+  };
+
   updater.downloadUpdate = async () => {
     if (!asset) throw updateError("UPDATE_MAC_ASSET_UNAVAILABLE");
     const directory = await fs.mkdtemp(path.join(app.getPath("temp"), "loop-mac-update-"));
     const file = path.join(directory, asset.name);
+    const controller = new AbortController();
+    activeDownloadAbort = controller;
     try {
-      const { source, signal } = await requestInstaller(request, asset.url);
+      const { source, signal } = await requestInstaller(request, asset.url, controller.signal);
       const hash = crypto.createHash("sha256");
       const started = Date.now();
       let transferred = 0;
@@ -204,7 +232,13 @@ function createMacInstallerUpdater({ app, fetch, request, profile = "", quaranti
       updater.emit("update-downloaded", { version: asset.version });
     } catch (error) {
       await fs.rm(directory, { recursive: true, force: true }).catch(() => {});
+      if (controller.signal.aborted && error?.code === "UPDATE_CANCELLED") {
+        updater.emit("update-cancelled");
+        return;
+      }
       throw error;
+    } finally {
+      if (activeDownloadAbort === controller) activeDownloadAbort = null;
     }
   };
 

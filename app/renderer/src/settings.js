@@ -483,7 +483,8 @@ function shellSettingsUpdateCardBody() {
 /** Cheap in-place sync used by app.js whenever appUpdateState changes. */
 function shellSettingsSyncUpdateCard() {
   const dot = document.querySelector(".set-nav-dot");
-  if (dot) dot.hidden = !["available", "downloaded"].includes(appUpdateState.status);
+  const skipped = Boolean(appUpdateState.skippedVersion && appUpdateState.version && appUpdateState.skippedVersion === appUpdateState.version);
+  if (dot) dot.hidden = skipped || !["available", "downloaded"].includes(appUpdateState.status);
   if (activeSettingsPage !== "updates") return;
   const node = document.querySelector("[data-shell-update-detail]");
   if (!node) return;
@@ -492,9 +493,20 @@ function shellSettingsSyncUpdateCard() {
   if (toggle) {
     toggle.setAttribute("aria-checked", String(appUpdateState.automaticChecks === true));
     toggle.disabled = !appUpdateState.supported || updatePreferenceInFlight;
-    const status = document.querySelector("[data-update-preference-status]");
-    if (status) status.textContent = shellSettingsUpdatePreferenceMessage();
   }
+  const promptToggle = document.querySelector("[data-update-active-prompt]");
+  if (promptToggle) {
+    promptToggle.setAttribute("aria-checked", String(appUpdateState.activePrompt !== false));
+    promptToggle.disabled = !appUpdateState.supported || updatePreferenceInFlight;
+  }
+  const skipSlot = document.querySelector("[data-update-skipped-slot]");
+  if (skipSlot) {
+    skipSlot.innerHTML = appUpdateState.skippedVersion
+      ? shellSettingsAction(`已跳过版本 v${esc(appUpdateState.skippedVersion)}`, "不再主动弹出该版本提示，仍可随时手动查看并安装", "恢复提醒", 'data-update-prompt-action="restore-skip"')
+      : "";
+  }
+  const status = document.querySelector("[data-update-preference-status]");
+  if (status) status.textContent = shellSettingsUpdatePreferenceMessage();
 }
 
 function shellSettingsUpdatePreferenceMessage() {
@@ -503,14 +515,20 @@ function shellSettingsUpdatePreferenceMessage() {
 
 function shellSettingsUpdates() {
   const update = appUpdateState;
-  const options = shellSettingsToggle("自动检查更新", "启动后在后台静默检查新版本", update.automaticChecks,
+  const options = shellSettingsToggle("自动检查更新", "启动后、窗口重新聚焦及唤醒时按冷却间隔静默检查", update.automaticChecks,
     "data-update-automatic", !update.supported || updatePreferenceInFlight);
+  const promptOption = shellSettingsToggle("发现新版本时主动弹出提示", "在窗口右下角浮出非模态轻提示，不抢占输入焦点；关闭后仅保留左下角提示", update.activePrompt !== false,
+    "data-update-active-prompt", !update.supported || updatePreferenceInFlight);
+  const skippedRow = update.skippedVersion
+    ? shellSettingsAction(`已跳过版本 v${esc(update.skippedVersion)}`, "不再主动弹出该版本提示，仍可随时手动查看并安装", "恢复提醒", 'data-update-prompt-action="restore-skip"')
+    : "";
   const navigation = globalThis.LoopWork?.settingsBody({ inSettings: true }) || "";
   const previewActive = loopClockIsPreview();
   return `${shellSettingsHead("软件更新", "应用内自动检查并校验发布包。升级前会自动保存并保护本机数据。")}
   <div class="set-stack">
     ${shellSettingsGroup("version", "版本与更新", `<div class="upd-card" data-shell-update-detail aria-live="polite">${shellSettingsUpdateCardBody()}</div>`)}
-    ${shellSettingsGroup("update-preferences", "更新偏好", `${options}
+    ${shellSettingsGroup("update-preferences", "更新偏好", `${options}${promptOption}
+      <div data-update-skipped-slot>${skippedRow}</div>
       <p class="set-inline-status err" data-update-preference-status role="status">${esc(shellSettingsUpdatePreferenceMessage())}</p>`)}
     ${shellSettingsGroup("advanced", "高级与调试", `
       ${navigation}

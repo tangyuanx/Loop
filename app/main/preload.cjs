@@ -125,9 +125,13 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
   updates: {
     getState: () => ipcRenderer.invoke("app-update:get-state"),
     setAutomaticChecks: (enabled) => ipcRenderer.invoke("app-update:set-automatic-checks", enabled === true),
+    setActivePrompt: (enabled) => ipcRenderer.invoke("app-update:set-active-prompt", enabled === true),
+    setSkippedVersion: (version) => ipcRenderer.invoke("app-update:set-skipped-version", String(version || "")),
     check: () => ipcRenderer.invoke("app-update:check"),
     download: () => ipcRenderer.invoke("app-update:download"),
+    cancelDownload: () => ipcRenderer.invoke("app-update:cancel-download"),
     install: () => ipcRenderer.invoke("app-update:install"),
+    openReleasePage: (version = "") => ipcRenderer.invoke("app-update:open-release-page", String(version || "")),
     onPrepareInstall: (callback) => subscribe("app-update:prepare-install", callback),
     completeInstallPreparation: (success) => ipcRenderer.send("app-update:prepare-install-complete", success === true),
     onState: (callback) => {

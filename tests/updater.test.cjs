@@ -349,20 +349,99 @@ test("development and unsupported platforms do not contact the update feed", asy
   }
 });
 
-test("a Mac download action saves and backs up before handing off to Finder", async () => {
+test("a Mac download waits for an explicit restart action before saving, backing up, and handing off to Finder", async () => {
   const h = createHarness({ platform: "darwin" });
   await h.controller.start({ schedule: false });
   assert.equal(h.controller.getState().supported, true);
   await h.controller.checkForUpdates();
   assert.equal(h.prepareInstallCount(), 0);
   assert.equal(h.installArgs(), null);
-  assert.equal((await h.controller.downloadUpdate()).status, "installing");
+  assert.equal((await h.controller.downloadUpdate()).status, "downloaded");
+  assert.equal(h.prepareInstallCount(), 0);
+  assert.equal(h.installArgs(), null);
+  assert.equal((await h.controller.installUpdate()).status, "installing");
   assert.equal(h.prepareInstallCount(), 1);
   assert.deepEqual(h.installArgs(), []);
   const failure = createHarness({ platform: "darwin", prepareInstallResult: false });
   await failure.controller.checkForUpdates();
-  assert.equal((await failure.controller.downloadUpdate()).errorCode, "INSTALL_PREPARATION_FAILED");
+  assert.equal((await failure.controller.downloadUpdate()).status, "downloaded");
+  assert.equal((await failure.controller.installUpdate()).errorCode, "INSTALL_PREPARATION_FAILED");
   assert.equal(failure.installArgs(), null);
+});
+
+test("active prompt, skipped version, cancel download, and activity cooldown work as designed", async (t) => {
+  const h = createHarness({ activityCooldownMs: 60_000 });
+  t.after(() => { h.controller.stop(); return fs.rm(h.userData, { recursive: true, force: true }); });
+  await h.controller.start({ schedule: false });
+  assert.equal(h.controller.getState().activePrompt, true);
+  assert.equal(h.controller.getState().skippedVersion, "");
+
+  await h.controller.setActivePrompt(false);
+  await h.controller.setSkippedVersion("0.2.101");
+  assert.equal(h.controller.getState().activePrompt, false);
+  assert.equal(h.controller.getState().skippedVersion, "0.2.101");
+
+  const reloaded = createHarness({
+    fileSystem: { ...fs, readFile: () => fs.readFile(path.join(h.userData, "update-preferences.json"), "utf8") },
+  });
+  await reloaded.controller.start({ schedule: false });
+  assert.equal(reloaded.controller.getState().activePrompt, false);
+  assert.equal(reloaded.controller.getState().skippedVersion, "0.2.101");
+  reloaded.controller.stop();
+
+  await h.controller.setSkippedVersion("");
+  assert.equal(h.controller.getState().skippedVersion, "");
+
+  await h.controller.checkOnActivity();
+  assert.equal(h.checkCount(), 1);
+  await h.controller.checkOnActivity();
+  assert.equal(h.checkCount(), 1);
+
+  h.updates.downloadUpdate = async () => {};
+  await h.controller.downloadUpdate();
+  assert.equal(h.controller.getState().status, "downloading");
+  assert.equal(h.controller.cancelDownload().status, "available");
+});
+
+test("Mac updater reuses cached release when GitHub returns 304 Not Modified", async () => {
+  let calls = 0;
+  let seenEtag = "";
+  const release = {
+    tag_name: "v0.2.110",
+    published_at: "2026-12-01T10:00:00Z",
+    body: "Release notes",
+    assets: [{
+      name: "Loop-0.2.110-arm64.dmg",
+      state: "uploaded",
+      size: 1024,
+      digest: `sha256:${"a".repeat(64)}`,
+      browser_download_url: "https://github.com/tangyuanx/Loop/releases/download/v0.2.110/Loop-0.2.110-arm64.dmg",
+    }],
+  };
+  const updater = createMacInstallerUpdater({
+    app: { getVersion: () => "0.2.109", getPath: () => os.tmpdir(), quit: () => {} },
+    architecture: "arm64",
+    request: () => { throw new Error("unexpected download"); },
+    fetch: async (_url, options) => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          status: 200,
+          ok: true,
+          headers: { get: (k) => (k.toLowerCase() === "etag" ? 'W/"etag-110"' : null) },
+          json: async () => release,
+        };
+      }
+      seenEtag = options?.headers?.["If-None-Match"] || "";
+      return { status: 304, ok: false, headers: { get: () => null } };
+    },
+  });
+  const versions = [];
+  updater.on("update-available", (info) => versions.push(info.version));
+  await updater.checkForUpdates();
+  await updater.checkForUpdates();
+  assert.equal(seenEtag, 'W/"etag-110"');
+  assert.deepEqual(versions, ["0.2.110", "0.2.110"]);
 });
 
 test("Mac updater chooses a verified DMG for the hardware and refuses untrusted downloads", async (t) => {

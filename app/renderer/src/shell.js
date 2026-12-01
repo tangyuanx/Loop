@@ -188,23 +188,19 @@ function applyLoopAppearance() {
 
 function renderShellBrandUpdate() {
   const update = appUpdateState;
-  const detected = ["available", "downloading", "downloaded", "preparing", "installing"].includes(update.status)
-    || (update.version && ["checking", "error"].includes(update.status));
+  const skipped = Boolean(update.skippedVersion && update.version && update.skippedVersion === update.version);
+  const detected = !skipped && ["available", "downloading", "downloaded", "preparing", "installing"].includes(update.status);
+  if (!detected) return "";
   const busy = ["checking", "downloading", "preparing", "installing"].includes(update.status);
   const labels = {
-    idle: "软件更新",
-    unsupported: "软件更新",
-    checking: "正在检查更新",
-    latest: "当前已是最新版本",
     available: "更新可用",
     downloading: `下载 ${Math.round(update.percent || 0)}%`,
     downloaded: "待安装",
     preparing: "准备更新",
     installing: "正在安装",
-    error: "更新未完成",
   };
   const label = labels[update.status] || "软件更新";
-  return `<button class="icon-button shell-update brand-update" type="button" data-action="open-update-panel" aria-label="软件更新 · ${escAttr(label)}" title="${escAttr(label)}" ${detected ? 'data-update-available' : ""} ${busy ? 'aria-busy="true" disabled' : ""}>${shellIcon("download")}</button>`;
+  return `<button class="icon-button shell-update brand-update" type="button" data-action="open-update-panel" aria-label="软件更新 · ${escAttr(label)}" title="${escAttr(label)}" data-update-available ${busy ? 'aria-busy="true" disabled' : ""}>${shellIcon("download")}</button>`;
 }
 
 /** Refresh the update control next to settings without replacing navigation. */

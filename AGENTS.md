@@ -46,4 +46,6 @@
 
 - 所有原型设计（Demo、交互稿、候选原型、视觉对比与设计 QA 归档等）**禁止提交或推送到 Loop 主仓库**（`https://github.com/tangyuanx/Loop`）。
 - 所有原型设计统一存放并上传到用户的私人仓库：`https://github.com/tangyuanx/Loop_Prototyping`（该仓库保持私有，不对外公开），本地目录固定位于与 `Loop` 同级的 `../Loop_Prototyping`（`/Volumes/T7/work/Loop_Prototyping`）。
+- **增量演进原则**：以后关于 Loop 的原型设计，必须始终在原有主原型的基础上进行增量设计，禁止另起炉灶开启独立的新设计；除非任务明确要求修改原有部分，否则不得删除、覆盖或破坏已被认可的历史设计。
+- **远程先拉后做、认可再推**：每次开始新的原型设计前，先在 `../Loop_Prototyping` 拉取远程 GitHub 最新版本并基于最新版本继续工作；仅在用户明确认可某项设计后，再将对应改动提交并推送到 `Loop_Prototyping` 远程仓库。
 - 在 Loop 主仓库提交或推送前，需确认未夹带新增的原型设计文件；需要归档或推送原型时，统一在 `../Loop_Prototyping` 仓库中进行。

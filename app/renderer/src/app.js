@@ -2762,6 +2762,7 @@ function render() {
   restoreRenderViewports();
   publishTodayWidgetSnapshot();
   publishDeadlineReminderSnapshot();
+  if (typeof renderUpdatePromptCard === "function") renderUpdatePromptCard();
   window.requestAnimationFrame(() => {
     restoreGroupScroll();
     restoreRenderViewports();
@@ -5222,6 +5223,8 @@ function normalizeAppUpdateState(value) {
       ? raw.unsupportedReason
       : "platform-unsupported",
     automaticChecks: raw.automaticChecks !== false,
+    activePrompt: raw.activePrompt !== false,
+    skippedVersion: String(raw.skippedVersion || "").slice(0, 64),
     currentVersion: String(raw.currentVersion || APP_VERSION || "").slice(0, 64),
     version: String(raw.version || "").slice(0, 64),
     releaseDate: String(raw.releaseDate || "").slice(0, 64),
@@ -5554,6 +5557,139 @@ function bindSidebarUpdateControl() {
   });
 }
 
+let updatePromptDismissed = false;
+let updatePromptSeenVersion = "";
+
+function formatUpdateBytes(bytes) {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return "";
+  if (num >= 1024 * 1024) return `${(num / (1024 * 1024)).toFixed(1)} MB`;
+  if (num >= 1024) return `${Math.round(num / 1024)} KB`;
+  return `${Math.round(num)} B`;
+}
+
+function updatePromptSummaryText(update) {
+  const entries = Array.isArray(update.releaseNotes) ? update.releaseNotes : [];
+  for (const entry of entries) {
+    const line = String(entry?.notes || "")
+      .split(/\r?\n/)
+      .map((item) => item.replace(/^\s*(?:[-*+•]|\d+\.|#+)\s*/, "").trim())
+      .find(Boolean);
+    if (line) return line.slice(0, 120);
+  }
+  return "远程 GitHub Releases 检测到新版本，可直接在应用内下载。";
+}
+
+function renderUpdatePromptCard() {
+  let host = document.querySelector("#updatePromptHost");
+  if (!host) {
+    host = document.createElement("div");
+    host.id = "updatePromptHost";
+    document.body.appendChild(host);
+  }
+  const u = appUpdateState;
+  const inUpdateSettings = Boolean(state.settingsOpen && updatesPageIsOpen());
+  const skipped = Boolean(u.skippedVersion && u.version && u.skippedVersion === u.version);
+  const showableError = u.status === "error" && u.retryAction === "download" && Boolean(u.version);
+  const visible = Boolean(
+    u.supported &&
+    !inUpdateSettings &&
+    !updatePromptDismissed &&
+    !skipped &&
+    u.activePrompt !== false &&
+    (["available", "downloading", "downloaded"].includes(u.status) || showableError)
+  );
+  if (!visible) {
+    host.innerHTML = "";
+    return;
+  }
+
+  const percent = Math.max(0, Math.min(100, Math.round(Number(u.percent) || 0)));
+  const totalBytes = u.total || u.size || 0;
+  const doneText = u.transferred > 0 ? formatUpdateBytes(u.transferred) : "";
+  const totalText = totalBytes > 0 ? formatUpdateBytes(totalBytes) : "";
+  const sizeProgress = doneText && totalText ? `${percent}% · ${doneText} / ${totalText}` : `${percent}%`;
+  const speedText = u.bytesPerSecond > 0 ? `${formatUpdateBytes(u.bytesPerSecond)}/s` : "";
+
+  let card = host.querySelector(".upd-prompt");
+  const isNew = !card;
+  if (isNew) {
+    card = document.createElement("section");
+    card.className = "upd-prompt is-enter";
+    card.setAttribute("role", "region");
+    host.appendChild(card);
+  } else {
+    card.classList.remove("is-enter");
+  }
+
+  // 下载中仅原地更新进度条与文字，不重建卡片节点、不抖动
+  if (u.status === "downloading" && card.dataset.status === "downloading") {
+    const bar = card.querySelector(".upd-prog");
+    const fill = card.querySelector(".upd-prog i");
+    const metaEl = card.querySelector("[data-upd-meta]");
+    const speedEl = card.querySelector("[data-upd-speed]");
+    if (bar) bar.setAttribute("aria-valuenow", String(percent));
+    if (fill) fill.style.width = `${percent}%`;
+    if (metaEl) metaEl.textContent = sizeProgress;
+    if (speedEl) speedEl.textContent = speedText;
+    return;
+  }
+
+  card.dataset.status = u.status;
+  const verChip = u.version ? `<span class="upd-prompt-ver">v${esc(u.version)}</span>` : "";
+  const closeIcon = typeof shellIcon === "function" ? shellIcon("close", "i xs") : "✕";
+
+  if (u.status === "downloading") {
+    card.setAttribute("aria-label", "正在下载更新");
+    card.innerHTML = `<div class="upd-prompt-h">
+        <div class="upd-prompt-t"><span class="upd-prompt-dot"></span><span>正在下载更新</span>${verChip}</div>
+        <button class="upd-prompt-close" type="button" data-update-prompt-action="snooze" title="收起浮层" aria-label="收起浮层">${closeIcon}</button>
+      </div>
+      <div class="upd-prog" style="margin-top:4px" role="progressbar" aria-label="更新下载进度" aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"><i style="width:${percent}%"></i></div>
+      <div class="upd-prompt-meta"><span data-upd-meta>${esc(sizeProgress)}</span><span data-upd-speed>${esc(speedText)}</span></div>
+      <div class="upd-prompt-f">
+        <span class="upd-prompt-fl"><button class="set-btn ghost" type="button" data-update-prompt-action="cancel">取消</button></span>
+        <button class="set-btn primary" type="button" disabled>下载中…</button>
+      </div>`;
+  } else if (u.status === "downloaded") {
+    card.setAttribute("aria-label", "更新已下载就绪");
+    card.innerHTML = `<div class="upd-prompt-h">
+        <div class="upd-prompt-t"><span class="upd-prompt-dot ok"></span><span>新版本已就绪</span>${verChip}</div>
+        <button class="upd-prompt-close" type="button" data-update-prompt-action="snooze" title="稍后重启" aria-label="稍后重启">${closeIcon}</button>
+      </div>
+      <p class="upd-prompt-summary">${u.macInstaller ? "安装包已校验通过。重启前会自动备份工作区，退出后打开 DMG 安装包。" : "安装包已校验通过。重启前会自动备份当前工作区，随后覆盖升级。"}</p>
+      <div class="upd-prompt-f">
+        <span class="upd-prompt-fl"><button class="set-btn ghost" type="button" data-update-prompt-action="snooze">稍后</button></span>
+        <button class="set-btn primary" type="button" data-update-action="install">重启</button>
+      </div>`;
+  } else if (u.status === "error") {
+    card.setAttribute("aria-label", "更新下载失败");
+    card.innerHTML = `<div class="upd-prompt-h">
+        <div class="upd-prompt-t"><span class="upd-prompt-dot err"></span><span>下载未完成</span>${verChip}</div>
+        <button class="upd-prompt-close" type="button" data-update-prompt-action="snooze" title="关闭提示" aria-label="关闭提示">${closeIcon}</button>
+      </div>
+      <p class="upd-prompt-summary">访问 GitHub Release 超时，本机数据未受影响，可重试或前往 GitHub 手动下载。</p>
+      <div class="upd-prompt-f">
+        <span class="upd-prompt-fl"><button class="set-btn ghost" type="button" data-update-prompt-action="open-github">GitHub 下载 ↗</button></span>
+        <button class="set-btn primary" type="button" data-update-action="download">重试下载</button>
+      </div>`;
+  } else {
+    card.setAttribute("aria-label", "发现新版本");
+    card.innerHTML = `<div class="upd-prompt-h">
+        <div class="upd-prompt-t"><span class="upd-prompt-dot"></span><span>Loop 有新版本可用</span>${verChip}</div>
+        <button class="upd-prompt-close" type="button" data-update-prompt-action="snooze" title="稍后提醒" aria-label="稍后提醒">${closeIcon}</button>
+      </div>
+      <p class="upd-prompt-summary">${esc(updatePromptSummaryText(u))}</p>
+      <div class="upd-prompt-f">
+        <span class="upd-prompt-fl">
+          <button class="set-btn ghost" type="button" data-update-prompt-action="snooze">稍后</button>
+          <button class="set-btn ghost" type="button" data-update-prompt-action="skip">跳过此版本</button>
+        </span>
+        <button class="set-btn primary" type="button" data-update-action="download">下载</button>
+      </div>`;
+  }
+}
+
 function refreshUpdateSurfaces() {
   refreshSidebarUpdateControl();
   refreshUpdateSettings();
@@ -5565,6 +5701,7 @@ function refreshUpdateSurfaces() {
   // The top-left chip and an open update popover show progress too.
   if (typeof globalThis.refreshShellBrandUpdate === "function") globalThis.refreshShellBrandUpdate();
   if (typeof globalThis.shellRefreshUpdatePanel === "function") globalThis.shellRefreshUpdatePanel();
+  renderUpdatePromptCard();
 }
 
 /** True while the 软件更新 page is the one on screen. */
@@ -5624,7 +5761,77 @@ function bindActionDelegation() {
 function bindUpdateActionDelegation() {
   if (bindUpdateActionDelegation.bound) return;
   bindUpdateActionDelegation.bound = true;
-  document.addEventListener("click", (event) => {
+  document.addEventListener("click", async (event) => {
+    const promptToggle = event.target.closest?.("[data-update-active-prompt]");
+    if (promptToggle) {
+      event.stopPropagation();
+      if (!desktopUpdates?.setActivePrompt || updatePreferenceInFlight) return;
+      updatePreferenceInFlight = true;
+      const previous = appUpdateState.activePrompt !== false;
+      appUpdateState = { ...appUpdateState, activePrompt: !previous };
+      if (!previous) updatePromptDismissed = false;
+      refreshUpdateSurfaces();
+      try {
+        appUpdateState = normalizeAppUpdateState(await desktopUpdates.setActivePrompt(!previous));
+      } catch {
+        appUpdateState = { ...appUpdateState, activePrompt: previous, preferenceError: "PREFERENCE_FAILED" };
+      }
+      updatePreferenceInFlight = false;
+      refreshUpdateSurfaces();
+      return;
+    }
+
+    const promptBtn = event.target.closest?.("[data-update-prompt-action]");
+    if (promptBtn) {
+      event.stopPropagation();
+      const promptAction = promptBtn.dataset.updatePromptAction;
+      if (promptAction === "snooze") {
+        updatePromptDismissed = true;
+        renderUpdatePromptCard();
+        return;
+      }
+      if (promptAction === "skip") {
+        const version = appUpdateState.version;
+        updatePromptDismissed = true;
+        if (desktopUpdates?.setSkippedVersion && version) {
+          try {
+            appUpdateState = normalizeAppUpdateState(await desktopUpdates.setSkippedVersion(version));
+          } catch {
+            appUpdateState = { ...appUpdateState, skippedVersion: version };
+          }
+        }
+        refreshUpdateSurfaces();
+        return;
+      }
+      if (promptAction === "restore-skip") {
+        updatePromptDismissed = false;
+        if (desktopUpdates?.setSkippedVersion) {
+          try {
+            appUpdateState = normalizeAppUpdateState(await desktopUpdates.setSkippedVersion(""));
+          } catch {
+            appUpdateState = { ...appUpdateState, skippedVersion: "" };
+          }
+        }
+        refreshUpdateSurfaces();
+        return;
+      }
+      if (promptAction === "cancel") {
+        if (desktopUpdates?.cancelDownload) {
+          try {
+            appUpdateState = normalizeAppUpdateState(await desktopUpdates.cancelDownload());
+          } catch {
+            appUpdateState = { ...appUpdateState, status: "available", percent: 0 };
+          }
+          refreshUpdateSurfaces();
+        }
+        return;
+      }
+      if (promptAction === "open-github") {
+        void desktopUpdates?.openReleasePage?.(appUpdateState.version);
+        return;
+      }
+    }
+
     const button = event.target.closest?.("[data-update-action]");
     if (!button) return;
     event.stopPropagation();
@@ -5633,6 +5840,7 @@ function bindUpdateActionDelegation() {
       button.closest(".settings-update-sheet")?.remove();
       return;
     }
+    if (action === "download") updatePromptDismissed = false;
     void runUpdateAction(action);
   });
 }
@@ -5899,7 +6107,15 @@ async function initializeAppUpdates() {
   }
   if (!unsubscribeAppUpdates && desktopUpdates.onState) {
     unsubscribeAppUpdates = desktopUpdates.onState((nextState) => {
+      const prevStatus = appUpdateState.status;
       appUpdateState = normalizeAppUpdateState(nextState);
+      if (appUpdateState.status === "available" && appUpdateState.version && appUpdateState.version !== updatePromptSeenVersion) {
+        updatePromptSeenVersion = appUpdateState.version;
+        updatePromptDismissed = false;
+      }
+      if (appUpdateState.status === "downloaded" && prevStatus !== "downloaded") {
+        updatePromptDismissed = false;
+      }
       if (["downloaded", "error"].includes(appUpdateState.status)) {
         document.querySelector("[data-update-install-overlay]")?.remove();
       }
