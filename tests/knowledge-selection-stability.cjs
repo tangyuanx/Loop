@@ -3,12 +3,15 @@ module.exports=async({page,reset,source,cases,mod,redoKey=process.platform==='da
  for(const theme of ['light','dark'])for(const format of ['[word]','[word](https://example.com)','**word**','`word`','==word==','[[word]]'])for(const reverse of [false,true]){
   const original='start\n\nplain '+format+' keep [legal]\n\nend',expected='start\n\n keep [legal]\n\nend';
   await reset(original);await page.evaluate(theme=>{state.theme=theme;render();},theme);await page.waitForTimeout(100);
-  const target=await page.locator('.cm-line').filter({hasText:'word'}).first().evaluate(line=>{
+  const target=await page.locator('.kn-tiptap-content > p').filter({hasText:'word'}).evaluate(line=>{
    const walker=document.createTreeWalker(line,NodeFilter.SHOW_TEXT);let node;
    while((node=walker.nextNode()))if(node.data.includes('word'))break;
    const range=document.createRange(),at=node.data.indexOf('word');range.setStart(node,at);range.setEnd(node,at+4);const rect=range.getBoundingClientRect();
+   // Literal brackets remain visible, while rich marks only show their label.
+   const end=range.cloneRange(),closing=/^\]+/.exec(node.data.slice(at+4))?.[0].length??0;
+   end.setEnd(node,at+4+closing);
    window.selectionFrames=[];window.sampleSelection=()=>{if(!line.isConnected)return;const r=range.getBoundingClientRect();selectionFrames.push({left:r.left,top:r.top});window.selectionFrame=requestAnimationFrame(sampleSelection);};sampleSelection();
-   return {left:line.getBoundingClientRect().left,right:rect.right,top:rect.top,y:rect.top+rect.height/2,wordLeft:rect.left};
+   return {left:line.getBoundingClientRect().left,right:end.getBoundingClientRect().right,top:rect.top,y:rect.top+rect.height/2,wordLeft:rect.left};
   });
   await page.mouse.move(reverse?target.right+2:target.left+1,target.y);await page.mouse.down();await page.mouse.move(reverse?target.left+1:target.right+2,target.y,{steps:18});await page.mouse.up();
   await page.waitForTimeout(150);
@@ -18,20 +21,26 @@ module.exports=async({page,reset,source,cases,mod,redoKey=process.platform==='da
   // Background syntax parsing can replace equivalent spans after selection.
   // Observe the visible outcome rather than requiring zero internal mutations.
   const quiet=await page.evaluate(async()=>{
-   const e=knowledgeCurrentEntry(),frames=[],mutations=[],initial=e.view.state.selection.main.toJSON(),markdown=e.getMarkdown();
-   const observer=new MutationObserver(items=>mutations.push(...items.map(r=>({type:r.type,tag:r.target.nodeName,attribute:r.attributeName}))));observer.observe(e.view.contentDOM,{subtree:true,childList:true,attributes:true,characterData:true});
+   const e=knowledgeCurrentEntry(),{view}=e.tiptap,frames=[],mutations=[],initial=view.state.selection.toJSON(),markdown=e.getMarkdown();
+   const observer=new MutationObserver(items=>mutations.push(...items.map(r=>({type:r.type,tag:r.target.nodeName,attribute:r.attributeName}))));observer.observe(view.dom,{subtree:true,childList:true,attributes:true,characterData:true});
    // Saving calls refresh asynchronously. Exercise it explicitly while the
    // selection is stationary, so this does not depend on the save timer.
    setTimeout(()=>e.refresh(),100);
    const end=performance.now()+750;
    await new Promise(resolve=>{const sample=()=>{
-    const walker=document.createTreeWalker(e.view.contentDOM,NodeFilter.SHOW_TEXT);let node;while((node=walker.nextNode()))if(node.data.includes('word'))break;
+    const walker=document.createTreeWalker(view.dom,NodeFilter.SHOW_TEXT);let node;while((node=walker.nextNode()))if(node.data.includes('word'))break;
     let rect=null;if(node){const range=document.createRange(),at=node.data.indexOf('word');range.setStart(node,at);range.setEnd(node,at+4);const r=range.getBoundingClientRect();rect={left:r.left,top:r.top};}
-    const backgrounds=[...e.root.querySelectorAll('.cm-selectionBackground')].map(n=>{const r=n.getBoundingClientRect(),s=getComputedStyle(n);return {width:r.width,height:r.height,color:s.backgroundColor,opacity:s.opacity};});
-    frames.push({rect,selection:e.view.state.selection.main.toJSON(),unchanged:e.getMarkdown()===markdown,backgrounds});
+    const domSelection=window.getSelection();
+    const hasNativeSelection=domSelection.rangeCount&&!domSelection.isCollapsed&&view.hasFocus()&&
+     view.dom.contains(domSelection.anchorNode)&&view.dom.contains(domSelection.focusNode)&&
+     !view.dom.classList.contains('ProseMirror-hideselection');
+    const color=node&&getComputedStyle(node.parentElement,'::selection').backgroundColor;
+    const backgrounds=hasNativeSelection?[...domSelection.getRangeAt(0).getClientRects()].map(({width,height})=>({width,height,color})):[];
+    frames.push({rect,selection:view.state.selection.toJSON(),unchanged:e.getMarkdown()===markdown,backgrounds});
     if(performance.now()<end)requestAnimationFrame(sample);else resolve();};requestAnimationFrame(sample);});observer.disconnect();return {initial,frames,mutations};
   });
-  assert.ok(quiet.frames.length>=2&&quiet.frames.every(f=>f.rect&&Math.abs(f.rect.left-target.wordLeft)<=1&&Math.abs(f.rect.top-target.top)<=1&&f.unchanged&&JSON.stringify(f.selection)===JSON.stringify(quiet.initial)&&f.backgrounds.some(b=>b.width>0&&b.height>0&&b.opacity!=='0'&&b.color!=='rgba(0, 0, 0, 0)')),JSON.stringify({theme,format,reverse,quiet}));
+  assert.equal(quiet.initial.anchor>quiet.initial.head,reverse,`${theme} ${format} selection direction`);
+  assert.ok(quiet.frames.length>=2&&quiet.frames.every(f=>f.rect&&Math.abs(f.rect.left-target.wordLeft)<=1&&Math.abs(f.rect.top-target.top)<=1&&f.unchanged&&JSON.stringify(f.selection)===JSON.stringify(quiet.initial)&&f.backgrounds.some(b=>b.width>0&&b.height>0&&b.color&&b.color!=='rgba(0, 0, 0, 0)'&&b.color!=='transparent')),JSON.stringify({theme,format,reverse,quiet}));
   await page.keyboard.press(reverse?'Delete':'Backspace');assert.equal(await source(),expected,JSON.stringify({theme,format,reverse}));
   await page.keyboard.press(mod+'+z');assert.equal(await source(),original);await page.keyboard.press(redoKey);assert.equal(await source(),expected);
   cases.push({label:theme+' '+format+' '+(reverse?'reverse/Delete':'forward/Backspace')+' stable geometry and no residual syntax',quiet});
@@ -39,10 +48,20 @@ module.exports=async({page,reset,source,cases,mod,redoKey=process.platform==='da
  // A partial selection must leave the enclosing link and its unselected
  // characters intact. Source mode keeps literal Markdown deletion semantics.
  await reset('before [word](https://example.com) after [legal]');
- await page.evaluate(()=>{const e=knowledgeCurrentEntry(),at=e.getEditorText().indexOf('word');e.view.dispatch({selection:{anchor:at+2,head:at+4}});e.view.focus();});
+ const selectLinkLabel=offset=>page.locator('.kn-tiptap-content a').evaluate((link,offset)=>{
+  const entry=knowledgeCurrentEntry(),at=entry.tiptap.view.posAtDOM(link.firstChild,0);
+  entry.restoreSelection({start:at+offset,end:at+link.textContent.length,mode:'edit'});
+ },offset);
+ await selectLinkLabel(2);
  await page.keyboard.press('Backspace');assert.equal(await source(),'before [wo](https://example.com) after [legal]');await page.keyboard.press(mod+'+z');
- await page.evaluate(()=>{const e=knowledgeCurrentEntry(),at=e.getEditorText().indexOf('word');e.view.dispatch({selection:{anchor:at,head:at+4}});e.view.focus();});
+ assert.equal(await source(),'before [word](https://example.com) after [legal]');
+ await selectLinkLabel(0);
  await page.keyboard.insertText('new');assert.equal(await source(),'before [new](https://example.com) after [legal]');
- await page.evaluate(()=>{const e=knowledgeCurrentEntry();e.setMode('source');const at=e.getEditorText().indexOf('new');e.view.dispatch({selection:{anchor:at,head:at+3}});e.view.focus();});await page.keyboard.press('Backspace');assert.equal(await source(),'before [](https://example.com) after [legal]');
+ await page.evaluate(()=>{
+  const entry=knowledgeCurrentEntry();entry.setMode('source');
+  const at=entry.source.state.doc.toString().indexOf('new');
+  entry.restoreSelection({start:at,end:at+3,mode:'source'});
+ });
+ await page.keyboard.press('Backspace');assert.equal(await source(),'before [](https://example.com) after [legal]');
  cases.push('partial selection, replacement formatting and literal source deletion');
 };

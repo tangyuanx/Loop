@@ -26,7 +26,7 @@ import { SearchQuery } from '@codemirror/search';
 import { documentFormat } from './knowledge-format.js';
 import { KnowledgeFind, knowledgeFindMarks } from './knowledge-search.js';
 import { markdownToTiptapHTML, tiptapJSONToMarkdown, normalizeTableColwidths } from './knowledge-tiptap-markdown.js';
-import { clipboardTable, copyTableGrid } from './knowledge-table-clipboard.js';
+import { clipboardTable, clipboardPlainText, copyTableGrid } from './knowledge-table-clipboard.js';
 
 const modes = ['edit', 'source', 'preview'];
 const savedImageReferencesKey = new PluginKey('loopSavedImageReferences');
@@ -395,14 +395,31 @@ const KnowledgeQuote = Blockquote.extend({
   },
 });
 
-function pasteTableGrid(view, event) {
+function pasteTableContent(view, event) {
+  const { state } = view;
   const data = event.clipboardData;
   const html = data?.getData('text/html') ?? '';
-  // ProseMirror's native format and merged HTML tables retain their own structure.
-  if (/\b(?:data-pm-slice|colspan|rowspan)\s*=/i.test(html)) return false;
+  if (/\bdata-pm-slice\s*=/i.test(html)) return false;
   const grid = clipboardTable(data);
-  if (!grid) return false;
-  const { state } = view;
+  if (grid === false) {
+    const text = clipboardPlainText(data).replace(/\r\n?/g, '\n');
+    if (!text) return false;
+    const tr = closeHistory(state.tr);
+    if (state.selection.$from.parent.type.spec.code) tr.insertText(text);
+    else {
+      const { schema } = state;
+      const inline = text.split('\n').flatMap((line, index) => [
+        ...(index ? [schema.nodes.hardBreak.create({ soft: true })] : []),
+        ...(line ? [schema.text(line)] : []),
+      ]);
+      tr.replaceSelection(new Slice(Fragment.fromArray(inline), 0, 0));
+    }
+    event.preventDefault();
+    view.dispatch(tr.scrollIntoView());
+    return true;
+  }
+  // The native parser retains spans from a complete merged table.
+  if (!grid || /\b(?:colspan|rowspan)\s*=/i.test(html) || state.selection.$from.parent.type.spec.code) return false;
   const { table, tableRow, tableHeader, tableCell, paragraph, hardBreak } = state.schema.nodes;
   const inTable = isInTable(state);
   const width = Math.max(...grid.map(row => row.length));
@@ -436,8 +453,26 @@ function copyCellSelection(view, event) {
   return true;
 }
 
-function tableSelectionKeys(view, event) {
-  if (event.isComposing || view.composing) return false;
+function moveToRichLineBoundary(view, event) {
+  if (event.metaKey || event.ctrlKey || event.altKey || !/Mac/.test(navigator.platform)) return false;
+  const { state } = view;
+  if (!(state.selection instanceof TextSelection)) return false;
+  const caret = view.dom.ownerDocument.getSelection();
+  if (!caret?.focusNode || !view.dom.contains(caret.focusNode)) return false;
+
+  // On macOS these keys scroll the pane by default. Use the visual line
+  // boundary so wrapped lines and breaks inside table cells stay navigable.
+  caret.modify(event.shiftKey ? 'extend' : 'move', event.key === 'End' ? 'forward' : 'backward', 'lineboundary');
+  const head = state.doc.resolve(view.posAtDOM(caret.focusNode, caret.focusOffset));
+  const anchor = event.shiftKey ? state.selection.$anchor : head;
+  const selection = TextSelection.between(anchor, head);
+  if (!selection.eq(state.selection)) view.dispatch(state.tr.setSelection(selection).scrollIntoView());
+  return true;
+}
+
+function richSelectionKeys(view, event) {
+  if (event.isComposing || event.keyCode === 229 || view.composing) return false;
+  if (event.key === 'Home' || event.key === 'End') return moveToRichLineBoundary(view, event);
   const { state } = view;
   const { selection } = state;
   if (event.key === 'Escape' && selection instanceof CellSelection) {
@@ -452,6 +487,21 @@ function tableSelectionKeys(view, event) {
     state.doc.resolve(cell.pos + cell.nodeAfter.nodeSize - 1));
   if (within.eq(selection)) return false;
   view.dispatch(state.tr.setSelection(within));
+  return true;
+}
+
+function replaceLinkLabel(view, from, to, text, defaultTransaction) {
+  if (from === to || !text) return false;
+  const { doc, schema } = view.state;
+  const $from = doc.resolve(from), $to = doc.resolve(to);
+  const link = schema.marks.link.isInSet($from.nodeAfter?.marks ?? []);
+  if (!link || !$from.sameParent($to) || link.isInSet($from.marksAcross($to) ?? [])) return false;
+  let withinLink = true;
+  doc.nodesBetween(from, to, node => {
+    if (node.isInline && !link.isInSet(node.marks)) withinLink = false;
+  });
+  if (!withinLink) return false;
+  view.dispatch(defaultTransaction().addMark(from, from + text.length, link));
   return true;
 }
 
@@ -603,12 +653,13 @@ export class TiptapKnowledgeEditor {
       content: markdownToTiptapHTML(this.originalMarkdown),
       editorProps: {
         attributes: { class: 'kn-tiptap-content', role: 'textbox', 'aria-multiline': 'true', 'aria-label': '编辑笔记', 'data-enhanced': 'true' },
-        handleKeyDown: tableSelectionKeys,
+        handleKeyDown: richSelectionKeys,
+        handleTextInput: replaceLinkLabel,
         handleDOMEvents: {
           mousedown: (_view, event) => this.preserveContextSelection(event),
           compositionstart: () => { this.ime = true; return false; },
           compositionend: () => { this.finishComposition(); return false; },
-          paste: (view, event) => this.transferImages(event, event.clipboardData) || pasteTableGrid(view, event),
+          paste: (view, event) => this.transferImages(event, event.clipboardData) || pasteTableContent(view, event),
           copy: copyCellSelection,
           drop: (view, event) => this.transferImages(event, event.dataTransfer, view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos),
         },
@@ -809,13 +860,15 @@ export class TiptapKnowledgeEditor {
   }
 
   loadEdit(markdown) {
-    // Source edits are a history boundary in the rich surface.
+    // Keep the replacement undoable as its own event. Its range covers every
+    // position, so a quick edit would otherwise be grouped into it.
     const { state, view } = this.tiptap;
     const next = createDocument(markdownToTiptapHTML(markdown), state.schema);
     if (!state.doc.eq(next)) {
       const tr = closeHistory(state.tr.replaceWith(0, state.doc.content.size, next.content));
       tr.setSelection(Selection.near(tr.doc.resolve(clamp(state.selection.head, tr.doc.content.size))));
       view.dispatch(tr);
+      view.dispatch(closeHistory(view.state.tr).setMeta('skipTrailingNode', true));
     }
     this.originalMarkdown = markdown;
     this.baseline = this.tiptap.state.doc;
@@ -1202,7 +1255,14 @@ export class TiptapKnowledgeEditor {
   }
 
   canLinkSelection() {
-    return this.mode === 'source' || (this.mode === 'edit' && !(this.tiptap.state.selection instanceof CellSelection) && !this.tiptap.isActive('codeBlock'));
+    if (this.mode === 'source') {
+      const { doc, selection: { main } } = this.source.state;
+      return doc.lineAt(main.from).number === doc.lineAt(main.to).number;
+    }
+    if (this.mode !== 'edit') return false;
+    const { selection } = this.tiptap.state;
+    return selection instanceof TextSelection && selection.$from.sameParent(selection.$to) &&
+      !selection.$from.parent.type.spec.code;
   }
 
   clearInlineFormat() { return this.format('clear'); }
@@ -1790,7 +1850,13 @@ export class TiptapKnowledgeEditor {
   scrollToHeading(pos, body) {
     if (this.composing) return false;
     const location = this.locationAt(pos, true);
-    return location ? this.scrollToTop(location.top, { body }) : false;
+    if (!location) return false;
+    if (this.mode === 'source') {
+      const { doc } = this.source.state;
+      this.setSelection({ start: doc.lineAt(clamp(pos, doc.length)).from });
+    } else if (this.mode === 'edit') this.setSelection({ start: location.pos });
+    if (this.mode !== 'preview') this.focusEditingSurface();
+    return this.scrollToTop(location.top, { body });
   }
 
   locate(pos) {

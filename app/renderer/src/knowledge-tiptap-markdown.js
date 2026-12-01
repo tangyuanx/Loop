@@ -331,12 +331,13 @@ export function markdownToTiptapHTML(source, options = {}) {
 
 const markTags = { bold: 'strong', italic: 'em', strike: 's', highlight: 'mark', code: 'code' };
 const markDelimiters = { bold: '**', italic: '*', strike: '~~', highlight: '==' };
-const markOrder = ['link', 'bold', 'italic', 'strike', 'highlight', 'code'];
+const markOrder = ['link', 'italic', 'bold', 'strike', 'highlight', 'code'];
 const sameMark = (a, b) => a?.type === b?.type && (a?.type !== 'link' ||
   a.attrs?.href === b.attrs?.href && a.attrs?.title === b.attrs?.title);
 
-function escapeMarkdown(value) {
-  return value.replace(/[\\`*_\[\]<>!&~]/g, '\\$&').replace(/={2,}/g, run => run.replace(/=/g, '\\='));
+function escapeMarkdown(value, escapeBrackets = true) {
+  const characters = escapeBrackets ? /[\\`*_\[\]<>!&~]/g : /[\\`*_<>!&~]/g;
+  return value.replace(characters, '\\$&').replace(/={2,}/g, run => run.replace(/=/g, '\\='));
 }
 
 function escapeInlineHTML(value) {
@@ -377,7 +378,7 @@ function longestBacktickRun(value) {
 
 // Group adjacent nodes with equal marks, keeping a link or emphasis intact
 // when a part of its label has additional formatting.
-function renderInline(nodes, format) {
+function renderInline(nodes, format, escapeBrackets = true) {
   const parts = nodes.map(node => ({
     node,
     marks: markOrder.flatMap(type => (node.marks ?? []).filter(mark => mark.type === type)),
@@ -396,7 +397,7 @@ function renderInline(nodes, format) {
         else {
           const value = node.text ?? '';
           result += format === 'markdown'
-            ? escapeMarkdown(value)
+            ? escapeMarkdown(value, escapeBrackets)
             : (format === 'inlineHTML' ? escapeInlineHTML(value) : textHTML(value));
         }
         continue;
@@ -427,13 +428,20 @@ function renderInline(nodes, format) {
 }
 
 function inlineMarkdown(nodes) {
+  let expectedHTML;
+  const roundTrips = value => cleanHTML(markdown.renderInline(value)) === (expectedHTML ??= renderInline(nodes, 'html'));
   const value = renderInline(nodes, 'markdown');
   // Delimiter runs can collide or fail CommonMark's flanking rules after edits.
   // Safe inline HTML preserves those exact mark boundaries, including in GFM.
   if (nodes[0]?.type === 'hardBreak' || nodes.at(-1)?.type === 'hardBreak' ||
       nodes.some(node => node.marks?.length || node.type === 'hardBreak' || node.type === 'image') &&
-      cleanHTML(markdown.renderInline(value)) !== renderInline(nodes, 'html')) {
+      !roundTrips(value)) {
     return renderInline(nodes, 'inlineHTML');
+  }
+  if (nodes.some(node => /[\[\]]/.test(node.text ?? ''))) {
+    // Leave literal brackets readable when they cannot become Markdown links.
+    const unescaped = renderInline(nodes, 'markdown', false);
+    if (roundTrips(unescaped)) return unescaped;
   }
   return value;
 }
@@ -656,5 +664,7 @@ export function tiptapJSONToMarkdown(docJSON, options = {}) {
   // TrailingNode supplies a place for the caret after a table. Markdown already
   // separates block content with blank lines, so omit these empty paragraphs.
   const body = markdownBlocks(withoutTableCaretParagraphs(bodyNodes));
-  return frontmatter + (frontmatter && body && !/[\r\n]$/.test(frontmatter) ? '\n' : '') + body;
+  const originalBody = (options.originalMarkdown ?? '').slice(original.length);
+  const ending = body ? originalBody.match(/[\r\n]+$/)?.[0] ?? '' : '';
+  return frontmatter + (frontmatter && body && !/[\r\n]$/.test(frontmatter) ? '\n' : '') + body + ending;
 }

@@ -67,9 +67,10 @@ async function main() {
   const openMenu = async () => {
     await page.locator('.knowledge-pane[data-task-id="' + referenceId + '"] [data-wb-action="more"]').click();
   };
+  const editorFor = id => page.locator(`.knowledge-pane[data-task-id="${id}"] .kn-tiptap-content`);
   try {
     await page.locator('[data-pane="notes"]').click();
-    await page.waitForFunction(() => knowledgeCurrentEntry('a')?.view);
+    await editorFor('a').waitFor();
     await openShare();
     assert.match(await page.locator('#task-share-summary').textContent(), /2 篇任务笔记/);
     assert.equal(await page.locator('#task-share-missing').count(), 0);
@@ -145,17 +146,26 @@ async function main() {
     check('default membership, unregistered Markdown references, closed notes and one-time reference export');
 
     await page.locator('[data-kn-document="' + referenceId + '"]').click();
-    await page.waitForFunction(id => knowledgeCurrentEntry(id)?.view, referenceId);
-    await page.evaluate(id => { window.__memberEditor = knowledgeCurrentEntry(id); }, referenceId);
+    await editorFor(referenceId).waitFor();
+    const memberEditor = await page.evaluateHandle(id => knowledgeCurrentEntry(id), referenceId);
+    const memberDOM = await editorFor(referenceId).elementHandle();
+    const editorReused = () => page.evaluate(({ entry, element, id }) =>
+      knowledgeCurrentEntry(id) === entry && entry.tiptap.view.dom === element && element.isConnected,
+    { entry: memberEditor, element: memberDOM, id: referenceId });
     await openMenu();
-    await page.locator('.wb-more-menu').screenshot({ path: path.join(evidence, 'membership-menu.png') });
-    await page.getByRole('menuitem', { name: '加入本任务', exact: true }).click();
+    const join = page.getByRole('menuitem', { name: '加入本任务', exact: true });
+    await join.waitFor();
+    // Capture the menu in context without Playwright scrolling its floating container.
+    await page.screenshot({ path: path.join(evidence, 'membership-menu.png') });
+    await join.click();
     await page.waitForFunction(id => state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id) && localSaveOutcome === 'saved', referenceId);
-    assert.equal(await page.evaluate(id => knowledgeCurrentEntry(id) === window.__memberEditor, referenceId), true);
+    assert.equal(await editorReused(), true);
     await openMenu();
     await page.getByRole('menuitem', { name: '改为参考笔记', exact: true }).click();
     await page.waitForFunction(id => !state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id) && localSaveOutcome === 'saved', referenceId);
-    assert.equal(await page.evaluate(id => knowledgeCurrentEntry(id) === window.__memberEditor, referenceId), true);
+    assert.equal(await editorReused(), true);
+    await memberEditor.dispose();
+    await memberDOM.dispose();
     await page.evaluate(async () => { save(); await flushSave(); });
     await app.evaluate((_electron, prefix) => {
       const fs = process.mainModule.require('node:fs/promises');
@@ -179,10 +189,11 @@ async function main() {
     await page.waitForFunction(() => localSaveOutcome === 'saved');
     await page.reload();
     await page.waitForFunction(() => typeof state !== 'undefined' && state.tasks.find(task => task.id === 'a')?.knowledgeNoteIds);
+    await editorFor(referenceId).waitFor();
     assert.equal(await page.evaluate(id => state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id), referenceId), false);
     assert.equal(await page.evaluate(() => knowledgeSaveDirectory(knowledgeActiveDocument())), referenceDirectory, 'a reference keeps the original owning task directory');
     await page.locator('.kn-document-new').click();
-    await page.waitForFunction(() => knowledgeCurrentEntry()?.view && knowledgeActiveDocument().creatorTaskId === 'a');
+    await page.waitForFunction(() => knowledgeCurrentEntry()?.tiptap.view.dom.isConnected && knowledgeActiveDocument().creatorTaskId === 'a');
     const created = await page.evaluate(() => knowledgeActiveDocument().id);
     assert.equal(await page.evaluate(id => state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id), created), true);
     assert.equal(await page.evaluate(() => knowledgeSaveDirectory(knowledgeActiveDocument())), files, 'new task notes do not inherit the reference directory');

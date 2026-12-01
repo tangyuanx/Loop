@@ -108,6 +108,7 @@ test('production bundle publishes the shell factory and reading renderer contrac
 test('rich text updates once, suppresses composition reports and keeps raw YAML', t => {
   const yaml = '---\r\ntitle: 中文\r\n---\r\n';
   const source = yaml + '\r\n原文\r\n';
+  const formatted = yaml + '**原文**\r\n';
   const { adapter, editor, changes } = editorFixture(t, source);
   assert.equal(adapter.getMarkdown(), source);
   assert.equal(editor.extensionManager.extensions.filter(extension => extension.name === 'link').length, 1);
@@ -116,17 +117,17 @@ test('rich text updates once, suppresses composition reports and keeps raw YAML'
   assert.equal(adapter.format('bold'), true);
   assert.equal(changes.length, 1);
   assert.equal(adapter.getFormatState().bold, true);
-  assert.equal(adapter.getMarkdown(), yaml + '**原文**');
+  assert.equal(adapter.getMarkdown(), formatted);
   adapter.ime = true;
   editor.view.dispatch(closeHistory(editor.state.tr.insertText('中文', pos + 3)));
   assert.equal(changes.length, 1);
-  assert.equal(adapter.getMarkdown(), yaml + '**原文**');
+  assert.equal(adapter.getMarkdown(), formatted);
   adapter.ime = false;
   adapter.reportChange();
   assert.equal(changes.length, 2);
   assert.match(changes[1], /中文/);
   assert.equal(adapter.format('undo'), true);
-  assert.equal(adapter.getMarkdown(), yaml + '**原文**');
+  assert.equal(adapter.getMarkdown(), formatted);
   assert.equal(adapter.format('undo'), true);
   assert.equal(adapter.getMarkdown(), source);
 });
@@ -453,4 +454,18 @@ test('switching between rich text, source and reading preserves untouched source
   adapter.setMode('edit');
   assert.equal(editor.state.doc.firstChild.textContent, '新标题');
   assert.equal(adapter.getMarkdown(), '# 新标题\r\n\r\n旧正文\r\n');
+
+  const link = 'before [word](https://example.com) after [legal]';
+  adapter.setMode('source');
+  adapter.source.dispatch({ changes: { from: 0, to: adapter.source.state.doc.length, insert: link } });
+  adapter.setMode('edit');
+  const range = { from: 10, to: 12 };
+  assert.equal(editor.state.doc.textBetween(range.from, range.to), 'rd');
+  editor.commands.setTextSelection(range);
+  editor.commands.deleteSelection();
+  assert.equal(adapter.getMarkdown(), 'before [wo](https://example.com) after [legal]');
+  assert.equal(adapter.format('undo'), true);
+  assert.equal(adapter.getMarkdown(), link);
+  assert.equal(adapter.format('redo'), true);
+  assert.equal(adapter.getMarkdown(), 'before [wo](https://example.com) after [legal]');
 });

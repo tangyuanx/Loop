@@ -63,9 +63,12 @@ body[data-window25] .app.sidebar-hidden > .navigation {
 body[data-window25] .app::before { display: none; }
 body .app:is(.list-collapsed, .app-wide) > .workspace { border-top-left-radius: 0; }
 
-/* Integrated Topbar — Seamless 3-column alignment matching Redesign v2 */
-body[data-window25] .topbar {
+/* Paint the repository header before native window decoration is available. */
+body .app > header.topbar {
   background: var(--workspace-canvas);
+}
+/* Native chrome follows the repository surface once the title bar is integrated. */
+body[data-window25] .app > header.topbar {
   border-bottom: 1px solid var(--workspace-line);
   box-shadow: none;
 }

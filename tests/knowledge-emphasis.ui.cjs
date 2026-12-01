@@ -12,8 +12,8 @@ const media = '\n![样本图](task-image:emphasis-image)\n\n| 项目 | 说明 |\
 const original = sample + ending + media;
 const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1sAAAAASUVORK5CYII=';
 const figures = {
-  bold: { edit: '.kn-strong:not(:has(.kn-strong))', reading: 'strong', token: '**', property: 'font-weight' },
-  italic: { edit: '.kn-emphasis:not(:has(.kn-emphasis))', reading: 'em', token: '*', property: 'font-style' },
+  bold: { tag: 'strong', token: '**', property: 'font-weight' },
+  italic: { tag: 'em', token: '*', property: 'font-style' },
 };
 
 async function run() {
@@ -27,21 +27,28 @@ async function run() {
   const { app, page, errors, profile } = session;
   const report = [];
   const menu = page.locator('.wb-context-menu');
-  const editor = page.locator('.knowledge-pane .cm-content');
-  const select = async (text, reverse = false) => {
-    await page.evaluate(({ text, reverse }) => {
+  const editor = page.locator('.knowledge-pane .kn-tiptap-content');
+  const select = async (text, reverse = false, lastText = text) => {
+    await page.evaluate(({ text, reverse, lastText }) => {
       const entry = knowledgeCurrentEntry();
-      const from = entry.getEditorText().indexOf(text);
-      if (from < 0) throw new Error(`Missing sample: ${text}`);
-      const to = from + text.length;
-      entry.view.dispatch({ selection: { anchor: reverse ? to : from, head: reverse ? from : to } });
-      entry.view.focus();
-    }, { text, reverse });
+      const { doc } = entry.tiptap.state;
+      const find = sample => {
+        let position;
+        doc.descendants((node, pos) => {
+          if (!node.isTextblock || position !== undefined) return;
+          const at = node.textContent.indexOf(sample);
+          if (at >= 0) position = pos + 1 + at;
+        });
+        if (position === undefined) throw new Error(`Missing sample: ${sample}`);
+        return position;
+      };
+      const from = find(text), to = find(lastText) + lastText.length;
+      entry.restoreSelection({ start: reverse ? to : from, end: reverse ? from : to, mode: 'edit' });
+    }, { text, reverse, lastText });
   };
   const selection = () => page.evaluate(() => {
-    const { state } = knowledgeCurrentEntry().view;
-    const { from, to, anchor, head } = state.selection.main;
-    return { text: state.sliceDoc(from, to), reverse: anchor > head };
+    const { doc, selection: { from, to, anchor, head } } = knowledgeCurrentEntry().tiptap.state;
+    return { text: doc.textBetween(from, to, '\n\n'), reverse: anchor > head };
   });
   const markdown = () => page.evaluate(() => knowledgeCurrentEntry().getMarkdown());
   const undo = () => page.keyboard.press('ControlOrMeta+z');
@@ -52,7 +59,7 @@ async function run() {
   };
 
   async function glyphs(locator, property, name, text = sample) {
-    const { bounds, ...computed } = await locator.evaluate(async (element, { property, text }) => {
+    const { bounds, selector, ...computed } = await locator.evaluate(async (element, { property, text }) => {
       await document.fonts.ready;
       const style = getComputedStyle(element);
       const { fontFamily, fontSize, fontWeight, fontStyle, fontSynthesis } = style;
@@ -65,15 +72,24 @@ async function run() {
       range.setStart(node, from);
       range.setEnd(node, from + text.length);
       const { x, y, width, height } = range.getBoundingClientRect();
-      return { fontFamily, fontSize, fontWeight, fontStyle, fontSynthesis, value: style.getPropertyValue(property),
+      const surface = element.closest('.kn-tiptap-content') ? '.kn-tiptap-content' : '.kn-rendered';
+      return { fontFamily, fontSize, fontWeight, fontStyle, fontSynthesis, selector: surface + ' ' + element.localName,
+        value: style.getPropertyValue(property),
         bounds: { x, y, width, height } };
     }, { property, text });
     const clip = { x: Math.floor(bounds.x - 3), y: Math.floor(bounds.y - 1), width: Math.ceil(bounds.width + 8), height: Math.ceil(bounds.height + 4) };
     const styled = await page.screenshot({ clip, scale: 'css', path: path.join(evidence, `${name}-styled.png`) });
-    await locator.evaluate((element, property) => element.style.setProperty(property, property === 'font-weight' ? '400' : 'normal'), property);
+    // Apply the control style outside the editable DOM so ProseMirror won't
+    // reconcile the mark and replace the styled element before the screenshot.
+    const value = property === 'font-weight' ? '400' : 'normal';
+    const stylesheet = await page.addStyleTag({ content: `${selector} { ${property}: ${value}; }` });
     let plain;
-    try { plain = await page.screenshot({ clip, scale: 'css', path: path.join(evidence, `${name}-plain.png`) }); }
-    finally { await locator.evaluate((element, property) => element.style.removeProperty(property), property); }
+    try {
+      assert.equal(await locator.evaluate((element, property) => getComputedStyle(element).getPropertyValue(property), property), value);
+      plain = await page.screenshot({ clip, scale: 'css', path: path.join(evidence, `${name}-plain.png`) });
+    } finally {
+      await stylesheet.evaluate(element => element.remove());
+    }
     const changed = await app.evaluate(({ nativeImage }, { a, b }) => {
       const bitmap = data => nativeImage.createFromBuffer(Buffer.from(data, 'base64')).toBitmap();
       const first = bitmap(a), second = bitmap(b);
@@ -89,24 +105,24 @@ async function run() {
 
   try {
     await page.locator('[data-pane="notes"]').click();
-    await page.waitForFunction(() => knowledgeCurrentEntry()?.view);
     await wb.mode(page, 'edit');
+    await editor.waitFor();
     for (const [action, format] of Object.entries(figures)) {
       await select(sample, action === 'italic');
       if (action === 'bold') {
-        const firstLine = editor.locator('.cm-line').first();
-        await firstLine.click({ button: 'right', position: { x: 25, y: 10 } });
+        const firstParagraph = editor.locator(':scope > p').filter({ hasText: sample });
+        await firstParagraph.click({ button: 'right', position: { x: 25, y: 10 } });
         await menu.locator(`[data-wb-format="${action}"]`).click();
       } else await shortcut(action);
       assert.equal(await markdown(), format.token + sample + format.token + ending + media);
       assert.deepEqual(await selection(), { text: sample, reverse: action === 'italic' });
       await select('结尾正文');
-      await page.evaluate(() => knowledgeCurrentEntry().view.contentDOM.blur());
-      const formatted = editor.locator(format.edit).filter({ hasText: sample });
+      await editor.evaluate(element => element.blur());
+      const formatted = editor.locator(format.tag).filter({ hasText: sample });
       await glyphs(formatted, format.property, `edit-${action}-chinese`, '中文加粗倾斜');
       await glyphs(formatted, format.property, `edit-${action}-latin`, 'Mixed Latin');
       await wb.mode(page, 'preview');
-      await glyphs(page.locator(`.kn-rendered ${format.reading}`).filter({ hasText: sample }), format.property, `reading-${action}`);
+      await glyphs(page.locator(`.kn-reading ${format.tag}`).filter({ hasText: sample }), format.property, `reading-${action}`);
       await wb.mode(page, 'edit');
       await select(sample, action === 'italic');
       await shortcut(action);
@@ -151,9 +167,8 @@ async function run() {
     await shortcut('unlink');
     assert.equal(await markdown(), original);
 
-    const across = `${sample}\n\n结尾正文`;
     for (const [action, token] of [['bold', '**'], ['italic', '*'], ['strike', '~~']]) {
-      await select(across, true);
+      await select(sample, true, '结尾正文');
       await page.keyboard.press('Shift+F10');
       assert.equal(await menu.locator('[data-wb-format="inline"], [data-wb-action="link"]').count(), 0);
       await menu.locator(`[data-wb-format="${action}"]`).click();
@@ -171,12 +186,12 @@ async function run() {
     await shortcut('bold');
     await shortcut('italic');
     assert.equal(await markdown(), `***${sample}***${ending}${media}`);
-    const picture = page.locator('.knowledge-pane .kn-image-widget img');
+    const picture = editor.locator('img[data-loop-src="task-image:emphasis-image"]');
     await picture.click({ button: 'right' });
     await page.getByText('复制图片', { exact: true }).waitFor();
     await page.keyboard.press('Escape');
-    await page.locator('.knowledge-pane [data-table-handle="column"]').first().click({button:'right'});
-    await page.locator('.kn-table-menu').waitFor();
+    await editor.getByRole('cell', { name: '原有内容', exact: true }).click({ button: 'right' });
+    await page.getByRole('menu', { name: '表格操作' }).waitFor();
     await page.keyboard.press('Escape');
     await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }); }, file);
     assert.equal((await page.evaluate(() => saveKnowledgeTask('emphasis'))).success, true);
@@ -184,7 +199,7 @@ async function run() {
     assert.equal(saved, `***${sample}***${ending}${media.replace('task-image:emphasis-image', /\.\/attachments\/asset-[a-f\d]+\.png/.exec(saved)?.[0])}`);
     assert.equal((await readTaskData(profile)).tasks[0].notes, await markdown());
     await page.reload();
-    await page.waitForFunction(() => knowledgeCurrentEntry()?.view);
+    await page.waitForFunction(() => knowledgeCurrentEntry()?.tiptap.view.dom.isConnected);
     await wb.mode(page, 'preview');
     const combined = page.locator('.kn-rendered :is(strong em, em strong)').filter({ hasText: sample });
     for (const [zhFont, enFont, theme] of [['pingfang', 'times', 'light'], ['system', 'system', 'dark'], ['heiti', 'inter', 'light']]) {

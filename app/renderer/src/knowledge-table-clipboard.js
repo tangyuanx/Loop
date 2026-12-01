@@ -69,7 +69,8 @@ export function clipboardTable(data) {
   const html=data?.getData('text/html');
   if(html&&html.length<=4_000_000){
     const grid=htmlGrid(html);
-    if(grid===false)return null;
+    // A mixed HTML selection must bypass delimited-text detection.
+    if(grid===false)return false;
     if(grid)return grid;
   }
   const csv=data?.getData('text/csv');
@@ -85,6 +86,26 @@ export function clipboardTable(data) {
   // Plain text requires a consistent multi-line rectangle before treating the
   // commas as separators. An explicit CSV clipboard flavor is unambiguous.
   return grid?.[0].length>1&&(csv||grid.every(row=>row.length===grid[0].length))?grid:null;
+}
+
+export function clipboardPlainText(data) {
+  const plain=data?.getData('text/plain');
+  if(plain)return plain;
+  const html=data?.getData('text/html');
+  if(!html||html.length>4_000_000)return '';
+  const template=document.createElement('template');
+  template.innerHTML=html;
+  for(const ignored of template.content.querySelectorAll('script,style,meta,link,title'))ignored.remove();
+  const text=node=>{
+    if(node.nodeType===3)return node.data;
+    const body=Array.from(node.childNodes,text).join('');
+    if(node.nodeName==='BR')return '\n';
+    if(node.nodeName==='IMG')return node.getAttribute('alt')||'';
+    if(/^(TD|TH)$/.test(node.nodeName))return body+'\t';
+    if(node.nodeName==='TR')return body.replace(/\t$/,'')+'\n';
+    return /^(P|DIV|H[1-6]|LI|BLOCKQUOTE|PRE|TABLE)$/.test(node.nodeName)?body+'\n':body;
+  };
+  return text(template.content).replace(/^\n+|\n+$/g,'');
 }
 
 export function copyTableGrid(data,rows) {

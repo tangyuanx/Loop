@@ -28,6 +28,7 @@ const {launchRepository, task} = require('./electron-ui-helpers.cjs');
   };
   try {
     assert.equal(await app.evaluate(({app}) => app.getAppPath()), path.resolve(__dirname,'..'));
+    await p.locator('.app > .task-list-pane [data-task-row="blocked"]').waitFor();
     console.log('Real Electron profile:', profile);
     for (const theme of ['light','dark']) {
       const usesThreePlaneLight = theme === 'light' && ['darwin', 'win32'].includes(process.platform);
@@ -39,12 +40,13 @@ const {launchRepository, task} = require('./electron-ui-helpers.cjs');
         shellReviewOnly=theme==='dark'; shellHideCompletedNodes=theme==='dark';
         BRIEF21_EXPANDED.set('blocked',false); render();
       },theme);
+      await settle();
       if (usesThreePlaneLight) {
         for (const [selector, expected] of [
-          ['.topbar', 'rgb(255, 255, 255)'],
-          ['.navigation', 'rgb(247, 247, 248)'],
-          ['.task-list-pane', 'rgb(251, 251, 252)'],
-          ['.workspace', 'rgb(255, 255, 255)'],
+          ['.app > header.topbar', 'rgb(255, 255, 255)'],
+          ['.app > .navigation', 'rgb(247, 247, 248)'],
+          ['.app > .task-list-pane', 'rgb(251, 251, 252)'],
+          ['.app > .workspace', 'rgb(255, 255, 255)'],
         ]) {
           assert.equal(await p.locator(selector).evaluate(el => getComputedStyle(el).backgroundColor),
             expected, selector + ' matches the three-plane light hierarchy');

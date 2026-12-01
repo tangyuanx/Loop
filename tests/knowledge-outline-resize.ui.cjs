@@ -72,10 +72,10 @@ async function main() {
     const snapshot = id => page.evaluate(id => {
       const entry = knowledgeCurrentEntry(id), note = knowledgeFindDocument(id);
       return {
-        markdown: entry.getMarkdown(), selection: entry.view.state.selection.toJSON(), state: note.knowledgeNote.documentState,
+        markdown: entry.getMarkdown(), selection: entry.source.state.selection.toJSON(), state: note.knowledgeNote.documentState,
         dirty: note.knowledgeNote.dirty, draft: nodeNoteDrafts.has(noteDraftKey(id, '')),
         sameEditor: entry === window.__outlineEditor,
-        hasChanges: entry.view.state !== window.__outlineEditorState,
+        hasChanges: entry.source.state !== window.__outlineEditorState,
         documentSelection: String(getSelection()),
       };
     }, id);
@@ -88,16 +88,15 @@ async function main() {
 
     await size(1280, 820);
     await page.locator('[data-pane="notes"]').click();
-    await page.waitForFunction(() => knowledgeCurrentEntry()?.view);
     await wb.mode(page, 'source');
+    await pane.locator('.kn-tiptap-source .cm-content').waitFor();
     await outline.waitFor();
     await divider.waitFor();
     await page.evaluate(() => {
       const entry = knowledgeCurrentEntry();
-      entry.view.dispatch({selection: {anchor: 4, head: 8}});
-      entry.view.focus();
+      entry.restoreSelection({ start: 4, end: 8, mode: 'source' });
       window.__outlineEditor = entry;
-      window.__outlineEditorState = entry.view.state;
+      window.__outlineEditorState = entry.source.state;
     });
     await settle();
     const before = await snapshot(noteId);
@@ -215,7 +214,9 @@ async function main() {
     await page.waitForFunction(id => {
       const body = document.querySelector(`.knowledge-pane[data-task-id="${id}"] .knowledge-body`);
       if (body.knowledgeOutlineJump || body.scrollTop <= 100) return false;
-      const view = knowledgeCurrentEntry(id).view;
+      const entry = knowledgeCurrentEntry(id);
+      if (entry?.mode !== 'source' || !entry.source.hasFocus) return false;
+      const view = entry.source;
       const head = view.state.selection.main.head;
       const line = view.state.doc.lineAt(head);
       if (head !== line.from || !/^#+ 标题 14：/.test(line.text)) return false;
@@ -232,9 +233,7 @@ async function main() {
     assert.equal((await geometry()).aside, expanded.aside);
 
     await page.evaluate(() => {
-      const view = knowledgeCurrentEntry().view;
-      view.focus();
-      view.dispatch({selection:{anchor:0}});
+      knowledgeCurrentEntry().restoreSelection({ start: 0, mode: 'source' });
     });
     await page.keyboard.insertText('编辑验证 ');
     const edited = await snapshot(noteId);

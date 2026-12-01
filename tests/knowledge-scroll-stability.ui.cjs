@@ -28,21 +28,23 @@ async function main(){
     notes:initialSource,knowledgeNote:{...disk,title:'Scroll',documentState:'SAVED',dirty:false},
   })]},'scroll-stability',process.env.LOOP_APP_EXECUTABLE);
   const {page,errors}=run,results=[];
+  const editor=page.locator('.knowledge-pane .kn-tiptap-content');
+  const bodyRows=editor.locator('table tbody tr:has(> td)');
   const settle=()=>page.waitForTimeout(350);
-  const source=()=>page.evaluate(()=>knowledgeCurrentEntry().getEditorText());
+  const source=()=>page.evaluate(()=>knowledgeCurrentEntry().getMarkdown());
   const snapshot=cell=>cell.evaluate(cell=>{
-    const b=knowledgeCurrentEntry().root.closest('.knowledge-body'),r=cell.getBoundingClientRect();
-    const table=knowledgeCurrentEntry().root.querySelector('.kn-table-widget table');
+    const editor=cell.closest('.kn-tiptap-content'),b=editor.closest('.knowledge-body'),r=cell.getBoundingClientRect();
+    const table=editor.querySelector('table');
     return {top:r.top,left:r.left,width:r.width,height:r.height,scroll:b.scrollTop,documentHeight:b.scrollHeight,
       tableTop:table?.getBoundingClientRect().top,rows:table&&[...table.rows].map(row=>row.getBoundingClientRect().height),
-      layout:[...knowledgeCurrentEntry().view.contentDOM.children].map(el=>({
+      layout:[...editor.children].map(el=>({
         text:el.textContent.slice(0,60),kind:el.className,height:el.getBoundingClientRect().height,
       }))};
   });
   async function observe(cell,label,action,{sameHeight=true}={}){
     const before=await snapshot(cell);
     await cell.evaluate(cell=>{
-      const b=knowledgeCurrentEntry().root.closest('.knowledge-body');
+      const b=cell.closest('.knowledge-body');
       window.scrollFrames=[];
       const sample=()=>{
         const r=cell.getBoundingClientRect();
@@ -57,53 +59,69 @@ async function main(){
     await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify({results,errors},null,2));
     assert.ok(Math.abs(after.top-before.top)<=1,`${label}: target moved ${before.top} → ${after.top}`);
     assert.ok(Math.abs(after.scroll-before.scroll)<=1,`${label}: scroll moved ${before.scroll} → ${after.scroll}`);
-    assert.ok(frames.every(f=>Math.abs(f.top-before.top)<=1),`${label}: target jumped during an animation frame`);
+    assert.ok(frames.length>=2&&frames.every(f=>Math.abs(f.top-before.top)<=1),`${label}: target jumped during an animation frame`);
     if(sameHeight)assert.ok(Math.abs(after.documentHeight-before.documentHeight)<=1,`${label}: document height changed`);
   }
-  async function revealSource(needle){
-    await page.evaluate(needle=>{
-      const e=knowledgeCurrentEntry(),at=e.getEditorText().indexOf(needle);
-      if(at<0)throw Error('Missing source: '+needle);
-      e.view.dispatch({selection:{anchor:at},scrollIntoView:true});
-    },needle);
+  async function reveal(target){
+    await target.evaluate(element=>element.scrollIntoView({block:'center',inline:'nearest'}));
     await settle();
   }
+  const caretIn=cell=>cell.evaluate(cell=>{
+    const {view,state:{selection}}=knowledgeCurrentEntry().tiptap;
+    const caret=view.domAtPos(selection.head).node;
+    return selection.empty&&view.hasFocus()&&cell.contains(caret);
+  });
+  const clickCell=cell=>{
+    const line=cell.locator('p').first();
+    return line.click({position:{x:6,y:6}});
+  };
+  const finishCell=(row,col,label,cell)=>observe(cell,label,async()=>{
+    // Tab and Shift+Tab leave the current rich cell without inserting a break.
+    await page.keyboard.press(col===0?'Tab':'Shift+Tab');
+    assert.equal(await caretIn(cell),false);
+    assert.equal(await caretIn(bodyRows.nth(row).locator('td').nth(1-col)),true);
+  });
   try{
     await page.locator('[data-pane=notes]').click();
-    await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);
+    await editor.waitFor();
     await page.evaluate(()=>document.fonts.ready);
     const initial=await source();
     for(const theme of ['light','dark']){
       await page.evaluate(theme=>{state.theme=theme;render();},theme);
-      await revealSource('| Name');
+      await reveal(editor.getByRole('columnheader',{name:'Name',exact:true}));
       for(const [row,col] of [[5,0],[5,1],[30,0],[45,1]]){
-        const cell=page.locator('.kn-table-widget tbody tr').nth(row).locator('td').nth(col);
-        await cell.scrollIntoViewIfNeeded();await settle();
+        const cell=bodyRows.nth(row).locator('td').nth(col);
+        await reveal(cell);
         const value=await source(),label=`${theme} row ${row} col ${col}`;
-        await observe(cell,label+' click',async()=>{
-          const r=await cell.boundingBox();await page.mouse.click(r.x+20,r.y+18);
-        });
-        assert.equal(await cell.locator('.kn-table-cell-editor:visible').count(),1);
+        const cellText=col===0?await cell.textContent():null;
+        await observe(cell,label+' click',()=>clickCell(cell));
+        assert.equal(await caretIn(cell),true);
         assert.equal(await source(),value,'click never rewrites Markdown');
-        await observe(cell,label+' input',async()=>{await page.keyboard.press('End');await page.keyboard.type('X');});
-        assert.notEqual(await source(),value);
+        await observe(cell,label+' line end',()=>page.keyboard.press('End'));
+        assert.equal(await caretIn(cell),true);
+        assert.equal(await source(),value);
+        await observe(cell,label+' input',()=>page.keyboard.type('X'));
+        const edited=await source();
+        assert.notEqual(edited,value);
+        if(col===0)assert.equal(await cell.textContent(),cellText+'X');
         await observe(cell,label+' undo',()=>page.keyboard.press(mod+'+z'));
         assert.equal(await source(),value);
         await observe(cell,label+' redo',()=>page.keyboard.press(mod+'+Shift+z'));
+        assert.equal(await source(),edited);
         await observe(cell,label+' save refresh',async()=>{
-          await page.evaluate(()=>saveKnowledgeTask(knowledgeActiveDocument().id));
+          assert.equal((await page.evaluate(()=>saveKnowledgeTask(knowledgeActiveDocument().id))).success,true);
         });
-        await observe(cell,label+' finish',()=>page.keyboard.press('Enter'));
-        await cell.locator('.kn-table-cell-editor').waitFor({state:'detached'});
+        await finishCell(row,col,label+' finish',cell);
+        assert.equal(await source(),edited);
       }
     }
-    const imeCell=page.locator('.kn-table-widget tbody tr').nth(5).locator('td').first();
-    await imeCell.scrollIntoViewIfNeeded();await settle();await imeCell.click();await page.keyboard.press('End');
+    const imeCell=bodyRows.nth(5).locator('td').first();
+    await reveal(imeCell);await clickCell(imeCell);await page.keyboard.press('End');
     const cdp=await page.context().newCDPSession(page);
     await observe(imeCell,'Chinese IME composition',()=>cdp.send('Input.imeSetComposition',{text:'中文',selectionStart:2,selectionEnd:2}));
     await observe(imeCell,'Chinese IME commit',()=>cdp.send('Input.insertText',{text:'中文'}));
     assert.ok((await source()).includes('中文'));
-    await observe(imeCell,'Chinese IME finish',()=>page.keyboard.press('Enter'));
+    await finishCell(5,0,'Chinese IME finish',imeCell);
     assert.notEqual(await source(),initial);
     await page.evaluate(()=>saveKnowledgeTask(knowledgeActiveDocument().id));
     assert.equal(await fs.readFile(file,'utf8'),await source());
@@ -113,34 +131,43 @@ async function main(){
     // offscreen code/callout/math/image widgets. Exercise both scroll directions.
     const noTable=sections+'\n'+paragraphs;
     await page.evaluate(markdown=>{
-      const e=knowledgeCurrentEntry();e.finishTableCell();
-      e.view.dispatch({changes:{from:0,to:e.view.state.doc.length,insert:markdown},selection:{anchor:0}});
+      const entry=knowledgeCurrentEntry();entry.setMode('source');
+      entry.source.dispatch({changes:{from:0,to:entry.source.state.doc.length,insert:markdown},selection:{anchor:0}});
+      entry.setMode('edit');
     },noTable);
+    assert.equal(await source(),noTable);
     for(const number of [5,95,20]){
-      await revealSource('Following paragraph '+number+'\n');
-      const line=page.locator('.cm-line').filter({hasText:new RegExp(`^Following paragraph ${number}X?$`)});
-      await line.evaluate(el=>el.scrollIntoView({block:'center'}));await settle();
+      const line=editor.locator(':scope > p').filter({hasText:new RegExp(`^Following paragraph ${number}X?$`)});
+      await reveal(line);
       await observe(line,'paragraph '+number+' click',async()=>{
         const r=await line.boundingBox();await page.mouse.click(r.x+60,r.y+r.height/2);
       });
       await observe(line,'paragraph '+number+' input',async()=>{await page.keyboard.press('End');await page.keyboard.type('X');});
     }
-    // A click on a rendered block still keeps it rendered, while explicit
-    // editing and mode switches continue to work after removing scroll rebuilds.
-    await revealSource('const value0 = 20;');
-    const code=page.locator('.kn-code').filter({hasText:'const value0 = 20;'});
-    await code.evaluate(el=>el.scrollIntoView({block:'center'}));await settle();
+    // Rich code stays rendered during click and double-click. Exercise the
+    // native word selection and then insert at the collapsed code caret.
+    const code=editor.locator('pre').filter({hasText:'const value0 = 20;'});
+    await reveal(code);
     const beforeCodeClick=await source();
     await observe(code,'code click',async()=>{
-      const r=await code.locator('pre').boundingBox();await page.mouse.click(r.x+40,r.y+25);
+      const r=await code.boundingBox();await page.mouse.click(r.x+40,r.y+25);
     });
     assert.equal(await source(),beforeCodeClick,'click keeps the rendered block and Markdown intact');
-    await code.dblclick({position:{x:60,y:40}});
-    await code.waitFor({state:'detached'});
-    const codeOffset=await page.evaluate(()=>knowledgeCurrentEntry().view.state.selection.main.head);
+    await observe(code,'code double-click',()=>code.dblclick({position:{x:60,y:25}}));
+    const selection=await code.evaluate(element=>{
+      const {selection}=knowledgeCurrentEntry().tiptap.state;
+      return {text:window.getSelection().toString(),inCode:selection.$head.parent.type.name==='codeBlock'&&element.contains(window.getSelection().anchorNode)};
+    });
+    assert.ok(selection.inCode&&selection.text.trim(),'double-click selects a word inside the rendered code');
+    await page.keyboard.press('ArrowRight');
+    const point=await page.evaluate(()=>{
+      const {selection}=knowledgeCurrentEntry().tiptap.state;
+      return {empty:selection.empty,offset:selection.$head.parentOffset,text:selection.$head.parent.textContent};
+    });
     const codeStart=beforeCodeClick.indexOf('const value0 = 20;');
     const codeEnd=beforeCodeClick.indexOf('```',codeStart);
-    assert.ok(codeOffset>=codeStart&&codeOffset<codeEnd,'double-click places the caret inside the code');
+    const codeOffset=codeStart+point.offset;
+    assert.ok(point.empty&&point.text.startsWith('const value0 = 20;')&&codeOffset>=codeStart&&codeOffset<codeEnd,'double-click places the caret inside the code');
     await page.keyboard.type('X');
     assert.equal(await source(),beforeCodeClick.slice(0,codeOffset)+'X'+beforeCodeClick.slice(codeOffset));
     for(const mode of ['source','preview','edit']){

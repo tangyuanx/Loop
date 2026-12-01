@@ -18,6 +18,11 @@
   outline-offset: -1px;
 }
 
+/* Some user-selected fonts only ship a regular face. Keep document marks distinct. */
+:is(.kn-rendered, .kn-tiptap-content) :is(strong, em) { font-synthesis: weight style; }
+:is(.kn-rendered, .kn-tiptap-content) strong { font-weight: 700; }
+:is(.kn-rendered, .kn-tiptap-content) em { font-style: italic; }
+
 .kn-tiptap-find-match { background: var(--kn-find-match, rgb(198 155 40 / 30%)); }
 .kn-tiptap-find-current { background: var(--kn-find-current, rgb(198 155 40 / 55%)); }
 .kn-tiptap-content mark { color: inherit; background: var(--kn-find-match, rgb(198 155 40 / 30%)); }

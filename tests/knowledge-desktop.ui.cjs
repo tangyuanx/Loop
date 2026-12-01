@@ -217,6 +217,21 @@ async function exportedWindow(file, fn) {
       });await json('rich-offline-observation',observation);return {outputs,observation};
     });
     const richContent = () => page.locator('.kn-tiptap-content');
+    async function openCaretFixture() {
+      await choose('f');
+      await mode('edit');
+      await richContent().waitFor();
+      await page.waitForFunction(() => {
+        const image = document.querySelector('.kn-tiptap-content img[alt="终端截图"]');
+        return image?.complete && image.naturalWidth > 0;
+      });
+      // A mode change restores the previous viewport across two animation
+      // frames. Let the final restore run before moving the test viewport.
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+      });
+    }
     // Markdown soft breaks can put multiple visual lines in one ProseMirror
     // paragraph. Use the rendered text range to hit the lower half of a line.
     const lineProbe = async (label, side, scroll) => richContent().evaluate(async (root, { label, side, scroll }) => {
@@ -243,11 +258,13 @@ async function exportedWindow(file, fn) {
         rect = range.getBoundingClientRect();
         const x = side === 'right' ? paragraph.getBoundingClientRect().right - 14 : rect.left + rect.width / 2;
         const y = rect.top + rect.height * 0.5;
+        const hit = document.elementFromPoint(x, y);
         return {
           x, y, from: view.posAtDOM(node, offset), to: view.posAtDOM(node, offset + label.length),
           hitLine: rect.width > 0 && range.getClientRects().length === 1 &&
-            rect.top >= top && rect.bottom <= bottom && paragraph.contains(document.elementFromPoint(x, y)) &&
+            rect.top >= top && rect.bottom <= bottom && paragraph.contains(hit) &&
             (side !== 'right' || x > rect.right),
+          hit: hit?.tagName, line: [rect.top, rect.bottom], viewport: [top, bottom], scrollTop: body.scrollTop,
         };
       }
       throw Error('找不到渲染行「' + label + '」');
@@ -255,7 +272,7 @@ async function exportedWindow(file, fn) {
     let lastClick = null;
     const clickLine = async (label, side = 'text', scroll = true) => {
       const box = await lineProbe(label, side, scroll);
-      assert.ok(box.hitLine, `点击坐标必须落在「${label}」这一行的 DOM 上`);
+      assert.ok(box.hitLine, `点击坐标必须落在「${label}」这一行的 DOM 上：${JSON.stringify(box)}`);
       if (lastClick && Date.now() - lastClick.time < 550 && Math.hypot(box.x - lastClick.x, box.y - lastClick.y) < 16) {
         await page.waitForTimeout(550);
       }
@@ -314,11 +331,7 @@ async function exportedWindow(file, fn) {
       return { label, side, expectedRange: [box.from, box.to], actual: actual.pos, caret: [actual.top, actual.bottom], y: box.y };
     };
     await test('E13-caret-lands-on-the-clicked-line-below-images-and-blocks', async () => {
-      await choose('f'); await mode('edit');
-      await page.waitForFunction(() => {
-        const image = document.querySelector('.kn-tiptap-content img[alt="终端截图"]');
-        return image?.complete && image.naturalWidth > 0;
-      });
+      await openCaretFixture();
       const observations = [];
       for (const label of ['现在在哪里？', '测试第四行', '测试第五行', '下一行', '下一段', '列表续行', '引用续行', '表格与代码之后', '结束行']) {
         observations.push(await clickLine(label));
@@ -329,7 +342,7 @@ async function exportedWindow(file, fn) {
       return observations;
     });
     await test('E14-caret-follows-the-clicked-line-after-scrolling', async () => {
-      await choose('f'); await mode('edit');
+      await openCaretFixture();
       const body = page.locator('.knowledge-body');
       const scrollTop = await body.evaluate(el => {
         el.scrollTo({ top: el.scrollHeight, behavior: 'instant' });

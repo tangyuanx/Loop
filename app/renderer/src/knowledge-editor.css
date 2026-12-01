@@ -13,8 +13,6 @@
 .kn-wiki.is-unresolved {text-decoration-style:dashed;opacity:.68;}
 .kn-editor-host :is(.cm-editor, .kn-rendered, .kn-tiptap-content) {font-size:calc(14px * var(--font-scale, 1) / 1.08);line-height:1.72;}
 .kn-rendered {overflow-wrap:anywhere;white-space:normal;}
-/* Some user-selected fonts only ship a regular face. Keep document marks distinct. */
-:is(.kn-rendered, .kn-tiptap-content) :is(strong, em) {font-synthesis:weight style;}
 .kn-rendered p {margin:.55em 0;}.kn-rendered ul,.kn-rendered ol {padding-left:1.8em;margin:.5em 0;}.kn-rendered li p {margin:.2em 0;}
 .kn-rendered h1,.kn-rendered h2,.kn-rendered h3,.kn-rendered h4,.kn-rendered h5,.kn-rendered h6 {line-height:1.5;margin:1.25em 0 .55em;font-weight:600;scroll-margin-top:24px;}
 .kn-rendered h1 {font-size:1.85em;}.kn-rendered h2 {font-size:1.5em;}.kn-rendered h3 {font-size:1.25em;}
