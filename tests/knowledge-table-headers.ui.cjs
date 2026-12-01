@@ -29,6 +29,29 @@ async function main(){
   const resizer=page.getByRole('separator',{name:'调整行高',exact:true});
   const menu=page.getByRole('menu',{name:'表格操作',exact:true});
   const source=()=>page.evaluate(()=>knowledgeCurrentEntry().getEditorText());
+  async function liveHeaderPosition(index,mode,scroll){
+    // Switching modes or refreshing reading content can replace a table
+    // between a locator match and its evaluation. Resolve it in the live pane.
+    const result=await page.waitForFunction(({index,mode,scroll})=>{
+      const entry=knowledgeCurrentEntry();
+      const body=entry?.root.closest('.knowledge-body');
+      if(entry?.mode!==mode||!body?.isConnected)return false;
+      const surface=entry.root.querySelector(mode==='preview'?'.kn-reading':'.kn-tiptap-content');
+      if(!surface)return false;
+      const table=[...surface.querySelectorAll('table')].find(table=>table.rows[0]?.cells[0]?.textContent===`表头 ${index}`);
+      if(!table)return false;
+      const header=mode==='preview'?table.tHead:table.rows[0];
+      if(!header)return false;
+      const viewport=body.getBoundingClientRect().top;
+      const bounds=table.getBoundingClientRect();
+      if(scroll==='middle')body.scrollTop+=bounds.top-viewport+bounds.height/2;
+      if(scroll==='start')body.scrollTop+=bounds.top-viewport-8;
+      const top=header.getBoundingClientRect().top;
+      return {header:top,viewport,top:top-table.getBoundingClientRect().top,
+        offset:parseFloat(header.style.translate.split(' ')[1])||0,pinned:header.hasAttribute('data-table-pinned')};
+    },{index,mode,scroll});
+    try{return await result.jsonValue();}finally{await result.dispose();}
+  }
   async function reveal(index){
     const cell=bodyCell(index,8);
     await cell.scrollIntoViewIfNeeded();
@@ -132,22 +155,11 @@ async function main(){
       for(const mode of ['preview','edit']){
         await page.evaluate(mode=>knowledgeCurrentEntry().setMode(mode),mode);await settle();
         if(mode==='edit')await reveal(index);
-        const current=table(index,mode),head=header(index,mode);
-        await current.evaluate(t=>{
-          const b=t.closest('.knowledge-body'),r=t.getBoundingClientRect();
-          b.scrollTop+=r.top-b.getBoundingClientRect().top+r.height/2;
-        });await settle();
-        const position=await head.evaluate(h=>({header:h.getBoundingClientRect().top,viewport:h.closest('.knowledge-body').getBoundingClientRect().top,
-          pinned:h.hasAttribute('data-table-pinned')}));
+        await liveHeaderPosition(index,mode,'middle');await settle();
+        const position=await liveHeaderPosition(index,mode);
         assert.ok(position.pinned&&Math.abs(position.header-position.viewport)<=2,mode+' header pinned: '+JSON.stringify(position));
-        await current.evaluate(t=>{
-          const body=t.closest('.knowledge-body');body.scrollTop+=t.getBoundingClientRect().top-body.getBoundingClientRect().top-8;
-        });await settle();
-        const reset=await head.evaluate(h=>({
-          offset:parseFloat(h.style.translate.split(' ')[1])||0,
-          top:h.getBoundingClientRect().top-h.closest('table').getBoundingClientRect().top,
-          pinned:h.hasAttribute('data-table-pinned'),
-        }));
+        await liveHeaderPosition(index,mode,'start');await settle();
+        const reset=await liveHeaderPosition(index,mode);
         assert.ok(!reset.pinned&&Math.abs(reset.offset)<=1&&Math.abs(reset.top)<=1,mode+' header returned to first row');
       }
     }
