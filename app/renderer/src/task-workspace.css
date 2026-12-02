@@ -44,21 +44,29 @@ body .ws-complete-check {
   flex: none;
   border-radius: 50%;
   border: 0;
-  box-shadow: inset 0 0 0 1.4px var(--workspace-faint, var(--workspace-muted));
   background: transparent;
   display: inline-grid;
   place-items: center;
   color: transparent;
   padding: 0;
+}
+body .ws-complete-check::before {
+  content: "";
+  grid-area: 1 / 1;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.4px var(--workspace-faint, var(--workspace-muted));
+  pointer-events: none;
   transition: box-shadow 120ms ease, background-color 120ms ease;
 }
-body .ws-complete-check:hover { box-shadow: inset 0 0 0 1.4px var(--workspace-secondary); }
-body .ws-complete-check.done {
+body .ws-complete-check:hover::before { box-shadow: inset 0 0 0 1.4px var(--workspace-secondary); }
+body .ws-complete-check.done::before {
   background: var(--workspace-secondary);
   box-shadow: none;
-  color: var(--canvas);
 }
-body .ws-complete-check svg { width: 10px; height: 10px; stroke-width: 2.4; }
+body .ws-complete-check.done { color: var(--canvas); }
+body .ws-complete-check svg { grid-area: 1 / 1; width: 10px; height: 10px; stroke-width: 2.4; }
 body .ws-title-row .task-title {
   margin: 0;
   flex: 1 1 auto;
