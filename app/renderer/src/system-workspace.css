@@ -816,10 +816,44 @@ body button.preview-date.is-preview { color: #3651d4; }
 .upd-notes li{margin:2px 0}
 
 /* 软件内主动更新提示浮层（对齐 loop-redesign-v2 原型） */
+#updatePromptHost {
+  --update-prompt-surface: #fcfcfe;
+  --update-prompt-edge: rgb(27 28 32 / 8%);
+  --update-prompt-shadow: rgb(27 28 32 / 21%);
+  --update-prompt-wash: 255 255 255;
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  width: 348px;
+  max-width: calc(100vw - 36px);
+  z-index: 26;
+  isolation: isolate;
+  pointer-events: none;
+}
+:root[data-theme="dark"] #updatePromptHost {
+  --update-prompt-surface: #26282f;
+  --update-prompt-edge: rgb(255 255 255 / 14%);
+  --update-prompt-shadow: rgb(0 0 0 / 58%);
+  --update-prompt-wash: 0 0 0;
+}
+#updatePromptHost:has(> .upd-prompt)::before {
+  content: "";
+  position: absolute;
+  inset: -42px -62px -36px;
+  z-index: -1;
+  background: radial-gradient(ellipse at 52% 61%,
+    rgb(var(--update-prompt-wash) / 68%) 0%,
+    rgb(var(--update-prompt-wash) / 45%) 40%,
+    rgb(var(--update-prompt-wash) / 18%) 66%,
+    transparent 84%);
+}
 .upd-prompt{
-  position:fixed;right:18px;bottom:18px;width:348px;max-width:calc(100vw - 36px);z-index:26;
-  background:var(--surface-raised);border-radius:11px;box-shadow:var(--surface-shadow);padding:13px 14px 12px;
+  background: var(--update-prompt-surface);
+  border-radius: 11px;
+  box-shadow: 0 0 0 1px var(--update-prompt-edge), 0 12px 24px -8px var(--update-prompt-shadow);
+  padding: 13px 14px 12px;
   color:var(--workspace-text);
+  pointer-events: auto;
 }
 .upd-prompt.is-enter{animation:upd-prompt-in .2s cubic-bezier(.2,.8,.2,1)}
 @keyframes upd-prompt-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}
@@ -834,6 +868,14 @@ body button.preview-date.is-preview { color: #3651d4; }
 .upd-prompt-f{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:10px}
 .upd-prompt-fl{display:flex;align-items:center;gap:2px}
 .upd-prompt .set-btn{height:28px;padding:0 10px;font-size:12px;min-height:28px}
+.upd-prompt[data-status="available"] .set-btn.primary {
+  background: #000;
+  color: #fff;
+}
+:root[data-theme="dark"] .upd-prompt[data-status="available"] .set-btn.primary {
+  background: #eeedf0;
+  color: #000;
+}
 .upd-prompt .upd-prompt-close{
   height:22px;width:22px;min-width:22px;padding:0;border:0;border-radius:6px;background:transparent;
   color:var(--workspace-muted);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;
