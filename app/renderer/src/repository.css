@@ -1150,8 +1150,6 @@ body .task-sequence {
 }
 body .task-item.selected .task-sequence { color: var(--workspace-secondary); }
 body .task-check-ring {
-  width: 16px;
-  height: 16px;
   border-width: 1.25px;
   border-color: color-mix(in srgb, var(--workspace-muted) 82%, transparent);
 }
