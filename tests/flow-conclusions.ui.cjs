@@ -45,11 +45,79 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
   const title = id => page.locator('.node-title[data-node-id="' + id + '"]');
   const editor = page.locator('[data-shell-node-conclusion]');
   const value = id => page.evaluate(id => findNode(shellActiveTask().nodes, id).conclusion, id);
+  const pane = name => page.locator(`[data-action="switch-task-pane"][data-pane="${name}"]`);
+  const taskRow = id => page.locator(`[data-task-row="${id}"] .task-select`);
+  const shortcuts = page.locator('[data-flow-shortcuts]');
+  const assertShortcuts = async editing => {
+    const move = process.platform === 'darwin' ? '⌥↑↓' : 'Alt ↑↓';
+    assert.deepEqual(await shortcuts.locator(':scope > span').allTextContents(), editing
+      ? ['↵ 保存', '⇧↵ 换行', 'Esc 取消', '支持 Markdown']
+      : ['↵ 同级', '⇧↵ 下级', 'Space 状态', 'N 结论', `${move} 移动`]);
+    if (editing) {
+      assert.equal(await shortcuts.locator('.sb-md-tag').evaluate(el => getComputedStyle(el).borderInlineStartWidth), '1px');
+    }
+  };
   try {
     await page.locator('.flow-scroll').waitFor();
     await size(1440, 985);
     assert.equal(await page.locator('.nnote-fold').count(), 4);
     assert.equal(await page.locator('.node-conclusion-preview').count(), 2);
+    await assertShortcuts(false);
+    await title('regression').click();
+    await page.locator('[data-action="edit-node-conclusion"][data-node-id="regression"]').click();
+    assert.equal(await editor.getAttribute('placeholder'), '写下结论…');
+    assert.equal(await editor.getAttribute('aria-describedby'), null);
+    assert.equal(await page.locator('.node-conclusion-keys').count(), 0);
+    await assertShortcuts(true);
+    const initial = await editor.evaluate(el => ({
+      rows: el.rows, height: el.clientHeight, lineHeight: parseFloat(getComputedStyle(el).lineHeight)
+    }));
+    assert.equal(initial.rows, 1);
+    assert.ok(initial.height <= Math.ceil(initial.lineHeight) + 2, 'an empty editor starts at one line');
+    await shot('candidate-editor-light');
+    await editor.fill('第一行');
+    await editor.press('Shift+Enter');
+    await page.keyboard.insertText('第二行');
+    assert.equal(await editor.inputValue(), '第一行\n第二行');
+    assert.ok(await editor.evaluate(el => el.clientHeight) > initial.height);
+    await editor.press('Escape');
+    await assertShortcuts(false);
+    assert.equal(await value('regression'), '');
+
+    for (const [key, text] of [['Meta+Enter', 'Cmd 保存'], ['Control+Enter', 'Ctrl 保存']]) {
+      await title('regression').press('n');
+      await editor.fill(text);
+      await editor.press(key);
+      await editor.waitFor({ state: 'detached' });
+      await assertShortcuts(false);
+      assert.equal(await value('regression'), text);
+    }
+    await title('regression').press('n');
+    await editor.fill('失焦保存');
+    await page.keyboard.press('Tab');
+    await editor.waitFor({ state: 'detached' });
+    await assertShortcuts(false);
+    assert.equal(await value('regression'), '失焦保存');
+    await title('regression').press('n');
+    await title('solution').click();
+    await assertShortcuts(false);
+    await title('regression').press('n');
+    await page.evaluate(() => { openTaskFromGlobalList('normal', 'solution'); render(); });
+    await editor.waitFor({ state: 'detached' });
+    await assertShortcuts(false);
+    await title('regression').press('n');
+    await pane('notes').click();
+    await editor.waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.statusbar .sb-md-tag').count(), 0);
+    await pane('flow').click();
+    await assertShortcuts(false);
+    await title('regression').press('n');
+    await taskRow('edge').click();
+    await editor.waitFor({ state: 'detached' });
+    await assertShortcuts(false);
+    await taskRow('normal').click();
+    await assertShortcuts(false);
+
     await title('reproduce').click(); await settle();
     assert.equal(await page.locator('.node-record-window').count(), 0, 'title selection does not open a record');
     assert.equal(await title('reproduce').getAttribute('aria-pressed'), 'true');
@@ -67,17 +135,20 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
     await page.keyboard.insertText('新增结论');
     await page.evaluate(() => { window.__conclusionEditor = document.querySelector('[data-shell-node-conclusion]'); render(); });
     assert.equal(await editor.evaluate(el => el === window.__conclusionEditor && el === document.activeElement), true, 'rerenders reuse the focused editor');
+    await assertShortcuts(true);
     await page.keyboard.press(undoKey); assert.equal(await editor.inputValue(), originalEditorValue);
     await page.keyboard.press(redoKey); assert.equal(await editor.inputValue(), originalEditorValue + '新增结论');
     await editor.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
     assert.equal(await editor.count(), 1, 'IME confirmation never finishes editing');
     await page.keyboard.press('Escape');
+    await assertShortcuts(false);
     assert.equal(await value('reproduce'), original, 'Escape restores the edit session');
     await title('reproduce').press('n');
     await editor.fill('可搜索且持久保存的短结论');
     await editor.press('Shift+Enter'); await page.keyboard.insertText('保留原始性能日志');
     const savedConclusion = '可搜索且持久保存的短结论\n保留原始性能日志';
     await editor.press('Enter'); await editor.waitFor({ state: 'detached' });
+    await assertShortcuts(false);
     assert.equal(await value('reproduce'), savedConclusion);
     await page.locator('[data-recovery26="undo"]').click();
     await page.waitForFunction(value => findNode(shellActiveTask().nodes, 'reproduce').conclusion === value, original);
@@ -100,10 +171,15 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
     assert.equal(await title('reproduce').getAttribute('aria-pressed'), 'true', 'global navigation selects the requested node');
     const before = await page.evaluate(() => structuredClone(findNode(shellActiveTask().nodes, 'scope')));
     await page.waitForFunction(() => Date.now() >= suppressFlowNodeClickUntil);
+    await title('scope').scrollIntoViewIfNeeded();
+    await settle();
     const from = await title('scope').boundingBox();
     await page.mouse.move(from.x + 20, from.y + from.height / 2); await page.mouse.down();
     await page.waitForFunction(() => flowNodeDragState?.active);
-    const target = await page.locator('.flow-row[data-node-id="solution"]').boundingBox();
+    const targetRow = page.locator('.flow-row[data-node-id="solution"]');
+    await targetRow.evaluate(el => el.scrollIntoView({ block: 'center' }));
+    await settle();
+    const target = await targetRow.boundingBox();
     await page.mouse.move(target.x + 90, target.y + target.height / 2, { steps: 4 });
     await page.waitForFunction(() => flowNodeDragState?.targetId === 'solution' && flowNodeDragState?.placement === 'inside');
     await page.mouse.up(); await settle();
@@ -154,8 +230,8 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
       assert.ok(full.scroll <= full.height + 1);
       assert.ok(full.text.endsWith('END-OF-CONCLUSION'));
       await conclusion('long').locator('.node-conclusion-text').dblclick();
-      const focus = await editor.evaluate(el => {
-        const style = getComputedStyle(el);
+      await editor.hover();
+      const sampleFocus = () => editor.evaluate(async el => {
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         const green = color => {
@@ -165,12 +241,46 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
           const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
           return a > 0 && g > r + 8 && g > b + 8;
         };
-        const shadowColor = style.boxShadow.match(/(?:rgba?|color)\([^)]*\)/)?.[0];
-        return { bg: style.backgroundColor, outline: style.outlineStyle,
-          inset: style.boxShadow.includes('inset'), green: Boolean(shadowColor && green(shadowColor)) };
+        const read = () => {
+          const host = el.closest('.flow-conclusion');
+          const style = getComputedStyle(el);
+          const visibleGreen = [el, host, host.closest('.flow-row')].some(target => {
+            const look = getComputedStyle(target);
+            return ['Top', 'Right', 'Bottom', 'Left'].some(side => parseFloat(look[`border${side}Width`]) > 0
+              && green(look[`border${side}Color`]))
+              || (look.outlineStyle !== 'none' && green(look.outlineColor))
+              || (look.boxShadow.match(/(?:rgba?|color)\([^)]*\)/g) || []).some(green);
+          });
+          return { background: style.backgroundColor, outline: style.outlineStyle, shadow: style.boxShadow,
+            rail: getComputedStyle(host).borderLeftWidth, focusWithin: host.matches(':focus-within'),
+            focusVisible: el.matches(':focus-visible'), hovered: el.matches(':hover'), visibleGreen };
+        };
+        const focused = read();
+        const blurred = await new Promise(resolve => {
+          el.addEventListener('blur', () => resolve(read()), { once: true, capture: true });
+          el.blur();
+        });
+        return { focused, blurred };
       });
-      assert.deepEqual(focus, { bg: 'rgba(0, 0, 0, 0)', outline: 'none', inset: true, green: false });
-      await page.keyboard.press('Escape');
+      const hovered = await sampleFocus();
+      await editor.waitFor({ state: 'detached' });
+      await title('long').hover();
+      await title('long').press('n');
+      const keyboard = await sampleFocus();
+      for (const sample of [hovered.focused, hovered.blurred, keyboard.focused, keyboard.blurred]) {
+        assert.equal(sample.background, 'rgba(0, 0, 0, 0)');
+        assert.equal(sample.outline, 'none');
+        assert.match(sample.shadow, /0px -1px 0px 0px inset/);
+        assert.equal(sample.rail, '2px');
+        assert.equal(sample.visibleGreen, false);
+      }
+      assert.equal(hovered.focused.hovered, true);
+      assert.equal(keyboard.blurred.hovered, false);
+      assert.equal(keyboard.focused.focusVisible, true);
+      assert.equal(keyboard.focused.focusWithin, true);
+      assert.equal(keyboard.blurred.focusWithin, false);
+      assert.notEqual(keyboard.focused.shadow, keyboard.blurred.shadow, 'focus visibly changes the neutral underline');
+      await editor.waitFor({ state: 'detached' });
     }
     await size(1024, 820);
     await page.locator('[data-action="toggle-node-collapse"][data-node-id="deep-root"]').click(); await settle();
@@ -189,7 +299,7 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
     await editor.fill('最深层编辑后保存的结论\n深层记录不变'); await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
     assert.equal(await value('deep-leaf'), '最深层编辑后保存的结论\n深层记录不变');
     assert.deepEqual(errors, []);
-    console.log('PASS: selection, conclusion editing/undo/IME, disk reload, search/export, subtree identity, long wrapping, expansion, light/dark focus, 640/1024/1440 and 16 levels.');
+    console.log('PASS: minimal conclusion editor, statusbar transitions, keyboard/blur/IME, undo and disk reload, search/export, subtree identity, light/dark focus, wrapping at 640/1024/1440 and 16 levels.');
   } catch (error) {
     await shot('failure'); throw error;
   } finally { await run.close(); }

@@ -286,8 +286,7 @@ function renderShellNodeConclusion(task, node) {
   const host = `data-conclusion-node="${escAttr(node.id)}"`;
   const draft = shellConclusionDraft;
   if (draft?.taskId === task.id && draft.nodeId === node.id) {
-    const hint = `node-conclusion-keys-${escAttr(node.id)}`;
-    return `<div class="flow-conclusion editing" ${host}><textarea class="node-conclusion-editor" data-shell-node-conclusion ${attrs} rows="1" placeholder="支持 Markdown（文字、代码块、表格等）" aria-label="节点结论：${escAttr(node.title)}" aria-describedby="${hint}">${esc(draft.value)}</textarea><div class="node-conclusion-keys" id="${hint}">↵ 完成 · ⇧↵ 换行 · Esc 取消</div></div>`;
+    return `<div class="flow-conclusion editing" ${host}><textarea class="node-conclusion-editor" data-shell-node-conclusion ${attrs} rows="1" placeholder="写下结论…" aria-label="节点结论：${escAttr(node.title)}">${esc(draft.value)}</textarea></div>`;
   }
   const value = shellNodeConclusionValue(node);
   if (!value.trim()) return `<div class="flow-conclusion is-empty" ${host}></div>`;
@@ -654,8 +653,9 @@ function shellBeforeRender() {
   }
   if (shellConclusionDraft) {
     const draftNode = task?.id === shellConclusionDraft.taskId && findNode(task.nodes, shellConclusionDraft.nodeId);
-    if (!draftNode || state.taskPane !== "flow" || !shellFlowNodeVisible(draftNode)) shellFinishNodeConclusionEdit(true);
-    else {
+    if (!draftNode || state.taskPane !== "flow" || draftNode.id !== state.selectedNodeId || !shellFlowNodeVisible(draftNode)) {
+      shellFinishNodeConclusionEdit(true);
+    } else {
       shellConclusionDraft.rendering = true;
       const editor = shellConclusionDraft.editor;
       shellConclusionDraft.cursor = editor && document.activeElement === editor
@@ -1472,13 +1472,25 @@ function renderShellWorkspace(task, visibleTaskCount) {
     ${renderShellWorkspaceFooter(flow && !task.nodes.length ? "" : pane)}`;
 }
 
+function renderShellFlowShortcuts() {
+  if (shellConclusionDraft?.taskId === state.activeTaskId) {
+    return '<span><kbd>↵</kbd> 保存</span><span><kbd>⇧↵</kbd> 换行</span><span><kbd>Esc</kbd> 取消</span><span class="sb-md-tag">支持 Markdown</span>';
+  }
+  return `<span><kbd>↵</kbd> 同级</span><span><kbd>⇧↵</kbd> 下级</span><span><kbd>Space</kbd> 状态</span><span><kbd>N</kbd> 结论</span><span><kbd>${desktopPlatform === "darwin" ? "⌥↑↓" : "Alt ↑↓"}</kbd> 移动</span>`;
+}
+
+function shellSyncFlowShortcuts() {
+  const shortcuts = document.querySelector("[data-flow-shortcuts]");
+  if (shortcuts) shortcuts.innerHTML = renderShellFlowShortcuts();
+}
+
 function renderShellWorkspaceFooter(pane = "") {
-  const keys = pane === "flow" ? `<span><kbd>↵</kbd> 同级</span><span><kbd>⇧↵</kbd> 下级</span><span><kbd>Space</kbd> 状态</span><span><kbd>N</kbd> 结论</span><span><kbd>${desktopPlatform === "darwin" ? "⌥↑↓" : "Alt ↑↓"}</kbd> 移动</span>`
+  const keys = pane === "flow" ? renderShellFlowShortcuts()
     : pane === "notes" ? "<span data-sb-note-shortcut></span>"
     : pane === "history" ? "<span>恢复会保留当前版本</span>"
     : pane === "empty" ? `<span><kbd>${desktopPlatform === "darwin" ? "⌘N" : "Ctrl+N"}</kbd> 新建</span><span><kbd>${desktopPlatform === "darwin" ? "⌘K" : "Ctrl+K"}</kbd> 命令面板</span>`
     : "";
-  return renderStatusbar(keys);
+  return renderStatusbar(keys, { flowShortcuts: pane === "flow" });
 }
 
 function renderShellEmptyPrompt(icon, kicker, title, description, actions = "", extra = "") {

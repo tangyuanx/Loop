@@ -1136,7 +1136,7 @@ body .flow-conclusion {
   line-height: 1.6;
 }
 body .flow-row.review .flow-conclusion:not(.editing) { border-left-color: var(--status-review-border); }
-body .flow-conclusion.editing { border-left-color: var(--focus-line); }
+body .flow-conclusion.editing { padding-block: 2px 3px; }
 body .flow-conclusion.is-empty { display: none; }
 body .flow-conclusion .md-concl {
   display: block;
@@ -1202,7 +1202,6 @@ body .nnote-bar {
 body .flow-conclusion:is(:hover, :focus-within) .nnote-bar { opacity: 1; pointer-events: auto; }
 body .nnote-bar button { height: 20px; padding: 0 5px; border-radius: 4px; font-size: var(--type-11); }
 body .nnote-bar button:hover { background: var(--hover); }
-body .node-conclusion-keys { margin-top: 3px; color: var(--workspace-muted); font-size: var(--type-11); }
 body .flow-row:is([data-drop="before"], [data-drop="after"])::before,
 body .flow-row:is([data-drop="before"], [data-drop="after"])::after {
   content: "";
@@ -1224,6 +1223,7 @@ body .flow-item > .flow-row[data-drop="inside"] > .flow-node-main {
   border-radius: 6px;
 }
 body .node-conclusion-editor {
+  --inline-field-shadow: inset 0 -1px 0 var(--workspace-line-strong);
   display: block;
   width: 100%;
   min-height: 21px;
@@ -1237,16 +1237,10 @@ body .node-conclusion-editor {
   border: 0;
   border-radius: 0;
   background: transparent;
-  box-shadow: none;
   color: var(--text);
   font: inherit;
   line-height: inherit;
   overflow-wrap: anywhere;
-}
-body .node-conclusion-editor:is(:focus, :focus-visible) {
-  outline: none;
-  border: 0;
-  box-shadow: inset 0 -1px 0 var(--focus-line);
 }
 
 /* Whisper-clean vertical indent rails aligned directly beneath parent chevron (zero jagged L-stubs) */
@@ -1490,6 +1484,7 @@ body .workspace-foot.statusbar {
 .statusbar :is(.sb-act, .sb-time)[hidden], .statusbar [data-feedback-only]:empty { display: none; }
 body .statusbar .keys { display: flex; min-width: 0; flex-shrink: 1; align-items: center; gap: 12px; margin-left: auto; overflow: hidden; }
 .statusbar .keys span { display: inline-flex; flex: none; gap: 5px; align-items: center; }
+.statusbar .sb-md-tag { padding-inline-start: 10px; border-inline-start: 1px solid var(--workspace-line-strong); color: var(--workspace-muted); }
 .sb-pop {
   position: fixed; pointer-events: auto; width: min(316px, calc(100vw - 24px));
   max-height: calc(100dvh - 64px); overflow: auto; background: var(--pop);

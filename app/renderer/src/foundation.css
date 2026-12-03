@@ -443,7 +443,7 @@ body :is(
   background-color: transparent;
   border-color: transparent;
   outline: none;
-  box-shadow: none;
+  box-shadow: var(--inline-field-shadow, none);
   caret-color: var(--text);
 }
 

@@ -3643,6 +3643,7 @@ function shellStartNodeConclusionEdit(taskId, nodeId) {
   if (node.status === "done") shellExpandedConclusions.add(shellConclusionKey(taskId, nodeId));
   shellConclusionDraft = { taskId, nodeId, original: node.conclusion || "", originalNote: node.note || "", value: shellNodeConclusionValue(node) };
   shellReplaceNodeConclusion(taskId, nodeId);
+  shellSyncFlowShortcuts();
   const editor = shellConclusionDraft.editor;
   editor?.focus({ preventScroll: true });
   editor?.setSelectionRange(editor.value.length, editor.value.length);
@@ -3664,6 +3665,7 @@ function shellFinishNodeConclusionEdit(commit, { restoreFocus = false } = {}) {
     }
   }
   shellReplaceNodeConclusion(draft.taskId, draft.nodeId);
+  shellSyncFlowShortcuts();
   if (restoreFocus && draft.taskId === state.activeTaskId) shellFocusFlowNode(draft.nodeId);
 
 }

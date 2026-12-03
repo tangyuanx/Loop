@@ -817,14 +817,14 @@ function workspaceSaveStatus() {
   return { kind, note, time, knowledgeError, recoveryError, fileUnavailable: receipt?.state === "conflict" && kind === "error" };
 }
 
-function renderStatusbar(keysHtml = "") {
+function renderStatusbar(keysHtml = "", { flowShortcuts = false } = {}) {
   return `<footer class="workspace-foot statusbar" data-save-statusbar>
     <button class="sb-btn" type="button" title="查看本机保存与快照状态" aria-haspopup="dialog" aria-expanded="false">
       <span role="status" aria-live="polite" aria-atomic="true"></span><span class="sb-time" hidden></span>
     </button>
     <button class="sb-act" type="button" hidden></button>
     <div data-workspace-status data-feedback-only></div>
-    ${keysHtml ? `<span class="foot-shortcut keys">${keysHtml}</span>` : ""}
+    ${keysHtml ? `<span class="foot-shortcut keys"${flowShortcuts ? " data-flow-shortcuts" : ""}>${keysHtml}</span>` : ""}
   </footer>`;
 }
 
