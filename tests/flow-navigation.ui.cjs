@@ -12,7 +12,7 @@ for (let i=14;i>=0;i--) deep = node('deep-'+i,[deep],{title:deepTitle(i)});
 const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文 content、换行和分析结论。`).join('\n\n');
 
 (async()=>{
-  const h=await launchRepository({activeTaskId:'flow',tasks:[task('flow',{history:[['昨天','已有任务记录']],nodes:[
+  const h=await launchRepository({activeTaskId:'flow',uiPreferences:{lastSeenAppVersion:'0.2.116'},tasks:[task('flow',{history:[['昨天','已有任务记录']],nodes:[
     node('long',[],{conclusion:long}),deep,node('branch-b',[node('b-child')]),
     node('done-parent',[node('unfinished-child')],{status:'done',collapsed:true}),
     node('review-parent',[node('review-child',[],{status:'review'})],{status:'done'}),
@@ -34,6 +34,9 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
   };
   const shot=async name=>{if(process.env.LOOP_REVIEW_OUTPUT){await fs.mkdir(process.env.LOOP_REVIEW_OUTPUT,{recursive:true});await p.screenshot({path:path.join(process.env.LOOP_REVIEW_OUTPUT,name+'.png')});}};
   try{
+    const guide = p.locator('[data-feature-guide-card="quick-force-complete"]');
+    await guide.getByRole('button', { name: '关闭新功能提示' }).click();
+    await guide.waitFor({ state: 'detached' });
     await resize(1280,850);
     await minimizeTaskInfo(p); await nav.waitFor({state:'attached'}); await settle();
     const scroll=p.locator('.flow-scroll');
@@ -74,9 +77,14 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     assert.equal(await currentLabel.getAttribute('title'),deepTitle(15));
     assert.equal(await nav.locator('[data-flow-nav-id]').count(),3);
     assert.match(await nav.locator('[data-flow-nav-id="deep-0"]').getAttribute('aria-label'),/^2 /);
+    const hidden = process.env.LOOP_UI_TEST_HIDDEN === '1';
+    if (hidden) await p.evaluate(() => {
+      navigator.clipboard.writeText = async text => { globalThis.flowNavigationClipboard = text; };
+    });
     await bar.getByRole('button',{name:'复制路径'}).click();
     await p.getByText('已复制节点路径',{exact:true}).waitFor();
-    const copied=await app.evaluate(({clipboard})=>clipboard.readText());
+    const copied = hidden ? await p.evaluate(() => globalThis.flowNavigationClipboard)
+      : await app.evaluate(({ clipboard }) => clipboard.readText());
     assert.ok(copied.includes('2 '+deepTitle(0))&&copied.includes(' / 2.1.1 '+deepTitle(2)));
     await p.locator('[data-flow-nav-overflow]').click();
     assert.equal(await p.locator('.flow-navigation-menu [data-flow-nav-id]').count(),16);
@@ -234,6 +242,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     }
     await p.evaluate(async()=>{save();await flushSave();});
     const disk=JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8'));
+    assert.equal(disk.uiPreferences.seenFeatureGuides['quick-force-complete'].reason, 'dismissed');
     assert.ok(disk.tasks[0].history.some(entry=>entry[1]==='已有任务记录'));
     assert.equal(disk.tasks[0].nodes.find(n=>n.id==='long').conclusion,long);
     await bar.getByRole('button',{name:'专注分支'}).click();

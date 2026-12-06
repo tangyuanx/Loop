@@ -1,4 +1,4 @@
-// Real Electron, with the published package version and isolated future manifests.
+// Real Electron, with isolated manifests for each upgrade boundary.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -70,6 +70,7 @@ const seed = {
     }
   }
 
+  const beforeGuide = await manifest('0.2.116');
   const firstGuide = await manifest(version);
   const later = await manifest('0.3.4');
   try {
@@ -83,7 +84,7 @@ const seed = {
       assert.equal(data.uiPreferences.seenFeatureGuides, undefined);
     });
 
-    await run('released', seed, undefined, async ({ prefs, finish, quietAbsence }) => {
+    await run('released', seed, beforeGuide, async ({ prefs, finish, quietAbsence }) => {
       assert.equal((await prefs()).lastSeenAppVersion, '0.2.116');
       assert.equal((await prefs()).pendingFeatureGuides, undefined);
       await quietAbsence('0.2.116 does not ship the guide');
