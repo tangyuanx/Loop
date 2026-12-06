@@ -1268,7 +1268,10 @@ app.whenReady().then(async () => {
         await recoverAssetImports(userDataPath);
         if (!existingWorkspace && !restoredWorkspace && !migratedWorkspace && !workspaceUpgradeResult && !dataMaintenance.isActive()) {
           await seedFreshWorkspaceIfNeeded({
-            userDataPath, appPath: app.getAppPath(), verifyTaskWorkspace, writeTaskData,
+            userDataPath, appPath: app.getAppPath(), verifyTaskWorkspace,
+            writeTaskData: (directory, data) => writeTaskData(directory, {
+              ...data, uiPreferences: { ...data.uiPreferences, lastSeenAppVersion: app.getVersion() },
+            }),
           }).catch(error => console.error("Unable to seed the example task.", error?.code || error));
         }
       }

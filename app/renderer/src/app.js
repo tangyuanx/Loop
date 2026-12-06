@@ -1071,7 +1071,8 @@ function loadBrowserTypography() {
 }
 
 function normalizeUiPreferences(value) {
-  return { continuous: value?.continuous !== false, follow: value?.follow !== false,
+  return { ...LoopFeatureGuideModel.normalizePreferences(value),
+    continuous: value?.continuous !== false, follow: value?.follow !== false,
     workNavigationEnabled: value?.workNavigationEnabled === true, nodeConclusionHintSeen: value?.nodeConclusionHintSeen === true,
     knowledgeAutoSpacing: value?.knowledgeAutoSpacing === true, briefSerif: value?.briefSerif !== false,
     deadlineReminders: value?.deadlineReminders !== false,
@@ -1958,7 +1959,7 @@ async function loadAppData() {
       const recentlyDeleted = normalizeRecentlyDeleted(stored?.recentlyDeleted);
       const knowledgeDocuments = knowledgeDocument.normalizeDocuments(stored?.knowledgeDocuments, tasks);
       const knowledgeWorkspace = knowledgeDocument.normalizeWorkspace(stored?.knowledgeWorkspace,tasks,knowledgeDocuments);
-      return { tasks, nodeStates, knowledgeDocuments, knowledgeWorkspace, taskGroups, activeGroupId, flowWidths, sidebarWidth, detailHeight, attachments, theme, zhFont, enFont, fontScale, taskFilter, priorityFilter, captureSourceFilter, newTaskPriority, knowledgeWidth, markdownMode, uiPreferences, installationId, workNavigation, recentlyDeleted, onboardingSeeded: stored?.onboardingSeeded === true };
+      return { tasks, hasWorkspace: Boolean(stored), nodeStates, knowledgeDocuments, knowledgeWorkspace, taskGroups, activeGroupId, flowWidths, sidebarWidth, detailHeight, attachments, theme, zhFont, enFont, fontScale, taskFilter, priorityFilter, captureSourceFilter, newTaskPriority, knowledgeWidth, markdownMode, uiPreferences, installationId, workNavigation, recentlyDeleted, onboardingSeeded: stored?.onboardingSeeded === true };
     } catch (error) {
       console.error("Failed to read local task data.", error);
       // Electron only forwards the message of an error thrown inside an
@@ -1982,7 +1983,10 @@ async function loadAppData() {
   const taskGroups = loadBrowserTaskGroups(tasks);
   const typography = loadBrowserTypography();
   const preferences = loadBrowserPreferences();
+  const hasWorkspace = [STORAGE_KEY, INSTALLATION_ID_KEY, TASK_GROUPS_KEY, "loop-knowledge-documents-v1", "loop.interaction28"]
+    .some(key => localStorage.getItem(key) !== null);
   return {
+    hasWorkspace,
     tasks,
     taskGroups,
     activeGroupId: localStorage.getItem(ACTIVE_GROUP_KEY)
@@ -2762,7 +2766,8 @@ function render() {
   restoreRenderViewports();
   publishTodayWidgetSnapshot();
   publishDeadlineReminderSnapshot();
-  if (typeof renderUpdatePromptCard === "function") renderUpdatePromptCard();
+  renderUpdatePromptCard();
+  LoopFeatureGuides.sync();
   window.requestAnimationFrame(() => {
     restoreGroupScroll();
     restoreRenderViewports();
@@ -4150,6 +4155,7 @@ function syncContextMenuRoot() {
   const root = document.querySelector("#context-menu-root");
   if (!root) return;
   root.innerHTML = renderContextMenu();
+  LoopFeatureGuides.sync();
   document.querySelector('[data-action="open-task-list-menu"]')?.setAttribute("aria-expanded", String(state.contextMenu?.kind === "task-list-more"));
   document.querySelectorAll(".task-item[data-task-id]").forEach((row) => {
     row.classList.toggle("context-menu-target", state.contextMenu?.kind === "task" && row.dataset.taskId === state.contextMenu.taskId);
@@ -10431,6 +10437,7 @@ async function runTaskCompletion(taskId, { trigger, force = false, calendar = fa
     return { success: false, code: "SAVE_FAILED" };
   }
 
+  if (!wasDone && blocker && force) LoopFeatureGuides.used("forced-task-completion");
   const detail = { missingConclusion: Boolean(readiness?.missingConclusion), pendingCount: readiness?.remaining.length || 0 };
   const advanced = !wasDone && task.status === "done" && state.tasks.includes(task) && advanceNavigationAfterCompletion(taskId);
   if (advanced) save();
@@ -11622,7 +11629,9 @@ async function bootstrap() {
   state.newTaskPriority = data.newTaskPriority;
   state.knowledgeWidth = normalizeKnowledgeWidth(data.knowledgeWidth);
   state.markdownMode = normalizeKnowledgeMode(data.markdownMode);
-  state.uiPreferences = normalizeUiPreferences(data.uiPreferences);
+  state.uiPreferences = normalizeUiPreferences({
+    ...data.uiPreferences, ...LoopFeatureGuides.startSession(data.uiPreferences, data.hasWorkspace),
+  });
   state.onboardingSeeded = data.onboardingSeeded === true;
   globalThis.LoopContinuity28?.restorePreferences?.(state.uiPreferences);
   globalThis.LoopWork?.restorePreferences?.(state.uiPreferences);
@@ -11637,6 +11646,7 @@ async function bootstrap() {
   if(state.knowledgeWorkspace.visible)state.taskPane='notes';
   syncRecurringTasks(loopNow());
   render();
+  LoopFeatureGuides.mount();
   await startKnowledgeFileWatchers();
   startRecurringSchedule();
   startRecentlyDeletedRetention();

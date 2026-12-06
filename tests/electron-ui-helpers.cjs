@@ -5,11 +5,12 @@ const path = require('node:path');
 const { _electron: electron } = require('../tools/guarded-electron.cjs');
 const { assertElectronStartupAllowed } = require('../tools/electron-startup-guard.cjs');
 
-async function launchRepository(data, name = 'repository', executablePath = '', launchArgs = []) {
-  const root = path.resolve(__dirname, '..');
-  await assertElectronStartupAllowed(root);
-  const profile = await fs.mkdtemp(path.join(os.tmpdir(), `loop-${name}-`));
-  await fs.writeFile(path.join(profile, 'task-data.json'), JSON.stringify({ version: 2, knowledgeSchemaVersion: 1,
+async function launchRepository(data, name = 'repository', executablePath = '', launchArgs = [], options = {}) {
+  const root = options.appRoot || path.resolve(__dirname, '..');
+  await assertElectronStartupAllowed(path.resolve(__dirname, '..'));
+  const profile = options.profile || await fs.mkdtemp(path.join(os.tmpdir(), `loop-${name}-`));
+  const cleanProfile = () => options.profile ? Promise.resolve() : fs.rm(profile, { recursive: true, force: true });
+  if (data) await fs.writeFile(path.join(profile, 'task-data.json'), JSON.stringify({ version: 2, knowledgeSchemaVersion: 1,
     taskFilter: 'all', activeGroupId: 'group_all', ...data }));
   const env = { ...process.env, LOOP_USER_DATA_DIR: profile };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -34,8 +35,8 @@ async function launchRepository(data, name = 'repository', executablePath = '', 
     'background mode keeps the Electron windows hidden and unfocused');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    return { app, page, profile, errors, async close() { await app.close(); await fs.rm(profile, { recursive: true, force: true }); } };
-  } catch (error) { await app?.close(); await fs.rm(profile, { recursive: true, force: true }); throw error; }
+    return { app, page, profile, errors, async close() { await app.close(); await cleanProfile(); } };
+  } catch (error) { await app?.close(); await cleanProfile(); throw error; }
 }
 
 const task = (id, fields = {}) => ({ id, title: id, status: 'active', priority: 'medium', order: 1,

@@ -108,6 +108,7 @@ function shellCloseOverlay({ restoreFocus = true } = {}) {
   const selector = host?.dataset.returnFocus || "";
   const commandOrigin = overlay.querySelector(".command-backdrop") ? shellCommandOrigin : null;
   if (commandOrigin) shellCommandOrigin = null;
+  LoopFeatureGuides.overlayClosing();
   overlay.innerHTML = "";
   document.querySelector(".sb-btn")?.setAttribute("aria-expanded", "false");
   if (typeof knowledgeQueueConflictPrompt === "function") knowledgeQueueConflictPrompt();
@@ -608,7 +609,10 @@ function shellCompletionReadiness(taskId, trigger, readiness) {
           ? `<button type="button" class="button primary" data-journey17="node" data-record="${escAttr(task.id)}" data-next-node="${escAttr(remaining[0]?.id || "")}">查看未完成节点</button>`
           : `<button type="button" class="button primary" data-journey17="conclusion" data-record="${escAttr(task.id)}">去写结论</button>`}
       </footer>
-      <p class="journey17-ready-hint">也可长按完成圆环，或按住 Shift 点击。</p>
+      <div class="journey17-guide-row">
+        <p class="journey17-ready-hint">也可长按完成圆环，或按住 Shift 点击。</p>
+        ${LoopFeatureGuides.contextEntry("completion-readiness")}
+      </div>
     </section>`, trigger, 344);
   if (trigger?.dataset.completeSource && surface) {
     surface.dataset.returnFocus = `[data-complete-source="${trigger.dataset.completeSource}"][data-task-id="${CSS.escape(task.id)}"]`;

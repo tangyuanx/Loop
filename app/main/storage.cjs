@@ -19,6 +19,7 @@ const { normalizeTaskActivity } = require("./task-history.cjs");
 const knowledgeDocument = require("../renderer/src/knowledge-document.js");
 const workNavigationModel = require("../renderer/src/work-navigation-model.js");
 const nodeStates = require("../renderer/src/node-states.js");
+const featureGuideModel = require("../renderer/src/feature-guide-model.js");
 
 const DATA_FILE = "task-data.json";
 const WORKSPACE_FILE = "task-data.workspace";
@@ -267,6 +268,7 @@ function normalizeTaskData(data) {
     knowledgeWidth: ["narrow", "default", "wide", "full"].includes(safeData.knowledgeWidth) ? safeData.knowledgeWidth : "default",
     markdownMode: ["edit", "source", "preview"].includes(safeData.markdownMode) ? safeData.markdownMode : "edit",
     uiPreferences: safeData.uiPreferences && typeof safeData.uiPreferences === "object" ? {
+      ...featureGuideModel.normalizePreferences(safeData.uiPreferences),
       continuous: safeData.uiPreferences.continuous !== false,
       follow: safeData.uiPreferences.follow !== false,
       workNavigationEnabled: safeData.uiPreferences.workNavigationEnabled === true,

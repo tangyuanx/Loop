@@ -316,6 +316,7 @@ function rendererHarness(personalTaskTrack = undefined) {
   const context = vm.createContext({
     LoopKnowledgeCore: require("../app/renderer/src/knowledge-core.js"),
     LoopNodeStates: require("../app/renderer/src/node-states.js"),
+    LoopFeatureGuideModel: require("../app/renderer/src/feature-guide-model.js"),
     alert(message) { alerts.push(String(message)); },
     Blob,
     confirm: () => true,
@@ -353,7 +354,8 @@ function rendererHarness(personalTaskTrack = undefined) {
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "settings.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "app.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "workbench.js"), "utf8"),
-  ]).then(([documentSource, recoverySource, navigationSource, clockSource, shellSource, workspaceSource, paletteSource, actionsSource, bulkSource, knowledgeSource, pagesSource, settingsSource, source, workbenchSource]) => {
+    fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "feature-guides.js"), "utf8"),
+  ]).then(([documentSource, recoverySource, navigationSource, clockSource, shellSource, workspaceSource, paletteSource, actionsSource, bulkSource, knowledgeSource, pagesSource, settingsSource, source, workbenchSource, guideSource]) => {
       vm.runInContext(documentSource, context, {
         filename: "app/renderer/src/knowledge-document.js",
       });
@@ -391,6 +393,9 @@ function rendererHarness(personalTaskTrack = undefined) {
       });
       vm.runInContext(settingsSource, context, {
         filename: "app/renderer/src/settings.js",
+      });
+      vm.runInContext(guideSource, context, {
+        filename: "app/renderer/src/feature-guides.js",
       });
       vm.runInContext(source.replace(/\nbootstrap\(\);\s*$/, "\n"), context, {
         filename: "app/renderer/src/app.js",
@@ -7776,6 +7781,29 @@ test('a failed import rollback cannot resume autosave into a partially restored 
   assert.match(h.evaluate('transferStatus.textContent'), /暂停写入.*safe\/backup/);
   h.evaluate('save()'); await h.evaluate('flushSave()');
   assert.equal(writes, 0);
+});
+
+test("browser saves and reloads versioned guide preferences using the existing workspace cache", async () => {
+  const h = await rendererHarness();
+  const result = await h.evaluate(`(async () => {
+    const time = "2026-12-06T08:00:00.000Z";
+    LoopUiPreferences.update({
+      lastSeenAppVersion: "v0.2.117",
+      seenFeatureGuides: { "quick-force-complete": { version: "0.2.117", reason: "used", time } },
+      pendingFeatureGuides: ["quick-force-complete", "next-guide"],
+    });
+    const stored = await loadAppData();
+    return JSON.stringify({ hasWorkspace: stored.hasWorkspace,
+      guides: LoopFeatureGuideModel.normalizePreferences(stored.uiPreferences) });
+  })()`);
+  assert.deepEqual(JSON.parse(result), {
+    hasWorkspace: true,
+    guides: {
+      lastSeenAppVersion: "0.2.117",
+      seenFeatureGuides: { "quick-force-complete": { version: "0.2.117", reason: "used", time: "2026-12-06T08:00:00.000Z" } },
+      pendingFeatureGuides: ["next-guide"],
+    },
+  });
 });
 
 test('interaction preferences migrate from legacy cache but restored workspace values take precedence', async () => {
