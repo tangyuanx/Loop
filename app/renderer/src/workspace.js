@@ -1402,7 +1402,7 @@ function renderShellWorkspaceHead(task) {
   return `<header class="ws-task-head work-head">
     ${exampleBanner}
     <div class="ws-title-row">
-      <button class="ws-complete-check ${done ? "done" : ""}" type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}" aria-pressed="${done}" title="${done ? "已完成，点击恢复" : "完成任务"}">${done ? shellIcon("check") : ""}</button>
+      <button class="ws-complete-check ${done ? "done" : ""}" type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}" aria-pressed="${done}" ${taskCompletionAttributes(task, "detail")}>${done ? shellIcon("check") : ""}</button>
       ${renderShellTaskTitle(task)}
     </div>
     ${renderShellBrief(task, { dock: true })}

@@ -63,11 +63,16 @@ const {
 } = require("./data-continuity.cjs");
 
 const desktopIdentity = configureDesktopIdentity(app);
+// Development-only UI acceptance runs use an explicit, disposable profile.
+const hiddenUiTest = !app.isPackaged && process.argv.includes("--loop-ui-test-hidden");
+if (hiddenUiTest && !path.isAbsolute(process.env.LOOP_USER_DATA_DIR || "")) {
+  throw new Error("Hidden UI tests require an absolute LOOP_USER_DATA_DIR.");
+}
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) app.quit();
 app.on("second-instance", () => {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (hiddenUiTest || !mainWindow || mainWindow.isDestroyed()) return;
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
@@ -151,6 +156,7 @@ function createWindow() {
     ...windowChromeOptions(),
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
+      ...(hiddenUiTest ? { backgroundThrottling: false } : {}),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -169,6 +175,7 @@ function createWindow() {
 
   window.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
   window.once("ready-to-show", () => {
+    if (hiddenUiTest) return;
     window.show();
     if (isMac) void acknowledgeMacUpdate().catch(error =>
       console.error("Unable to confirm Mac update startup.", error.code));
@@ -883,7 +890,7 @@ function registerStorageHandlers() {
     void finishUpdateInstallPreparation(success === true);
   });
   ipcMain.handle("app:reveal-main", () => {
-    if (!mainWindow || mainWindow.isDestroyed()) return { success: false };
+    if (hiddenUiTest || !mainWindow || mainWindow.isDestroyed()) return { success: false };
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
@@ -1272,8 +1279,11 @@ app.whenReady().then(async () => {
   }
   if (workspaceProtection) dataMaintenance.begin("workspace-protection");
   if (isMac) {
-    app.setActivationPolicy("regular");
-    await app.dock.show();
+    if (hiddenUiTest) app.setActivationPolicy("accessory");
+    else {
+      app.setActivationPolicy("regular");
+      await app.dock.show();
+    }
   }
   registerStorageHandlers();
   automaticBackupController = createAutomaticBackupController({
@@ -1294,7 +1304,7 @@ app.whenReady().then(async () => {
   registerWindowChromeHandlers();
   pointerContinuity = createPointerContinuity({ app, ipcMain, screen, getMainWindow: () => mainWindow });
   pointerContinuity.register();
-  await pointerContinuity.start();
+  if (!hiddenUiTest) await pointerContinuity.start();
   todayWidgetController = createTodayWidgetController({
     app,
     BrowserWindow,
@@ -1303,6 +1313,7 @@ app.whenReady().then(async () => {
     screen,
     getMainWindow: () => mainWindow,
     ensureMainWindow: createWindow,
+    hiddenUiTest,
   });
   todayWidgetController.registerIpc();
   deadlineReminderController = createDeadlineReminderController({
@@ -1341,7 +1352,7 @@ app.whenReady().then(async () => {
   powerMonitor?.on?.("resume", () => void updateController?.checkOnActivity());
   createMenu();
   createWindow();
-  if (!workspaceProtection && workspaceUpgradeResult?.status === "warning" && workspaceUpgradeResult.fresh) {
+  if (!hiddenUiTest && !workspaceProtection && workspaceUpgradeResult?.status === "warning" && workspaceUpgradeResult.fresh) {
     void dialog.showMessageBox(mainWindow, {
       type: "warning",
       title: "升级自检",
@@ -1351,9 +1362,12 @@ app.whenReady().then(async () => {
       noLink: true,
     }).catch(() => {});
   }
-  await Promise.all([updateController.start(), todayWidgetController.start(), deadlineReminderController.start()]);
+  const startup = [todayWidgetController.start()];
+  if (!hiddenUiTest) startup.push(updateController.start(), deadlineReminderController.start());
+  await Promise.all(startup);
 
   app.on("activate", () => {
+    if (hiddenUiTest) return;
     if (!mainWindow || mainWindow.isDestroyed()) createWindow();
     else mainWindow.show();
     todayWidgetController?.applyAlwaysOnTop();
@@ -1369,7 +1383,7 @@ app.whenReady().then(async () => {
 });
 
 app.on("before-quit", (event) => {
-  if (!isQuitting && !updateInstallPrepared && requestRecoveryShutdown(event)) return;
+  if (!hiddenUiTest && !isQuitting && !updateInstallPrepared && requestRecoveryShutdown(event)) return;
   // Stop filesystem watchers as soon as shutdown begins. The window `closed`
   // event is a secondary cleanup path, not the lifecycle guarantee.
   knowledgeWatcher.closeAll();

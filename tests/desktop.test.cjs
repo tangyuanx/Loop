@@ -4467,7 +4467,7 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
   // the window coordination paths
   assert.match(preload, /revealMain: \(\) => ipcRenderer\.invoke\("app:reveal-main"\)/);
   assert.match(appMain, /ipcMain\.handle\("app:reveal-main", \(\) => \{[\s\S]*isMinimized\(\)\) mainWindow\.restore\(\)/);
-  assert.match(rendererApp, /personalTaskTrack\?\.window\?\.revealMain\?\.\(\)/);
+  assert.match(widgetMain, /\["CONCLUSION_REQUIRED", "FLOW_INCOMPLETE"\]\.includes\(result\?\.code\)\) await showMainWindow\(normalizedTaskId\)/);
   // reminder surfaces: row, status panel, help, labelled preview, settings row
   assert.match(desktopSource, /function desktopReminderStatusRow\(\)/);
   assert.match(desktopSource, /function desktopReminderStatusPanel\(trigger\)/);
@@ -4577,7 +4577,7 @@ test("missing conclusion highlights only the current task without locking task s
   assert.equal(result.active, "other");
   assert.match(result.promptedPage, /needs-attention/);
   assert.match(app, /function renderCompletionNotice/);
-  assert.match(app, /请先填写结论，再标记完成/);
+  assert.match(app, /请先填写结论，或在完成检查中直接完成/);
   assert.doesNotMatch(result.promptedPage, /conclusion-prompt/);
   assert.doesNotMatch(app, /function renderConclusionPrompt/);
   assert.doesNotMatch(app, /if \(state\.conclusionPromptTaskId\) \{/);
@@ -5419,7 +5419,8 @@ test("Today widget snapshot reuses the main Today ordering and next-step content
     return { focus, snapshot };
   })()`);
 
-  assert.deepEqual(result.snapshot.items, result.focus);
+  assert.deepEqual(result.snapshot.items.map(({ completionKind, ...item }) => item), result.focus);
+  assert.deepEqual(result.snapshot.items.map(item => item.completionKind), ["pending-nodes", "pending-nodes", "no-conclusion", "no-conclusion"]);
   assert.deepEqual(result.snapshot.items.slice(0, 2).map((item) => item.taskId), ["blocked", "high"]);
   assert.equal(result.snapshot.items.length, 4);
   assert.equal(result.snapshot.items[0].nextText, "解除阻塞");

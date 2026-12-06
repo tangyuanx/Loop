@@ -196,7 +196,7 @@
     const tabs = [["current", "当前阶段"], ["schedule", "全天安排"], ["queue", "任务队列"]];
     const body = ui.tab === "current" ? currentBody(view) : ui.tab === "schedule" ? scheduleBody(view) : queueBody(view);
     const footer = ui.tab === "current" && view.canAct && view.task
-      ? `${view.list.length > 1 ? `${btn("skip", "跳过一次")}${btn("defer", "移至末尾")}` : ""}${btn("block", "卡住")}${btn("complete", "完成并继续", true)}`
+      ? `${view.list.length > 1 ? `${btn("skip", "跳过一次")}${btn("defer", "移至末尾")}` : ""}${btn("block", "卡住")}${btn("complete", "完成并继续", true, taskCompletionKind(view.task) ? 'title="点击检查完成条件 · Shift+点击直接完成"' : "")}`
       : `${btn("import", "批量添加任务")}${btn("close", "完成")}`;
     dialog("工作与成长", `<div class="work15-tabbar">${tabs.map(([value, label]) => `<button type="button" data-work15="tab" data-tab="${value}" class="${ui.tab === value ? "active" : ""}" aria-pressed="${ui.tab === value}">${label}</button>`).join("")}<button class="text-button" type="button" data-work15="settings">导航设置</button></div><main class="work15-body">${body}${ui.actionError ? `<p class="work15-error" role="alert">${esc(ui.actionError)}</p>` : ""}</main>`, footer);
     syncPill();
@@ -377,21 +377,18 @@
     if (ui.panelOpen) openPanel();
   }
 
-  function complete() {
+  async function complete(button, force) {
     const data = snap(); if (!data) return;
     const view = phaseView(data);
     if (!view.canAct) return;
     const taskId = view.kind === "growth" ? data.activeGrowthTaskId : data.activeWorkTaskId;
     if (!taskId) return toast("当前没有可完成的任务");
-    const result = bridge.completeTask(taskId, view.kind);
-    if (!result.success) {
-      ui.actionError = result.code === "CONCLUSION_REQUIRED" ? "请先打开任务填写结论，再标记完成。"
-        : result.code === "FLOW_INCOMPLETE" ? "任务中仍有未完成节点，请先打开任务处理。" : "任务状态已变化，请重新选择。";
+    const result = await bridge.completeTask(taskId, view.kind, { trigger: button, force });
+    if (result.success || ["CONCLUSION_REQUIRED", "FLOW_INCOMPLETE"].includes(result.code)) return;
+    if (["STALE_TASK", "TASK_NOT_FOUND"].includes(result.code) && ui.panelOpen) {
+      ui.actionError = "任务状态已变化，请重新选择。";
       openPanel();
-      return;
     }
-    toast(result.nextTaskId ? "已完成，已顺移到下一项" : "已完成当前任务");
-    closePanel({ restoreFocus: false });
   }
 
   function choose(button) {
@@ -544,7 +541,7 @@
     } else if (action === "choose") choose(button);
     else if (action === "start-weekend") { bridge.setRuntime({ weekendStartedAt: now().toISOString() }); openPanel(); }
     else if (["skip", "defer", "block"].includes(action)) reorder(action);
-    else if (action === "complete") complete();
+    else if (action === "complete") void complete(button, event.shiftKey);
     else if (action === "recover") {
       const result = bridge.recoverTask(button.dataset.taskId);
       if (!result.success) ui.actionError = result.code === "BLOCKED_NODES" ? "任务中仍有卡住节点，请先打开任务处理。" : "任务状态已变化，无法恢复，请重新选择。";

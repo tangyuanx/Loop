@@ -2779,10 +2779,10 @@ function render() {
 
 function renderCompletionNotice() {
   if (state.tasks.some((item) => item.id === state.conclusionPromptTaskId)) {
-    return "请先填写结论，再标记完成";
+    return "请先填写结论，或在完成检查中直接完成";
   }
   if (state.tasks.some((item) => item.id === state.flowPromptTaskId)) {
-    return "请先完成处理流中的所有节点，再标记任务完成";
+    return "请先完成处理流中的所有节点，或在完成检查中强制完成";
   }
   return "";
 }
@@ -3229,7 +3229,7 @@ function renderTaskItem(task, displayOrder) {
     <div class="task-item task-row ${task.id === state.activeTaskId ? "selected active" : ""} ${task.status === "done" ? "done" : ""}" draggable="true" data-context="task" data-task-id="${escAttr(task.id)}" data-task-drag-target="${escAttr(task.id)}">
       <span class="task-sequence-action">
         <span class="task-sequence" aria-hidden="true">${displayOrder}</span>
-        <button class="task-check repository-complete ${task.status === "done" ? "is-checked" : ""}" type="button" title="${task.status === "done" ? "标记为未完成" : "标记为完成"}" aria-label="${task.status === "done" ? "标记为未完成" : "标记为完成"}" aria-pressed="${task.status === "done"}" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}"></button>
+        <button class="task-check repository-complete ${task.status === "done" ? "is-checked" : ""}" type="button" ${taskCompletionAttributes(task, "list")} aria-label="${task.status === "done" ? "标记为未完成" : "标记为完成"}" aria-pressed="${task.status === "done"}" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}"></button>
       </span>
       <span class="task-title-wrap row-title">
         <input class="task-title" placeholder="任务标题" aria-label="任务标题" data-edit-key="title" data-task-id="${escAttr(task.id)}" value="${escAttr(task.title)}" />
@@ -4101,10 +4101,12 @@ function renderContextMenu() {
     const task = state.tasks.find((item) => item.id === menu.taskId);
     if (!task) return "";
     const tags = normalizeTaskTags(task.tags);
+    const completionKind = taskCompletionKind(task);
     return `
       <div class="context-menu task-context-menu" role="menu" aria-label="${escAttr(task.title || "未命名任务")}的操作" style="left:${menu.x}px; top:${menu.y}px">
         <div class="context-menu-title">${esc(task.title || "未命名任务")}</div>
         <button type="button" role="menuitem" data-action="toggle-task-done" data-task-id="${escAttr(menu.taskId)}">${shellIcon(task.status === "done" ? "history" : "done")}<span>${task.status === "done" ? "标记为未完成" : "完成任务"}</span></button>
+        ${completionKind ? `<button type="button" role="menuitem" data-action="force-task-done" data-task-id="${escAttr(task.id)}">${shellIcon("done")}<span>${completionKind === "pending-nodes" ? "强制完成" : "直接完成（无结论）"}</span></button>` : ""}
         <hr role="separator" />
         <button type="button" role="menuitemcheckbox" aria-checked="${tags.today}" data-action="toggle-task-tag" data-task-id="${escAttr(menu.taskId)}" data-tag="today">${shellIcon("home")}<span>${tags.today ? "取消手动加入今日" : "加入今日"}</span>${tags.today ? shellIcon("check", "context-menu-check") : ""}</button>
         <button type="button" role="menuitemcheckbox" aria-checked="${tags.later}" data-action="toggle-task-tag" data-task-id="${escAttr(menu.taskId)}" data-tag="later">${shellIcon("later")}<span>${tags.later ? "取消稍后" : "标记稍后"}</span>${tags.later ? shellIcon("check", "context-menu-check") : ""}</button>
@@ -4615,24 +4617,13 @@ function advanceNavigationAfterCompletion(taskId) {
   return { kind, nextTaskId: next?.id || "" };
 }
 
-function completeTaskFromNavigation(taskId, kind) {
+function completeTaskFromNavigation(taskId, kind, { trigger, force } = {}) {
   const navigation = normalizeCurrentWorkNavigation();
   const runtimeKey = kind === "growth" ? "activeGrowthTaskId" : "activeWorkTaskId";
   if (navigation.runtime[runtimeKey] && navigation.runtime[runtimeKey] !== taskId) {
     return { success: false, code: "STALE_TASK" };
   }
-  const task = state.tasks.find((item) => item.id === taskId);
-  if (!task || task.status === "done") return { success: false, code: "TASK_NOT_FOUND" };
-  openTaskFromGlobalList(task.id);
-  const completion = toggleTaskDone(task.id);
-  if (task.status !== "done") {
-    render();
-    return { success: false, code: completion?.code || "CONCLUSION_REQUIRED", taskId: task.id };
-  }
-  const advanced = advanceNavigationAfterCompletion(task.id);
-  save();
-  render();
-  return { success: true, code: "COMPLETED", taskId: task.id, nextTaskId: advanced?.nextTaskId || "" };
+  return runTaskCompletion(taskId, { trigger, force, expectedDone: false });
 }
 
 function blockTaskFromNavigation(taskId, kind) {
@@ -5750,6 +5741,9 @@ function bindUpdateSettingsControls() {
 function bindActionDelegation() {
   if (bindActionDelegation.bound) return;
   bindActionDelegation.bound = true;
+  bindTaskCompletionHold((button) => {
+    void action(button.dataset, { currentTarget: button, shiftKey: true });
+  });
   document.addEventListener("click", (event) => {
     const element = event.target.closest?.("[data-action]");
     if (!element || element.dataset.actionBound === "1" || element.disabled === true) return;
@@ -8910,6 +8904,19 @@ async function pickEditorImageFile() {
  * @param {Event|null} event - Original DOM event, used for position calculations
  */
 async function action(data, event = null) {
+  if (["toggle-task-done", "calendar-complete-task", "force-task-done"].includes(data.action)) {
+    let trigger = event?.currentTarget?.closest?.("[data-action]") || event?.target?.closest?.("[data-action]");
+    const calendar = data.action === "calendar-complete-task";
+    if (state.contextMenu?.kind === "task") {
+      trigger = document.querySelector(`[data-complete-source="list"][data-task-id="${CSS.escape(data.taskId)}"]`) || taskContextMenuReturnFocus;
+    }
+    if (state.contextMenu) closeContextMenu();
+    if (!calendar) activateRepositoryTask(data.taskId);
+    return runTaskCompletion(data.taskId, {
+      trigger, force: data.action === "force-task-done" || (Boolean(trigger?.dataset.completeSource) && event?.shiftKey === true),
+      calendar,
+    });
+  }
   if (data.action === "open-task-list-menu") {
     openTaskListMenu(event?.currentTarget || event?.target?.closest?.('[data-action="open-task-list-menu"]'));
     return;
@@ -9402,19 +9409,6 @@ async function action(data, event = null) {
   }
   if (data.action === "select-node") {
     selectNodeForInspector(data.taskId, data.nodeId);
-  }
-  if (data.action === "toggle-task-done") {
-    activateRepositoryTask(data.taskId);
-    const wasDone = state.tasks.find((item) => item.id === data.taskId)?.status === "done";
-    const completedTask = state.tasks.find((item) => item.id === data.taskId);
-    const occurrence = completedTask?.recurrence?.lastCompletedOccurrence || "";
-    const context = typeof shellCaptureJourneyContext === "function" ? shellCaptureJourneyContext() : null;
-    toggleTaskDone(data.taskId);
-    const isDone = state.tasks.find((item) => item.id === data.taskId)?.status === "done";
-    if (!wasDone && isDone) {
-      advanceNavigationAfterCompletion(data.taskId);
-      if (typeof shellShowJourneyReceipt === "function") shellShowJourneyReceipt({ id: data.taskId, kind: "done", context, occurrence, date: loopTodayKey() });
-    }
   }
   if (data.action === "toggle-task-tag") toggleTaskTag(data.taskId, data.tag);
   if (data.action === "add-node") addNode(data.taskId, data.parentId || null);
@@ -10310,22 +10304,19 @@ async function deleteTask(taskId, { skipDraftPrompt = false, skipConfirm = false
 }
 
 /**
- * Toggle task done/undone status, updating all nodes accordingly.
- * @param {string} taskId - Task ID to toggle
+ * Toggle task status while preserving the processing flow.
  */
-function toggleTaskDone(taskId) {
+function toggleTaskDone(taskId, { force = false, trigger = document.activeElement, readiness } = {}) {
   const task = state.tasks.find((item) => item.id === taskId);
   if (!task) return { success: false, code: "TASK_NOT_FOUND" };
   if (task.status !== "done") {
-    const blocker = taskCompletionBlocker(task);
-    if (blocker) {
+    readiness ??= taskCompletionState(task);
+    const blocker = taskCompletionBlocker(task, readiness);
+    if (blocker && !force) {
       // keep the inline prompt state (the list still marks the task), then add
       // the Demo phase 17 readiness panel that links to the exact record.
       showCompletionNotice(taskId, blocker);
-      if (typeof shellCompletionReadiness === "function") shellCompletionReadiness(taskId, document.activeElement);
-      // Phase19: that panel lives in this window, so a minimized window must
-      // come back before the user can read it.
-      void window.personalTaskTrack?.window?.revealMain?.().catch(() => {});
+      if (typeof shellCompletionReadiness === "function") shellCompletionReadiness(taskId, trigger, readiness);
       return { success: false, code: blocker, taskId };
     }
   }
@@ -10346,10 +10337,112 @@ function toggleTaskDone(taskId) {
   return { success: true, code: task.status === "done" ? "COMPLETED" : "REOPENED", taskId };
 }
 
-function taskCompletionBlocker(task) {
-  if (!task.conclusion.trim()) return "CONCLUSION_REQUIRED";
-  if (flatten(task.nodes).some((node) => node.status !== "done")) return "FLOW_INCOMPLETE";
-  return "";
+function taskCompletionState(task) {
+  const nodes = flatten(task.nodes || []);
+  return {
+    missingConclusion: task.captureSource !== "today-widget" && !task.conclusion?.trim(),
+    remaining: nodes.filter((node) => node.status !== "done"),
+    nodeCount: nodes.length,
+  };
+}
+
+function taskCompletionBlocker(task, readiness = taskCompletionState(task)) {
+  if (readiness.missingConclusion) return "CONCLUSION_REQUIRED";
+  return readiness.remaining.length ? "FLOW_INCOMPLETE" : "";
+}
+
+function taskCompletionKind(task) {
+  if (task.status === "done") return "";
+  const readiness = taskCompletionState(task);
+  if (readiness.remaining.length) return "pending-nodes";
+  return readiness.missingConclusion ? "no-conclusion" : "";
+}
+
+function taskCompletionAttributes(task, source) {
+  const kind = taskCompletionKind(task);
+  const title = task.status === "done" ? "恢复任务"
+    : kind === "pending-nodes" ? "点击检查完成条件 · 长按或 Shift+点击强制完成"
+    : kind ? "点击检查完成条件 · 长按或 Shift+点击直接完成" : "完成任务";
+  return `data-complete-source="${source}" data-complete-kind="${kind}" title="${title}"${kind ? ` aria-description="${title}"` : ""} draggable="false"`;
+}
+
+const pendingTaskCompletions = new Set();
+
+async function runTaskCompletion(taskId, { trigger, force = false, calendar = false, widget = false, expectedDone } = {}) {
+  const task = state.tasks.find((item) => item.id === taskId);
+  const wasDone = task?.status === "done";
+  if (!task || (expectedDone !== undefined && expectedDone !== wasDone)) return { success: false, code: "TASK_NOT_FOUND" };
+  if (pendingTaskCompletions.has(taskId)) return { success: false, code: "BUSY" };
+  if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) {
+    showWorkspaceError("暂时无法保存任务，请稍后重试。");
+    return { success: false, code: "SAVE_FAILED" };
+  }
+
+  const context = !widget && !wasDone ? shellCaptureJourneyContext() : null;
+  const before = { status: task.status, resolvedAt: task.resolvedAt, updatedAt: task.updatedAt,
+    occurrence: task.recurrence?.lastCompletedOccurrence || "" };
+  const readiness = wasDone ? null : taskCompletionState(task);
+  const blocker = readiness && taskCompletionBlocker(task, readiness);
+  if (widget && blocker && !force) {
+    openTaskFromGlobalList(taskId);
+    render();
+    const target = CSS.escape(taskId);
+    trigger = document.querySelector(`[data-complete-source="detail"][data-task-id="${target}"]`)
+      || document.querySelector(`.task-select[data-task-id="${target}"]`);
+  }
+  const result = toggleTaskDone(taskId, { trigger, force, readiness });
+  if (!result.success) {
+    render();
+    return result;
+  }
+
+  const readinessAction = document.querySelector('#overlay .journey17-ready [data-journey17="force"]');
+  if (readinessAction?.dataset.record === taskId || trigger?.closest?.(".work15-dialog")) {
+    shellCloseOverlay({ restoreFocus: false });
+  }
+  const after = { status: task.status, resolvedAt: task.resolvedAt, updatedAt: task.updatedAt,
+    occurrence: task.recurrence.lastCompletedOccurrence };
+  const restore = (undo = false) => {
+    if (!state.tasks.includes(task) || task.status !== after.status || task.resolvedAt !== after.resolvedAt
+        || task.recurrence.lastCompletedOccurrence !== after.occurrence) return false;
+    task.status = before.status;
+    task.resolvedAt = before.resolvedAt;
+    task.recurrence.lastCompletedOccurrence = before.occurrence;
+    if (undo || task.updatedAt === after.updatedAt) task.updatedAt = undo ? now() : before.updatedAt;
+    return true;
+  };
+
+  pendingTaskCompletions.add(taskId);
+  let saved = false;
+  try {
+    save();
+    saved = await flushSave();
+  } catch {
+    // Browser storage may throw synchronously. The desktop flush reports its own errors.
+  } finally {
+    pendingTaskCompletions.delete(taskId);
+  }
+  if (!saved) {
+    if (restore()) {
+      try { save(); } catch { /* The save indicator records the failure. */ }
+    }
+    showWorkspaceError("任务状态保存失败，请重试。");
+    render();
+    return { success: false, code: "SAVE_FAILED" };
+  }
+
+  const detail = { missingConclusion: Boolean(readiness?.missingConclusion), pendingCount: readiness?.remaining.length || 0 };
+  const advanced = !wasDone && task.status === "done" && state.tasks.includes(task) && advanceNavigationAfterCompletion(taskId);
+  if (advanced) save();
+  if (context && task.status === "done") {
+    shellShowJourneyReceipt({ id: taskId, kind: "done", context, detail, restore, date: loopTodayKey() });
+  } else if (calendar && wasDone) {
+    shellTemporalFeedback("已恢复任务", () => restore(true));
+    render();
+  } else {
+    render();
+  }
+  return { ...result, ...detail, nextTaskId: advanced?.nextTaskId || "" };
 }
 
 function showCompletionNotice(taskId, code) {
@@ -11032,6 +11125,7 @@ function todayQuickCaptureItems() {
       updatedAt: task.updatedAt,
       resolvedAt: task.resolvedAt || "",
       status: task.status,
+      completionKind: taskCompletionKind(task),
     }));
 }
 
@@ -11229,6 +11323,7 @@ function todayWidgetSnapshot(appearance = todayWidgetAppearance()) {
       deadlineDate: task.deadlineAt ? localDateKey(task.deadlineAt) : "",
       deadlineSection,
       canUnpin: canUnpinTaskToday(task, at),
+      completionKind: taskCompletionKind(task),
       kind,
     })),
     quickCaptures,
@@ -11405,32 +11500,9 @@ async function initializeTodayWidgetBridge() {
     openTaskFromGlobalList(taskId);
     render();
   });
-  unsubscribeTodayWidgetCompletion = desktopTodayWidget.onCompleteRequest(({ requestId, taskId, reopen } = {}) => {
-    void respondToWidgetRequest(requestId, desktopTodayWidget.respondCompletion, () => {
-      const task = state.tasks.find((item) => item.id === taskId);
-      if (!task) {
-        return { success: false, code: "TASK_NOT_FOUND" };
-      }
-      const wasDone = task.status === "done";
-      if (wasDone !== (reopen === true)) return { success: false, code: "TASK_NOT_FOUND" };
-      let completion = null;
-      if (task.captureSource === "today-widget" && task.status !== "done" && !task.conclusion.trim()) {
-        task.status = "done";
-        task.resolvedAt = now();
-        task.updatedAt = now();
-        save();
-        completion = { success: true, code: "COMPLETED", taskId };
-      } else {
-        openTaskFromGlobalList(taskId);
-        completion = toggleTaskDone(taskId);
-      }
-      if (completion?.success) {
-        save();
-        if (!wasDone) advanceNavigationAfterCompletion(taskId);
-      }
-      render();
-      return completion;
-    });
+  unsubscribeTodayWidgetCompletion = desktopTodayWidget.onCompleteRequest(({ requestId, taskId, reopen, force } = {}) => {
+    void respondToWidgetRequest(requestId, desktopTodayWidget.respondCompletion,
+      () => runTaskCompletion(taskId, { widget: true, force: force === true, expectedDone: reopen === true }));
   });
   unsubscribeTodayWidgetCreateTask = desktopTodayWidget.onCreateTaskRequest?.(({ requestId, title, description, addToToday } = {}) => {
     void respondToWidgetRequest(requestId, desktopTodayWidget.respondMutation,

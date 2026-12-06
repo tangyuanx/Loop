@@ -15,7 +15,9 @@ async function launchRepository(data, name = 'repository', executablePath = '', 
   delete env.ELECTRON_RUN_AS_NODE;
   let app;
   try {
-    const args = executablePath ? launchArgs : [...launchArgs, root];
+    const hidden = env.LOOP_UI_TEST_HIDDEN === "1";
+    assert.ok(!hidden || !executablePath, "Hidden UI testing uses the development entry");
+    const args = executablePath ? launchArgs : [...launchArgs, root, ...(hidden ? ["--loop-ui-test-hidden"] : [])];
     app = await electron.launch({ executablePath: executablePath || require('electron'), args, cwd: root, env });
     const deadline = Date.now() + 15000;
     let page;
@@ -27,6 +29,9 @@ async function launchRepository(data, name = 'repository', executablePath = '', 
     page.setDefaultTimeout(10000);
     await page.locator('.app').waitFor();
     assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
+    if (hidden) assert.equal(await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().every(window => !window.isVisible() && !window.isFocused())), true,
+    'background mode keeps the Electron windows hidden and unfocused');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     return { app, page, profile, errors, async close() { await app.close(); await fs.rm(profile, { recursive: true, force: true }); } };

@@ -92,22 +92,25 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     await tab('current');
     await page.locator('[data-work15="complete"]').click();
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'a').status), 'done');
-    assert.notEqual(await page.evaluate(() => state.workNavigation.runtime.activeWorkTaskId), 'a');
+    await page.waitForFunction(() => state.workNavigation.runtime.activeWorkTaskId !== 'a');
     await open();
-    // A failed completion stays visible and actionable, without a transient error.
+    // Navigation uses the same actionable check as the other completion controls.
     await page.locator('[data-work15="complete"]').click();
-    assert.match(await page.locator('.work15-error[role="alert"]').innerText(), /填写结论/);
+    const readiness = page.locator('.journey17-ready');
+    assert.match(await readiness.innerText(), /还未记录结论/);
+    await readiness.locator('[data-action="close-dialog"]').click();
+    await open();
     await page.evaluate(() => {
       const t = state.tasks.find(t => t.id === state.workNavigation.runtime.activeWorkTaskId);
       t.conclusion = '临时验证结论'; t.nodes = [makeNode(t.id, null, 1)];
     });
     await page.locator('[data-work15="complete"]').click();
-    assert.match(await page.locator('.work15-error[role="alert"]').innerText(), /未完成节点/);
+    assert.match(await readiness.innerText(), /1 个节点未完成/);
     await page.evaluate(() => {
       const t = state.tasks.find(t => t.id === state.workNavigation.runtime.activeWorkTaskId);
       t.conclusion = ''; t.nodes = [];
     });
-    await page.locator('[data-work15="close"]').click(); await settle(page);
+    await readiness.locator('[data-action="close-dialog"]').click(); await settle(page);
     assert.equal(await page.evaluate(() => document.activeElement.matches('.work15-pill')), true);
     await page.evaluate(() => {
       state.workNavigation.config.work.autoAdvance = false;
@@ -115,7 +118,7 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
       LoopWorkNavigationBridge.setRuntime({ activeWorkTaskId: 'b', workAdvancePaused: false });
     });
     await open(); await tab('current'); await page.locator('[data-work15="complete"]').click();
-    assert.equal(await page.evaluate(() => state.workNavigation.runtime.workAdvancePaused), true);
+    await page.waitForFunction(() => state.workNavigation.runtime.workAdvancePaused === true);
     await open();
     assert.match(await page.locator('.work15-current h3').innerText(), /选择任务继续/);
     await tab('queue'); await page.locator('[data-work15="kind"][data-kind="work"]').click();

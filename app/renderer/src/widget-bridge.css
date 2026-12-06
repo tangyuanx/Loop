@@ -32,6 +32,8 @@ html, body {
 #toast {
   position: absolute;
   left: 50%;
+  width: max-content;
+  max-width: min(300px, calc(100% - 2 * var(--widget-pad-x)));
   bottom: calc(var(--widget-pad-bottom) - 4px);
   transform: translateX(-50%);
   z-index: 20;
@@ -43,5 +45,4 @@ html, body {
   left: auto;
   bottom: auto;
   transform: none;
-  max-width: 300px;
 }

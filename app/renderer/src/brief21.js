@@ -60,7 +60,7 @@ function brief21FoldedPreview(task) {
   const conclusion = String(task.conclusion || "").trim();
   return conclusion
     ? `<button class="brief-preview" type="button" data-act="focus-concl" title="点击展开并编辑结论"><b>结论</b>${esc(conclusion.split(/\r?\n/)[0])}</button>`
-    : '<button class="bwarn" type="button" data-act="focus-concl" title="点击展开并补充任务结论">缺结论 · 去补写</button>';
+    : `<button class="brief-missing-conclusion${task.status === "done" ? "" : " is-needed"}" type="button" data-act="focus-concl" title="点击展开并补充任务结论">${task.status === "done" ? "未填结论 · 补写" : "缺结论 · 去补写"}</button>`;
 }
 
 renderShellBrief = function brief21Brief(task, { dock = false } = {}) {

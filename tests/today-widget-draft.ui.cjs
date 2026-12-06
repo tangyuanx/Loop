@@ -21,7 +21,7 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
     delete env.ELECTRON_RUN_AS_NODE;
     app = await electron.launch({
       executablePath: require("electron"),
-      args: [repository],
+      args: [repository, ...(env.LOOP_UI_TEST_HIDDEN === "1" ? ["--loop-ui-test-hidden"] : [])],
       cwd: repository,
       env,
     });
@@ -43,6 +43,8 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
     await widget.locator(".today-widget").waitFor();
     await widget.locator("#widget-capture").waitFor();
     assert.equal(await app.evaluate(({ app }) => app.getPath("userData")), profile);
+    if (env.LOOP_UI_TEST_HIDDEN === "1") assert.equal(await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().every(window => !window.isVisible() && !window.isFocused())), true);
 
     const readDraft = () => widget.evaluate(() => document.querySelector("#widget-capture").value);
     const storeDraft = (draft) => main.evaluate(

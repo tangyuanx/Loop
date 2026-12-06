@@ -582,12 +582,11 @@ function shellJourneyRevealTask(taskId) {
 }
 
 /** Demo phase 17: the readiness panel shown before a blocked completion. */
-function shellCompletionReadiness(taskId, trigger) {
+function shellCompletionReadiness(taskId, trigger, readiness) {
   const task = state.tasks.find((item) => item.id === taskId);
   if (!task) return;
-  const quick = task.captureSource === "today-widget";
-  const remaining = flatten(task.nodes).filter((node) => node.status !== "done");
-  const hasConclusion = quick || Boolean(task.conclusion.trim());
+  const { missingConclusion, remaining, nodeCount } = readiness ?? taskCompletionState(task);
+  const hasConclusion = !missingConclusion;
   const missing = Number(!hasConclusion) + Number(Boolean(remaining.length));
   const surface = shellMountSurface(
     `<section class="surface-popover entry16-panel journey17-ready" role="dialog" aria-modal="true" aria-labelledby="journey17-ready-title">
@@ -595,21 +594,26 @@ function shellCompletionReadiness(taskId, trigger) {
       <p class="journey17-task-name">${esc(task.title || "未命名任务")}</p>
       <ul class="journey17-checks">
         <li class="${hasConclusion ? "ready" : ""}">${shellIcon(hasConclusion ? "check" : "info")}
-          <span><strong>处理结论</strong><small>${hasConclusion ? "已记录" : "还未记录结论"}</small></span>
+          <span><strong>处理结论</strong><small>${missingConclusion ? "还未记录结论" : task.captureSource === "today-widget" && !task.conclusion.trim() ? "速记无需结论" : "已记录"}</small></span>
         </li>
         <li class="${remaining.length ? "" : "ready"}">${shellIcon(remaining.length ? "info" : "check")}
-          <span><strong>处理流</strong><small>${remaining.length ? `${remaining.length} 个节点未完成` : flatten(task.nodes).length ? "所有节点已完成" : "暂无处理节点"}</small></span>
+          <span><strong>处理流</strong><small>${remaining.length ? `${remaining.length} 个节点未完成` : nodeCount ? "所有节点已完成" : "暂无处理节点"}</small></span>
         </li>
       </ul>
+      ${remaining.length ? '<p class="journey17-ready-hint">强制完成将跳过未完成的节点，保留原有进度。</p>' : ""}
       <footer>
         ${!hasConclusion && remaining.length ? `<button type="button" class="button" data-journey17="node" data-record="${escAttr(task.id)}" data-next-node="${escAttr(remaining[0].id)}">查看未完成节点</button>` : ""}
+        <button type="button" class="button" data-journey17="force" data-record="${escAttr(task.id)}">${remaining.length ? "强制完成" : "无需结论，直接完成"}</button>
         ${hasConclusion
           ? `<button type="button" class="button primary" data-journey17="node" data-record="${escAttr(task.id)}" data-next-node="${escAttr(remaining[0]?.id || "")}">查看未完成节点</button>`
           : `<button type="button" class="button primary" data-journey17="conclusion" data-record="${escAttr(task.id)}">去写结论</button>`}
       </footer>
-    </section>`, trigger, 324);
-  if (trigger?.hasAttribute("data-action")) {
-    surface?.setAttribute("data-return-focus", `[data-action="toggle-task-done"][data-task-id="${task.id}"]`);
+      <p class="journey17-ready-hint">也可长按完成圆环，或按住 Shift 点击。</p>
+    </section>`, trigger, 344);
+  if (trigger?.dataset.completeSource && surface) {
+    surface.dataset.returnFocus = `[data-complete-source="${trigger.dataset.completeSource}"][data-task-id="${CSS.escape(task.id)}"]`;
+  } else if (trigger?.matches?.('[data-work15="complete"]') && surface) {
+    surface.dataset.returnFocus = ".work15-pill";
   }
   surface?.querySelector(".primary")?.focus({ preventScroll: true });
 }
@@ -633,17 +637,22 @@ function renderShellJourneyReceipt() {
   }
   const quick = task.captureSource === "today-widget";
   const completed = receipt.kind === "done";
+  const completion = receipt.detail || { missingConclusion: false, pendingCount: 0 };
   const actions = completed
-    ? `<button type="button" data-journey17="result">查看结果</button><button type="button" data-journey17="review">查看回顾</button><button type="button" data-journey17="undo">撤销</button>`
+    ? `${completion.missingConclusion && !task.conclusion.trim()
+      ? `<button type="button" data-journey17="conclusion" data-record="${escAttr(task.id)}">补充结论</button>`
+      : !completion.pendingCount ? '<button type="button" data-journey17="result">查看结果</button>' : ""}
+      ${!completion.pendingCount ? '<button type="button" data-journey17="review">查看回顾</button>' : ""}
+      <button type="button" data-journey17="undo">撤销</button>`
     : `${!quick && isTaskScheduledForToday(task) ? '<button type="button" data-journey17="today">查看今日</button>' : ""}${task.deadlineAt ? '<button type="button" data-journey17="calendar">查看日历</button>' : ""}`;
   const detail = completed
-    ? task.recurrence?.frequency !== "none"
+    ? completion.pendingCount ? "原有节点进度已保留" : task.recurrence?.frequency !== "none"
       ? "本次已完成 · 下个周期会重新进入今日"
-      : "结论与处理过程已保留"
+      : "处理过程已保留"
     : quick
       ? "速记已保留"
       : `${shellGroupTitle(task.groupId)}${task.deadlineAt ? ` · ${shellDisplayDate(localDateKey(task.deadlineAt))} 截止` : ""}`;
-  const message = `${completed ? "已完成" : "已创建"} · ${task.title || "未命名任务"}`;
+  const message = `${completed ? taskCompletionMessage(completion) : "已创建"} · ${task.title || "未命名任务"}`;
   return `<span class="workspace-feedback-message" title="${escAttr(`${message} · ${detail}`)}">${shellIcon(completed ? "check" : "plus")}<span>${esc(message)}</span></span><div class="workspace-feedback-actions">${actions}</div>`;
 }
 
@@ -662,6 +671,10 @@ function shellJourneyAction(action, trigger) {
   if (action === "dismiss") {
     shellClearJourneyReceipt();
     render();
+    return true;
+  }
+  if (action === "force") {
+    void runTaskCompletion(trigger.dataset.record, { force: true, expectedDone: false });
     return true;
   }
   if (action === "conclusion" || action === "node") {
@@ -734,15 +747,13 @@ function shellJourneyAction(action, trigger) {
   }
   if (action === "undo") {
     shellClearJourneyReceipt();
-    if (task.status === "done") {
-      toggleTaskDone(task.id);
-      if (task.recurrence && receipt.occurrence !== undefined) task.recurrence.lastCompletedOccurrence = receipt.occurrence;
+    if (receipt.restore?.(true)) {
       shellRestoreJourneyContext(receipt.context);
-      shellToast("已撤销完成，处理内容保留");
-    } else {
-      render();
-      shellToast("任务已恢复");
-    }
+      save();
+      void flushSave().then(saved => {
+        if (saved) shellToast("已撤销完成，处理内容保留");
+      });
+    } else render();
     return true;
   }
   return true;
@@ -2591,24 +2602,6 @@ function shellTemporalAction(data, trigger) {
         shellRescheduleTask(task, loopTodayKey(), { message: "已顺延到今天" });
       }
       return true;
-    case "calendar-complete-task": {
-      if (!task) return true;
-      const before = { status: task.status, resolvedAt: task.resolvedAt, recurrence: task.recurrence };
-      const result = toggleTaskDone(task.id);
-      if (!result.success) return true;
-      const occurrence = task.recurrence.lastCompletedOccurrence;
-      const { status, resolvedAt } = task;
-      shellTemporalFeedback(status === "done" ? "已完成任务" : "已恢复任务", () => {
-        if (shellTemporalTask(task.id) !== task || task.status !== status || task.resolvedAt !== resolvedAt
-            || normalizeTaskRecurrence(task.recurrence).lastCompletedOccurrence !== occurrence) return false;
-        task.status = before.status;
-        task.resolvedAt = before.resolvedAt;
-        task.recurrence = { ...task.recurrence, lastCompletedOccurrence: normalizeTaskRecurrence(before.recurrence).lastCompletedOccurrence };
-        task.updatedAt = now();
-        return true;
-      });
-      return true;
-    }
     case "undo-temporal-change":
       if (shellTemporalUndo?.()) save();
       clearWorkspaceFeedback("temporal-change");

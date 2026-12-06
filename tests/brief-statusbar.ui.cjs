@@ -73,7 +73,7 @@ const { launchRepository, resizeRepositoryWindow, task } = require("./electron-u
         brief21SetOpen("brief", false);
         render();
       }, theme);
-      const warning = page.locator(".brief-h .bwarn");
+      const warning = page.locator(".brief-h .brief-missing-conclusion");
       assert.equal(await warning.textContent(), "缺结论 · 去补写");
       await shot(theme + "-brief-missing", page.locator(".brief-h"));
       await warning.click();
@@ -200,6 +200,7 @@ const { launchRepository, resizeRepositoryWindow, task } = require("./electron-u
     assert.equal(await bar.count(), 1);
     await page.locator('[data-task-row="quick"] .task-select').click();
     assert.equal(await bar.count(), 1);
+    await bar.locator("[data-quick-word-count]").waitFor();
     assert.match(await bar.locator(".keys").innerText(), /字/);
     await page.evaluate(() => { state.activeTaskId = null; state.searchOpen = true; state.query = "无匹配状态栏测试"; render(); });
     await page.locator(".workspace-empty").waitFor();

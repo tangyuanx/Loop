@@ -50,9 +50,9 @@ function shellCalendarDragAttrs(task, draggable = true) {
   return `draggable="${draggable}" data-cal-task="${escAttr(task.id)}"`;
 }
 
-function shellCalendarCompleteButton(task) {
+function shellCalendarCompleteButton(task, source = "agenda") {
   const done = task.status === "done";
-  return `<button class="tcheck ${done ? "is-done" : ""}" type="button" data-action="calendar-complete-task" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}：${escAttr(task.title)}" aria-pressed="${done}">${shellIcon("check")}</button>`;
+  return `<button class="tcheck ${done ? "is-done" : ""}" type="button" data-action="calendar-complete-task" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}：${escAttr(task.title)}" aria-pressed="${done}" ${taskCompletionAttributes(task, source)}>${shellIcon("check")}</button>`;
 }
 
 function shellCalendarEntry(task, occurrence, week, now) {
@@ -63,7 +63,7 @@ function shellCalendarEntry(task, occurrence, week, now) {
   if (!week) return `<button class="cal-ev ${tone}" type="button" ${attrs} title="${escAttr(task.title)}"><span>${esc(task.title)}</span>${icon}</button>`;
   const pending = shellNodeList(task).filter(node => node.status === "review").length;
   return `<div class="cal-wcard ${tone}" role="button" tabindex="0" ${attrs}>
-    <div class="cal-wcard-top">${occurrence ? icon : shellCalendarCompleteButton(task)}<span>${esc(task.title)}</span></div>
+    <div class="cal-wcard-top">${occurrence ? icon : shellCalendarCompleteButton(task, "calendar-week")}<span>${esc(task.title)}</span></div>
     <div class="cal-wcard-meta"><span class="cal-wcard-group">${esc(shellGroupTitle(task.groupId))}</span>
       ${tone === "is-overdue" ? '<span class="cal-overdue">逾期</span>' : ""}${pending ? `<span class="cal-pending">${pending} 待确认</span>` : ""}${occurrence ? "" : icon}</div>
   </div>`;

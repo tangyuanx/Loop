@@ -109,10 +109,12 @@
       if (Number.isFinite(date.getTime())) dateLabel = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(date);
     }
     const label = done ? "标为未完成" : quick ? "完成速记" : "完成任务";
+    const completionKind = done ? "" : item.completionKind || "";
+    const completionTip = completionKind ? "点击检查完成条件 · 长按或 Shift+点击完成" : label;
     const open = `<button class="wg-icon" data-widget-open="${id}" aria-label="在主窗口打开：${title}" title="在主窗口打开">${icon("arrow")}</button>`;
     return `<li class="wg-row ${overdue ? "is-over" : ""} ${done ? "done" : ""} ${active ? "current" : ""} ${editing ? "is-editing" : ""}" ${done || through ? "" : `data-widget-row="${id}"`}>
       ${!done && !through ? `<button class="wg-grip" data-widget-drag="${id}" aria-label="调整顺序：${title}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="拖动排序 · Alt+↑ / ↓">${gripIcon}</button>` : ""}
-      ${through ? '<span class="tcheck"></span>' : `<button class="${quick ? "wg-qicon" : "tcheck"}" data-complete-task="${id}" ${done ? 'data-reopen="true"' : ""} aria-label="${label}：${title}" title="${label}">${quick ? `<span class="note-icon">${icon("note")}</span><span class="completion-icon">${icon("check")}</span>` : icon("check")}</button>`}
+      ${through ? '<span class="tcheck"></span>' : `<button class="${quick ? "wg-qicon" : "tcheck"}" data-complete-task="${id}" ${done ? 'data-reopen="true"' : ""} aria-label="${label}：${title}" title="${completionTip}" data-complete-source="widget" data-complete-kind="${esc(completionKind)}" draggable="false"${completionKind ? ` aria-description="${completionTip}"` : ""}>${quick ? `<span class="note-icon">${icon("note")}</span><span class="completion-icon">${icon("check")}</span>` : icon("check")}</button>`}
       ${editing
         ? `<input class="wg-edit-in" id="widget-title-input" data-widget-id="${id}" aria-label="修改记录标题" maxlength="240" value="${esc(editDraft)}">`
         : done || through
@@ -983,7 +985,7 @@
 
   host.addEventListener("focusin", () => setTextEditing(hasActiveTextEditor()));
 
-  async function completeTask(taskId, reopen) {
+  async function completeTask(taskId, reopen, force = false) {
     if (completingTaskId) return;
     const item = reopen ? snapshot.completedItems.find((entry) => entry.taskId === taskId) : findItem(taskId);
     if (!item) return;
@@ -991,7 +993,7 @@
     const rowEl = host.querySelector('[data-widget-row="' + CSS.escape(String(taskId)) + '"]');
     rowEl?.classList.add("is-completing");
     let result;
-    try { result = await bridge.completeTask({ taskId, reopen }); }
+    try { result = await bridge.completeTask({ taskId, reopen, force }); }
     catch { result = { success: false }; }
     completingTaskId = "";
     rowEl?.classList.remove("is-completing");
@@ -1001,7 +1003,7 @@
       applySnapshot(next);
     }
     if (result?.success) {
-      showToast(reopen ? `已重新打开「${item.title}」` : `已完成「${item.title}」`);
+      showToast(reopen ? `已重新打开「${item.title}」` : `${taskCompletionMessage(result)}「${item.title}」`);
       return;
     }
     if (result?.code === "CONCLUSION_REQUIRED") showToast("请先补充结论，已在主窗口打开该任务");
@@ -1010,12 +1012,13 @@
     render();
   }
 
+  bindTaskCompletionHold((button) => void completeTask(button.dataset.completeTask, false, true));
   document.addEventListener("click", (event) => {
     const check = event.target.closest("[data-complete-task]");
     if (!check) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    void completeTask(check.dataset.completeTask, check.dataset.reopen === "true");
+    void completeTask(check.dataset.completeTask, check.dataset.reopen === "true", event.shiftKey);
   }, true);
 
   // ---------- bridge wiring ----------

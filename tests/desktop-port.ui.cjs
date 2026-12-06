@@ -187,7 +187,7 @@ async function main() {
     await tab('notes').click();
     await row.waitFor({ state: 'hidden' });
     assert.ok((await brief.boundingBox()).height <= 36);
-    assert.equal(await brief.locator('.bwarn').isVisible(), true);
+    assert.equal(await brief.locator('.brief-missing-conclusion').isVisible(), true);
     await toggle.click();
     await row.waitFor();
     await toggle.click();
@@ -249,7 +249,7 @@ async function main() {
 
       await tab('notes').click();
       await page.waitForFunction(() => knowledgeCurrentEntry()?.view);
-      const centers = await brief.locator('.brief21-toggle > span, .brief21-meter, .bwarn').evaluateAll(labels => labels.map(label => {
+      const centers = await brief.locator('.brief21-toggle > span, .brief21-meter, .brief-missing-conclusion').evaluateAll(labels => labels.map(label => {
         const rect = label.getBoundingClientRect();
         return rect.top + rect.height / 2;
       }));

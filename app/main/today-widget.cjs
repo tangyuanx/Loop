@@ -180,7 +180,7 @@ async function writeTodayWidgetPreferences(userDataPath, value) {
   return preferences;
 }
 
-function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMain, screen, getMainWindow, ensureMainWindow }) {
+function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMain, screen, getMainWindow, ensureMainWindow, hiddenUiTest = false }) {
   let preferences = { ...DEFAULT_PREFERENCES };
   let widgetWindow = null;
   let surfaceWindow = null;
@@ -355,6 +355,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
   }
 
   function applyAlwaysOnTop() {
+    if (hiddenUiTest) return;
     // A topmost or NSPanel-level widget can cover native IME candidates. While
     // text is being edited, keep this focused window at the normal OS level;
     // the system input-method panel can then render above it.
@@ -431,7 +432,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
       fullscreenable: false,
       skipTaskbar: true,
       type: process.platform === "darwin" ? "panel" : undefined,
-      alwaysOnTop: preferences.alwaysOnTop,
+      alwaysOnTop: !hiddenUiTest && preferences.alwaysOnTop,
       title: "今日任务",
       webPreferences: {
         preload: path.join(__dirname, "preload.cjs"),
@@ -501,7 +502,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     firstFitPending = false;
     if (!widgetWindow || widgetWindow.isDestroyed() || !preferences.visible) return;
     applyClickThrough();
-    widgetWindow.showInactive();
+    if (!hiddenUiTest) widgetWindow.showInactive();
     applyAlwaysOnTop();
   }
 
@@ -514,9 +515,11 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
 
   async function showMainWindow(taskId = "") {
     const window = await waitForMainWindow();
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
+    if (!hiddenUiTest) {
+      if (window.isMinimized()) window.restore();
+      window.show();
+      window.focus();
+    }
     window.webContents.send("today-widget:open-task", { taskId: normalizeTaskId(taskId) });
     return { success: true };
   }
@@ -534,7 +537,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     if (firstFitPending) {
       clearTimeout(showFallbackTimer);
       showFallbackTimer = setTimeout(revealWidgetWindow, 600);
-    } else {
+    } else if (!hiddenUiTest) {
       window.showInactive();
     }
     applyAlwaysOnTop();
@@ -679,7 +682,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     });
   }
 
-  async function requestCompletion(taskId, reopen = false) {
+  async function requestCompletion(taskId, reopen = false, force = false) {
     const normalizedTaskId = normalizeTaskId(taskId);
     if (!normalizedTaskId) return { success: false, code: "TASK_NOT_FOUND" };
     const mainWindow = await waitForMainWindow();
@@ -690,7 +693,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
         resolve({ success: false, code: "TIMEOUT" });
       }, 5000);
       pendingCompletions.set(requestId, { resolve, timer });
-      mainWindow.webContents.send("today-widget:complete-request", { requestId, taskId: normalizedTaskId, reopen });
+      mainWindow.webContents.send("today-widget:complete-request", { requestId, taskId: normalizedTaskId, reopen, force });
     }).then(async (result) => {
       if (["CONCLUSION_REQUIRED", "FLOW_INCOMPLETE"].includes(result?.code)) await showMainWindow(normalizedTaskId);
       return result;
@@ -706,7 +709,9 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     pendingCompletions.delete(requestId);
     pending.resolve({
       success: value?.success === true,
-      code: ["COMPLETED", "REOPENED", "CONCLUSION_REQUIRED", "FLOW_INCOMPLETE", "TASK_NOT_FOUND"].includes(value?.code) ? value.code : "TASK_NOT_FOUND",
+      code: ["COMPLETED", "REOPENED", "CONCLUSION_REQUIRED", "FLOW_INCOMPLETE", "TASK_NOT_FOUND", "SAVE_FAILED", "BUSY"].includes(value?.code) ? value.code : "TASK_NOT_FOUND",
+      missingConclusion: value?.missingConclusion === true,
+      pendingCount: Math.max(0, Math.floor(Number(value?.pendingCount) || 0)),
     });
   }
 
@@ -863,7 +868,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
       // A panel shows over the app without activating it, so opening the widget
       // settings never raises the main window.
       type: process.platform === "darwin" ? "panel" : undefined,
-      alwaysOnTop: preferences.alwaysOnTop,
+      alwaysOnTop: !hiddenUiTest && preferences.alwaysOnTop,
       title: "浮窗面板",
       webPreferences: {
         preload: path.join(__dirname, "preload.cjs"),
@@ -937,6 +942,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     window.setBounds(bounds, false);
     applyAlwaysOnTop();
     const reveal = () => {
+      if (hiddenUiTest) return;
       openingSurface = true;
       try { window.show(); window.focus(); applyAlwaysOnTop(); }
       finally { openingSurface = false; }
@@ -977,7 +983,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     // Hiding the panel hands activation back to the widget window; the focus
     // target is only meaningful once that window is key again.
     if (restoreFocus && widgetWindow && !widgetWindow.isDestroyed() && preferences.visible) {
-      widgetWindow.focus();
+      if (!hiddenUiTest) widgetWindow.focus();
       setTimeout(() => { if (generation === surfaceGeneration) notifyWidgetSurface("", { returnFocus, reason }); }, 30);
     } else {
       notifyWidgetSurface("", { returnFocus, reason });
@@ -1115,7 +1121,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
       ? showMainWindow(taskId)
       : rejectUnknownSender("today-widget:open-main")));
     ipcMain.handle("today-widget:complete-task", (event, value) => (isWidgetSender(event)
-      ? requestCompletion(value?.taskId ?? value, value?.reopen === true)
+      ? requestCompletion(value?.taskId ?? value, value?.reopen === true, value?.force === true)
       : rejectUnknownSender("today-widget:complete-task")));
     ipcMain.handle("today-widget:defer-task", (event, value) => (isWidgetSender(event)
       ? requestMainMutation("today-widget:schedule-task", { taskId: normalizeTaskId(value), action: "defer" })
@@ -1264,7 +1270,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     currentContent = { width: WIDGET_WIDTHS.expanded, height: preferences.autoHeight ? DEFAULT_PREFERENCES.height : preferences.height };
     currentSize = windowSizeForContent(currentContent, preferences.docked);
     if (preferences.launchWithApp && preferences.visible) createWidgetWindow();
-    if (globalShortcut?.register) {
+    if (!hiddenUiTest && globalShortcut?.register) {
       const registered = globalShortcut.register(CLICK_THROUGH_ACCELERATOR, () => {
         void toggleClickThrough();
       });
@@ -1283,7 +1289,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     screen.removeListener("display-added", positionWidget);
     screen.removeListener("display-removed", positionWidget);
     screen.removeListener("display-metrics-changed", positionWidget);
-    globalShortcut?.unregister?.(CLICK_THROUGH_ACCELERATOR);
+    if (!hiddenUiTest) globalShortcut?.unregister?.(CLICK_THROUGH_ACCELERATOR);
     pendingCompletions.forEach(({ resolve, timer }) => {
       clearTimeout(timer);
       resolve({ success: false, code: "APP_QUITTING" });
@@ -1308,6 +1314,10 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
 function normalizeTaskId(value) {
   const taskId = String(value || "");
   return /^[A-Za-z0-9_-]{1,160}$/.test(taskId) ? taskId : "";
+}
+
+function normalizeCompletionKind(value) {
+  return ["no-conclusion", "pending-nodes"].includes(value) ? value : "";
 }
 
 function normalizeSnapshot(value) {
@@ -1335,6 +1345,7 @@ function normalizeSnapshot(value) {
       deadlineDate: /^\d{4}-\d{2}-\d{2}$/.test(item?.deadlineDate || "") ? item.deadlineDate : "",
       deadlineSection: ["overdue", "dueToday"].includes(item?.deadlineSection) ? item.deadlineSection : "",
       canUnpin: item?.canUnpin === true,
+      completionKind: normalizeCompletionKind(item?.completionKind),
       kind: ["normal", "high", "blocked"].includes(item?.kind) ? item.kind : "normal",
     })).filter((item) => item.taskId),
     quickCaptures: (Array.isArray(raw.quickCaptures) ? raw.quickCaptures : []).map((item) => ({
@@ -1345,6 +1356,7 @@ function normalizeSnapshot(value) {
       updatedAt: String(item?.updatedAt || "").slice(0, 40),
       resolvedAt: String(item?.resolvedAt || "").slice(0, 40),
       status: item?.status === "done" ? "done" : "active",
+      completionKind: normalizeCompletionKind(item?.completionKind),
     })).filter((item) => item.taskId),
     quickCaptureTotal: Math.max(0, Math.round(Number(raw.quickCaptureTotal) || 0)),
     groups: (Array.isArray(raw.groups) ? raw.groups : []).map((group) => ({

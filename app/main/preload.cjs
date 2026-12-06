@@ -148,7 +148,7 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
     setPreferences: (preferences) => ipcRenderer.invoke("today-widget:set-preferences", preferences),
     resize: (size) => ipcRenderer.invoke("today-widget:resize", size),
     openMain: (taskId = "") => ipcRenderer.invoke("today-widget:open-main", taskId),
-    completeTask: (taskId) => ipcRenderer.invoke("today-widget:complete-task", taskId),
+    completeTask: (request) => ipcRenderer.invoke("today-widget:complete-task", request),
     createTask: (payload) => ipcRenderer.invoke("today-widget:create-task", payload),
     updateTaskTitle: (payload) => ipcRenderer.invoke("today-widget:update-task-title", payload),
     promoteQuickCapture: (payload) => ipcRenderer.invoke("today-widget:promote-quick-capture", payload),

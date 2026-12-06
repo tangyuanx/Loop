@@ -88,11 +88,12 @@ const tasks = [
     await undo();
     assert.equal(await deadline('pending'), due);
     await day(24).locator('.cal-wcard').getByRole('button', { name: /^完成任务/ }).click();
-    await page.getByRole('heading', { name: '完成任务前' }).waitFor();
+    await page.locator('.journey17-ready').getByRole('heading', { name: /^完成前还差/ }).waitFor();
     await page.keyboard.press('Escape');
     await day(26).locator('.cal-wcard').getByRole('button', { name: /^完成任务/ }).click();
     assert.equal(await page.evaluate(() => state.tasks.find(task => task.id === 'ready').status), 'done');
-    await undo();
+    await page.locator('[data-journey17="undo"]').click();
+    await page.waitForFunction(() => state.tasks.find(task => task.id === 'ready').status === 'active');
 
     const create = day(27).locator('.cal-cell-add');
     await day(27).hover();
@@ -169,9 +170,14 @@ const tasks = [
       assert.ok((await preview.innerText()).includes(`## ${title}`));
     }
     const markdown = await preview.textContent();
+    if (process.env.LOOP_UI_TEST_HIDDEN === '1') await page.evaluate(() => {
+      navigator.clipboard.writeText = async text => { globalThis.reviewClipboard = text; };
+    });
     await summary.getByRole('button', { name: '复制 Markdown' }).click();
     await summary.waitFor({ state: 'detached' });
-    assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), markdown);
+    const copied = process.env.LOOP_UI_TEST_HIDDEN === '1' ? await page.evaluate(() => globalThis.reviewClipboard)
+      : await app.evaluate(({ clipboard }) => clipboard.readText());
+    assert.equal(copied, markdown);
 
     // Replace the destination picker only; the production bridge and file write stay live.
     const filePath = path.join(profile, 'review.md');

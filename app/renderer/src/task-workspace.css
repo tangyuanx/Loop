@@ -134,17 +134,19 @@ body .brief-h .pd {
   white-space: nowrap;
 }
 body[data-brief21-enabled] .brief-h .brief21-toggle { align-self: center; }
-.brief-h :is(.brief21-toggle, .brief21-meter, .bwarn) { line-height: 16px; }
+.brief-h :is(.brief21-toggle, .brief21-meter, .brief-missing-conclusion) { line-height: 16px; }
 body .brief-h :is(.brief21-toggle, .pd):hover { background: var(--hover); color: var(--text); }
 .brief-h .brief21-toggle svg { width: 12px; height: 12px; transition: transform .15s; }
 .brief21-docked.is-folded .brief21-toggle svg { transform: rotate(-90deg); }
 /* The monospace digits sit slightly high beside the two CJK labels. */
 .brief21-docked.is-folded .brief21-meter { translate: 0 .5px; }
-.brief-h .bwarn {
-  flex: none; height: 22px; margin-left: 2px; padding: 1px 6px; border-radius: 4px;
-  background: var(--review-soft); color: var(--review-ink); font-size: 11.5px; white-space: nowrap;
+.brief-h .brief-missing-conclusion {
+  flex: none; height: 22px; margin-left: 2px; padding: 1px 6px; border: 0; border-radius: 4px;
+  background: transparent; color: var(--muted); font-size: var(--type-12); white-space: nowrap;
 }
-.brief-h .bwarn:hover { filter: brightness(.96); }
+.brief-h .brief-missing-conclusion:hover { background: var(--hover); color: var(--text); }
+.brief-h .brief-missing-conclusion.is-needed { background: var(--review-soft); color: var(--review-ink); }
+.brief-h .brief-missing-conclusion.is-needed:hover { filter: brightness(.96); }
 .brief-h .brief-preview {
   display: block; flex: 1; min-width: 0; max-width: 420px; height: 22px; margin-left: 4px;
   padding: 1px 6px; border-radius: 4px; color: var(--muted);
