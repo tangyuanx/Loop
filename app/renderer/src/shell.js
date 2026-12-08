@@ -329,6 +329,7 @@ function renderShellTopbar(task = shellActiveTask()) {
     <header class="topbar">
       ${!shellIsWide() ? '<div class="shell-list-header" aria-hidden="true"></div>' : ""}
       <div class="breadcrumb">
+        ${workspaceTask && !shellTaskIsNote(workspaceTask) ? `<button class="kn-focus-exit" type="button" data-wb-action="focus-exit">${shellIcon("knPrevious")}退出全屏</button>` : ""}
         ${renderShellSidebarToggle(false)}
         ${!shellIsWide() ? renderShellTaskListToggle(false) : ""}
         ${route === "tasks" && state.globalListReturn ? `<button class="text-button" type="button" data-action="return-global-page">返回${state.globalListReturn.route === "calendar" ? "日历" : "回顾"}</button>${shellIcon("chevron")}` : ""}
@@ -817,7 +818,7 @@ function workspaceSaveStatus() {
   return { kind, note, time, knowledgeError, recoveryError, fileUnavailable: receipt?.state === "conflict" && kind === "error" };
 }
 
-function renderStatusbar(keysHtml = "", { flowShortcuts = false } = {}) {
+function renderStatusbar(keysHtml = "", { flowShortcuts = false, knowledge = false } = {}) {
   return `<footer class="workspace-foot statusbar" data-save-statusbar>
     <button class="sb-btn" type="button" title="查看本机保存与快照状态" aria-haspopup="dialog" aria-expanded="false">
       <span role="status" aria-live="polite" aria-atomic="true"></span><span class="sb-time" hidden></span>
@@ -825,6 +826,7 @@ function renderStatusbar(keysHtml = "", { flowShortcuts = false } = {}) {
     <button class="sb-act" type="button" hidden></button>
     <div data-workspace-status data-feedback-only></div>
     ${keysHtml ? `<span class="foot-shortcut keys"${flowShortcuts ? " data-flow-shortcuts" : ""}>${keysHtml}</span>` : ""}
+    ${knowledge ? '<div class="kn-status-meta" data-kn-status-meta hidden><button type="button" data-kn-action="copy-path"></button><span aria-hidden="true">·</span><span data-note-metadata></span></div>' : ""}
   </footer>`;
 }
 
@@ -849,10 +851,19 @@ function updateSaveStatusbar() {
   const actionText = kind === "conflict" ? "查看冲突" : "重试保存";
   if (action.textContent !== actionText) action.textContent = actionText;
   action.disabled = Boolean(saveStatusAction) || (kind === "error" && fileUnavailable && !status.recoveryError && localSaveOutcome !== "failed");
-  const shortcut = bar.querySelector("[data-sb-note-shortcut]");
-  if (shortcut) {
-    const text = note && typeof knowledgeSavePresentation === "function" && !knowledgeActiveResource() ? knowledgeSavePresentation(note).shortcut : "";
-    if (shortcut.textContent !== text) shortcut.textContent = text;
+  const metadata = bar.querySelector("[data-kn-status-meta]");
+  if (metadata) {
+    metadata.hidden = !note || note.knowledgeNote?.isDeleted || Boolean(typeof knowledgeActiveResource === "function" && knowledgeActiveResource());
+    if (!metadata.hidden) {
+      const path = knowledgeRelativePath(note);
+      const copy = metadata.querySelector("button");
+      if (copy.textContent !== path) copy.textContent = path;
+      copy.title = "复制相对路径：" + path;
+      const info = metadata.querySelector("[data-note-metadata]");
+      const text = knowledgeMetadata(note);
+      if (info.textContent !== text) info.textContent = text;
+      metadata.title = text;
+    }
   }
   if (pop) drawSaveStatusPopover(pop, status, anchor);
 }

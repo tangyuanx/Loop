@@ -46,6 +46,7 @@ async function exists(target) { try { await fs.stat(target); return true; } catc
   const make = (id, title, notes, knowledgeNote) => ({ id, title, notes, nodes: [], createdAt: stamp, updatedAt: stamp, knowledgeNote });
   await writeTaskData(profile, {
     version: 2, knowledgeSchemaVersion: 1, taskFilter: 'all', activeTaskId: 'main',
+    uiPreferences: { knowledgeShowFilename: true },
     tasks: [
       make('main', '设计方案', content, { noteId: 'note-main', title: '设计方案', filePath: originalPath, documentState: 'SAVED', dirty: false, ...originalDisk }),
       make('referrer', '关联笔记', referrerSource, { noteId: 'note-referrer', title: '关联笔记', filePath: referrerPath, documentState: 'SAVED', dirty: false, ...referrerDisk }),
@@ -87,7 +88,12 @@ async function exists(target) { try { await fs.stat(target); return true; } catc
     await page.locator('#kn-rename-commit').click();
   };
   const renameError = () => page.locator('#kn-rename-error').innerText();
-  const tabLabel = id => page.locator('.kn-document-tabs [data-kn-document="' + id + '"] span').innerText();
+  const tabLabel = async id => {
+    const directory = page.locator('.kn-directory');
+    const name = await directory.isVisible() ? directory.locator(`[data-kn-document="${id}"] .kn-name-line > span`)
+      : page.locator(`[data-kn-title="${id}"] .kn-name-line > span`);
+    return name.innerText();
+  };
   const storedNote = async id => (await readTaskData(profile)).tasks.find(task => task.id === id).knowledgeNote;
   const linkDialog = () => page.locator('#kn-update-links');
   const dismissLinkDialog = async () => {
@@ -294,9 +300,9 @@ async function exists(target) { try { await fs.stat(target); return true; } catc
       return { filePath: (await storedNote('main')).filePath };
     });
 
-    await test('E06 closing the tab keeps the file on disk', async () => {
+    await test('E06 removing the note from the task keeps the file on disk', async () => {
       const newest = path.join(profile, '带草稿的新名.md');
-      await page.locator('[data-kn-detach="main"]').click();
+      await wb.removeNoteFromTask(page, 'main');
       await page.waitForFunction(() => !document.querySelector('[data-kn-document="main"]'));
       assert.equal(await exists(newest), true);
       assert.equal((await readTaskData(profile)).tasks.find(task => task.id === 'main').knowledgeNote.filePath, newest);
@@ -305,7 +311,7 @@ async function exists(target) { try { await fs.stat(target); return true; } catc
 
     assert.deepEqual(errors, []);
     await fs.writeFile(path.join(out, 'results.json'), JSON.stringify({ results, errors }, null, 2));
-    console.log('PASS #88 rename sync, name refusals, unsaved draft, link update, restart and tab close');
+    console.log('PASS #88 rename sync, name refusals, unsaved draft, link update, restart and membership removal');
     await browser.close();
     server.close();
   } catch (error) {

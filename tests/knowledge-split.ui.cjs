@@ -10,8 +10,8 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
  const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
  const pane=side=>page.locator(`[data-kn-side="${side}"]`),entry=(id,fn)=>page.evaluate(({id,fn})=>Function('entry','return ('+fn+')(entry)')(knowledgeCurrentEntry(id)),{id,fn:String(fn)});
  try{
- await page.locator('[data-pane="notes"]').click();await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);await wb.mode(page,'source');
- await page.locator('[data-kn-document="right"]').click({button:'right'});await page.getByRole('menuitem',{name:'在右侧分屏打开',exact:true}).click();
+ await page.locator('[data-pane="notes"]').click();await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);await wb.mode(page,'source');await wb.showNoteDirectory(page);
+ await wb.showNoteDirectory(page);await page.locator('[data-kn-document="right"]').click({button:'right'});await page.getByRole('menuitem',{name:'在右侧分屏对比',exact:true}).click();
  await page.locator('[data-kn-side="right"] .cm-content').waitFor();await page.waitForFunction(()=>knowledgeCurrentEntry('owner')?.view&&knowledgeCurrentEntry('right')?.view);
  assert.equal(await page.locator('.knowledge-pane').count(),2);
  assert.equal(await page.evaluate(()=>knowledgeToolbarBindings.size),2);
@@ -38,7 +38,7 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
  await divider.focus();await page.keyboard.press('ArrowLeft');assert.ok(await page.evaluate(()=>knowledgeSplitLayout().ratio)<ratio);
  const keepRatio=await page.evaluate(()=>knowledgeSplitLayout().ratio);
  await pane('right').locator('.cm-content').focus();
- await page.keyboard.press(mod+'+Shift+F');await settle();assert.equal(await pane('left').isVisible(),false);assert.equal(await pane('right').isVisible(),true);
+ await page.keyboard.press(mod+'+Shift+F');await settle();assert.equal(await pane('left').isVisible(),true);assert.equal(await pane('right').isVisible(),true);
  await page.keyboard.press('Escape');await settle();assert.equal(await pane('left').isVisible(),true);assert.equal(await page.evaluate(()=>knowledgeSplitLayout().ratio),keepRatio);
  assert.equal(await page.evaluate(()=>__splitLeft===knowledgeCurrentEntry('owner')&&__splitRight===knowledgeCurrentEntry('right')),true);
  const swap=page.getByRole('button',{name:'左右互换',exact:true});
@@ -63,7 +63,7 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
  check('both outlines refresh after rapid edits in the two panes');
  const originalSidebars=await page.evaluate(()=>[state.navCollapsed,state.taskListCollapsed]);
  await pane('right').locator('[data-wb-action="focus"]').click();
- for(const enabled of [true,false]){
+ if (process.env.LOOP_ELECTRON_BACKGROUND !== '1') for(const enabled of [true,false]){
    const actual=await app.evaluate(async({BrowserWindow},enabled)=>{
      const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/index.html'));
      // Electron 42 on Windows emits this event before updating IsFullscreen().
@@ -75,12 +75,12 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
        w.once(event,changed);w.setFullScreen(enabled);
      });
    },enabled);assert.equal(actual,enabled);await settle();
-   assert.equal(await page.evaluate(()=>Workbench.focus),true);assert.equal(await pane('left').isVisible(),false);
+   assert.equal(await page.evaluate(()=>Workbench.focus),true);assert.equal(await pane('left').isVisible(),true);
  }
  await pane('right').locator('[data-wb-action="focus"]').click();await settle();
  assert.deepEqual(await page.evaluate(()=>[state.navCollapsed,state.taskListCollapsed]),originalSidebars);
  assert.equal(await page.evaluate(()=>knowledgeSplitLayout().ratio),keepRatio);
- check('native fullscreen entry/exit preserves focused side, split ratio and sidebar preferences');
+ check(process.env.LOOP_ELECTRON_BACKGROUND === '1' ? 'in-app fullscreen keeps split and sidebar preferences; native transition skipped in background' : 'native fullscreen entry/exit preserves the split and sidebar preferences');
  for(const theme of ['light','dark'])for(const [width,height,scale]of [[1280,850,'normal'],[1024,680,'largest']]){
    await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/index.html')).setSize(...size),[width,height]);
    await page.evaluate(({theme,scale})=>{state.theme=theme;state.fontScale=scale;render();},{theme,scale});await settle();
@@ -113,20 +113,20 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
  await divider.press('Home');
  check('search and replace remain usable at the minimum split width');
  await pane('right').locator('[data-wb-action="more"]').click();await page.locator('[data-wb-mode="preview"]').click();await page.waitForFunction(()=>knowledgeCurrentEntry('right').mode==='preview');assert.equal(await entry('owner',e=>e.mode),'source');
- await pane('right').locator('.kn-document-new').click();
+ await pane('right').locator('[data-wb-action="more"]').click();await page.locator('.wb-more-menu [data-kn-action="new-note"]').click();
  await page.waitForFunction(()=>!['owner','right','third'].includes(knowledgeActiveDocument()?.id)&&knowledgeCurrentEntry()?.view&&knowledgeCurrentEntry().mode==='edit');
  await page.evaluate(()=>knowledgeCurrentEntry().insertText('右栏新草稿'));
  assert.equal(await entry('owner',e=>e.mode),'source');assert.ok((await entry('owner',e=>e.getEditorText())).startsWith('LEFT-EDIT '));
- await page.locator('[data-kn-document="right"]').click();await page.waitForFunction(()=>knowledgeCurrentEntry('right')?.root?.isConnected);
+ await wb.selectNote(page, 'right');await page.waitForFunction(()=>knowledgeCurrentEntry('right')?.root?.isConnected);
  check('new note in a reading pane opens editable without changing the other pane');
  await pane('right').locator('[data-wb-action="more"]').click();await page.getByRole('menuitem',{name:'合并为单栏',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('.kn-split'));
  assert.equal(await page.evaluate(()=>knowledgeActiveDocument().id),'right');assert.equal(await page.evaluate(()=>__splitRight===knowledgeCurrentEntry('right')),true);
- await page.locator('[data-kn-document="owner"]').click();await page.waitForFunction(()=>knowledgeCurrentEntry('owner')?.root?.isConnected);assert.equal(await page.evaluate(()=>__splitLeft===knowledgeCurrentEntry('owner')),true);
- await page.locator('[data-kn-document="right"]').click({button:'right'});await page.getByRole('menuitem',{name:'在右侧分屏打开',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.knowledge-pane').length===2);
+ await wb.selectNote(page, 'owner');await page.waitForFunction(()=>knowledgeCurrentEntry('owner')?.root?.isConnected);assert.equal(await page.evaluate(()=>__splitLeft===knowledgeCurrentEntry('owner')),true);
+ await wb.showNoteDirectory(page);await page.locator('[data-kn-document="right"]').click({button:'right'});await page.getByRole('menuitem',{name:'在右侧分屏对比',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.knowledge-pane').length===2);
  await page.evaluate(async()=>{captureMountedMilkdownDrafts();flushNodeNoteDrafts({persist:true});save();await flushSave();});
  const disk=JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8'));assert.ok(disk.knowledgeWorkspace.splitsByTask.owner);assert.ok(disk.tasks[0].notes.startsWith('LEFT-EDIT '));
  await page.reload();await page.waitForFunction(()=>knowledgeSplitLayout()&&knowledgeCurrentEntry('owner')?.view&&knowledgeCurrentEntry('right')?.view);assert.equal(await page.locator('.knowledge-pane').count(),2);
- await wb.minimizeTaskInfo(page);await page.locator('[data-kn-detach="right"]').click();
+ await wb.minimizeTaskInfo(page);await page.locator('.kn-temp-bar [data-kn-detach="right"]').click();
  await page.locator('[data-knowledge-close] [data-kn-close-choice="keep"]').click();
  await page.waitForFunction(()=>!document.querySelector('.kn-split'));assert.equal(await page.evaluate(()=>knowledgeActiveDocument().id),'owner');
  check('independent view modes, merge, cached editor reuse, disk/reload and closing either side retain documents');

@@ -20,6 +20,8 @@ async function until(fn, timeout=15000) {const start=Date.now();while(Date.now()
 async function json(name, value) {await fs.writeFile(path.join(out,name+'.json'),JSON.stringify(value,null,2))}
 async function shot(name) {await page.screenshot({path:path.join(out,name+'.png')})}
 async function test(id, fn) {
+  const only = process.env.LOOP_CONFLICT_QA_ONLY?.split(',');
+  if (only && !only.includes(id)) return;
   try {results.push({id,status:'PASS',detail:await fn()})}
   catch(error){results.push({id,status:'FAIL',error:error.stack});await shot(id+'-failure').catch(()=>{})}
   await json('results',{source,run,profile,files,results,errors});console.log(JSON.stringify(results.at(-1)));
@@ -195,7 +197,7 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
     });
     await test('S2-11-reopen-uses-disk-without-watcher',async()=>{
       await choose('reopen');await unwatch('reopen');
-      await page.locator('[data-kn-detach="reopen"]').click();
+      await wb.removeNoteFromTask(page, 'reopen');
       await page.locator('.kn-empty-document').waitFor();
       await fs.writeFile(file('reopen'),disk('reopen'));
       await app.evaluate((_e,p)=>{global.__s2OpenPath=p},file('reopen'));
@@ -204,7 +206,7 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
       await page.locator('[data-knowledge-conflict]').waitFor();
       assert.match(await page.locator('.knowledge-version-grid').innerText(),/磁盘版本 reopen/);
       await page.keyboard.press('Escape');await closed();
-      await page.locator('[data-kn-detach="reopen"]').click();
+      await page.locator('.kn-temp-bar [data-kn-detach="reopen"]').click();
       await wb.more(page);await page.locator('.wb-more-menu [data-kn-action="recent"]').click();
       await page.locator('[data-kn-note="reopen"]').click();
       await page.locator('[data-knowledge-conflict]').waitFor();
@@ -213,18 +215,18 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
     });
     await test('S2-12-close-dirty-tab-cancel-keep-and-save',async()=>{
       await choose('close');
-      const tab=page.locator('[data-kn-document="close"]'), cross=page.locator('[data-kn-detach="close"]');
+      const tab=page.locator('[data-kn-document="close"]');
       const dialog=page.locator('[data-knowledge-close]');
       const change='\n关闭前的未保存修改\n';
-      await edit('close',change);await cross.click();await dialog.waitFor();await shot('close-unsaved');
+      await edit('close',change);await wb.removeNoteFromTask(page, 'close');await dialog.waitFor();await shot('close-unsaved');
       await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
-      await page.waitForFunction(()=>document.activeElement.matches('[data-kn-detach="close"]'));
+      await page.waitForFunction(()=>document.activeElement.matches('[data-kn-document="close"]'));
       assert.match(await content('close'),/关闭前的未保存修改/);
-      await cross.click();await dialog.getByRole('button',{name:'保留草稿并关闭'}).click();
+      await wb.removeNoteFromTask(page, 'close');await dialog.getByRole('button',{name:'保留草稿并关闭'}).click();
       await tab.waitFor({state:'detached'});assert.equal(await fs.readFile(file('close'),'utf8'),local('close'));
       assert.match(await recovery('close'),/关闭前的未保存修改/);
       await page.evaluate(()=>knowledgeAttach(knowledgeFindDocument('close')));
-      await cross.click();await dialog.getByRole('button',{name:'保存并关闭'}).click();
+      await page.locator('.kn-temp-bar [data-kn-detach="close"]').click();await dialog.getByRole('button',{name:'保存并关闭'}).click();
       await tab.waitFor({state:'detached'});
       assert.equal((await fs.readFile(file('close'),'utf8')).trimEnd(),(local('close')+change).trimEnd());
     });
@@ -234,7 +236,7 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
       const change='\n取消关闭后自动保存\n';
       await edit(id,change);
       const tab=page.locator(`[data-kn-document="${id}"]`);
-      await page.locator(`[data-kn-detach="${id}"]`).click();
+      await wb.removeNoteFromTask(page, id);
       const dialog=page.locator('[data-knowledge-close]');
       await dialog.waitFor();
       const before=await fs.readFile(file(id),'utf8');
@@ -246,11 +248,11 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
       assert.equal(await tab.count(),1);
     });
     await test('S2-13-close-new-note-and-cancel-save-picker',async()=>{
-      await page.locator('.kn-document-new').click();
+      await page.locator(':is(.kn-directory-head, .kn-docbar) [data-kn-action="new-note"]:visible').click();
       const newId=await page.evaluate(()=>knowledgeActiveDocument().id);
       await page.waitForFunction(id=>knowledgeCurrentEntry(id)?.view,newId);
       await edit(newId,'待保存的新笔记');
-      await page.locator('[data-kn-detach="'+newId+'"]').click();
+      await wb.removeNoteFromTask(page, newId);
       const dialog=page.locator('[data-knowledge-close]');
       await app.evaluate(()=>{global.__s2SavePath=''});
       const saveButton=dialog.getByRole('button',{name:'保存并关闭'});

@@ -397,7 +397,7 @@ function rendererHarness(personalTaskTrack = undefined) {
       vm.runInContext(guideSource, context, {
         filename: "app/renderer/src/feature-guides.js",
       });
-      vm.runInContext(source.replace(/\nbootstrap\(\);\s*$/, "\n"), context, {
+      vm.runInContext(source.replace(/\nbootstrap\(\);\s*$/, "\nworkspaceLoaded = true;\n"), context, {
         filename: "app/renderer/src/app.js",
       });
       return {
@@ -499,7 +499,7 @@ test("topbar shows a read-only task path and editable title, without duplicate s
   const navigation = harness.evaluate("renderShellNavigation()");
   assert.match(navigation, /class="brand">\s*<button[^>]*data-action="toggle-nav"/);
   assert.doesNotMatch(navigation, /data-action="toggle-task-list"/);
-  assert.match(topbar, /class="breadcrumb">\s*<button[^>]*data-action="toggle-nav"[^>]* hidden>[\s\S]*?<button[^>]*data-action="toggle-task-list"[^>]* hidden>/);
+  assert.match(topbar, /class="breadcrumb">\s*(?:<button[^>]*data-wb-action="focus-exit"[^>]*>[\s\S]*?<\/button>\s*)?<button[^>]*data-action="toggle-nav"[^>]* hidden>[\s\S]*?<button[^>]*data-action="toggle-task-list"[^>]* hidden>/);
   assert.match(harness.evaluate("renderShellTaskList(state.tasks)"), /class="list-heading[^>]*>\s*<button[^>]*data-action="toggle-nav"[^>]* hidden>[\s\S]*?<button[^>]*data-action="toggle-task-list"[^>]*aria-expanded="true"[^>]*>[\s\S]*class="list-heading-label"/);
   assert.doesNotMatch(harness.evaluate(`renderShellTaskProperties(shellActiveTask())`), /toggle-task-group-select/);
   harness.evaluate(`state.settingsOpen = true;`);
@@ -2969,13 +2969,18 @@ test("knowledge UI exposes every document state and the required recovery action
         documentState: ${JSON.stringify(documentState)},
         dirty: ${JSON.stringify(documentState !== "SAVED" && documentState !== "DRAFT")}
       }`;
-  const render = (documentState) => harness.evaluate(`renderTaskKnowledge(normalizeTasks([{
-      id: "ui_${documentState}",
-      title: "状态测试",
-      notes: "正文",
-      nodes: [],
-      ${note(documentState)}
-    }])[0])`);
+  const render = (documentState) => harness.evaluate(`(() => {
+      const task = normalizeTasks([{
+        id: "ui_${documentState}",
+        title: "状态测试",
+        notes: "正文",
+        nodes: [],
+        ${note(documentState)}
+      }])[0];
+      state.tasks = [task];
+      state.activeTaskId = task.id;
+      return renderTaskKnowledge(task);
+    })()`);
 
   // The Demo's pane vocabulary: state label in the header, file name in the meta
   // row, and the recovery action reachable from the notice.
@@ -7812,13 +7817,13 @@ test('interaction preferences migrate from legacy cache but restored workspace v
   const h = await rendererHarness({storage:{read:async()=>stored,write:async data=>writes.push(data)}});
   h.evaluate(`localStorage.setItem('loop.interaction28',JSON.stringify({continuous:false,follow:false})); localStorage.setItem('loop-work-rhythm-v1:enabled','1')`);
   const legacy = await h.evaluate('loadAppData()');
-  assert.deepEqual(JSON.parse(JSON.stringify(legacy.uiPreferences)), {continuous:false,follow:false,workNavigationEnabled:true,nodeConclusionHintSeen:false,knowledgeAutoSpacing:false,briefSerif:true,deadlineReminders:true,deadlineReminderLead:60,newTaskGroup:""});
+  assert.deepEqual(JSON.parse(JSON.stringify(legacy.uiPreferences)), {continuous:false,follow:false,workNavigationEnabled:true,nodeConclusionHintSeen:false,knowledgeAutoSpacing:false,knowledgeShowFilename:false,briefSerif:true,deadlineReminders:true,deadlineReminderLead:60,newTaskGroup:""});
   stored = {tasks:[],uiPreferences:{continuous:true,follow:true,workNavigationEnabled:false}};
   const restored = await h.evaluate('loadAppData()');
-  assert.deepEqual(JSON.parse(JSON.stringify(restored.uiPreferences)), {...stored.uiPreferences,nodeConclusionHintSeen:false,knowledgeAutoSpacing:false,briefSerif:true,deadlineReminders:true,deadlineReminderLead:60,newTaskGroup:""});
+  assert.deepEqual(JSON.parse(JSON.stringify(restored.uiPreferences)), {...stored.uiPreferences,nodeConclusionHintSeen:false,knowledgeAutoSpacing:false,knowledgeShowFilename:false,briefSerif:true,deadlineReminders:true,deadlineReminderLead:60,newTaskGroup:""});
   h.evaluate(`state.uiPreferences = normalizeUiPreferences({continuous:true,follow:true,workNavigationEnabled:false}); LoopUiPreferences.update({follow:false,knowledgeAutoSpacing:true})`);
   await h.evaluate('flushSave()');
-  assert.deepEqual(JSON.parse(JSON.stringify(writes[0].uiPreferences)), {continuous:true,follow:false,workNavigationEnabled:false,nodeConclusionHintSeen:false,knowledgeAutoSpacing:true,briefSerif:true,deadlineReminders:true,deadlineReminderLead:60,newTaskGroup:""});
+  assert.deepEqual(JSON.parse(JSON.stringify(writes[0].uiPreferences)), {continuous:true,follow:false,workNavigationEnabled:false,nodeConclusionHintSeen:false,knowledgeAutoSpacing:true,knowledgeShowFilename:false,briefSerif:true,deadlineReminders:true,deadlineReminderLead:60,newTaskGroup:""});
 });
 
 test('changing default task range within settings keeps the current settings page visible', async () => {

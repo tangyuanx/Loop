@@ -28,7 +28,7 @@ const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
     console.log(name + ' PASS');
   };
   try {
-    run = await launchRepository({activeTaskId:'rename', tasks:[task('rename', {
+    run = await launchRepository({activeTaskId:'rename', uiPreferences:{knowledgeShowFilename:true}, tasks:[task('rename', {
       title:'文件改名验收', notes:disk.content,
       knowledgeNote:{...disk, noteId:'stable-rename', title:'原始笔记', documentState:'SAVED', dirty:false},
     })]}, 'knowledge-rename');
@@ -40,6 +40,7 @@ const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
     await page.locator('[data-pane="notes"]').click();
     await page.waitForFunction(() => knowledgeCurrentEntry()?.view);
     await wb.mode(page, 'source');
+    await wb.showNoteDirectory(page);
     const tab = page.locator('[data-kn-document="rename"]');
     const input = page.locator('#kn-rename-title');
     const commit = async name => {
@@ -71,15 +72,17 @@ const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
       // Retain the pending marker used by the real watcher to distinguish an
       // unsaved body from a restored file. Explicit Save clears it normally.
       clearTimeout(knowledgeAutosaveTimers.get('rename'));
-      globalThis.__renameEntry = entry;globalThis.__renameView = entry.view;
-      entry.view.dispatch({selection:{anchor:12, head:22}});
+      globalThis.__renameEntry = entry;
+      globalThis.__renameSource = entry.source;
+      entry.setSelection({start:12, end:22});
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-      entry.root.closest('[data-knowledge-scroll]').scrollTop = 350;
+      const viewport = entry.root.closest('.knowledge-body');
+      viewport.scrollTop = 350;
       return {text:entry.getMarkdown(), dirty:knowledgeActiveDocument().knowledgeNote.dirty,
-        selection:entry.view.state.selection.toJSON(), scroll:entry.captureNavigationState().top};
+        selection:entry.source.state.selection.toJSON(), scroll:viewport.scrollTop};
     });
     assert.match(before.text, /尚未落盘的改名草稿/);assert.equal(before.dirty, true);
-    assert.equal(before.scroll, 350, 'the long source note is scrolled before rename');
+    assert.ok(before.scroll > 0, 'the source fixture must scroll before rename');
     await tab.dblclick();await commit('改名后的笔记.md');
     await input.waitFor({state:'detached'});
     const renamed = path.join(files, '改名后的笔记.md');
@@ -92,10 +95,10 @@ const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
     assert.deepEqual(await fs.readFile(path.join(files, 'assets/example.png')), image);
     const after = await page.evaluate(() => {
       const entry = knowledgeCurrentEntry();
-      return {sameEntry:entry===__renameEntry, sameView:entry.view===__renameView, text:entry.getMarkdown(),
-        selection:entry.view.state.selection.toJSON(), scroll:entry.captureNavigationState().top};
+      return {sameEntry:entry===__renameEntry, sameSource:entry.source===__renameSource, text:entry.getMarkdown(),
+        selection:entry.source.state.selection.toJSON(), scroll:entry.root.closest('.knowledge-body').scrollTop};
     });
-    assert.equal(after.sameEntry, true);assert.equal(after.sameView, true);
+    assert.equal(after.sameEntry, true);assert.equal(after.sameSource, true);
     assert.equal(after.text, before.text);assert.deepEqual(after.selection, before.selection);
     assert.ok(Math.abs(after.scroll-before.scroll)<=1, 'rename preserves document scroll');
     await page.locator('.cm-content').focus();await page.keyboard.press(modifier + '+z');
@@ -150,7 +153,7 @@ const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
     await assert.rejects(fs.access(renamed), {code:'ENOENT'});
     await record('real metadata disk failure restores the published file path and visible retry; retry persists the new name');
 
-    await page.locator('[data-kn-detach="rename"]').click();
+    await wb.removeNoteFromTask(page, 'rename');
     await page.locator('.kn-empty-document').waitFor();
     assert.equal(await fs.readFile(retried,'utf8'), external);
     assert.deepEqual(await fs.readFile(path.join(files, 'assets/example.png')), image);
@@ -160,7 +163,7 @@ const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
     await page.evaluate(async () => {save();await flushSave();});
     await page.reload();await page.waitForFunction(text => knowledgeCurrentEntry()?.getMarkdown()===text, external);
     assert.equal((await metadata()).filePath, retried);
-    await record('closing preserves Markdown and attachments; recent reopen and reload use persisted new path');
+    await record('removing from the task preserves Markdown and attachments; recent reopen and reload use persisted new path');
     assert.deepEqual(errors, []);
     await fs.writeFile(path.join(out, 'results.json'), JSON.stringify({status:'PASS', runtime, files, results, errors}, null, 2));
   } catch(error) {

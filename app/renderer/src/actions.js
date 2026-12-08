@@ -3232,6 +3232,9 @@ async function shellAction(data, event) {
         settingsMotion = "page";
       }
       return true;
+    case "toggle-knowledge-show-filename":
+      LoopUiPreferences.update({ knowledgeShowFilename: !state.uiPreferences.knowledgeShowFilename });
+      return true;
     case "toggle-knowledge-auto-spacing":
       LoopUiPreferences.update({ knowledgeAutoSpacing: !state.uiPreferences.knowledgeAutoSpacing });
       return true;
@@ -3311,7 +3314,7 @@ async function shellAction(data, event) {
       state.knowledgeWidth = "default";
       state.markdownMode = "edit";
       state.knowledgeWorkspace.resourceOpenMode = "internal";
-      LoopUiPreferences.update({ briefSerif: true, knowledgeAutoSpacing: false, continuous: true, follow: true });
+      LoopUiPreferences.update({ briefSerif: true, knowledgeAutoSpacing: false, knowledgeShowFilename: false, continuous: true, follow: true });
       window.LoopContinuity28?.restorePreferences(state.uiPreferences);
       showWorkspaceFeedback("已恢复默认外观", "", { source: "appearance" });
       return true;

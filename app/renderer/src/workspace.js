@@ -176,14 +176,11 @@ function renderShellTabs(task, flowToolbar = "") {
   const nodes = shellNodeList(task);
   const total = nodes.length;
   const doneCount = shellCountDoneNodes(task);
-  const noteCount = (state.knowledgeWorkspace.tabsByTask[task.id] || []).filter((id) => {
-    const note = knowledgeFindDocument(id);
-    return note && !note.knowledgeNote?.isDeleted;
-  }).length;
+  const noteCount = knowledgeTaskNotes(task).length;
   const historyCount = Array.isArray(task.history) ? task.history.length : 0;
   const panes = [
     ["flow", "处理流", total ? `${doneCount}/${total}` : "0"],
-    ["notes", "知识笔记", noteCount ? String(noteCount) : ""],
+    ["notes", "知识笔记", String(noteCount)],
     ["history", "处理历史", historyCount ? String(historyCount) : ""],
   ];
   return `<div class="tabs-bar ${typeof brief21Open === "function" && !brief21Open(task.id) ? "compact-top" : ""}">
@@ -1486,11 +1483,10 @@ function shellSyncFlowShortcuts() {
 
 function renderShellWorkspaceFooter(pane = "") {
   const keys = pane === "flow" ? renderShellFlowShortcuts()
-    : pane === "notes" ? "<span data-sb-note-shortcut></span>"
     : pane === "history" ? "<span>恢复会保留当前版本</span>"
     : pane === "empty" ? `<span><kbd>${desktopPlatform === "darwin" ? "⌘N" : "Ctrl+N"}</kbd> 新建</span><span><kbd>${desktopPlatform === "darwin" ? "⌘K" : "Ctrl+K"}</kbd> 命令面板</span>`
     : "";
-  return renderStatusbar(keys, { flowShortcuts: pane === "flow" });
+  return renderStatusbar(keys, { flowShortcuts: pane === "flow", knowledge: pane === "notes" });
 }
 
 function renderShellEmptyPrompt(icon, kicker, title, description, actions = "", extra = "") {

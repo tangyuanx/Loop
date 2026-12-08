@@ -200,7 +200,11 @@ document.addEventListener('click',event=>{
   if(format){const entry=workbenchRestore();if(!entry)return;workbenchClose(false);entry.format(format,button.dataset.wbValue);return;}
   if(mode){workbenchClose(false);knowledgeSetMode(mode);return;}
   if(action==='details'){const task=shellActiveTask();if(Workbench.details.has(task.id))Workbench.details.delete(task.id);else Workbench.details.add(task.id);render();return;}
-  if(action==='focus'){workbenchSetFocus();return;}
+  if (action === 'focus' || action === 'focus-exit') {
+    workbenchSetFocus(action === 'focus-exit' ? false : undefined);
+    if (action === 'focus-exit') document.querySelector('.kn-split-pane[data-active="true"] .kn-focus-button, .kn-documents > .knowledge-pane .kn-focus-button')?.focus({ preventScroll: true });
+    return;
+  }
   if(action==='more'){
     const panel=shellOverlay()?.querySelector('.wb-document-rules');
     if(panel&&button.matches(panel.dataset.returnFocus))shellCloseOverlay();

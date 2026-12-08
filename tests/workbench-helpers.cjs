@@ -34,8 +34,27 @@ async function format(page,kind,value){
 }
 async function panels(page){await more(page);await page.locator('.wb-more-menu [data-kn-action="panels"]').click();}
 async function width(page,value){await more(page);await page.locator('[data-action="knowledge-width-menu"]').click();await page.locator(`[data-action="set-note-width"][data-width="${value}"]`).click();}
+async function showNoteDirectory(page) {
+  const directory = page.locator('.kn-directory');
+  const toggle = page.locator('.kn-docbar [data-kn-action="directory"]:visible');
+  await page.locator('.kn-directory:visible').or(toggle).first().waitFor();
+  if (!await directory.isVisible()) {
+    await toggle.click();
+    await directory.waitFor();
+  }
+  return directory;
+}
+async function selectNote(page, id) {
+  const directory = await showNoteDirectory(page);
+  await directory.locator(`[data-kn-document="${id}"]`).click();
+}
+async function removeNoteFromTask(page, id) {
+  const directory = await showNoteDirectory(page);
+  await directory.locator(`[data-kn-document="${id}"]`).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '移出本任务', exact: true }).click();
+}
 async function openFlowOptions(page){
   await page.getByRole('button',{name:/^处理流选项/}).click();
   return page.getByRole('dialog',{name:'处理流选项'});
 }
-module.exports={minimizeTaskInfo,mode,more,context,format,panels,width,openFlowOptions};
+module.exports={minimizeTaskInfo,mode,more,context,format,panels,width,showNoteDirectory,selectNote,removeNoteFromTask,openFlowOptions};

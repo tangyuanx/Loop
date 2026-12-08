@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { launchRepository, task } = require('./electron-ui-helpers.cjs');
+const { launchRepository, resizeRepositoryWindow, task } = require('./electron-ui-helpers.cjs');
 const { readKnowledgeDocument } = require('../app/main/knowledge-file.cjs');
 const wb = require('./workbench-helpers.cjs');
 
@@ -39,12 +39,7 @@ async function main() {
     console.log(JSON.stringify(runtime));
     if (out) await fs.mkdir(out, {recursive: true});
     const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const size = async (width, height) => {
-      await app.evaluate(({BrowserWindow}, size) => {
-        BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(...size);
-      }, [width, height]);
-      await settle();
-    };
+    const size = (width, height) => resizeRepositoryWindow(app, page, width, height);
     const pane = page.locator(`.knowledge-pane[data-task-id="${noteId}"]`);
     const divider = pane.getByRole('separator', { name: '调整大纲宽度' });
     const outline = pane.locator('.kn-side-panel');
@@ -154,6 +149,8 @@ async function main() {
     check('AC-02 / AC-06: actual track limits, both hit edges, hover paint and keyboard at both sizes and themes');
 
     await size(1280, 820);
+    const collection = page.locator('.kn-directory');
+    if (await collection.isVisible()) await collection.getByRole('button', {name:'收起笔记目录'}).click();
     await divider.press('End');
     const expanded = await geometry();
     await close();
@@ -164,10 +161,12 @@ async function main() {
     const narrow = await geometry();
     assert.equal(narrow.aside, Math.min(expanded.aside, narrow.max));
     assert.ok(narrow.aside < expanded.aside);
+    await wb.showNoteDirectory(page);
     await page.locator('[data-kn-document="peer"]').click({button:'right'});
-    await page.getByRole('menuitem', {name:'在右侧分屏打开', exact:true}).click();
+    await page.getByRole('menuitem', {name:'在右侧分屏对比', exact:true}).click();
     await page.locator('.kn-split').waitFor();
     await settle();
+    if (await collection.isVisible()) await collection.getByRole('button', {name:'收起笔记目录'}).click();
     const stacked = await geometry();
     assert.equal(stacked.handle, 0);
     assert.ok(stacked.asideTop < stacked.pageTop && stacked.aside === stacked.pane);
@@ -175,7 +174,8 @@ async function main() {
     await pane.locator('[data-wb-action="focus"]').click();
     await settle();
     expectColumns(await geometry());
-    assert.equal((await geometry()).aside, expanded.aside);
+    const focused = await geometry();
+    assert.equal(focused.aside, Math.min(expanded.aside, focused.max));
     await page.keyboard.press('Escape');
     await settle();
     assert.equal((await geometry()).handle, 0);

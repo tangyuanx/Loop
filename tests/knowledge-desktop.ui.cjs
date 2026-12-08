@@ -496,10 +496,11 @@ async function exportedWindow(file, fn) {
       assert.match(diskText, /<td colspan="2" style="text-align:center"><p>丙<\/p><p>三<\/p><\/td>/);
       assert.match(diskText, /<\/table>\n\n表格后正文。/);
 
-      await page.locator('[data-kn-detach="h"]').click();
+      await wb.removeNoteFromTask(page, 'h');
       await page.locator('[data-kn-document="h"]').waitFor({ state: 'detached' });
       await table.waitFor({ state: 'detached' });
-      await page.locator('[data-kn-reopen][data-owner-id="h"]').click();
+      await page.locator('[data-kn-undo-membership="h"]').click();
+      await wb.selectNote(page, 'h');
       await page.waitForFunction(() => knowledgeCurrentEntry('h')?.root.isConnected);
       await mode('edit');
       await table.waitFor();

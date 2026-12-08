@@ -251,6 +251,7 @@ function shellSettingsAppearance() {
       </div>`)}
     ${shellSettingsGroup("reading", "阅读与排版", `
       ${shellSettingsToggle("简报正文使用衬线字体", "背景、进展与结论采用宋体，与界面操控文字区分", prefs.briefSerif, 'data-action="toggle-brief-serif"')}
+      ${shellSettingsToggle("知识笔记显示文件名", "在笔记目录和切换器中显示文件名、扩展名与相对目录", prefs.knowledgeShowFilename, 'data-action="toggle-knowledge-show-filename"')}
       ${shellSettingsRow("知识笔记页宽", "控制正文区域的最大阅读行宽", shellSettingsSegments("知识笔记页宽", "knowledge-width", width, (shellNoteWidth() === "full" ? "wide" : shellNoteWidth())))}`)}
     ${shellSettingsAdvancedSection("look", "更多外观与知识笔记编辑选项", `
       ${shellSettingsChoice("knowledge-mode", "打开知识笔记时的默认呈现模式")}

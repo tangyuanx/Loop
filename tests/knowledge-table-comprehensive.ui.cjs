@@ -409,10 +409,16 @@ async function saveAndReload(id, detail, closeTab = false) {
     return task && knowledgeReceiptState(task).state === 'saved';
   }, id);
   if (closeTab) {
-    await page.locator(`[data-kn-detach="${id}"]`).click();
+    const directory = page.locator('.kn-directory');
+    const hadDirectory = await directory.isVisible();
+    await wb.removeNoteFromTask(page, id);
     await page.locator(`[data-kn-document="${id}"]`).waitFor({ state: 'detached' });
     await table().waitFor({ state: 'detached' });
-    await page.locator(`[data-kn-reopen][data-owner-id="${id}"]`).click();
+    await page.locator(`[data-kn-undo-membership="${id}"]`).click();
+    await wb.selectNote(page, id);
+    if (!hadDirectory && await directory.isVisible()) {
+      await directory.getByRole('button', { name: '收起笔记目录' }).click();
+    }
     await setMode('edit');
     await table().waitFor();
   }
@@ -760,7 +766,12 @@ async function testMerge(detail, { rowspan, colspan, useHistory = false }) {
   await cellCommand(cell(1, 0), '合并单元格');
   detail.merged = await tableSnapshot();
   assertGrid(detail.merged, 3, 3);
-  assert.deepEqual(detail.merged.cells.filter(unaffected), detail.before.cells.filter(unaffected), 'Merge must leave all surrounding cells intact');
+  // Vertical merges freeze auto-sized columns at their measured widths to
+  // keep the table from reflowing when the physical cells change.
+  const widths = detail.before.geometry.widths.map(Math.round);
+  const surroundings = detail.before.cells.filter(unaffected).map(item =>
+    rowspan > 1 ? { ...item, widths: widths.slice(item.col, item.col + item.colspan) } : item);
+  assert.deepEqual(detail.merged.cells.filter(unaffected), surroundings, 'Merge must preserve surrounding cells and their effective widths');
   assert.equal(detail.merged.cells.length, 10 - expected.length, 'Merge must reduce the number of physical cells by the covered area');
   for (const [row, col] of selected) assert.equal(detail.merged.slots[row][col], '1,0');
   const merged = cellAt(detail.merged, 1, 0);
@@ -784,7 +795,7 @@ async function testMerge(detail, { rowspan, colspan, useHistory = false }) {
   assertGrid(detail.split, 3, 3);
   assert.equal(detail.split.cells.length, 9);
   assert.ok(detail.split.cells.every(item => item.rowspan === 1 && item.colspan === 1), 'Split must remove each span');
-  assert.deepEqual(detail.split.cells.filter(unaffected), detail.before.cells.filter(unaffected));
+  assert.deepEqual(detail.split.cells.filter(unaffected), surroundings);
   assert.deepEqual(await cell(1, 0).locator('p').allTextContents(), expected, 'Split must preserve the merged text in its anchor cell');
   for (const [row, col] of selected.slice(1)) assert.equal(cellAt(detail.split, row, col).text, '', 'Split must reopen each covered cell without duplicating content');
 }

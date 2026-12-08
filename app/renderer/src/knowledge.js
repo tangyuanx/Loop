@@ -28,6 +28,8 @@ Object.assign(SHELL_ICON_PATHS, {
   noteRule: "M3 12h18",
   noteUndo: "m8 4-5 5 5 5M3 9h10a7 7 0 0 1 7 7",
   noteRedo: "m16 4 5 5-5 5M21 9H11a7 7 0 0 0-7 7",
+  knPrevious: "m15 5-7 7 7 7",
+  knNext: "m9 5 7 7-7 7",
   noteWidth: "M3 4h18v16H3zM8 8v8M16 8v8M10 12h4",
 });
 
@@ -86,36 +88,127 @@ function shellKnowledgeRecoveryText(task) {
 // Pane
 // ------------------------------------------------------------
 
-function renderKnowledgeTabs(task,side='') {
-  const split=side?knowledgeSplitLayout(task):null;
-  const active=split?knowledgeFindDocument(split[side+'Id']):knowledgeActiveDocument(task),resource=typeof knowledgeActiveResource==='function'?knowledgeActiveResource(task):null;
-  const notes=(split?split[side+'Tabs']:state.knowledgeWorkspace.openIds).map(knowledgeFindDocument).filter(note=>note&&!note.knowledgeNote?.isDeleted);
-  if(active&&!notes.some(note=>note.id===active.id))notes.unshift(active);
-  const scrollButton=(direction,label)=>`<button type="button" class="kn-document-scroll" data-kn-scroll="${direction}" aria-label="${label}" title="${label}" hidden>${shellIcon('chevron')}</button>`;
-  const includeResources = (!side || side === 'left') && typeof renderKnowledgeResourceTabs === 'function';
-  const resources = includeResources ? renderKnowledgeResourceTabs(task) : '';
-  const count = notes.length + (includeResources ? knowledgeResourceTabs.get(task?.id)?.length || 0 : 0);
-  return `<div class="kn-document-bar kn-tabs" data-kn-tab-side="${side}"><div class="kn-document-tabs" role="tablist" aria-label="${side?(side==='left'?'左侧':'右侧'):''}已打开的笔记">${notes.map(note=>renderKnowledgeTab(note,!resource&&active?.id===note.id)).join('')}${resources}</div>
-    <button type="button" class="kn-document-new" data-kn-action="new-note" aria-label="新建笔记" title="新建笔记">${shellIcon('plus')}</button>
-    ${scrollButton(-1,'向左滚动页签')}${scrollButton(1,'向右滚动页签')}
-    ${count > 1 ? `<button type="button" class="kn-document-all" data-kn-all-tabs aria-haspopup="dialog" aria-expanded="false" aria-label="全部页签" title="全部页签">${shellIcon('down')}</button>` : ''}
-    ${side==='right'?'<button type="button" data-kn-layout="swap" aria-label="左右互换" title="左右互换">'+shellIcon('repeat')+'</button><button type="button" data-kn-layout="merge" aria-label="合并为单栏" title="合并为单栏">'+shellIcon('close')+'</button>':''}
+function knowledgeTaskNotes(owner) {
+  return knowledgeDocument.taskNoteIds(owner, state.knowledgeDocuments)
+    .map(knowledgeFindDocument).filter(note => note && !note.knowledgeNote?.isDeleted);
+}
+
+function knowledgeCollection(owner) {
+  const owned = knowledgeTaskNotes(owner);
+  const memberIds = new Set(owned.map(note => note.id));
+  const temporary = state.knowledgeWorkspace.openIds.filter(id => !memberIds.has(id))
+    .map(knowledgeFindDocument).filter(note => note && !note.knowledgeNote?.isDeleted);
+  return { owned, temporary, ordered: [...owned, ...temporary] };
+}
+
+const knowledgeHeadingTitles = new WeakMap();
+function knowledgeDisplayName(note, showFilename = state.uiPreferences.knowledgeShowFilename) {
+  if (!note) return { name: '切换笔记', extension: '', directory: '' };
+  const title = LoopKnowledgeCore.noteTitle(note);
+  if (showFilename) {
+    const path = knowledgeRelativePath(note);
+    const filename = knowledgeFileName(note.knowledgeNote.filePath) || path;
+    const extension = filename.match(/\.[^.]+$/)?.[0] || '';
+    return {
+      name: filename.slice(0, filename.length - extension.length),
+      extension, directory: path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '',
+    };
+  }
+  const markdown = knowledgeText(note);
+  let cached = knowledgeHeadingTitles.get(note);
+  if (cached?.markdown !== markdown) {
+    cached = { markdown, heading: LoopKnowledgeCore.headings(markdown).find(heading => heading.level === 1)?.text.trim() };
+    knowledgeHeadingTitles.set(note, cached);
+  }
+  const heading = cached.heading?.replace(/&#(\d{1,7});/g, (entity, code) => Number(code) <= 0x10ffff ? String.fromCodePoint(Number(code)) : entity);
+  return { name: heading || title.replace(/\.md$/i, ''), extension: '', directory: '' };
+}
+
+function renderKnowledgeName(note) {
+  const { name, extension, directory } = knowledgeDisplayName(note);
+  return `<span class="kn-name"><span class="kn-name-line"><span>${esc(name)}</span>${extension ? `<small>${esc(extension)}</small>` : ''}</span>${directory ? `<small class="kn-name-directory">${esc(directory)}</small>` : ''}</span>`;
+}
+
+function renderKnowledgeMembership(owner, note, joined, label, attributes = '') {
+  const busy = typeof knowledgeMembershipBusy !== 'undefined' && knowledgeMembershipBusy.has(owner.id);
+  return `<button type="button" data-kn-action="membership" data-owner-task-id="${escAttr(owner.id)}" data-note-id="${escAttr(note.id)}" data-joined="${joined}" ${busy ? 'disabled' : ''} ${attributes}>${label}</button>`;
+}
+
+function knowledgeDirectoryState(owner) {
+  return typeof knowledgeDirectoryView === 'function' ? knowledgeDirectoryView(owner) : { preference: 'auto', focusOpen: false, filter: '', filterOpen: false };
+}
+
+function renderKnowledgeDirty(note) {
+  const dirty = typeof knowledgeHasUnsavedContent === 'function' ? knowledgeHasUnsavedContent(note) : Boolean(note?.knowledgeNote?.dirty);
+  return `<span class="kn-dirty" data-kn-dirty title="有未保存修改" aria-label="有未保存修改" ${dirty ? '' : 'hidden'}></span>`;
+}
+
+function renderKnowledgeDirectory(owner, collection, active) {
+  const { owned, temporary, ordered } = collection;
+  if (!ordered.length) return '';
+  const view = knowledgeDirectoryState(owner);
+  const matches = (note, query) => typeof knowledgeMatches === 'function' ? knowledgeMatches(note, query) : true;
+  const filterVisible = ordered.length >= 8 || view.filterOpen;
+  const toggle = ordered.length < 8 ? `<button type="button" data-kn-action="filter" aria-label="筛选笔记" title="筛选笔记" aria-expanded="${filterVisible}">${shellIcon('search')}</button>` : '';
+  const row = (note, isTemporary) => {
+    const selected = active?.id === note.id && !(typeof knowledgeActiveResource === 'function' && knowledgeActiveResource(owner));
+    const id = escAttr(note.id);
+    return `<div class="kn-nav-row" data-kn-row="${id}" ${matches(note, view.query) ? '' : 'hidden'}><button type="button" data-kn-document="${id}" aria-current="${selected}" tabindex="${selected || !active && note === ordered[0] ? 0 : -1}" aria-keyshortcuts="F2" title="${escAttr(knowledgeTabTitle(note))}">${shellIcon(isTemporary ? 'folder' : 'note')}${renderKnowledgeName(note)}${renderKnowledgeDirty(note)}</button><div class="kn-row-actions">${isTemporary
+      ? `${renderKnowledgeMembership(owner, note, true, '加入', 'class="kn-join"')}${renderKnowledgeClose(note, shellIcon('close'))}`
+      : `<button type="button" data-kn-row-menu="${id}" aria-label="更多笔记操作" aria-haspopup="menu" aria-expanded="false" title="更多笔记操作">${shellIcon('moreHorizontal')}</button>`}</div></div>`;
+  };
+  return `<aside class="kn-directory" aria-label="本任务笔记目录">
+    <div class="kn-directory-head"><span>本任务笔记 <small>${owned.length}</small></span>${toggle}${renderKnowledgeNew()}${renderKnowledgeDirectoryToggle(true)}</div>
+    <div class="kn-directory-filter" ${filterVisible ? '' : 'hidden'}><label class="kn-switcher-search">${shellIcon('search')}<input data-kn-filter type="search" value="${escAttr(view.query)}" placeholder="筛选笔记…" aria-label="筛选笔记" autocomplete="off" spellcheck="false"></label></div>
+    <div class="kn-directory-list" aria-label="笔记列表">
+      <div data-kn-owned>${owned.map(note => row(note, false)).join('')}</div>
+      <div data-kn-temporary ${temporary.some(note => matches(note, view.query)) ? '' : 'hidden'}><div class="kn-directory-section">临时打开 <small>${temporary.length}</small></div>${temporary.map(note => row(note, true)).join('')}</div>
+      <p data-kn-directory-empty ${ordered.some(note => matches(note, view.query)) ? 'hidden' : ''}>没有匹配的笔记</p>
+    </div>
+    <div class="kn-directory-foot"><button type="button" data-kn-action="open-file">${shellIcon('folder')}打开本地文件…</button></div>
+  </aside>`;
+}
+
+function renderKnowledgeNew() {
+  return `<button type="button" data-kn-action="new-note" aria-label="新建笔记" title="新建笔记">${shellIcon('plus')}</button>`;
+}
+
+function renderKnowledgeDirectoryToggle(open = false) {
+  const label = open ? '收起笔记目录' : '展开笔记目录';
+  return `<button type="button" data-kn-action="directory" aria-expanded="${open}" aria-label="${label}" title="${label}">${shellIcon('panel')}</button>`;
+}
+
+function renderKnowledgeDocbar(note, collection, side = '') {
+  const { ordered, temporary } = collection;
+  const isTemporary = temporary.includes(note);
+  const index = ordered.indexOf(note);
+  const count = ordered.length;
+  const step = (direction, label) => {
+    const target = ordered[(index + direction + count) % count];
+    return `<button type="button" data-kn-action="step" data-direction="${direction}" aria-label="${label}笔记" title="${label} · ${escAttr(knowledgeDisplayName(target).name)}">${shellIcon(direction < 0 ? 'knPrevious' : 'knNext')}</button>`;
+  };
+  return `<div class="kn-docbar" data-kn-docbar="${side}">
+    ${count && side !== 'right' ? renderKnowledgeDirectoryToggle() : ''}
+    ${note ? `<button type="button" class="kn-doc-switcher" data-kn-action="switcher" data-kn-switcher-side="${side}" data-kn-title="${escAttr(note.id)}" aria-label="切换笔记：${escAttr(knowledgeDisplayName(note).name)}" aria-haspopup="dialog" aria-expanded="false">${shellIcon('note')}${renderKnowledgeName(note)}${renderKnowledgeDirty(note)}${isTemporary ? '<small class="kn-temporary-tag">临时</small>' : ''}${count > 1 && !side ? `<small class="kn-doc-position">${index + 1}/${count}</small>` : ''}${shellIcon('chevron')}</button>` : ''}
+    ${side !== 'right' ? renderKnowledgeNew() : ''}
+    ${count > 1 && !side ? `<div class="kn-docbar-step">${step(-1, '上一篇')}${step(1, '下一篇')}</div>` : ''}
+    ${side === 'right' ? `<div class="kn-docbar-step"><button type="button" data-kn-layout="swap" aria-label="左右互换" title="左右互换">${shellIcon('repeat')}</button><button type="button" data-kn-layout="merge" aria-label="合并为单栏" title="合并为单栏">${shellIcon('close')}</button></div>` : ''}
   </div>`;
 }
 
-function renderKnowledgeTab(note, selected) {
-  const id = escAttr(note.id);
-  const { title, stem, extension, description, unsaved } = knowledgeTabDetails(note);
-  return `<div class="kn-document-tab">
-    <button type="button" role="tab" tabindex="${selected?0:-1}" aria-selected="${selected}" aria-label="${escAttr(description)}" aria-keyshortcuts="F2" data-kn-document="${id}" title="${escAttr(description+'\n双击或按 F2 重命名')}">${shellIcon('note')}<span class="kn-tab-label"><span data-kn-stem="${escAttr(stem)}">${esc(stem)}</span><span class="kn-tab-extension">${esc(extension)}</span></span></button>
-    <button type="button" class="kn-document-close" data-kn-detach="${id}" ${unsaved?'data-unsaved':''} aria-label="关闭笔记：${escAttr(title)}" title="关闭笔记：${escAttr(title)}">${shellIcon('close')}</button>
-  </div>`;
+function renderKnowledgeClose(note, content = '关闭') {
+  return `<button type="button" class="kn-transparent-button" data-kn-detach="${escAttr(note.id)}" aria-label="关闭临时笔记：${escAttr(LoopKnowledgeCore.noteTitle(note))}" title="关闭临时笔记">${content}</button>`;
+}
+
+function renderKnowledgeTemporaryBar(owner, note, collection) {
+  if (!collection.temporary.includes(note)) return '';
+  return `<div class="kn-temp-bar">${shellIcon('folder')}<span title="临时打开 · 未归属当前任务">临时打开 · 未归属当前任务</span>${renderKnowledgeMembership(owner, note, true, shellIcon('plus') + '加入本任务', 'class="kn-join"')}${renderKnowledgeClose(note)}</div>`;
 }
 
 function knowledgeRelativePath(note) {
   const title = LoopKnowledgeCore.noteTitle(note);
   const filePath = note.knowledgeNote?.filePath?.replaceAll('\\','/');
-  if (!filePath) return /\.md$/i.test(title) ? title : `${title}.md`;
+  if (!filePath) return `${title.replace(/\.md$/i, '')}.md`;
   const directory = typeof knowledgeSaveDirectory === 'function'
     ? knowledgeSaveDirectory(note, state.activeTaskId).replaceAll('\\','/')
     : '';
@@ -145,91 +238,79 @@ async function knowledgeCopyPath(note, absolute = false) {
 }
 
 function knowledgeMetadata(note) {
-  const date = safeDate(note.updatedAt || note.knowledgeNote?.updatedAt);
+  const date = safeDate(nodeNoteDrafts.get(noteDraftKey(note.id, ''))?.updatedAt || note.updatedAt || note.knowledgeNote?.updatedAt);
   const modified = date ? ` · ${localDateKey(date) === loopTodayKey() ? "今天" : shellDisplayDate(date).replaceAll(" ", "")} ${shellTimeLabel(date)} 修改` : "";
-  const length = [...knowledgeText(note)].length;
-  return `${length} 字符 · 约 ${Math.max(1,Math.ceil(length/420))} 分钟${modified}`;
+  const text = knowledgeText(note);
+  const han = text.match(/\p{Script=Han}/gu)?.length || 0;
+  const words = han + (text.replace(/\p{Script=Han}/gu, ' ').match(/[\p{L}\p{N}]+/gu)?.length || 0);
+  return `${words} 字 · 约 ${Math.max(1, Math.ceil(words / 420))} 分钟${modified}`;
 }
 
 function knowledgeText(task) {
   return nodeNoteDrafts.get(noteDraftKey(task.id, ''))?.markdown ?? task.notes ?? '';
 }
 
-function knowledgeRecentNotes() {
-  return knowledgeDocument.normalizeNoteLinks(state.knowledgeWorkspace.recentIds)
-    .map(knowledgeFindDocument).filter(note=>note&&!note.knowledgeNote?.isDeleted);
-}
-
 function renderKnowledgeEmpty() {
-  const recent = knowledgeRecentNotes().slice(0,6);
   return `<div class="kn-empty-document kn-empty">
-    <h3>当前任务还没有打开的笔记</h3>
-    <p>新建笔记，或打开已有的 Markdown 文件。</p>
+    <h3>当前任务还没有笔记</h3>
+    <p>新建笔记会加入本任务。也可以从右上角「⋯」临时打开本地 Markdown。</p>
     <div class="kn-empty-acts">
       <button type="button" class="button primary" data-kn-action="new-note">新建笔记</button>
-      <button type="button" class="button" data-kn-action="open-file">打开本地 Markdown…</button>
     </div>
-    ${recent.length?`<div class="kn-empty-recent"><h4>最近打开</h4>${recent.map(note=>{
-      const path = note.knowledgeNote.filePath?.replaceAll('\\','/') || '';
-      const directory = path.slice(0,Math.max(0,path.lastIndexOf('/')));
-      const title = path.split('/').at(-1) || LoopKnowledgeCore.noteTitle(note);
-      return `<button type="button" data-kn-recent-note="${escAttr(note.id)}" title="${escAttr(path||title)}">${shellIcon('note')}<span>${esc(title)}</span><span class="path">${esc(directory)}</span></button>`;
-    }).join('')}</div>`:''}
   </div>`;
 }
 
-function knowledgeHasUnsavedContent(note) {
-  return note.knowledgeNote.filePath ? note.knowledgeNote.dirty
-    : Boolean(nodeNoteDrafts.get(noteDraftKey(note.id, ''))?.markdown ?? note.notes);
-}
-
-function knowledgeTabDetails(note) {
-  const title = LoopKnowledgeCore.noteTitle(note);
-  const path = knowledgeRelativePath(note);
-  const extension = /\.[a-z\d]{1,8}$/i.exec(path)?.[0] || '';
-  const stem = extension && title.toLowerCase().endsWith(extension.toLowerCase()) ? title.slice(0,-extension.length) || title : title;
-  const unsaved = Boolean(knowledgeHasUnsavedContent(note));
-  const description = [title, path, shellKnowledgeState(note).label,
-    !note.knowledgeNote.filePath && '尚未关联文件', unsaved && '有未保存的修改'].filter(Boolean).join(' · ');
-  return { title, stem, extension, path, unsaved, description };
+function knowledgeTabTitle(note) {
+  const file=shellKnowledgeFileName(note.knowledgeNote);
+  return [LoopKnowledgeCore.noteTitle(note),shellKnowledgeState(note).label,note.knowledgeNote.filePath||file.text,'双击或按 F2 重命名'].join('\n');
 }
 
 function renderKnowledgeToolbar(task) {
   return `<div class="knowledge-note-actions kn-float" role="group" aria-label="当前笔记操作">
     ${task ? `<div class="kn-find-mount"></div><button class="icon-button" type="button" data-kn-action="find" aria-label="查找当前笔记" title="查找当前笔记" aria-expanded="false">${shellIcon("search")}</button>
-    <button class="icon-button" type="button" data-wb-action="focus" aria-label="${Workbench.focus ? "退出" : "进入"}专注模式" title="专注模式" aria-pressed="${Workbench.focus}">${shellIcon(Workbench.focus ? "restoreRecord" : "expandRecord")}</button>` : ''}
+    <button class="kn-focus-button" type="button" data-wb-action="focus" aria-pressed="${Workbench.focus}">${shellIcon("expandRecord")}<span>${Workbench.focus ? "退出全屏" : "全屏"}</span></button>` : ''}
     <button class="icon-button" type="button" data-wb-action="more" data-action="knowledge-file-menu" data-knowledge-action="file-menu" aria-label="更多笔记操作" title="更多笔记操作" aria-haspopup="menu" aria-expanded="false">${shellIcon("moreHorizontal")}</button>
   </div>`;
 }
 
-function renderShellKnowledge(task) {
-  const owner = task;
-  task = knowledgeActiveDocument(task);
-  const split = typeof knowledgeSplitLayout === 'function' ? knowledgeSplitLayout(owner) : null;
-  if (split && !knowledgeActiveResource(owner)) {
-    const pane = side => `<div class="kn-split-pane" data-kn-side="${side}" data-active="${split.active === side}" role="group" aria-label="${side==='left'?'左':'右'}侧笔记：${escAttr(LoopKnowledgeCore.noteTitle(knowledgeFindDocument(split[side+'Id'])))}">${renderKnowledgeTabs(owner,side)}${renderKnowledgeDocument(knowledgeFindDocument(split[side+'Id']), owner, false)}</div>`;
-    return `<div class="kn-split-workspace"><div class="kn-split" style="--kn-left:${split.ratio*100}%" data-kn-focus="${Workbench.focus ? split.active : ''}">${pane('left')}<div class="kn-split-divider" role="separator" tabindex="0" aria-label="调整左右笔记宽度" aria-orientation="vertical" aria-valuemin="26" aria-valuemax="74" aria-valuenow="${Math.round(split.ratio*100)}" title="拖动调整分栏宽度 · 双击复位 50/50"></div>${pane('right')}</div></div>`;
+function renderShellKnowledge(owner) {
+  const note = knowledgeActiveDocument(owner);
+  const collection = knowledgeCollection(owner);
+  const resource = typeof knowledgeActiveResource === 'function' ? knowledgeActiveResource(owner) : null;
+  const split = !resource && typeof knowledgeSplitLayout === 'function' ? knowledgeSplitLayout(owner) : null;
+  let documents;
+  if (split) {
+    const pane = side => {
+      const current = knowledgeFindDocument(split[side + 'Id']);
+      return `<div class="kn-split-pane" data-kn-side="${side}" data-active="${split.active === side}" role="group" aria-label="${side === 'left' ? '左' : '右'}侧笔记：${escAttr(knowledgeDisplayName(current).name)}">${renderKnowledgeDocbar(current, collection, side)}${renderKnowledgeTemporaryBar(owner, current, collection)}${renderKnowledgeDocument(current, false)}</div>`;
+    };
+    documents = `<div class="kn-split-workspace"><div class="kn-split" style="--kn-left:${split.ratio * 100}%">${pane('left')}<div class="kn-split-divider" role="separator" tabindex="0" aria-label="调整左右笔记宽度" aria-orientation="vertical" aria-valuemin="26" aria-valuemax="74" aria-valuenow="${Math.round(split.ratio * 100)}" title="拖动调整分栏宽度 · 双击复位 50/50"></div>${pane('right')}</div></div>`;
+  } else {
+    documents = renderKnowledgeDocbar(note, collection) + (resource ? '' : renderKnowledgeTemporaryBar(owner, note, collection)) + renderKnowledgeDocument(note);
   }
-  return renderKnowledgeDocument(task, owner);
+  const resources = typeof renderKnowledgeResourceTabs === 'function' ? renderKnowledgeResourceTabs(owner) : '';
+  const view = knowledgeDirectoryState(owner);
+  const preference = Workbench.focus ? (view.focusOpen ? 'open' : 'closed') : view.preference;
+  return `<div class="kn-collection" data-kn-directory="${preference}" data-kn-auto="${!split && collection.ordered.length >= 2}" data-kn-split="${Boolean(split)}">
+    ${renderKnowledgeDirectory(owner, collection, note)}
+    <div class="kn-documents">${resources ? `<div class="kn-resource-tabs" role="tablist" aria-label="已打开的资源">${resources}</div>` : ''}${documents}</div>
+  </div>`;
 }
 
-function renderKnowledgeDocument(task, owner, tabs = true) {
-  if(!task)return `<section class="knowledge-pane task-knowledge-pane" aria-label="知识笔记">${renderKnowledgeTabs(owner)}<div class="knowledge-note-surface">${renderKnowledgeToolbar(null)}${renderKnowledgeEmpty()}</div></section>`;
+function renderKnowledgeDocument(task, primary = true) {
+  if (!task) return `<section class="knowledge-pane task-knowledge-pane" aria-label="知识笔记"><div class="knowledge-note-surface">${renderKnowledgeToolbar(null)}${renderKnowledgeEmpty()}</div></section>`;
   const noteState = shellKnowledgeState(task);
   const mode = shellKnowledgeMode(task.id);
   const width = shellNoteWidth();
-  const path = knowledgeRelativePath(task);
   return `
     <section class="knowledge-pane task-knowledge-pane" data-task-id="${escAttr(task.id)}" data-knowledge-state="${escAttr(noteState.key)}" aria-label="知识笔记">
-      ${tabs ? renderKnowledgeTabs(owner) : ''}
       ${renderShellKnowledgeNotice(task, noteState)}
       <div class="knowledge-note-surface">
         <div class="knowledge-body" data-knowledge-scroll data-knowledge-view="${escAttr(JSON.stringify([task.id,'notes',typeof knowledgeGenerations !== 'undefined' ? knowledgeGenerations.get(task.id)||0 : 0]))}">
           <div class="kn-main">
             <div class="kn-toolbar-anchor">${renderKnowledgeToolbar(task)}</div>
             <div class="knowledge-page kn-article width-${width} ${mode === "source" ? "source-page" : ""}">
-            <p class="knowledge-document-meta kn-meta"><button type="button" data-kn-action="copy-path" title="${escAttr('复制相对路径：'+path)}">${esc(path)}</button><span data-note-metadata>${esc(knowledgeMetadata(task))}</span></p>
-            <div ${tabs ? 'id="knowledge-rich-host"' : ''} class="knowledge-rich-host milkdown-editor-host" data-editor-kind="knowledge" data-task-id="${escAttr(task.id)}" aria-label="笔记编辑器：${escAttr(LoopKnowledgeCore.noteTitle(task))}"><p class="knowledge-loading">正在打开笔记…</p></div>
+            <div ${primary ? 'id="knowledge-rich-host"' : ''} class="knowledge-rich-host milkdown-editor-host" data-editor-kind="knowledge" data-task-id="${escAttr(task.id)}" aria-label="笔记编辑器：${escAttr(LoopKnowledgeCore.noteTitle(task))}"><p class="knowledge-loading">正在打开笔记…</p></div>
             </div>
           </div>
         </div>
@@ -293,16 +374,21 @@ function shellNoteWidthMenu(trigger) {
 }
 
 function renderKnowledgeDocumentActions() {
+  const collection = knowledgeCollection(activeTask());
+  const shortcut = desktopPlatform === 'darwin' ? '⇧⌘\\' : 'Ctrl+Shift+\\';
   return `<button class="button" type="button" role="menuitem" data-kn-action="switcher" data-note23-menu-label>切换笔记…</button>
     <button class="button" type="button" role="menuitem" data-kn-action="new-note">新建笔记</button>
-    <button class="button" type="button" role="menuitem" data-kn-action="open-file">打开 Markdown 文件…</button>
-    <button class="button" type="button" role="menuitem" data-kn-action="recent">最近打开…</button>`;
+    <button class="button" type="button" role="menuitem" data-kn-action="open-file">临时打开本地 Markdown…</button>
+    <button class="button" type="button" role="menuitem" data-kn-action="recent">最近打开…</button>
+    ${collection.ordered.length ? `<button class="button" type="button" role="menuitemcheckbox" aria-checked="${Boolean(document.querySelector('.kn-directory')?.getClientRects().length)}" data-kn-action="directory" title="${shortcut}">显示笔记目录</button>` : ''}
+    <button class="button" type="button" role="menuitemcheckbox" aria-checked="${state.uiPreferences.knowledgeShowFilename}" data-action="toggle-knowledge-show-filename">显示文件名与路径</button>`;
 }
 
 function shellKnowledgeFileMenu(trigger) {
   const task = knowledgeActiveDocument();
   if (!task) {
-    shellMountSurface(`<div class="surface-popover wb-more-menu" role="menu" aria-label="更多笔记操作">${renderKnowledgeDocumentActions()}</div>`,trigger,232);
+    const menu = shellMountSurface(`<div class="surface-popover wb-more-menu" role="menu" aria-label="更多笔记操作">${renderKnowledgeDocumentActions()}</div>`,trigger,232);
+    if (menu) menu.dataset.returnFocus = '[data-wb-action="more"]';
     return;
   }
   const note = task.knowledgeNote;
@@ -311,9 +397,9 @@ function shellKnowledgeFileMenu(trigger) {
   const member=Boolean(owner&&knowledgeDocument.taskNoteIds(owner,state.knowledgeDocuments).includes(task.id));
   const otherOwners=state.tasks.filter(item=>item.id!==owner?.id&&knowledgeDocument.taskNoteIds(item,state.knowledgeDocuments).includes(task.id));
   const membership=owner?`<div class="menu-divider"></div>
-    <div class="note23-menu-label">${member?'本任务笔记':'参考笔记'}</div>
+    <div class="note23-menu-label">${member?'本任务笔记':'临时打开'}</div>
     ${otherOwners.length?`<p class="knowledge-membership-copy">所属任务 · ${esc(otherOwners.map(item=>item.title||'未命名任务').join('、'))}${!member?'。加入后共用这篇笔记。':''}</p>`:''}
-    <button class="button" type="button" role="menuitem" data-kn-action="membership" data-owner-task-id="${escAttr(owner.id)}" data-note-id="${escAttr(task.id)}" data-joined="${!member}" ${knowledgeMembershipBusy.has(owner.id)?'disabled':''}>${member?'改为参考笔记':'加入本任务'}</button>
+    <button class="button" type="button" role="menuitem" data-kn-action="membership" data-owner-task-id="${escAttr(owner.id)}" data-note-id="${escAttr(task.id)}" data-joined="${!member}" ${knowledgeMembershipBusy.has(owner.id)?'disabled':''}>${member?'移出本任务':'加入本任务'}</button>
     <p class="knowledge-membership-error" data-kn-membership-status role="alert" hidden></p>`:'';
   const savePresentation=typeof knowledgeSavePresentation==='function'?knowledgeSavePresentation(task):{menuLabel:'保存笔记',state:'saved'};
   // Phase26: a body that is not stored anywhere outside Loop can be removed into
@@ -337,7 +423,8 @@ function shellKnowledgeFileMenu(trigger) {
       <button class="button" type="button" role="menuitemcheckbox" data-kn-action="backlinks" aria-checked="${knowledgeBacklinkPanels.has(task.id)}">显示反向链接</button>
       ${renderShellKnowledgeWidthButton()}
       <button class="button" type="button" role="menuitem" data-action="open-knowledge-settings">全局笔记设置…</button>
-      <button class="button" type="button" role="menuitem" data-kn-action="rename">重命名笔记…</button>
+      ${!state.uiPreferences.knowledgeShowFilename ? '<button class="button" type="button" role="menuitem" data-kn-action="rename-title">重命名文档标题…</button>' : ''}
+      <button class="button" type="button" role="menuitem" data-kn-action="rename">${bound ? '重命名文件…' : '指定保存文件名…'}</button>
       <button class="button" type="button" role="menuitem" data-wb-action="properties">笔记属性（源码）</button>
       <div class="menu-divider"></div><div class="note23-menu-label">文件</div>
       <button class="button" type="button" role="menuitem" data-knowledge-save-label data-action="save-knowledge" data-task-id="${escAttr(task.id)}" ${savePresentation.state==='saving'?'disabled':''}>${esc(savePresentation.menuLabel)}</button>

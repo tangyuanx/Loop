@@ -7,10 +7,12 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
 const { readKnowledgeDocument } = require('../app/main/knowledge-file.cjs');
 const { readTaskData } = require('../app/main/storage.cjs');
 const { readTaskPackage } = require('../app/main/task-share-format.cjs');
+const wb = require('./workbench-helpers.cjs');
 const root = path.resolve(__dirname, '..');
 
 async function main() {
-  const review = process.argv.includes('--review');
+  const background = process.env.LOOP_ELECTRON_BACKGROUND === '1';
+  const review = !background && process.argv.includes('--review');
   const reviewDirectory = path.resolve(__dirname, '..', '.local-review');
   await fs.mkdir(reviewDirectory, { recursive: true });
   const evidence = await fs.mkdtemp(path.join(reviewDirectory, 'note-task-ownership-'));
@@ -106,36 +108,40 @@ async function main() {
     await page.locator('#task-share-format [data-share-format=pack]').click();
     // A format switch requests a fresh acknowledgement of the resulting file.
     await page.locator('#task-share-allow-incomplete').check();
-    const packFile = path.join(evidence, 'temporary-reference.looptask');
-    await app.evaluate(({ dialog }, filePath) => {
-      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
-    }, packFile);
-    await page.locator('#task-share-export').click();
-    await page.locator('#task-share-receipt').getByText(/已导出/).waitFor();
-    const unpacked = await readTaskPackage(packFile, evidence);
-    assert.equal(unpacked.pack.notes.length, 3);
-    assert.equal(unpacked.assets.size, 1);
+    if (!background) {
+      const packFile = path.join(evidence, 'temporary-reference.looptask');
+      await app.evaluate(({ dialog }, filePath) => {
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+      }, packFile);
+      await page.locator('#task-share-export').click();
+      await page.locator('#task-share-receipt').getByText(/已导出/).waitFor();
+      const unpacked = await readTaskPackage(packFile, evidence);
+      assert.equal(unpacked.pack.notes.length, 3);
+      assert.equal(unpacked.assets.size, 1);
+    }
     assert.equal(await page.evaluate(id => state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id), referenceId), false);
     await reference.uncheck();
     await page.locator('#task-share-missing').waitFor({ state: 'detached' });
     await page.locator('#task-share-export:enabled').waitFor();
     assert.doesNotMatch(await page.locator('#task-share-summary').textContent(), /附件/);
-    await reference.check();
-    await page.locator('#task-share-missing').waitFor();
-    await page.locator('#task-share-missing > summary').click();
-    await page.locator('[data-share-issue-source] > summary').click();
-    const relocatedFile = path.join(evidence, 'relocated.pdf');
-    await fs.writeFile(relocatedFile, '%PDF-1.7\nRestored attachment');
-    await app.evaluate(({ dialog }, filePath) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
-    }, relocatedFile);
-    await page.locator('[data-share-locate]').click();
-    await page.locator('#task-share-missing').waitFor({ state: 'detached' });
-    await page.locator('#task-share-export:enabled').waitFor();
-    assert.match(await page.locator('#task-share-summary').textContent(), /2 个附件/);
-    assert.equal(await page.evaluate(id => state.tasks.find(task => task.id === id).notes.includes('./已移动.pdf'), referenceId), true);
-    await reference.uncheck();
-    await page.locator('#task-share-export:enabled').waitFor();
+    if (!background) {
+      await reference.check();
+      await page.locator('#task-share-missing').waitFor();
+      await page.locator('#task-share-missing > summary').click();
+      await page.locator('[data-share-issue-source] > summary').click();
+      const relocatedFile = path.join(evidence, 'relocated.pdf');
+      await fs.writeFile(relocatedFile, '%PDF-1.7\nRestored attachment');
+      await app.evaluate(({ dialog }, filePath) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
+      }, relocatedFile);
+      await page.locator('[data-share-locate]').click();
+      await page.locator('#task-share-missing').waitFor({ state: 'detached' });
+      await page.locator('#task-share-export:enabled').waitFor();
+      assert.match(await page.locator('#task-share-summary').textContent(), /2 个附件/);
+      assert.equal(await page.evaluate(id => state.tasks.find(task => task.id === id).notes.includes('./已移动.pdf'), referenceId), true);
+      await reference.uncheck();
+      await page.locator('#task-share-export:enabled').waitFor();
+    }
     await page.locator('#task-share-reference-query').fill('另一份');
     await page.locator('[data-share-note="search-only"]').check();
     await page.locator('#task-share-summary').getByText(/3 篇笔记/).waitFor();
@@ -143,9 +149,9 @@ async function main() {
     await openShare();
     assert.match(await page.locator('#task-share-summary').textContent(), /2 篇任务笔记/);
     await close();
-    check('default membership, unregistered Markdown references, closed notes and one-time reference export');
+    check(background ? 'default membership, closed notes and one-time inclusion; native pickers skipped in background' : 'default membership, closed notes and one-time reference export');
 
-    await page.locator('[data-kn-document="' + referenceId + '"]').click();
+    await wb.selectNote(page, referenceId);
     await editorFor(referenceId).waitFor();
     const memberEditor = await page.evaluateHandle(id => knowledgeCurrentEntry(id), referenceId);
     const memberDOM = await editorFor(referenceId).elementHandle();
@@ -158,11 +164,20 @@ async function main() {
     // Capture the menu in context without Playwright scrolling its floating container.
     await page.screenshot({ path: path.join(evidence, 'membership-menu.png') });
     await join.click();
-    await page.waitForFunction(id => state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id) && localSaveOutcome === 'saved', referenceId);
+    await page.waitForFunction(id => state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id) && localSaveOutcome === 'saved' && !knowledgeMembershipBusy.size, referenceId);
     assert.equal(await editorReused(), true);
     await openMenu();
-    await page.getByRole('menuitem', { name: '改为参考笔记', exact: true }).click();
+    await page.getByRole('menuitem', { name: '移出本任务', exact: true }).click();
     await page.waitForFunction(id => !state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id) && localSaveOutcome === 'saved', referenceId);
+    await editorFor(referenceId).waitFor({ state: 'detached' });
+    assert.equal(await editorReused(), false);
+    const reopen = async () => {
+      await wb.more(page);
+      await page.locator('.wb-more-menu [data-kn-action="recent"]').click();
+      await page.locator(`.kn-switcher-list [data-kn-note="${referenceId}"]`).click();
+      await editorFor(referenceId).waitFor();
+    };
+    await reopen();
     assert.equal(await editorReused(), true);
     await memberEditor.dispose();
     await memberDOM.dispose();
@@ -181,18 +196,18 @@ async function main() {
     await page.locator('[data-kn-membership-status]').getByText(/保存失败/).waitFor();
     assert.equal((await readTaskData(profile)).tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(referenceId), false);
     await app.evaluate(() => { global.__membershipFailure = false; });
-    await page.getByRole('menuitem', { name: '重试保存归属', exact: true }).click();
+    await page.getByRole('menuitem', { name: '加入本任务', exact: true }).click();
     await page.waitForFunction(() => localSaveOutcome === 'saved');
     assert.equal((await readTaskData(profile)).tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(referenceId), true);
     await openMenu();
-    await page.getByRole('menuitem', { name: '改为参考笔记', exact: true }).click();
+    await page.getByRole('menuitem', { name: '移出本任务', exact: true }).click();
     await page.waitForFunction(() => localSaveOutcome === 'saved');
     await page.reload();
     await page.waitForFunction(() => typeof state !== 'undefined' && state.tasks.find(task => task.id === 'a')?.knowledgeNoteIds);
-    await editorFor(referenceId).waitFor();
+    await reopen();
     assert.equal(await page.evaluate(id => state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id), referenceId), false);
     assert.equal(await page.evaluate(() => knowledgeSaveDirectory(knowledgeActiveDocument())), referenceDirectory, 'a reference keeps the original owning task directory');
-    await page.locator('.kn-document-new').click();
+    await page.locator(':is(.kn-directory-head, .kn-docbar) [data-kn-action="new-note"]:visible').click();
     await page.waitForFunction(() => knowledgeCurrentEntry()?.tiptap.view.dom.isConnected && knowledgeActiveDocument().creatorTaskId === 'a');
     const created = await page.evaluate(() => knowledgeActiveDocument().id);
     assert.equal(await page.evaluate(id => state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id), created), true);
@@ -247,18 +262,23 @@ async function main() {
     await page.evaluate(id => recovery26PurgeReview([id]), deleted);
     await page.locator('#recovery26-purge-agree').check();
     await page.locator('[data-recovery26="purge-confirm"]').click();
+    await page.locator('[data-recovery26="purge-confirm"]').waitFor({ state: 'detached' });
     await page.waitForFunction(id => !state.recentlyDeleted.some(entry => entry.id === id) && localSaveOutcome === 'saved', deleted);
     const asset = await page.evaluate(({ assetId, referenceId }) => window.personalTaskTrack.taskShare.asset({
       href: 'loop-asset:' + assetId, ownerId: referenceId,
     }), { assetId, referenceId });
     assert.equal(asset.success, true);
     assert.equal(asset.dataUrl, 'data:image/png;base64,' + picture.toString('base64'));
+    const storedAsset = async () => (await readTaskData(profile)).knowledgeDocuments.find(note => note.id === referenceId)?.sharedAssets?.find(item => item.id === assetId);
+    assert.equal((await storedAsset())?.taskId, referenceId, 'the preserved note owns the on-disk asset binding');
     await page.reload();
-    await page.waitForFunction(() => typeof state !== 'undefined' && state.tasks.find(task => task.id === 'a')?.knowledgeNoteIds);
+    await page.waitForFunction(id => knowledgeFindDocument(id)?.sharedAssets?.length > 0, referenceId);
+    assert.equal(await page.evaluate(() => flushSave()), true);
+    assert.equal((await storedAsset())?.taskId, referenceId, 'the binding persists after renderer reload');
     const afterRestart = await page.evaluate(({ assetId, referenceId }) => window.personalTaskTrack.taskShare.asset({
       href: 'loop-asset:' + assetId, ownerId: referenceId,
     }), { assetId, referenceId });
-    assert.equal(afterRestart.success, true);
+    assert.equal(afterRestart.success, true, JSON.stringify(afterRestart));
     check('shared note and imported resource survive source task deletion, archive purge and restart');
     assert.deepEqual(errors, []);
     report.passed = true;

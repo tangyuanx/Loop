@@ -391,6 +391,7 @@ let dataBackupOverviewTime = 0;
 let dataBackupOverviewPending = null;
 let dataBackupOverviewTimer = 0;
 let updatePreferenceInFlight = false;
+let workspaceLoaded = false;
 let saveTimer = 0;
 let nodeDetailSaveFeedbackTimer = 0;
 let activeSettingsPage = "data";
@@ -718,6 +719,7 @@ function knowledgeActiveDocument(task=state.tasks.find(t=>t.id===state.activeTas
     const remembered=knowledgeFindDocument(session.lastByTask[task.id]);
     const legacy=knowledgeFindDocument(task.activeKnowledgeId)||((task.notes?.trim()||task.knowledgeNote?.filePath)?task:null);
     let target=remembered||(!hasRemembered?legacy:null);
+    if ((!target || target.knowledgeNote?.isDeleted) && state.taskPane === 'notes') target = knowledgeTaskNotes(task)[0];
     // A task's first notebook visit starts its own independent blank draft.
     // Never inherit the document that happened to be active in another task.
     if(!target&&!hasRemembered&&state.taskPane==='notes'){
@@ -734,7 +736,16 @@ function knowledgeActiveDocument(task=state.tasks.find(t=>t.id===state.activeTas
     session.tabsByTask[task.id]=session.openIds.slice();
     if(session.activeId||state.taskPane==='notes')session.lastByTask[task.id]=session.activeId;
   }
-  const note=knowledgeFindDocument(session.activeId);
+  let note=knowledgeFindDocument(session.activeId);
+  if ((!note || note.knowledgeNote?.isDeleted) && state.taskPane === 'notes') {
+    note = knowledgeTaskNotes(task)[0];
+    if (note) {
+      session.activeId = note.id;
+      session.lastByTask[task.id] = note.id;
+      session.openIds = knowledgeDocument.normalizeNoteLinks([...session.openIds, note.id]);
+      session.tabsByTask[task.id] = session.openIds.slice();
+    }
+  }
   return note&&!note.knowledgeNote?.isDeleted?note:null;
 }
 
@@ -1074,7 +1085,7 @@ function normalizeUiPreferences(value) {
   return { ...LoopFeatureGuideModel.normalizePreferences(value),
     continuous: value?.continuous !== false, follow: value?.follow !== false,
     workNavigationEnabled: value?.workNavigationEnabled === true, nodeConclusionHintSeen: value?.nodeConclusionHintSeen === true,
-    knowledgeAutoSpacing: value?.knowledgeAutoSpacing === true, briefSerif: value?.briefSerif !== false,
+    knowledgeAutoSpacing: value?.knowledgeAutoSpacing === true, knowledgeShowFilename: value?.knowledgeShowFilename === true, briefSerif: value?.briefSerif !== false,
     deadlineReminders: value?.deadlineReminders !== false,
     deadlineReminderLead: [15, 30, 60].includes(value?.deadlineReminderLead) ? value.deadlineReminderLead : defaultDeadlineReminderMinutes,
     newTaskGroup: typeof value?.newTaskGroup === "string" ? value.newTaskGroup.slice(0, 128) : "",
@@ -2132,6 +2143,8 @@ function tasksWithoutBlankNodeDraft() {
 }
 
 function save() {
+  // Renderer modules can draw the shell while the workspace read is still pending.
+  if (!workspaceLoaded) return;
   if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) { updateLocalSaveReceipt(); return; }
   state.knowledgeWorkspace.visible = state.taskPane === "notes" && !shellTaskIsNote(shellActiveTask());
   const payload = {
@@ -8514,7 +8527,7 @@ function noteDraftKey(taskId, nodeId) {
 }
 
 function updateNodeNoteDraft(taskId, nodeId, markdown, host = null) {
-  nodeNoteDrafts.set(noteDraftKey(taskId, nodeId), { taskId, nodeId, markdown });
+  nodeNoteDrafts.set(noteDraftKey(taskId, nodeId), { taskId, nodeId, markdown, updatedAt: now() });
   updateLocalSaveReceipt();
   if (host) updateMarkdownStatsForMarkdown(host, markdown);
   if (!nodeId) {
@@ -11605,6 +11618,9 @@ async function bootstrap() {
     initializeTodayWidgetBridge(),
     initializeDeadlineReminderBridge(),
   ]);
+  if (document.readyState === "loading") {
+    await new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve, { once: true }));
+  }
   if (protectedWorkspaceAtStartup) {
     renderProtectedWorkspace();
     return;
@@ -11644,6 +11660,7 @@ async function bootstrap() {
   await restoreKnowledgeRecoveryDrafts();
   state.activeTaskId = state.knowledgeWorkspace.visible && state.knowledgeWorkspace.taskId || tasksInActiveGroup()[0]?.id || "";
   if(state.knowledgeWorkspace.visible)state.taskPane='notes';
+  workspaceLoaded = true;
   syncRecurringTasks(loopNow());
   render();
   LoopFeatureGuides.mount();
