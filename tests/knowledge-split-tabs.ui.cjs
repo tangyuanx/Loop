@@ -15,13 +15,17 @@ const out=path.resolve(process.env.LOOP_SPLIT_TABS_QA_DIR||'.local-review/knowle
  const ids=side=>page.locator(side?`[data-kn-tab-side="${side}"] [data-kn-document]`:'[data-kn-document]').evaluateAll(els=>els.map(el=>el.dataset.knDocument));
  const layout=()=>page.evaluate(()=>JSON.parse(JSON.stringify(state.knowledgeWorkspace)));
  const begin=async(id,point)=>{
+  await tab(id).scrollIntoViewIfNeeded();
   await tab(id).evaluate(button=>Promise.all(button.parentElement.getAnimations().map(animation=>animation.finished.catch(()=>{}))));
+  const r=await tab(id).boundingBox(),x=r.x+Math.min(20,r.width/2),y=r.y+r.height/2;
+  const hit=await page.evaluate(({x,y})=>document.elementFromPoint(x,y)?.closest('[data-kn-document]')?.dataset.knDocument,{x,y});
+  assert.equal(hit,id,`Drag must start on visible tab ${id} at ${x},${y}`);
   await page.evaluate(()=>window.addEventListener('pointerdown',event=>{
    window.__dragPointer=event.pointerId;
    const source=event.target.closest('[data-kn-document]').parentElement.getBoundingClientRect();
    window.__dragStart={...source.toJSON(),pointerX:event.clientX};
   },{once:true,capture:true}));
-  const r=await tab(id).boundingBox();await page.mouse.move(r.x+Math.min(20,r.width/2),r.y+r.height/2);
+  await page.mouse.move(x,y);
   await page.mouse.down();await page.mouse.move(point.x,point.y,{steps:10});await settle();
  };
  const end=async()=>{await page.mouse.up();assert.equal(await page.locator('.kn-tab-drag-ghost,.kn-tab-drop-preview,[data-tab-insert],[data-tab-after],.kn-tab-dragging').count(),0);assert.equal(await page.locator('body.kn-tab-drag-active').count(),0);};
@@ -127,6 +131,7 @@ const out=path.resolve(process.env.LOOP_SPLIT_TABS_QA_DIR||'.local-review/knowle
   await page.keyboard.press(process.platform==='darwin'?'Meta+Shift+z':'Control+y');
   assert.equal(await page.evaluate(()=>__b.getEditorText().startsWith('B 编辑 ')),true);
   await tab('b').click({button:'right'});await page.getByRole('menuitem',{name:'移动到左栏',exact:true}).click();
+  await pane('left').locator('[data-kn-document="b"]').waitFor();
   await begin('d',await bodyPoint('left'));assert.equal(await preview.getAttribute('data-kn-drop-side'),'left');await end();
   assert.deepEqual(await ids('left'),['a','b','d']);assert.deepEqual(await ids('right'),['c']);
   check('cross-pane drag, including release over the note body, and tab menu preserve document identity and editor sessions');
@@ -175,9 +180,16 @@ const out=path.resolve(process.env.LOOP_SPLIT_TABS_QA_DIR||'.local-review/knowle
   assert.equal(await page.evaluate(()=>knowledgeCurrentEntry('c')===__cBeforeMerge),true);
 
   await reopenSplit('left');
+  const divider=page.locator('.kn-split-divider');
+  for(let step=0;step<5;step++)await divider.press('Shift+ArrowRight');
+  await settle();
+  assert.equal(await pane('right').locator('.kn-document-tabs').evaluate(el=>el.scrollWidth>el.clientWidth),true,
+   'the destination bar must have offscreen tabs when dropping over +');
   r=await pane('right').locator('.kn-document-new').boundingBox();
   await begin('c',{x:r.x+r.width/2,y:r.y+r.height/2});
-  assert.equal(await preview.textContent(),'松手合并为单栏');assert.equal(await page.locator('.drag-over-r').count(),1);
+  assert.equal(await preview.textContent(),'松手合并为单栏');
+  assert.equal(await pane('right').locator('.drag-over-r [data-kn-document="d"]').count(),1,
+   'dropping over + must show the trailing insertion marker on the last tab');
   await end();
   assert.equal(await page.locator('.kn-split').count(),0);assert.deepEqual(await ids(),['a','b','d','c']);
   assert.equal(await page.evaluate(()=>knowledgeActiveDocument().id),'c');

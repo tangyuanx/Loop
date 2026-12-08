@@ -791,11 +791,16 @@ function knowledgeBindTabReordering(viewport,owner,bindingSignal) {
       const peers=[...target.querySelectorAll('[data-kn-document]')].map(item=>item.parentElement).filter(item=>item!==tab);
       // Compare against layout positions. Transforming neighbours must not
       // shift the hit thresholds while they slide into their new positions.
-      const contentLeft=target.getBoundingClientRect().left-target.scrollLeft;
-      const next=peers.find(item=>pointerX<contentLeft+item.offsetLeft+item.offsetWidth/2);
-      const hovered=peers.find(item=>pointerX>=contentLeft+item.offsetLeft&&pointerX<contentLeft+item.offsetLeft+item.offsetWidth);
+      const bounds=target.getBoundingClientRect();
+      const contentLeft=bounds.left-target.scrollLeft;
+      // Offscreen tabs can extend underneath the bar controls in layout
+      // coordinates. A release over the controls belongs at the nearest end.
+      const beforeTrack=pointerX<bounds.left,afterTrack=pointerX>=bounds.right;
+      const next=beforeTrack?peers[0]:afterTrack?null:
+        peers.find(item=>pointerX<contentLeft+item.offsetLeft+item.offsetWidth/2);
+      const hovered=!beforeTrack&&!afterTrack&&peers.find(item=>pointerX>=contentLeft+item.offsetLeft&&pointerX<contentLeft+item.offsetLeft+item.offsetWidth);
       if(hovered)markInsertion(hovered,hovered===next?'l':'r');
-      else if(target!==viewport||pointerX<contentLeft+tab.offsetLeft||pointerX>=contentLeft+tab.offsetLeft+tab.offsetWidth)
+      else if(beforeTrack||afterTrack||target!==viewport||pointerX<contentLeft+tab.offsetLeft||pointerX>=contentLeft+tab.offsetLeft+tab.offsetWidth)
         markInsertion(next||peers.at(-1)||null,next?'l':'r');
       const anchor=next||target.querySelector('[data-kn-resource]')?.parentElement||null;
       if(target===viewport&&tab.nextElementSibling!==anchor){
