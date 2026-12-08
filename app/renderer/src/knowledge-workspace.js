@@ -67,9 +67,10 @@ function knowledgeActivateSide(side) {
 }
 function knowledgeSyncFocus() {
   const enabled = Workbench.focus && state.taskPane === 'notes' && !!document.querySelector('.knowledge-pane');
-  document.body.classList.toggle('wb-focus',enabled);
   const split = knowledgeSplitLayout(), layout = document.querySelector('.kn-split');
-  if (layout) layout.dataset.knFocus = enabled ? split?.active || '' : '';
+  const side = enabled ? split?.active || '' : '';
+  document.body.classList.toggle('wb-focus',enabled);
+  if (layout && layout.dataset.knFocus !== side) layout.dataset.knFocus = side;
   for (const button of document.querySelectorAll('[data-wb-action="focus"]')) {
     const active = enabled && (!split || button.closest('[data-kn-side]')?.dataset.knSide === split.active);
     const changed = button.getAttribute('aria-pressed') !== String(active);
@@ -348,7 +349,7 @@ function knowledgeActiveResource(owner=shellActiveTask()) {
   return (knowledgeResourceTabs.get(owner?.id)||[]).find(item=>item.id===knowledgeResourceActive.get(owner?.id));
 }
 function renderKnowledgeResourceTabs(owner) {
-  return (knowledgeResourceTabs.get(owner?.id)||[]).map(item=>`<div class="kn-document-tab"><button type="button" role="tab" tabindex="${knowledgeActiveResource(owner)?.id===item.id?0:-1}" aria-selected="${knowledgeActiveResource(owner)?.id===item.id}" data-kn-resource="${item.id}" title="${escAttr(item.url)}"><span>${esc(item.title)}</span></button><button type="button" class="kn-document-close" data-kn-resource-close="${item.id}" aria-label="关闭资源：${escAttr(item.title)}">${shellIcon('close')}</button></div>`).join('');
+  return (knowledgeResourceTabs.get(owner?.id)||[]).map(item=>`<div class="kn-document-tab"><button type="button" role="tab" tabindex="${knowledgeActiveResource(owner)?.id===item.id?0:-1}" aria-selected="${knowledgeActiveResource(owner)?.id===item.id}" data-kn-resource="${item.id}" data-kn-resource-title="${escAttr(item.title)}" aria-label="${escAttr(item.title+' · '+item.url)}" title="${escAttr(item.url)}"><span>${esc(item.title)}</span></button><button type="button" class="kn-document-close" data-kn-resource-close="${item.id}" aria-label="关闭资源：${escAttr(item.title)}">${shellIcon('close')}</button></div>`).join('');
 }
 function knowledgeSelectResource(resourceId,source=null) {
   knowledgeCapturePosition();knowledgeRecordNavigation(source,{kind:'resource',id:resourceId});
@@ -486,46 +487,128 @@ function knowledgeUpdateTabScroll(binding) {
   }
 }
 
-function knowledgeRevealBindingTab(binding) {
-  const {viewport}=binding;
-  const tab=viewport?.querySelector('[aria-selected="true"]')?.parentElement;
-  if(!tab)return;
-  const rect=tab.getBoundingClientRect(),visible=viewport.getBoundingClientRect();
-  if(rect.left<visible.left)viewport.scrollLeft+=rect.left-visible.left;
-  else if(rect.right>visible.right)viewport.scrollLeft+=rect.right-visible.right;
-  knowledgeUpdateTabScroll(binding);
+function knowledgeTabScrollBehavior() {
+  return matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+}
+
+function knowledgeRevealBindingTab(binding, behavior = knowledgeTabScrollBehavior()) {
+  const { viewport } = binding;
+  const tab = viewport.querySelector('[aria-selected="true"]')?.parentElement;
+  if (!tab || viewport.clientWidth >= viewport.scrollWidth) return;
+  const rect = tab.getBoundingClientRect(), visible = viewport.getBoundingClientRect();
+  // Leave room for the fading edges except where scrolling has reached a boundary.
+  const start = rect.left - visible.left - 16;
+  const end = rect.right - visible.right + 16;
+  const delta = start < 0 ? start : Math.max(0, end);
+  if (delta) viewport.scrollTo({ left: viewport.scrollLeft + delta, behavior });
 }
 
 function knowledgeRevealActiveTab(side) {
-  const target=['left','right'].includes(side)?side:document.querySelector('.kn-split')?knowledgeSplitLayout()?.active||'':'';
-  for(const binding of knowledgeTabsBindings.values())if(binding.bar.dataset.knTabSide===target)knowledgeRevealBindingTab(binding);
+  const target = ['left','right'].includes(side) ? side : document.querySelector('.kn-split') ? knowledgeSplitLayout()?.active || '' : '';
+  for (const binding of knowledgeTabsBindings.values()) {
+    if (binding.bar.dataset.knTabSide === target) knowledgeRevealBindingTab(binding);
+  }
+}
+
+const knowledgeTabMeasure = document.createElement('canvas').getContext('2d');
+const knowledgeTabGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function knowledgeMeasureTabText(node) {
+  const style = getComputedStyle(node);
+  const font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+  return text => {
+    knowledgeTabMeasure.font = font;
+    knowledgeTabMeasure.letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing;
+    return knowledgeTabMeasure.measureText(text).width;
+  };
+}
+
+function knowledgeMiddleEllipsis(text, budget, measure) {
+  if (measure(text) <= budget) return text;
+  const chars = Array.from(knowledgeTabGraphemes.segment(text), item => item.segment);
+  let head = '', tail = '', first = 0, last = chars.length - 1;
+  const extend = fromEnd => {
+    const nextHead = fromEnd ? head : head + chars[first];
+    const nextTail = fromEnd ? chars[last] + tail : tail;
+    if (measure(nextHead + '…' + nextTail) > budget) return false;
+    head = nextHead;
+    tail = nextTail;
+    if (fromEnd) last--; else first++;
+    return true;
+  };
+  while (first < last) {
+    const fromEnd = first > 0 && chars.length - last - 1 < first * 1.25;
+    if (!extend(fromEnd) && !extend(!fromEnd)) break;
+  }
+  return head + '…' + tail;
+}
+
+function knowledgeSyncTabTrack({ bar, page }) {
+  if (!Workbench.focus || !page?.getClientRects().length) {
+    bar.style.removeProperty('--kn-track-start');
+    bar.style.removeProperty('--kn-track-end');
+    return;
+  }
+  const bounds = bar.getBoundingClientRect(), reading = page.getBoundingClientRect();
+  const inset = parseFloat(getComputedStyle(page).paddingLeft);
+  bar.style.setProperty('--kn-track-start', Math.max(0, reading.left - bounds.left + inset) + 'px');
+  bar.style.setProperty('--kn-track-end', Math.max(0, bounds.right - reading.right + inset) + 'px');
 }
 
 function knowledgeLayoutTabs(binding) {
-  const bar=binding?.bar;
-  if(!bar?.isConnected)return;
-  const resized=binding.width!==undefined&&binding.width!==bar.clientWidth;
-  binding.width=bar.clientWidth;
-  const {viewport}=binding,count=viewport.children.length;
-  const css=getComputedStyle(bar),gap=parseFloat(getComputedStyle(viewport).columnGap);
-  const minimum=parseFloat(css.getPropertyValue('--kn-tab-min-width'));
-  const maximum=parseFloat(css.getPropertyValue('--kn-tab-max-width'));
-  const overflowWidth=parseFloat(css.getPropertyValue('--kn-tab-overflow-width'));
-  const fixed=[...bar.querySelectorAll(':scope > button:not([data-kn-scroll])')];
-  const available=bar.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight)-fixed.reduce((sum,button)=>sum+button.offsetWidth+gap,0)-4;
-  const fitted=count?Math.floor((available-(count-1)*gap)/count):maximum;
-  const overflows=fitted<minimum;
-  const scrollControls=[...bar.querySelectorAll('[data-kn-scroll]')];
-  for(const button of scrollControls)button.hidden=!overflows;
-  const singleTabSpace=available-scrollControls.reduce((sum,button)=>sum+button.offsetWidth+gap,0);
-  const width=Math.min(Math.max(1,singleTabSpace),overflows?overflowWidth:Math.min(maximum,fitted));
-  bar.style.setProperty('--kn-tab-width',width+'px');
-  bar.toggleAttribute('data-compact',overflows||width<=96);
-  for(const button of scrollControls){
-    if(button.hidden&&button===document.activeElement)viewport.querySelector('[aria-selected="true"]')?.focus({preventScroll:true});
+  if (!binding) return;
+  const { bar, viewport } = binding;
+  if (!bar.isConnected || !bar.clientWidth) return;
+  knowledgeSyncTabTrack(binding);
+  const css = getComputedStyle(bar);
+  const minimum = parseFloat(css.getPropertyValue('--kn-tab-min-width'));
+  const maximum = parseFloat(css.getPropertyValue('--kn-tab-max-width'));
+  const gap = parseFloat(css.columnGap);
+  const scrollControls = [...bar.querySelectorAll('[data-kn-scroll]')];
+  const fixedControls = [...bar.querySelectorAll(':scope > button:not([data-kn-scroll])')];
+  const usable = Math.floor(bar.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)
+    - fixedControls.reduce((sum, button) => sum + button.offsetWidth + gap, 0));
+  const overflows = viewport.children.length * minimum > usable;
+  bar.toggleAttribute('data-compact', overflows);
+  const tabs = [...viewport.children].map(tab => {
+    const button = tab.querySelector('[role="tab"]');
+    const slot = button.querySelector(':scope > span');
+    const label = tab.querySelector('[data-kn-stem]') || slot;
+    const extension = tab.querySelector('.kn-tab-extension');
+    const text = label.dataset.knStem ?? button.dataset.knResourceTitle ?? label.textContent;
+    const measure = knowledgeMeasureTabText(label);
+    const extensionWidth = extension?.getBoundingClientRect().width || 0;
+    const slotWidth = slot.getBoundingClientRect().width;
+    // Inline rename hides the slot until commit or cancellation.
+    const fixedWidth = slotWidth ? tab.getBoundingClientRect().width - slotWidth : Number(tab.dataset.knChrome) || 50;
+    tab.dataset.knChrome = fixedWidth;
+    const natural = Math.min(maximum, Math.max(minimum, Math.ceil(fixedWidth + extensionWidth + measure(text) + .5)));
+    return { tab, slot, label, text, measure, natural, extensionWidth };
+  });
+  let low = minimum, high = maximum;
+  // A common cap lowers the widest tabs first and preserves every shorter tab.
+  while (low < high && !overflows) {
+    const cap = Math.ceil((low + high) / 2);
+    const width = tabs.reduce((sum, tab) => sum + Math.min(tab.natural, cap), 0);
+    if (width <= usable) low = cap; else high = cap - 1;
   }
-  if(resized)knowledgeRevealBindingTab(binding);
-  else knowledgeUpdateTabScroll(binding);
+  for (const { tab, natural } of tabs) {
+    tab.style.setProperty('--kn-tab-width', Math.min(natural, low) + 'px');
+  }
+  for (const { slot, label, text, measure, extensionWidth } of tabs) {
+    const width = slot.getBoundingClientRect().width;
+    if (!width) continue;
+    const display = knowledgeMiddleEllipsis(text, width - extensionWidth - .5, measure);
+    if (label.textContent !== display) label.textContent = display;
+  }
+  for (const button of scrollControls) {
+    button.hidden = !overflows;
+    if (button.hidden && button === document.activeElement) viewport.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+  }
+  const resized = binding.width !== undefined && binding.width !== viewport.clientWidth;
+  binding.width = viewport.clientWidth;
+  if (resized) knowledgeRevealBindingTab(binding, 'instant');
+  knowledgeUpdateTabScroll(binding);
 }
 
 function knowledgeBindTabs() {
@@ -536,9 +619,9 @@ function knowledgeBindTabs() {
   const owner=activeTask();if(!owner)return;
   const sessions=knowledgeTabSessions.get(owner)||new Map();knowledgeTabSessions.set(owner,sessions);
   for(const bar of bars){
-  for(const close of bar.querySelectorAll('[data-kn-detach]')){
-    const note=knowledgeFindDocument(close.dataset.knDetach);
-    close.toggleAttribute('data-unsaved',Boolean(note&&knowledgeHasUnsavedContent(note)));
+  for(const button of bar.querySelectorAll('[data-kn-document]')){
+    const note=knowledgeFindDocument(button.dataset.knDocument);
+    if(note) knowledgeSyncTabLabel(button,note);
   }
   const retained=knowledgeTabsBindings.get(bar);
   if(retained){
@@ -551,19 +634,36 @@ function knowledgeBindTabs() {
   }
   const viewport=bar.querySelector('.kn-document-tabs');
   const side=bar.dataset.knTabSide||'',session=sessions.get(side)||{scroll:0,activeId:''};sessions.set(side,session);
-  const activeId=viewport.querySelector('[aria-selected="true"]')?.dataset.knDocument||'';
+  const selected=viewport.querySelector('[aria-selected="true"]');
+  const activeId=selected?.dataset.knDocument || selected?.dataset.knResource || '';
   const changed=activeId!==session.activeId;
   session.activeId=activeId;
   const scroll=session.scroll;
   const controller=new AbortController();
-  const binding={bar,viewport,session,controller};
-  const observer=new ResizeObserver(()=>knowledgeLayoutTabs(binding));binding.observer=observer;
+  const page = bar.parentElement.querySelector('.knowledge-page');
+  const binding={bar,viewport,session,controller,page};
+  const sizes = new WeakMap();
+  const observer = new ResizeObserver(entries => {
+    let changed = false;
+    for (const entry of entries) {
+      const width = entry.borderBoxSize[0].inlineSize;
+      if (sizes.get(entry.target) !== width) changed = true;
+      sizes.set(entry.target, width);
+    }
+    if (changed) knowledgeLayoutTabs(binding);
+  });
+  binding.observer = observer;
   knowledgeTabsBindings.set(bar,binding);
   knowledgeLayoutTabs(binding);
   viewport.scrollLeft=scroll;
   if(changed)knowledgeRevealBindingTab(binding);
   knowledgeUpdateTabScroll(binding);
-  observer.observe(bar);
+  observer.observe(bar, { box: 'border-box' });
+  if (page) {
+    observer.observe(page, { box: 'border-box' });
+    observer.observe(page.closest('.kn-main'), { box: 'border-box' });
+  }
+  document.fonts?.addEventListener('loadingdone', () => knowledgeLayoutTabs(binding), { signal: controller.signal });
   viewport.addEventListener('scroll',()=>knowledgeUpdateTabScroll(binding),{passive:true,signal:controller.signal});
   viewport.addEventListener('wheel',event=>{
     if(event.ctrlKey||viewport.scrollWidth<=viewport.clientWidth)return;
@@ -648,8 +748,7 @@ function knowledgeBindTabReordering(viewport,owner,bindingSignal) {
         const compact=viewport.closest('.kn-document-bar').hasAttribute('data-compact');
         ghost.toggleAttribute('data-compact',compact);
         const title=document.createElement('span');title.className='kn-tab-drag-title';
-        const label=button.querySelector('span')?.textContent||button.getAttribute('aria-label')||'笔记';
-        title.textContent=label;ghost.append(title);
+        title.textContent=LoopKnowledgeCore.noteTitle(knowledgeFindDocument(button.dataset.knDocument));ghost.append(title);
         const workspace=getComputedStyle(viewport);
         for(const name of ['--canvas','--text','--line'])ghost.style.setProperty(name,workspace.getPropertyValue(name));
         document.body.append(ghost);document.body.classList.add('kn-tab-drag-active');
@@ -914,22 +1013,17 @@ function knowledgeOpenFromPalette(note, query, bodyMatch) {
   };
   requestAnimationFrame(locate);
 }
-function knowledgeHasUnsavedContent(note) {
-  return note.knowledgeNote.filePath ? note.knowledgeNote.dirty
-    : Boolean(nodeNoteDrafts.get(noteDraftKey(note.id, ''))?.markdown ?? note.notes);
-}
-
 function knowledgeCloseOtherTabs(keep) {
   const ownerId=state.activeTaskId;
   const pending=state.knowledgeWorkspace.openIds.filter(id=>id!==keep.id),closed=[];
   knowledgeAttach(keep);
   const next=()=>{
     if(state.activeTaskId!==ownerId || !pending.length)return;
-    knowledgeRequestClose(pending.shift(),null,note=>{
+    knowledgeRequestClose(pending.shift(),null,{onClosed:note=>{
       closed.push(note.id);
       knowledgeOfferReopen(ownerId,closed);
       next();
-    });
+    }});
   };
   next();
 }
@@ -940,7 +1034,7 @@ function knowledgeOfferReopen(ownerId, ids) {
     {source:'knowledge-close'});
 }
 
-function knowledgeRequestClose(noteId, trigger, onClosed = null) {
+function knowledgeRequestClose(noteId, trigger, { onClosed, returnFocus } = {}) {
   const note = knowledgeFindDocument(noteId);
   if (!note || !state.knowledgeWorkspace.openIds.includes(noteId)) return { canceled: true };
   captureMountedMilkdownDrafts();
@@ -960,7 +1054,7 @@ function knowledgeRequestClose(noteId, trigger, onClosed = null) {
   clearTimeout(knowledgeAutosaveTimers.get(noteId));
   knowledgeAutosaveTimers.delete(noteId);
   const needsNewFile = () => ['EXTERNAL_CHANGED', 'FILE_MISSING', 'READ_ONLY'].includes(note.knowledgeNote.documentState);
-  const returnFocus = trigger?.dataset.knDetach
+  returnFocus ||= trigger?.dataset.knDetach
     ? `[data-kn-detach="${CSS.escape(noteId)}"]`
     : `[data-kn-document="${CSS.escape(noteId)}"]`;
   shellKnowledgeDialog('关闭前保存笔记？',
@@ -1194,6 +1288,22 @@ function knowledgeReceiptState(task) {
   if (!note.filePath && (pendingPayload || saveInFlight)) return {text:'正在保留草稿…',state:'pending'};
   return {text:note.filePath ? '已保存到文件' : '草稿已保留 · 尚未保存为文件',state:note.filePath?'saved':'draft'};
 }
+function knowledgeSyncTabLabel(button, note) {
+  const { title, description, stem, extension, unsaved } = knowledgeTabDetails(note);
+  const label = button.querySelector('[data-kn-stem]');
+  const suffix = button.querySelector('.kn-tab-extension');
+  const close = button.parentElement.querySelector('[data-kn-detach]');
+  button.title = description + '\n双击或按 F2 重命名';
+  button.setAttribute('aria-label', description);
+  close.setAttribute('aria-label', '关闭笔记：' + title);
+  close.title = '关闭笔记：' + title;
+  close.toggleAttribute('data-unsaved', unsaved);
+  if (label.dataset.knStem === stem && suffix.textContent === extension) return false;
+  label.dataset.knStem = stem;
+  suffix.textContent = extension;
+  return true;
+}
+
 function knowledgeUpdateChrome(task) {
   updateSaveStatusbar();
   const pane = knowledgePane(task?.id);
@@ -1202,10 +1312,7 @@ function knowledgeUpdateChrome(task) {
   pane.dataset.knowledgeState=noteState.key;
   document.querySelectorAll('[data-kn-document]').forEach(button=>{
     if(button.dataset.knDocument!==task.id)return;
-    const title=LoopKnowledgeCore.noteTitle(task),close=button.parentElement.querySelector('[data-kn-detach]');
-    button.querySelector('span').textContent=title;button.title=knowledgeTabTitle(task);button.setAttribute('aria-label',title);
-    close?.setAttribute('aria-label','关闭笔记：'+title);
-    if(close){close.title='关闭笔记：'+title;close.toggleAttribute('data-unsaved',knowledgeHasUnsavedContent(task));}
+    if (knowledgeSyncTabLabel(button, task)) knowledgeLayoutTabs(knowledgeTabsBindings.get(button.closest('.kn-document-bar')));
   });
   const receipt = knowledgeReceipt(task), target = pane.querySelector('[data-kn-receipt]');
   if (target) {target.textContent = receipt.text;target.dataset.state=receipt.state;target.title=knowledgeSaveStatus(task)?.error||receipt.text;target.hidden=receipt.state!=='conflict' && (receipt.state!=='failed' || (localSaveOutcome==='failed' && !knowledgeSaveStatus(task)?.error && !state.knowledgeFileIssues?.[task.knowledgeNote.noteId]));}
@@ -1547,6 +1654,102 @@ async function knowledgeCreate(title='',origin=knowledgeAllDocuments().find(t=>t
   scheduleKnowledgeRecovery(task.id,task.notes);save();knowledgeDidEdit(task.id);knowledgeAttach(task,anchor);
   let attempts=0;const focus=()=>{if(knowledgeActiveDocument()?.id!==task.id)return;const editor=knowledgeCurrentEntry(task.id);if(editor)editor.view.focus();else if(attempts++<60)requestAnimationFrame(focus);};requestAnimationFrame(focus);return task;
 }
+function knowledgeTabMatches(text, query) {
+  const normalized = text.normalize('NFC').toLocaleLowerCase();
+  return query.every(word => {
+    let position = 0;
+    for (const char of word) {
+      const index = normalized.indexOf(char, position);
+      if (index < 0) return false;
+      position = index + char.length;
+    }
+    return true;
+  });
+}
+
+function knowledgeShowAllTabs(trigger) {
+  if (trigger.getAttribute('aria-expanded') === 'true') {
+    shellCloseOverlay();
+    return;
+  }
+  const bar = trigger.closest('.kn-document-bar');
+  const triggerSelector = `.kn-document-bar[data-kn-tab-side="${bar.dataset.knTabSide}"] [data-kn-all-tabs]`;
+  const tabs = [...bar.querySelectorAll('[role="tab"]')].map(button => {
+    const note = knowledgeFindDocument(button.dataset.knDocument);
+    const id = note ? note.id : button.dataset.knResource;
+    const details = note ? knowledgeTabDetails(note) : { title: button.dataset.knResourceTitle, path: button.title };
+    return { id, note, ...details, selected: button.getAttribute('aria-selected') === 'true' };
+  });
+  const surface = shellMountSurface(`<div class="surface-popover kn-all-tabs" data-light-dismiss role="dialog" aria-label="全部页签">
+    <div class="kn-tab-search">${shellIcon('search')}<input type="search" autocomplete="off" spellcheck="false" autofocus
+      placeholder="搜索页签名称或路径…" aria-label="搜索页签名称或路径"></div>
+    <ul class="kn-all-tab-results" aria-label="打开的页签"></ul>
+    <p class="kn-all-tab-empty" role="status" hidden>未找到匹配的页签</p>
+  </div>`, trigger, Math.min(332, innerWidth - 24), { alignRight: true });
+  surface.dataset.returnFocus = triggerSelector;
+  const input = surface.querySelector('input'), list = surface.querySelector('ul');
+  const empty = surface.querySelector('.kn-all-tab-empty');
+  let rows = [], composing = false;
+
+  const refresh = () => {
+    const query = input.value.normalize('NFC').toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+    rows = tabs.filter(item => knowledgeTabMatches(item.title, query) || knowledgeTabMatches(item.path, query));
+    empty.hidden = rows.length > 0;
+    list.innerHTML = rows.map((item,index) => `<li>
+      <button type="button" class="kn-all-tab-pick" data-kn-pick="${index}" ${item.selected?'aria-current="true"':''} title="${escAttr(item.description || item.path)}">
+        ${shellIcon('note')}<span><strong>${esc(item.title)}</strong><small>${esc(item.path)}</small></span>
+        ${item.unsaved?'<em>未保存</em>':''}
+      </button>
+      <button type="button" class="kn-all-tab-close" data-kn-close-result="${index}" aria-label="关闭页签：${escAttr(item.path)}" title="关闭页签">${shellIcon('close')}</button>
+    </li>`).join('');
+    shellClampFloatingSurface(surface);
+  };
+
+  const select = item => {
+    if (!item) return;
+    shellCloseOverlay({ restoreFocus: false });
+    if (item.note) {
+      if (knowledgeActiveResource() || knowledgeActiveDocument()?.id !== item.id) knowledgeAttach(item.note);
+    } else if (knowledgeActiveResource()?.id !== item.id) knowledgeSelectResource(item.id);
+    const selector = item.note ? 'data-kn-document' : 'data-kn-resource';
+    document.querySelector(`[${selector}="${CSS.escape(item.id)}"]`)?.focus({ preventScroll: true });
+    knowledgeRevealActiveTab();
+  };
+
+  input.addEventListener('compositionstart', () => { composing = true; });
+  input.addEventListener('compositionend', () => { composing = false; refresh(); });
+  input.addEventListener('input', () => { if (!composing) refresh(); });
+  surface.addEventListener('keydown', event => {
+    if (composing || event.isComposing || event.keyCode === 229) return;
+    if (event.target === input && event.key === 'Enter') {
+      event.preventDefault();
+      select(rows.find(item => item.selected) || rows[0]);
+      return;
+    }
+    if (!rows.length || !['ArrowDown','ArrowUp'].includes(event.key)) return;
+    event.preventDefault();
+    const current = event.target.closest('li')?.querySelector('[data-kn-pick]');
+    const index = current ? Number(current.dataset.knPick) : event.key === 'ArrowDown' ? -1 : 0;
+    list.querySelector(`[data-kn-pick="${(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length}"]`)?.focus();
+  });
+  surface.addEventListener('click', event => {
+    const close = event.target.closest('[data-kn-close-result]');
+    const pick = event.target.closest('[data-kn-pick]');
+    if (pick) select(rows[Number(pick.dataset.knPick)]);
+    if (!close) return;
+    const item = rows[Number(close.dataset.knCloseResult)];
+    shellCloseOverlay({ restoreFocus: false });
+    if (item.note) knowledgeRequestClose(item.id, trigger, { returnFocus: triggerSelector });
+    else void knowledgeCloseResource(item.id);
+  });
+  surface.addEventListener('focusout', event => {
+    if (event.relatedTarget && !surface.contains(event.relatedTarget) && event.relatedTarget !== trigger) {
+      shellCloseOverlay({ restoreFocus: false });
+    }
+  });
+  refresh();
+}
+
 function knowledgeShowSwitcher(query='',candidates=null,anchor='') {
   shellKnowledgeDialog('知识笔记',`<div class="kn-switcher-search"><input id="kn-switcher-query" type="search" placeholder="搜索标题、正文或标签…" autocomplete="off" value="${escAttr(query)}" aria-label="搜索笔记"><button class="button" type="button" id="kn-create-note">新建</button></div><div id="kn-switcher-list" class="kn-switcher-list" role="listbox" aria-label="笔记列表"></div>`, '<button class="button" type="button" data-action="close-dialog">关闭</button>');
   const input=document.querySelector('#kn-switcher-query'),list=document.querySelector('#kn-switcher-list');let selected=0,current=[];
@@ -1931,11 +2134,14 @@ document.addEventListener('click',event=>{
   }
   knowledgeLastTabClick=null;
   const close=event.target.closest('[data-kn-detach]');if(close){knowledgeRequestClose(close.dataset.knDetach,close);return;}
+  const allTabs=event.target.closest('[data-kn-all-tabs]');
+  if(allTabs){knowledgeShowAllTabs(allTabs);return;}
   const scroll=event.target.closest('[data-kn-scroll]');
   if(scroll){
     const viewport=scroll.closest('.kn-document-bar').querySelector('.kn-document-tabs');
-    viewport.scrollLeft+=Number(scroll.dataset.knScroll)*Math.max(120,viewport.clientWidth*.65);
-    knowledgeUpdateTabScroll();return;
+    viewport.scrollBy({ left: Number(scroll.dataset.knScroll)*Math.max(120,viewport.clientWidth*.65),
+      behavior: knowledgeTabScrollBehavior() });
+    return;
   }
   const heading=event.target.closest('[data-kn-heading]');
   if(heading){
@@ -2016,10 +2222,6 @@ document.addEventListener('keydown',event=>{
     viewport.insertBefore(item,event.key==='ArrowLeft'?peer:peer.nextElementSibling);
     knowledgeSaveTabOrder(viewport,activeTask());tab.focus({preventScroll:true});knowledgeUpdateTabScroll();return;
   }
-  if(tab?.dataset.knResource&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){
-    event.preventDefault();const tabs=[...tab.closest('[role=tablist]').querySelectorAll('[role=tab]')],index=tabs.indexOf(tab),next=tabs[event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:tabs.length-1))%tabs.length];
-    if(next.dataset.knResource)knowledgeSelectResource(next.dataset.knResource);else knowledgeAttach(knowledgeFindDocument(next.dataset.knDocument));document.querySelector(next.dataset.knDocument?`[data-kn-document="${CSS.escape(next.dataset.knDocument)}"]`:'.kn-document-tabs [aria-selected=true]')?.focus();return;
-  }
   if(tab&&event.key==='F2'&&!event.isComposing){
     event.preventDefault();knowledgeLastTabClick=null;
     const note=knowledgeFindDocument(tab.dataset.knDocument);if(!note)return;
@@ -2029,7 +2231,7 @@ document.addEventListener('keydown',event=>{
   if(tab&&['ArrowLeft','ArrowRight','Home','End'].includes(event.key)){
     event.preventDefault();const tabs=[...tab.closest('[role=tablist]').querySelectorAll('[role=tab]')],index=tabs.indexOf(tab);
     const next=tabs[event.key==='Home'?0:event.key==='End'?tabs.length-1:(index+(event.key==='ArrowRight'?1:tabs.length-1))%tabs.length];
-    if(next.dataset.knResource)knowledgeSelectResource(next.dataset.knResource);else knowledgeAttach(knowledgeFindDocument(next.dataset.knDocument));document.querySelector(next.dataset.knDocument?`[data-kn-document="${CSS.escape(next.dataset.knDocument)}"]`:'.kn-document-tabs [aria-selected=true]')?.focus();return;
+    if(next.dataset.knResource)knowledgeSelectResource(next.dataset.knResource);else knowledgeAttach(knowledgeFindDocument(next.dataset.knDocument));document.querySelector(next.dataset.knDocument?`[data-kn-document="${CSS.escape(next.dataset.knDocument)}"]`:'.kn-document-tabs [aria-selected=true]')?.focus({preventScroll:true});return;
   }
   if(event.isComposing||event.keyCode===229||event.altKey||!(event.ctrlKey||event.metaKey)||state.taskPane!=='notes'||shellOverlayIsOpen())return;
   const key=event.key.toLowerCase();

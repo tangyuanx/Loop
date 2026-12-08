@@ -63,6 +63,22 @@
 .kn-tiptap-content img.ProseMirror-selectednode { outline: 1px solid var(--focus-line-strong); outline-offset: 2px; }
 .kn-tiptap-content img:is([data-loop-align="center"], [data-loop-align="right"]) { display: block; margin-inline-start: auto; }
 .kn-tiptap-content img[data-loop-align="center"] { margin-inline-end: auto; }
+.kn-tiptap-host .kn-image-resize {
+  position: absolute;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  transform: translate(-100%, -100%);
+  border: 1px solid var(--focus-line-strong);
+  border-radius: 4px 0 6px 0;
+  background: var(--surface-subtle);
+  color: var(--text);
+  cursor: nwse-resize;
+  touch-action: none;
+}
+.kn-tiptap-host .kn-image-resize::after { content: '⤡'; }
+.kn-tiptap-host .kn-image-resize.is-small { transform: translate(-100%, 0); }
 
 .kn-tiptap-content :is(pre, code) { font-family: var(--font-mono); }
 .kn-tiptap-content :not(pre) > code {

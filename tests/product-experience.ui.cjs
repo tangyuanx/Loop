@@ -186,10 +186,11 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
         const overlay = navigator.windowControlsOverlay;
         const caption = document.documentElement.dataset.platform === 'win32' && overlay?.visible
           ? overlay.getTitlebarAreaRect() : null;
-        return { height: rect.height, edge: innerWidth - rect.right, border, lineTop: rect.bottom - border,
+        return { height: rect.height, top: rect.top, edge: innerWidth - rect.right, border, lineTop: rect.bottom - border,
           captionBottom: caption ? caption.y + caption.height : 0 };
       });
       assert.ok(Math.abs(chrome.edge) < 0.5, JSON.stringify(chrome));
+      assert.equal(chrome.top, 0, JSON.stringify(chrome));
       assert.ok(chrome.border > 0, JSON.stringify(chrome));
       if (chrome.captionBottom) assert.ok(chrome.lineTop >= chrome.captionBottom - 0.5, JSON.stringify(chrome));
       else assert.equal(chrome.height, 48);

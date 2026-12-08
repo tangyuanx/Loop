@@ -34,8 +34,10 @@ const out=path.resolve(process.env.LOOP_SPLIT_TABS_QA_DIR||'.local-review/knowle
   return {x:bounds.x+bounds.width*fraction,y:bounds.y+bounds.height*.52};
  };
  try{
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/index.html')).focus());
-  await page.waitForFunction(()=>document.hasFocus());
+  if (process.env.LOOP_UI_TEST_HIDDEN !== '1') {
+   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/index.html')).focus());
+   await page.waitForFunction(()=>document.hasFocus());
+  }
   await page.waitForFunction(()=>knowledgeCurrentEntry('a')?.view);
   await minimizeTaskInfo(page);
   await page.evaluate(()=>{window.__a=knowledgeCurrentEntry('a');__a.insertText('待保存的编辑 ');__a.view.dispatch({selection:{anchor:30,head:43}});document.querySelector('.knowledge-body').scrollTop=430;});await settle();

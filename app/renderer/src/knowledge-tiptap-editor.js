@@ -7,7 +7,7 @@ import { Placeholder } from '@tiptap/extension-placeholder';
 import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table';
 import { TaskList } from '@tiptap/extension-task-list';
 import { TaskItem } from '@tiptap/extension-task-item';
-import { AllSelection, Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
+import { AllSelection, NodeSelection, Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
 import {
   CellSelection, TableMap, TableView, cellAround, columnResizingPluginKey, findTable,
   goToNextCell, selectionCell, selectedRect, isInTable, handlePaste, updateColumnsOnResize,
@@ -15,6 +15,7 @@ import {
 import { DOMParser, Fragment, Slice } from '@tiptap/pm/model';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { closeHistory, undoDepth, redoDepth } from '@tiptap/pm/history';
+import { Transform } from '@tiptap/pm/transform';
 import { EditorState, Transaction, MapMode, Text } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, placeholder as sourcePlaceholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, undo, redo, undoDepth as sourceUndoDepth, redoDepth as sourceRedoDepth } from '@codemirror/commands';
@@ -642,9 +643,17 @@ export class TiptapKnowledgeEditor {
     this.readHost.setAttribute('aria-label', '阅读笔记');
     this.toolbar = this.createTableToolbar();
     this.rowResizer = this.createRowResizer();
+    this.imageResizer = this.surface('button', 'kn-image-resize');
+    this.imageResizer.type = 'button';
+    this.imageResizer.hidden = true;
+    this.imageResizer.setAttribute('aria-label', '调整图片大小');
+    this.imageResizer.title = '拖动调整大小，方向键微调';
     this.status = this.surface('div', 'kn-tiptap-upload-status');
     this.status.setAttribute('role', 'status');
-    this.root.replaceChildren(this.editHost, this.sourceHost, this.readHost, this.toolbar, this.rowResizer, this.status);
+    this.tableSaveStatus = this.surface('div', 'kn-tiptap-upload-status');
+    this.tableSaveStatus.setAttribute('role', 'status');
+    this.root.replaceChildren(this.editHost, this.sourceHost, this.readHost, this.toolbar, this.rowResizer,
+      this.imageResizer, this.status, this.tableSaveStatus);
 
     this.tiptap = new Editor({
       element: this.editHost,
@@ -653,9 +662,12 @@ export class TiptapKnowledgeEditor {
       content: markdownToTiptapHTML(this.originalMarkdown),
       editorProps: {
         attributes: { class: 'kn-tiptap-content', role: 'textbox', 'aria-multiline': 'true', 'aria-label': '编辑笔记', 'data-enhanced': 'true' },
-        handleKeyDown: richSelectionKeys,
+        handleKeyDown: (view, event) => this.finishTableOnEnter(view, event) ||
+          this.copySelectedImage(event) || richSelectionKeys(view, event),
         handleTextInput: replaceLinkLabel,
         handleDOMEvents: {
+          keydown: (_view, event) => event.key === 'Enter' &&
+            (event.isComposing || event.keyCode === 229 || this.composing),
           mousedown: (_view, event) => this.preserveContextSelection(event),
           compositionstart: () => { this.ime = true; return false; },
           compositionend: () => { this.finishComposition(); return false; },
@@ -722,6 +734,10 @@ export class TiptapKnowledgeEditor {
         : this.mode === 'source' ? this.source.coordsAtPos(pos) : null,
     };
     const signal = this.events.signal;
+    this.imageResizer.addEventListener('pointerdown', event => this.resizeImage(event), { signal });
+    this.imageResizer.addEventListener('keydown', event => this.resizeImageByKey(event), { signal });
+    this.root.addEventListener('load', () => this.queueToolbar(), { signal, capture: true });
+    this.root.addEventListener('keydown', event => this.linkShortcut(event), { signal, capture: true });
     this.root.addEventListener('keydown', event => this.shortcuts(event), { signal });
     this.root.addEventListener('click', event => this.handleLinkClick(event), { signal });
     this.root.addEventListener('contextmenu', event => this.handleContextMenu(event), { signal, capture: true });
@@ -799,9 +815,57 @@ export class TiptapKnowledgeEditor {
     if (doc.eq(this.baseline)) return this.originalMarkdown;
     if (this.serializedDoc !== doc) {
       this.serializedDoc = doc;
-      this.serializedMarkdown = tiptapJSONToMarkdown(this.tiptap.getJSON(), { originalMarkdown: this.originalMarkdown });
+      this.serializedMarkdown = this.preserveImageReferenceSource(doc) ??
+        tiptapJSONToMarkdown(this.tiptap.getJSON(), { originalMarkdown: this.originalMarkdown });
     }
     return this.serializedMarkdown;
+  }
+
+  preserveImageReferenceSource(doc) {
+    if (doc.content.size !== this.baseline.content.size || !/^ {0,3}\[[^\]\r\n]+\]:/m.test(this.originalMarkdown)) return null;
+    // An image-only layout edit must not inline the other uses of a shared
+    // reference or remove its definition. Validate the patched source against
+    // the actual editor document before returning it.
+    const transform = new Transform(this.baseline);
+    const updates = new Map();
+    let imageCount = 0;
+    doc.descendants((node, pos) => {
+      if (node.type.name !== 'image') return;
+      const previous = this.baseline.nodeAt(pos);
+      if (previous?.type === node.type && node.attrs.title !== previous.attrs.title) {
+        updates.set(imageCount, node.attrs);
+        transform.setNodeAttribute(pos, 'title', node.attrs.title);
+      }
+      imageCount++;
+    });
+    if (!updates.size || !transform.doc.eq(doc)) return null;
+    const format = this.core.sourceFormat(this.originalMarkdown);
+    const source = EditorState.create({ doc: format.text, extensions: [
+      yamlFrontmatter({ content: markdown({ extensions: [GFM] }) }),
+    ] });
+    const tree = ensureSyntaxTree(source, source.doc.length, 50);
+    const changes = [];
+    let index = 0;
+    tree?.iterate({ enter: ({ name, node }) => {
+      if (name !== 'Image') return;
+      const attrs = updates.get(index++);
+      if (!attrs) return false;
+      const title = ' "' + attrs.title.replace(/&/g, '&amp;').replace(/\|/g, '&#124;').replace(/[\\"]/g, '\\$&') + '"';
+      const destination = node.getChild('URL');
+      if (destination) {
+        const previous = node.getChild('LinkTitle');
+        changes.push({ from: previous?.from ?? node.to - 1, to: previous?.to ?? node.to - 1,
+          insert: previous ? title.trimStart() : title });
+      } else {
+        const closing = node.getChildren('LinkMark').find(mark => source.sliceDoc(mark.from, mark.to) === ']');
+        if (closing) changes.push({ from: closing.to, to: node.to, insert: `(<${attrs.src.replace(/[&<>]/g, c => `&#${c.charCodeAt(0)};`)}>${title})` });
+      }
+      return false;
+    } });
+    if (index !== imageCount || changes.length !== updates.size) return null;
+    const patched = this.core.serializeSource(source.update({ changes }).newDoc.toString(), format);
+    const roundTrip = createDocument(markdownToTiptapHTML(patched), this.tiptap.schema);
+    return roundTrip.eq(doc) ? patched : null;
   }
 
   getEditorText() { return this.core.sourceFormat(this.getMarkdown()).text; }
@@ -831,6 +895,7 @@ export class TiptapKnowledgeEditor {
     if (this.destroyed) return;
     this.find?.attach();
     if (this.mode === mode) return;
+    this.cancelImageResize?.();
     this.closeCellMenu();
     const previous = this.mode;
     const focused = this.root.contains(document.activeElement) && !this.find?.dom.contains(document.activeElement);
@@ -906,14 +971,90 @@ export class TiptapKnowledgeEditor {
     if (!link) return;
     event.preventDefault();
     if (this.mode === 'edit' && !(event.metaKey || event.ctrlKey)) return;
-    const href = this.safeURL(link.dataset.relativeNote || link.getAttribute('href'));
-    if (!href) return;
+    this.openMarkdownLink(link.dataset.relativeNote || link.getAttribute('href'));
+  }
+
+  openMarkdownLink(url) {
+    const href = this.safeURL(url?.replaceAll(' ', '%20'));
+    if (!href) return false;
     if (href.startsWith('#')) {
       let anchor = href.slice(1);
       try { anchor = decodeURIComponent(anchor); } catch { /* Use the original fragment. */ }
       this.locateAnchor(anchor);
     } else if (/^(https?:|mailto:)/i.test(href)) this.options.onExternalLink?.(href);
     else this.options.onRelativeLink?.(href);
+    return true;
+  }
+
+  sourceLinkAt(pos) {
+    const { state } = this.source;
+    const source = state.doc.toString();
+    const wiki = this.core.links(source).find(link => link.from < pos && pos < link.to);
+    if (wiki) return { wiki };
+    let node = ensureSyntaxTree(state, Math.min(state.doc.length, pos + 100))
+      ?.resolveInner(pos, -1);
+    while (node && node.name !== 'Link' && node.name !== 'Autolink') node = node.parent;
+    if (!node || pos <= node.from || pos >= node.to) return null;
+    const destination = node.getChild('URL');
+    if (!destination) return null;
+    return { url: source.slice(destination.from, destination.to).replace(/^<|>$/g, '') };
+  }
+
+  linkShortcut(event) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || this.composing ||
+        event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+    const surface = this.mode === 'source' ? this.source.contentDOM :
+      this.mode === 'edit' ? this.tiptap.view.dom : null;
+    if (!surface?.contains(event.target)) return;
+    const { doc, schema, selection } = this.tiptap.state;
+    const pos = selection.empty ? selection.head : selection.from;
+    const link = this.mode === 'edit' && selection instanceof TextSelection
+      ? schema.marks.link.isInSet(doc.resolve(pos).nodeAfter?.marks ?? [])
+      : null;
+    // Keep the existing intra-cell line break when there is no link to open.
+    if (this.mode === 'edit' && !link && isInTable(this.tiptap.state)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.mode === 'source') {
+      const selection = this.source.state.selection.main;
+      const link = this.sourceLinkAt(selection.empty ? selection.head : selection.from + 1);
+      if (link?.wiki) this.options.onOpenLink?.(link.wiki);
+      else if (link) this.openMarkdownLink(link.url);
+    } else if (link) this.openMarkdownLink(link.attrs.href);
+  }
+
+  finishTableOnEnter(view, event) {
+    if (event.key !== 'Enter' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        event.isComposing || event.keyCode === 229 || this.composing) return false;
+    const { doc, selection } = view.state;
+    if (!(selection instanceof TextSelection) || !isInTable(view.state)) return false;
+    const cell = cellAround(selection.$head);
+    if (!cell || cell.pos !== cellAround(selection.$anchor)?.pos) return false;
+    event.preventDefault();
+    if (!event.repeat && !this.tableSave) void this.saveInlineTable(view, doc, selection);
+    return true;
+  }
+
+  async saveInlineTable(view, doc, selection) {
+    this.tableSave = true;
+    const unchanged = () => !this.destroyed && this.mode === 'edit' && this.root.isConnected &&
+      view.hasFocus() && view.state.doc === doc && view.state.selection.eq(selection);
+    try {
+      const result = await this.options.onFinishInput?.();
+      if (result === false || result?.success === false || result?.canceled) {
+        throw new Error(result?.message || '本地保存失败，请重试');
+      }
+      this.tableSaveStatus.textContent = '';
+      if (unchanged()) {
+        const table = view.nodeDOM(findTable(selection.$head).pos);
+        table.tabIndex = -1;
+        table.focus({ preventScroll: true });
+      }
+    } catch (error) {
+      if (!this.destroyed) this.tableSaveStatus.textContent = error.message;
+    } finally {
+      this.tableSave = false;
+    }
   }
 
   preserveContextSelection(event) {
@@ -929,12 +1070,21 @@ export class TiptapKnowledgeEditor {
     const edit = this.mode === 'edit' && this.editHost.contains(event.target);
     const preview = this.mode === 'preview' && this.readHost.contains(event.target);
     if (!edit && !preview) return;
+    const point = { x: event.clientX, y: event.clientY };
     const image = event.target.closest('img:not(.ProseMirror-separator)');
+    const link = event.target.closest('a[href]');
+    const href = link && !image && this.safeURL((link.dataset.relativeNote || link.getAttribute('href')).replaceAll(' ', '%20'));
+    if (href && !href.startsWith('#')) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.closeCellMenu();
+      this.options.onResourceMenu?.(href, link, point);
+      return;
+    }
     const cell = edit && event.target.closest('td,th');
     if (!image && !cell) return;
     event.preventDefault();
     event.stopPropagation();
-    const point = { x: event.clientX, y: event.clientY };
     if (image) {
       this.closeCellMenu();
       this.options.onImageMenu?.(image, point, () => this.copyImage(image), edit ? this.editImageLayout(image) : null);
@@ -1078,19 +1228,110 @@ export class TiptapKnowledgeEditor {
     if (!imageNode || !layout) return null;
     return {
       ...layout,
-      set: ({ align }) => {
+      set: patch => {
         const current = findImage();
-        if (!current || !normalizedAlignment(align)) return;
+        if (!current) return;
         const { state, view, pos, node } = current;
-        const { title, width } = this.options.imageLayout(node.attrs.title);
+        const layout = this.options.imageLayout(node.attrs.title);
+        const { title, align, width } = { ...layout, ...patch };
+        if (!normalizedAlignment(align) || (width && (!Number.isFinite(width) || width < 32))) return;
         const suffix = `[loop-image ${width ? 'width=' + width + ' ' : ''}align=${align}]`;
-        view.dispatch(state.tr.setNodeAttribute(pos, 'title', [title, suffix].filter(Boolean).join(' ')));
+        const next = [title, suffix].filter(Boolean).join(' ');
+        if (next !== node.attrs.title) view.dispatch(closeHistory(state.tr.setNodeAttribute(pos, 'title', next)));
       },
       remove: image.closest('td,th') ? () => {
         const current = findImage();
         if (current) current.view.dispatch(current.state.tr.delete(current.pos, current.pos + current.node.nodeSize));
       } : null,
     };
+  }
+
+  selectedImage() {
+    if (this.mode !== 'edit') return null;
+    const { view, state } = this.tiptap;
+    const { selection } = state;
+    if (!(selection instanceof NodeSelection) || selection.node.type.name !== 'image') return null;
+    const image = view.nodeDOM(selection.from);
+    return image instanceof HTMLImageElement && image.naturalWidth ? image : null;
+  }
+
+  copySelectedImage(event) {
+    if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey ||
+        event.isComposing || this.composing || event.key.toLowerCase() !== 'c') return false;
+    const image = this.selectedImage();
+    if (!image) return false;
+    void this.copyImage(image);
+    return true;
+  }
+
+  positionImageResizer() {
+    const image = this.selectedImage();
+    const button = this.imageResizer;
+    if (!image?.getClientRects().length) { button.hidden = true; return; }
+    const box = image.getBoundingClientRect();
+    const body = viewportScroll(this.root).getBoundingClientRect();
+    button.hidden = box.bottom < body.top || box.bottom > body.bottom;
+    if (button.hidden) return;
+    const root = this.root.getBoundingClientRect();
+    button.classList.toggle('is-small', box.width < 36 || box.height < 36);
+    button.style.left = `${box.right - root.left}px`;
+    button.style.top = `${box.bottom - root.top}px`;
+  }
+
+  resizeImageByKey(event) {
+    if (event.isComposing || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    const image = this.selectedImage();
+    if (!image) return;
+    event.preventDefault();
+    const delta = event.key === 'ArrowRight' ? 10 : -10;
+    this.editImageLayout(image)?.set({ width: Math.max(32, Math.round(image.getBoundingClientRect().width) + delta) });
+  }
+
+  resizeImage(event) {
+    const image = this.selectedImage();
+    if (!image || this.composing || event.button !== 0) return;
+    const layout = this.editImageLayout(image);
+    if (!layout) return;
+    event.preventDefault();
+    this.cancelImageResize?.();
+    const { doc } = this.tiptap.state;
+    const box = image.getBoundingClientRect();
+    const ratio = image.naturalWidth / image.naturalHeight;
+    const max = Math.min(12000, (image.closest('p') ?? this.tiptap.view.dom).clientWidth);
+    const original = image.style.width;
+    let width = box.width;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const finish = commit => {
+      controller.abort();
+      this.events.signal.removeEventListener('abort', cancel);
+      this.cancelImageResize = null;
+      image.style.width = original;
+      if (commit && this.tiptap.state.doc === doc && width !== box.width) layout.set({ width });
+      this.positionImageResizer();
+    };
+    const cancel = () => finish(false);
+    this.cancelImageResize = cancel;
+    this.events.signal.addEventListener('abort', cancel, { once: true });
+    window.addEventListener('pointermove', move => {
+      if (move.pointerId !== event.pointerId) return;
+      if (this.tiptap.state.doc !== doc || !image.isConnected) { cancel(); return; }
+      move.preventDefault();
+      const dx = move.clientX - event.clientX;
+      const dy = (move.clientY - event.clientY) * ratio;
+      width = Math.round(Math.max(32, Math.min(max, box.width + (Math.abs(dx) >= Math.abs(dy) ? dx : dy))));
+      image.style.width = `${width}px`;
+      this.positionImageResizer();
+    }, { signal, passive: false });
+    window.addEventListener('pointerup', up => { if (up.pointerId === event.pointerId) finish(true); }, { signal });
+    window.addEventListener('pointercancel', cancelEvent => { if (cancelEvent.pointerId === event.pointerId) cancel(); }, { signal });
+    window.addEventListener('blur', cancel, { signal });
+    document.addEventListener('keydown', key => {
+      if (key.key !== 'Escape') return;
+      key.preventDefault();
+      key.stopPropagation();
+      cancel();
+    }, { signal, capture: true });
   }
 
   async copyImage(image) {
@@ -1110,7 +1351,7 @@ export class TiptapKnowledgeEditor {
       if (result?.code === 'RASTERIZE_SVG') {
         const url = this.safeURL(result.source, true);
         if (!url) throw new Error('这张图片无法安全转换');
-        const image = new Image();
+        const image = new window.Image();
         image.src = url;
         result = await copy(await rasterize(image));
       }
@@ -1508,6 +1749,7 @@ export class TiptapKnowledgeEditor {
       this.toolbarFrame = 0;
       this.updateTableLayout();
       this.updateToolbar();
+      this.positionImageResizer();
     });
   }
 

@@ -74,10 +74,12 @@ const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
       globalThis.__renameEntry = entry;globalThis.__renameView = entry.view;
       entry.view.dispatch({selection:{anchor:12, head:22}});
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-      entry.view.scrollDOM.scrollTop = 350;
-      return {text:entry.getMarkdown(), dirty:knowledgeActiveDocument().knowledgeNote.dirty, selection:entry.view.state.selection.toJSON(), scroll:entry.view.scrollDOM.scrollTop};
+      entry.root.closest('[data-knowledge-scroll]').scrollTop = 350;
+      return {text:entry.getMarkdown(), dirty:knowledgeActiveDocument().knowledgeNote.dirty,
+        selection:entry.view.state.selection.toJSON(), scroll:entry.captureNavigationState().top};
     });
     assert.match(before.text, /尚未落盘的改名草稿/);assert.equal(before.dirty, true);
+    assert.equal(before.scroll, 350, 'the long source note is scrolled before rename');
     await tab.dblclick();await commit('改名后的笔记.md');
     await input.waitFor({state:'detached'});
     const renamed = path.join(files, '改名后的笔记.md');
@@ -91,7 +93,7 @@ const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
     const after = await page.evaluate(() => {
       const entry = knowledgeCurrentEntry();
       return {sameEntry:entry===__renameEntry, sameView:entry.view===__renameView, text:entry.getMarkdown(),
-        selection:entry.view.state.selection.toJSON(), scroll:entry.view.scrollDOM.scrollTop};
+        selection:entry.view.state.selection.toJSON(), scroll:entry.captureNavigationState().top};
     });
     assert.equal(after.sameEntry, true);assert.equal(after.sameView, true);
     assert.equal(after.text, before.text);assert.deepEqual(after.selection, before.selection);

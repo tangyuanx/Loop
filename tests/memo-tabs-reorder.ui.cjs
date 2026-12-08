@@ -9,14 +9,16 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
   const tabs = () => page.locator('[data-kn-document]').evaluateAll(items => items.map(el => el.dataset.knDocument));
   const tab = id => page.locator(`[data-kn-document="${id}"]`);
   const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))));
-  const position=()=>page.evaluate(()=>{const e=knowledgeCurrentEntry(),r=e.view.state.selection.main;return {anchor:r.anchor,head:r.head,body:document.querySelector('.knowledge-body').scrollTop,cm:e.view.scrollDOM.scrollTop};});
+  const position=()=>page.evaluate(()=>{const e=knowledgeCurrentEntry(),r=e.view.state.selection.main;return {anchor:r.anchor,head:r.head,body:e.captureNavigationState().top};});
   const same=async expected=>{await settle();const actual=await position();assert.deepEqual(actual,expected,'sorting retains the exact selection and document scroll');};
   try {
     await page.waitForFunction(() => knowledgeCurrentEntry()?.view);
     await page.evaluate(() => { globalThis.__tabEditor = knowledgeCurrentEntry(); __tabEditor.insertText('未保存的文字'); });
     const markdown = await page.evaluate(() => knowledgeCurrentEntry().getMarkdown());
+    await settle();
     await page.evaluate(()=>{const e=knowledgeCurrentEntry();e.view.dispatch({selection:{anchor:40,head:50}});document.querySelector('.knowledge-body').scrollTop=900;});await settle();
     const before=await position();
+    assert.equal(before.body,900,'the long note is scrolled before sorting');
     const start = await tab('c').boundingBox(), end = await tab('a').boundingBox();
     await page.mouse.move(start.x+20,start.y+12); await page.mouse.down();
     await page.mouse.move(end.x+5,end.y+12,{steps:8}); await page.mouse.up();

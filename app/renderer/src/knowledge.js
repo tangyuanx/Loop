@@ -92,17 +92,30 @@ function renderKnowledgeTabs(task,side='') {
   const notes=(split?split[side+'Tabs']:state.knowledgeWorkspace.openIds).map(knowledgeFindDocument).filter(note=>note&&!note.knowledgeNote?.isDeleted);
   if(active&&!notes.some(note=>note.id===active.id))notes.unshift(active);
   const scrollButton=(direction,label)=>`<button type="button" class="kn-document-scroll" data-kn-scroll="${direction}" aria-label="${label}" title="${label}" hidden>${shellIcon('chevron')}</button>`;
-  return `<div class="kn-document-bar kn-tabs" data-kn-tab-side="${side}"><div class="kn-document-tabs" role="tablist" aria-label="${side?(side==='left'?'左侧':'右侧'):''}已打开的笔记">${notes.map(note=>`<div class="kn-document-tab"><button type="button" role="tab" tabindex="${!resource&&active?.id===note.id?0:-1}" aria-selected="${!resource&&active?.id===note.id}" aria-label="${escAttr(LoopKnowledgeCore.noteTitle(note))}" aria-keyshortcuts="F2" data-kn-document="${escAttr(note.id)}" title="${escAttr(knowledgeTabTitle(note))}">${shellIcon("note")}<span>${esc(LoopKnowledgeCore.noteTitle(note))}</span></button><button type="button" class="kn-document-close" data-kn-detach="${escAttr(note.id)}" aria-label="关闭笔记：${escAttr(LoopKnowledgeCore.noteTitle(note))}" title="关闭笔记：${escAttr(LoopKnowledgeCore.noteTitle(note))}（草稿仍保留）">${shellIcon('close')}</button></div>`).join('')}${(!side||side==='left')&&typeof renderKnowledgeResourceTabs==='function'?renderKnowledgeResourceTabs(task):''}</div>
-    ${scrollButton(-1,'向左滚动页签')}${scrollButton(1,'向右滚动页签')}
-    ${side==='right'?'<button type="button" data-kn-layout="swap" aria-label="左右互换" title="左右互换">'+shellIcon('repeat')+'</button><button type="button" data-kn-layout="merge" aria-label="合并为单栏" title="合并为单栏">'+shellIcon('close')+'</button>':''}
+  const includeResources = (!side || side === 'left') && typeof renderKnowledgeResourceTabs === 'function';
+  const resources = includeResources ? renderKnowledgeResourceTabs(task) : '';
+  const count = notes.length + (includeResources ? knowledgeResourceTabs.get(task?.id)?.length || 0 : 0);
+  return `<div class="kn-document-bar kn-tabs" data-kn-tab-side="${side}"><div class="kn-document-tabs" role="tablist" aria-label="${side?(side==='left'?'左侧':'右侧'):''}已打开的笔记">${notes.map(note=>renderKnowledgeTab(note,!resource&&active?.id===note.id)).join('')}${resources}</div>
     <button type="button" class="kn-document-new" data-kn-action="new-note" aria-label="新建笔记" title="新建笔记">${shellIcon('plus')}</button>
+    ${scrollButton(-1,'向左滚动页签')}${scrollButton(1,'向右滚动页签')}
+    ${count > 1 ? `<button type="button" class="kn-document-all" data-kn-all-tabs aria-haspopup="dialog" aria-expanded="false" aria-label="全部页签" title="全部页签">${shellIcon('down')}</button>` : ''}
+    ${side==='right'?'<button type="button" data-kn-layout="swap" aria-label="左右互换" title="左右互换">'+shellIcon('repeat')+'</button><button type="button" data-kn-layout="merge" aria-label="合并为单栏" title="合并为单栏">'+shellIcon('close')+'</button>':''}
+  </div>`;
+}
+
+function renderKnowledgeTab(note, selected) {
+  const id = escAttr(note.id);
+  const { title, stem, extension, description, unsaved } = knowledgeTabDetails(note);
+  return `<div class="kn-document-tab">
+    <button type="button" role="tab" tabindex="${selected?0:-1}" aria-selected="${selected}" aria-label="${escAttr(description)}" aria-keyshortcuts="F2" data-kn-document="${id}" title="${escAttr(description+'\n双击或按 F2 重命名')}">${shellIcon('note')}<span class="kn-tab-label"><span data-kn-stem="${escAttr(stem)}">${esc(stem)}</span><span class="kn-tab-extension">${esc(extension)}</span></span></button>
+    <button type="button" class="kn-document-close" data-kn-detach="${id}" ${unsaved?'data-unsaved':''} aria-label="关闭笔记：${escAttr(title)}" title="关闭笔记：${escAttr(title)}">${shellIcon('close')}</button>
   </div>`;
 }
 
 function knowledgeRelativePath(note) {
   const title = LoopKnowledgeCore.noteTitle(note);
   const filePath = note.knowledgeNote?.filePath?.replaceAll('\\','/');
-  if (!filePath) return `${title}.md`;
+  if (!filePath) return /\.md$/i.test(title) ? title : `${title}.md`;
   const directory = typeof knowledgeSaveDirectory === 'function'
     ? knowledgeSaveDirectory(note, state.activeTaskId).replaceAll('\\','/')
     : '';
@@ -165,9 +178,20 @@ function renderKnowledgeEmpty() {
   </div>`;
 }
 
-function knowledgeTabTitle(note) {
-  const file=shellKnowledgeFileName(note.knowledgeNote);
-  return [LoopKnowledgeCore.noteTitle(note),shellKnowledgeState(note).label,note.knowledgeNote.filePath||file.text,'双击或按 F2 重命名'].join('\n');
+function knowledgeHasUnsavedContent(note) {
+  return note.knowledgeNote.filePath ? note.knowledgeNote.dirty
+    : Boolean(nodeNoteDrafts.get(noteDraftKey(note.id, ''))?.markdown ?? note.notes);
+}
+
+function knowledgeTabDetails(note) {
+  const title = LoopKnowledgeCore.noteTitle(note);
+  const path = knowledgeRelativePath(note);
+  const extension = /\.[a-z\d]{1,8}$/i.exec(path)?.[0] || '';
+  const stem = extension && title.toLowerCase().endsWith(extension.toLowerCase()) ? title.slice(0,-extension.length) || title : title;
+  const unsaved = Boolean(knowledgeHasUnsavedContent(note));
+  const description = [title, path, shellKnowledgeState(note).label,
+    !note.knowledgeNote.filePath && '尚未关联文件', unsaved && '有未保存的修改'].filter(Boolean).join(' · ');
+  return { title, stem, extension, path, unsaved, description };
 }
 
 function renderKnowledgeToolbar(task) {
