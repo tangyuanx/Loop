@@ -29,6 +29,7 @@ async function launchRepository(data, name = 'repository', executablePath = '', 
     assert.ok(page, 'the real production main window opens');
     page.setDefaultTimeout(10000);
     await page.locator('.app').waitFor();
+    if (data) await page.waitForFunction(() => typeof workspaceLoaded === 'undefined' || workspaceLoaded);
     assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
     if (hidden) assert.equal(await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows().every(window => !window.isVisible() && !window.isFocused())), true,
