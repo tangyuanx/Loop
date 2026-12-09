@@ -183,6 +183,18 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
         assert.ok(row.height >= 54 && row.height < 55, `row height: ${row.height}`);
         assert.equal(row.width, row.parent);
       }
+      const taskButton = page.locator('.task-rows > .task-item:not(.selected) > .task-select').first();
+      const hoverColors = () => taskButton.evaluate(async button => {
+        const row = button.parentElement;
+        await Promise.allSettled(row.getAnimations().map(animation => animation.finished));
+        return { row: getComputedStyle(row).backgroundColor, button: getComputedStyle(button).backgroundColor };
+      });
+      await page.mouse.move(0, 0);
+      const idle = await hoverColors();
+      await taskButton.hover();
+      const hovered = await hoverColors();
+      assert.notEqual(hovered.row, idle.row, 'hover highlights the whole task row');
+      assert.equal(hovered.button, 'rgba(0, 0, 0, 0)', 'the inner task button has no additional hover fill');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       const chrome = await page.locator('.topbar').evaluate(bar => {
         const rect = bar.getBoundingClientRect();

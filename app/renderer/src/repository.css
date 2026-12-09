@@ -1019,6 +1019,7 @@ body .task-list-pane .task-item.is-today-overdue::before {
   pointer-events: none;
 }
 body .task-list-pane .task-item:hover { background: var(--hover); }
+.task-list-pane .task-item > .task-select:hover { background: transparent; }
 body .task-list-pane .task-item.selected,
 body .task-list-pane .task-item.selected:hover,
 body .task-list-pane.today-clean .task-item.selected,
