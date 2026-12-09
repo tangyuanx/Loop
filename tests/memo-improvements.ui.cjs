@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {launchRepository,task}=require('./electron-ui-helpers.cjs');
-const {more}=require('./workbench-helpers.cjs');
+const {more,showNoteDirectory}=require('./workbench-helpers.cjs');
 
 (async()=>{
   const h=await launchRepository({activeTaskId:'memo',taskPane:'notes',tasks:[
@@ -23,16 +23,19 @@ const {more}=require('./workbench-helpers.cjs');
     const directory=path.join(h.profile,'notes'),secondDirectory=path.join(h.profile,'other-notes');await fs.mkdir(directory);await fs.mkdir(secondDirectory);
     await app.evaluate(({dialog},{directory,secondDirectory})=>{globalThis.__memoSaveDialogs=[];dialog.showSaveDialog=async(_parent,options)=>{const opts=options||_parent;globalThis.__memoSaveDialogs.push(opts);return {canceled:false,filePath:(globalThis.__memoSaveDialogs.length===1?directory:secondDirectory)+'/note-'+globalThis.__memoSaveDialogs.length+'.md'};};},{directory,secondDirectory});
     assert.equal((await p.evaluate(()=>saveKnowledgeTask(knowledgeActiveDocument().id))).success,true);
-    assert.equal(await p.locator('.kn-document-close[data-unsaved]').count(),0);
-    await p.locator('.kn-document-new').click();await p.waitForFunction(()=>knowledgeCurrentEntry()?.view&&knowledgeActiveDocument().id!=='memo');
-    assert.equal(await p.locator('.kn-document-tabs [role="tab"]').count(),2);
-    assert.equal(await p.locator('.kn-document-close[data-unsaved]').count(),0,'a blank tab has no content to save');
+    const directoryPanel = await showNoteDirectory(p);
+    const dirty = directoryPanel.locator('[data-kn-dirty]:visible');
+    assert.equal(await dirty.count(),0);
+    await directoryPanel.getByRole('button',{name:'新建笔记',exact:true}).click();
+    await p.waitForFunction(()=>knowledgeCurrentEntry()?.view&&knowledgeActiveDocument().id!=='memo');
+    assert.equal(await directoryPanel.locator('[data-kn-owned] [data-kn-document]').count(),2);
+    assert.equal(await dirty.count(),0,'a blank note has no content to save');
     await p.evaluate(()=>knowledgeCurrentEntry().insertText('新笔记内容'));
-    await p.locator('.kn-document-close[data-unsaved]').waitFor();
+    await dirty.waitFor();
     assert.equal((await p.evaluate(()=>saveKnowledgeTask(knowledgeActiveDocument().id))).success,true);
     const options=await app.evaluate(()=>globalThis.__memoSaveDialogs);
     assert.equal(path.dirname(options[1].defaultPath),directory);
-    assert.equal(await p.locator('.kn-document-close[data-unsaved]').count(),0);
+    assert.equal(await dirty.count(),0);
     assert.equal(await p.locator('[data-kn-receipt]').isVisible(),false);
     assert.equal(await p.locator('.knowledge-footer,[data-kn-mode-status]').count(),0);
     assert.equal(await p.locator('[data-note-save]').isVisible(),false);
