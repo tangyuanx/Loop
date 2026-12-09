@@ -156,15 +156,16 @@ function shellCommandEntries() {
     const owner = member || shellActiveTask() || documents.get(note.creatorTaskId) || defaultOwner;
     if (!owner) continue;
     const file = note.knowledgeNote.filePath;
-    const title = LoopKnowledgeCore.noteTitle(note);
+    const name = knowledgeDisplayName(note);
+    const title = name.name + name.extension;
     const fileName = knowledgeFileName(file);
     const body = knowledgeText(note);
     entries.note.push({
       type: "note", key: note.id, task: owner, note, title, body, icon: "note",
       kind: !member && file ? "本地最近笔记" : "知识笔记",
-      description: [member?.title, file || "Markdown"].filter(Boolean).join(" · "),
+      description: [member?.title, knowledgeRelativePath(note)].filter(Boolean).join(" · "),
       meta: [member?.title || (!member && file ? "最近打开" : owner.title)].filter(Boolean),
-      context: [fileName], badge: !member && file ? "本地最近" : "Markdown",
+      context: [fileName, knowledgeDisplayName(note, false).name, knowledgeRelativePath(note)], badge: !member && file ? "本地最近" : "Markdown",
     });
   }
   return entries;

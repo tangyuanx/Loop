@@ -1299,13 +1299,19 @@ export class TiptapKnowledgeEditor {
     const ratio = image.naturalWidth / image.naturalHeight;
     const max = Math.min(12000, (image.closest('p') ?? this.tiptap.view.dom).clientWidth);
     const original = image.style.width;
+    const label = document.createElement('span');
+    label.className = 'kn-image-size';
+    label.setAttribute('aria-hidden', 'true');
+    this.imageResizer.append(label);
     let width = box.width;
+    label.textContent = `${Math.round(width)} px`;
     const controller = new AbortController();
     const { signal } = controller;
     const finish = commit => {
       controller.abort();
       this.events.signal.removeEventListener('abort', cancel);
       this.cancelImageResize = null;
+      label.remove();
       image.style.width = original;
       if (commit && this.tiptap.state.doc === doc && width !== box.width) layout.set({ width });
       this.positionImageResizer();
@@ -1321,6 +1327,7 @@ export class TiptapKnowledgeEditor {
       const dy = (move.clientY - event.clientY) * ratio;
       width = Math.round(Math.max(32, Math.min(max, box.width + (Math.abs(dx) >= Math.abs(dy) ? dx : dy))));
       image.style.width = `${width}px`;
+      label.textContent = `${width} px`;
       this.positionImageResizer();
     }, { signal, passive: false });
     window.addEventListener('pointerup', up => { if (up.pointerId === event.pointerId) finish(true); }, { signal });
@@ -1871,7 +1878,8 @@ export class TiptapKnowledgeEditor {
   updateToolbar() {
     const table = this.mode === 'edit' && this.currentTable();
     const wrapper = table && this.tiptap.view.nodeDOM(table.pos);
-    const viewport = viewportScroll(this.root)?.getBoundingClientRect();
+    const scroll = viewportScroll(this.root);
+    const viewport = scroll?.getBoundingClientRect();
     if (!wrapper?.isConnected || !wrapper.getClientRects().length || !viewport) {
       this.toolbar.hidden = true;
       return;
@@ -1898,10 +1906,28 @@ export class TiptapKnowledgeEditor {
     }
     this.toolbar.hidden = false;
     const root = this.root.getBoundingClientRect();
-    this.toolbar.style.left = bounds.left - root.left + 'px';
-    this.toolbar.style.maxWidth = bounds.width + 'px';
-    const toolbarTop = tableTop - this.toolbar.offsetHeight - 5;
-    this.toolbar.hidden = toolbarTop < top;
+    const left = Math.max(viewport.left, bounds.left);
+    const right = Math.min(viewport.left + scroll.clientWidth, bounds.right);
+    this.toolbar.style.left = left - root.left + 'px';
+    this.toolbar.style.maxWidth = Math.max(0, right - left) + 'px';
+    const height = this.toolbar.offsetHeight;
+    if (right <= left || bottom - top < height) {
+      this.toolbar.hidden = true;
+      return;
+    }
+    const above = tableTop - height - 5;
+    const preferred = above >= top ? above : Math.max(top, tableTop + 5);
+    let toolbarTop = Math.min(preferred, bottom - height);
+    const actions = scroll.querySelector('.knowledge-note-actions')?.getBoundingClientRect();
+    // The note actions are sticky inside the same pane and sit above this toolbar.
+    if (actions?.height && actions.left < left + this.toolbar.getBoundingClientRect().width &&
+        actions.right > left && actions.top < toolbarTop + height && actions.bottom > toolbarTop) {
+      toolbarTop = actions.bottom + 6;
+      if (toolbarTop + height > bottom) {
+        this.toolbar.hidden = true;
+        return;
+      }
+    }
     this.toolbar.style.top = toolbarTop - root.top + 'px';
   }
 

@@ -202,6 +202,7 @@ document.addEventListener('click',event=>{
   if(action==='details'){const task=shellActiveTask();if(Workbench.details.has(task.id))Workbench.details.delete(task.id);else Workbench.details.add(task.id);render();return;}
   if (action === 'focus' || action === 'focus-exit') {
     workbenchSetFocus(action === 'focus-exit' ? false : undefined);
+    if (Workbench.focus && document.activeElement === button) document.querySelector('.kn-focus-exit')?.focus({ preventScroll: true });
     if (action === 'focus-exit') document.querySelector('.kn-split-pane[data-active="true"] .kn-focus-button, .kn-documents > .knowledge-pane .kn-focus-button')?.focus({ preventScroll: true });
     return;
   }

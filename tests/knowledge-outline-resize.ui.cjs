@@ -85,6 +85,7 @@ async function main() {
     await page.locator('[data-pane="notes"]').click();
     await wb.mode(page, 'source');
     await pane.locator('.kn-tiptap-source .cm-content').waitFor();
+    await wb.panels(page);
     await outline.waitFor();
     await divider.waitFor();
     await page.evaluate(() => {
@@ -120,6 +121,8 @@ async function main() {
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
       for (const [width,height] of [[1280,820], [1024,680]]) {
         await size(width,height);
+        await page.evaluate(narrow => shellSetTaskListCollapsed(narrow), width === 1024);
+        await settle();
         const layout = await geometry();
         expectColumns(layout);
         await divider.evaluate(el => el.blur());
@@ -158,6 +161,8 @@ async function main() {
     await wb.panels(page);
     assert.equal((await geometry()).aside, expanded.aside);
     await size(1024, 680);
+    await page.evaluate(() => shellSetTaskListCollapsed(true));
+    await settle();
     const narrow = await geometry();
     expectColumns(narrow);
     assert.equal(narrow.aside, Math.min(expanded.aside, narrow.max));
@@ -165,6 +170,8 @@ async function main() {
     await page.locator('[data-kn-document="peer"]').click({button:'right'});
     await page.getByRole('menuitem', {name:'在右侧分屏对比', exact:true}).click();
     await page.locator('.kn-split').waitFor();
+    await size(1280, 820);
+    await page.evaluate(() => shellSetTaskListCollapsed(false));
     await settle();
     if (await collection.isVisible()) await collection.getByRole('button', {name:'收起笔记目录'}).click();
     const stacked = await geometry();
@@ -173,11 +180,11 @@ async function main() {
     assert.ok(stacked.scrollWidth <= stacked.pane + 1 && !stacked.documentOverflow);
     await pane.locator('[data-wb-action="focus"]').click();
     await settle();
-    expectColumns(await geometry());
-    const focused = await geometry();
-    assert.equal(focused.aside, Math.min(expanded.aside, focused.max));
+    await outline.waitFor({ state: 'hidden' });
+    assert.equal((await geometry()).handle, 0);
     await page.keyboard.press('Escape');
     await settle();
+    await outline.waitFor();
     assert.equal((await geometry()).handle, 0);
     await pane.locator('[data-wb-action="more"]').click();
     await page.getByRole('menuitem', {name:'合并为单栏', exact:true}).click();

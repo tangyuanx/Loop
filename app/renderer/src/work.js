@@ -75,7 +75,13 @@
   // Topbar pill
   // ------------------------------------------------------------
   function syncPill() {
-    if (!ui.enabled) { document.querySelector(".work15-pill")?.remove(); return; }
+    const sidebar = document.querySelector(".navigation");
+    let sidebarEntry = sidebar?.querySelector(".work15-nav");
+    if (!ui.enabled) {
+      document.querySelector(".work15-pill")?.remove();
+      sidebarEntry?.remove();
+      return;
+    }
     const data = snap(); if (!data) return;
     const view = phaseView(data);
     const mount = document.querySelector(".topbar .shell-actions");
@@ -89,8 +95,19 @@
     pill.querySelector("strong").textContent = label;
     pill.querySelector("span").textContent = `· ${pillHint(view.state)}`;
     pill.title = `${label} · ${pillHint(view.state)}`;
+    if (sidebar && !sidebarEntry) {
+      sidebar.querySelector('[data-action="toggle-review"]')?.insertAdjacentHTML("afterend",
+        `<button class="nav-button work15-nav" type="button" data-work15="open" aria-haspopup="dialog" aria-label="工作与成长">${shellIcon("clock")}<span>工作与成长</span><small class="work15-nav-phase"></small></button>`);
+      sidebarEntry = sidebar.querySelector(".work15-nav");
+    }
+    if (sidebarEntry) {
+      sidebarEntry.title = pill.title;
+      sidebarEntry.querySelector(".work15-nav-phase").textContent = view.state.mode === "active" ? label : "";
+    }
     pill.dataset.phaseType = view.state.mode === "active" ? view.state.phase?.type || "idle" : "idle";
-    pill.setAttribute("aria-expanded", String(Boolean(document.querySelector(".work15-dialog"))));
+    const expanded = String(Boolean(document.querySelector(".work15-dialog")));
+    pill.setAttribute("aria-expanded", expanded);
+    sidebarEntry?.setAttribute("aria-expanded", expanded);
     if (ui.panelOpen && document.querySelector(".work15-dialog")) {
       if (panelSignature !== signature(data)) openPanel();
     } else ui.panelOpen = false;
@@ -174,7 +191,9 @@
       ? `[data-work15="${focused.dataset.work15}"]${focused.dataset.taskId ? `[data-task-id="${CSS.escape(focused.dataset.taskId)}"]` : ""}${focused.dataset.tab ? `[data-tab="${focused.dataset.tab}"]` : ""}${focused.dataset.kind ? `[data-kind="${focused.dataset.kind}"]` : ""}`
       : focused?.dataset.work15Estimate ? `[data-work15-estimate="${CSS.escape(focused.dataset.work15Estimate)}"]` : null;
     const scrollTop = overlay.querySelector(".work15-body")?.scrollTop || 0;
-    overlay.innerHTML = `<div class="dialog-backdrop" data-return-focus=".work15-pill">
+    const returnFocus = overlay.firstElementChild?.dataset.returnFocus ||
+      (document.activeElement?.matches(".work15-nav") ? ".work15-nav" : ".work15-pill");
+    overlay.innerHTML = `<div class="dialog-backdrop" data-return-focus="${returnFocus}">
       <section class="dialog work15-dialog" role="dialog" aria-modal="true" aria-label="${esc(title)}">
         <header class="dialog-head"><h2>${esc(title)}</h2><button class="icon-button" type="button" data-work15="close" aria-label="关闭">${shellIcon("close")}</button></header>
         ${body}
@@ -597,7 +616,8 @@
   if (overlay) new MutationObserver(() => {
     const opened = Boolean(overlay.querySelector(".work15-dialog"));
     if (!opened) ui.panelOpen = false;
-    document.querySelector(".work15-pill")?.setAttribute("aria-expanded", String(opened));
+    for (const button of document.querySelectorAll(".work15-pill, .work15-nav"))
+      button.setAttribute("aria-expanded", String(opened));
   }).observe(overlay, { childList: true });
 
   globalThis.LoopWork = Object.freeze({ settingsBody, syncPill, openPanel, restorePreferences(value) { ui.enabled = value.workNavigationEnabled === true; } });

@@ -16,7 +16,11 @@ body .workspace:has(.task-work-area):not(.knowledge-workspace) {
 }
 
 body .task-work-area { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
-body .app:has(.work-head) { --task-work-inset: 32px; --task-work-right: calc(var(--task-work-inset) - 5px); }
+body .app:has(.work-head) {
+  --task-work-inset: 32px;
+  --task-work-right: calc(var(--task-work-inset) - 5px);
+  --task-work-title-size: calc(20px * var(--font-scale, 1));
+}
 body .app:has(.work-head) .topbar .shell-actions { padding-right: var(--task-work-right); }
 body .task-work-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 body .task-work-main > .tab-content { flex: 1; min-height: 0; }
@@ -33,7 +37,7 @@ body .ws-task-head {
 }
 body .ws-title-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 10px;
 }
 body .ws-complete-check {
@@ -41,6 +45,7 @@ body .ws-complete-check {
   height: 18px;
   min-width: 18px;
   min-height: 18px;
+  margin-block-start: calc((var(--task-work-title-size) * 1.4 - 18px) / 2);
   flex: none;
   border-radius: 50%;
   border: 0;
@@ -520,7 +525,7 @@ body .task-work-main .brief21-input::placeholder {
  * ============================================================ */
 body .workspace > .task-heading { padding: 18px 32px 10px; gap: 10px 16px; }
 body .workspace .task-title { font-size: calc(22px * var(--font-scale, 1)); line-height: 1.4; letter-spacing: -0.02em; }
-body .workspace .work-head .task-title { font-size: calc(20px * var(--font-scale, 1)); }
+body .workspace .work-head .task-title { font-size: var(--task-work-title-size); }
 body .workspace .title-edit { color: var(--text); }
 body .workspace .title-edit svg { opacity: 0; flex-shrink: 0; }
 body .workspace .title-edit:is(:hover, :focus-visible) svg { opacity: 0.65; }
@@ -698,7 +703,7 @@ body .flow-view-options button:focus-visible { outline: none; box-shadow: inset 
 body .flow-view-options small { color: var(--secondary); font-family: var(--font-mono); font-size: var(--type-11); font-variant-numeric: tabular-nums; }
 body .flow-option-check { width: 13px; height: 13px; flex-shrink: 0; }
 body .flow-scroll {
-  padding: 0 var(--task-work-inset, 34px) 32px 2px;
+  padding: 0 var(--task-work-inset, 32px) 32px 0;
   mask-image: var(--scroll-end-mask);
 }
 
@@ -1276,10 +1281,10 @@ body .flow-branch > .flow-children { overflow: hidden; min-height: 0; }
 
 /* Quiet Outliner "+ 添加节点" Trigger */
 body .flow-pane > .flow-scroll .add-node {
-  margin: 14px 0 0 26px;
+  margin: 14px 0 0 var(--task-work-inset, 32px);
   min-height: 28px;
   height: 28px;
-  padding: 2px 8px;
+  padding: 2px 8px 2px 0;
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -1305,7 +1310,7 @@ body .flow-pathbar {
   gap: 8px;
   height: 34px;
   margin-bottom: 6px;
-  padding: 0 4px 0 min(30px, 5cqw);
+  padding: 0 4px 0 var(--task-work-inset, 32px);
   background: var(--canvas);
   border-bottom: 1px solid var(--workspace-line);
   color: var(--workspace-muted);
@@ -1667,7 +1672,7 @@ body .article-pane { padding: 24px 32px; overflow-wrap: anywhere; }
 body .history-line { gap: 14px; }
 body .history-line time { flex-shrink: 0; font-family: var(--font-mono); font-size: var(--type-11); color: var(--workspace-muted); font-variant-numeric: tabular-nums; }
 body .task-activity-pane { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(144px, 31%) minmax(0, 1fr); }
-body :is(.task-activity-sidebar, .task-activity-detail) { min-height: 0; min-width: 0; overflow: auto; padding: 14px 16px 24px; }
+body :is(.task-activity-sidebar, .task-activity-detail) { min-height: 0; min-width: 0; overflow: auto; padding: 14px 16px 24px; mask-image: var(--scroll-end-mask); }
 body .task-activity-sidebar { border-right: 1px solid var(--line); }
 body .task-activity-sidebar .segmented { display: flex; flex-wrap: wrap; gap: 3px; }
 body .task-activity-sidebar .segmented button { padding: 4px 6px; }
@@ -1883,7 +1888,6 @@ body :is(.flow-scroll, .node-record-window .record-editor, .article-pane) {
 
 @media (max-width: 1100px) {
   body .task-info-card { right: 12px; }
-  body .app:has(.work-head) { --task-work-inset: 20px; }
   body .task-work-main > .tabs-bar { gap: 16px; }
   body .workspace > .task-heading { padding-inline: 20px; gap: 12px; }
   body .workspace .task-title { font-size: calc(20px * var(--font-scale, 1)); }
@@ -1891,7 +1895,6 @@ body :is(.flow-scroll, .node-record-window .record-editor, .article-pane) {
   body .workspace > .tabs-bar, body .article-pane { padding-inline: 20px; }
   body[data-brief21-enabled] .workspace > .brief { margin-inline: 20px; }
   body[data-brief21-enabled] .workspace > .brief21-toggle { margin-inline: 20px; }
-  body .flow-scroll { padding-inline: 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
   body .flow-branch { transition: none; }

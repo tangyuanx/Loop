@@ -2063,7 +2063,7 @@ function renderLocalSaveReceipt() {
   return `<span data-local-save-status data-state="${receipt.state}" role="status" aria-live="polite" aria-atomic="true"><i class="dot"></i>${esc(receipt.label)}</span>`;
 }
 
-const WORKSPACE_FEEDBACK_MS = 10000;
+const WORKSPACE_FEEDBACK_MS = 3600;
 let workspaceFeedback = null;
 let workspaceFeedbackTimer = 0;
 
@@ -5590,6 +5590,20 @@ function updatePromptSummaryText(update) {
   return "远程 GitHub Releases 检测到新版本，可直接在应用内下载。";
 }
 
+function positionUpdatePrompt() {
+  const host = document.querySelector("#updatePromptHost");
+  const card = host?.querySelector(".upd-prompt");
+  if (!card) return;
+  const bounds = todayWidgetWindowState.visible && todayWidgetWindowState.bounds;
+  const right = window.screenX + innerWidth - 18;
+  const bottom = window.screenY + innerHeight - parseFloat(getComputedStyle(host).bottom);
+  const overlap = bounds && bounds.x < right && bounds.x + bounds.width > right - host.offsetWidth
+    && bounds.y < bottom && bounds.y + bounds.height > bottom - host.offsetHeight;
+  host.style.right = overlap
+    ? Math.min(innerWidth - host.offsetWidth - 18, window.screenX + innerWidth - bounds.x + 12) + "px"
+    : "";
+}
+
 function renderUpdatePromptCard() {
   let host = document.querySelector("#updatePromptHost");
   if (!host) {
@@ -5698,6 +5712,7 @@ function renderUpdatePromptCard() {
         <button class="set-btn primary" type="button" data-update-action="download">下载</button>
       </div>`;
   }
+  positionUpdatePrompt();
 }
 
 function refreshUpdateSurfaces() {
@@ -11510,9 +11525,13 @@ async function initializeTodayWidgetBridge() {
   unsubscribeTodayWidgetReorder?.();
   unsubscribeTodayWidgetSchedule?.();
   unsubscribeTodayWidgetState = desktopTodayWidget.onState((nextState) => {
+    const previous = todayWidgetWindowState;
     todayWidgetWindowState = nextState && typeof nextState === "object" ? nextState : { visible: false };
     syncTodayWidgetRestoreButton();
-    if (state.settingsOpen) render();
+    LoopFeatureGuides.sync();
+    positionUpdatePrompt();
+    if (state.settingsOpen && (previous.visible !== todayWidgetWindowState.visible ||
+        previous.clickThrough !== todayWidgetWindowState.clickThrough)) render();
   });
   unsubscribeTodayWidgetOpenTask = desktopTodayWidget.onOpenTask(({ taskId } = {}) => {
     if (!taskId) return;
@@ -11774,6 +11793,49 @@ window.addEventListener("keydown", (event) => {
     return;
   }
 
+  const mod = event.metaKey || event.ctrlKey;
+  const key = event.key.toLowerCase();
+  const task = shellActiveTask();
+  if (mod && !event.altKey && !shellOverlayIsOpen() && !state.contextMenu && !state.taskMenuOpen) {
+    if (!event.shiftKey && key === "n") {
+      event.preventDefault();
+      if (!event.repeat) shellOpenCreateDialog();
+      return;
+    }
+    if (!event.shiftKey && key === "o" && task && !shellIsWide() && !shellTaskIsNote(task)) {
+      event.preventDefault();
+      if (!event.repeat) {
+        if (state.taskPane !== "notes") {
+          state.taskPane = "notes";
+          if (state.selectedNodeId) exitNodeDetail();
+          render();
+        }
+        void knowledgeOpenFile();
+      }
+      return;
+    }
+    if (!event.shiftKey && key === "w" && !shellIsWide()) {
+      const inNotes = state.taskPane === "notes" && document.querySelector(".kn-collection");
+      const resource = inNotes && knowledgeActiveResource();
+      const note = inNotes && knowledgeActiveDocument();
+      if (resource || note || Workbench.focus || state.taskFocus || state.globalListReturn) {
+        event.preventDefault();
+        if (event.repeat) return;
+        if (resource) void knowledgeCloseResource(resource.id);
+        else if (note) knowledgeRequestClose(note.id, document.activeElement);
+        else if (Workbench.focus) workbenchSetFocus(false);
+        else if (state.taskFocus) { state.taskFocus = false; render(); }
+        else void action({ action: "return-global-page" });
+        return;
+      }
+    }
+    if (event.shiftKey && key === "c" && task && !shellIsWide() && !isEditableTarget(event.target)) {
+      event.preventDefault();
+      if (!event.repeat) void action({ action: "copy-task-link", taskId: task.id });
+      return;
+    }
+  }
+
   if (event.key !== "Escape" && isEditableTarget(event.target)) return;
   if (event.key === "Escape") {
     if (state.taskFocus && !shellOverlayIsOpen() && !state.taskMenuOpen) {
@@ -11818,13 +11880,9 @@ window.addEventListener("keydown", (event) => {
     void action({ action: "toggle-theme" });
     return;
   }
-  if (event.key.toLowerCase() === "n" && !event.altKey && !event.shiftKey && !shellOverlayIsOpen()) {
-    event.preventDefault();
-    shellOpenCreateDialog();
-    return;
-  }
 });
 
+window.addEventListener("resize", positionUpdatePrompt);
 window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener("change", () => {
   if (state.theme === "system") render();
 });

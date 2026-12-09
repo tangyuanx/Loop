@@ -79,6 +79,19 @@
 }
 .kn-tiptap-host .kn-image-resize::after { content: '⤡'; }
 .kn-tiptap-host .kn-image-resize.is-small { transform: translate(-100%, 0); }
+.kn-image-size {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: calc(100% + 4px);
+  padding: 3px 5px;
+  border-radius: 4px;
+  background: var(--workspace-text);
+  color: var(--workspace-canvas);
+  font: 11px/1.4 var(--font-mono);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 
 .kn-tiptap-content :is(pre, code) { font-family: var(--font-mono); }
 .kn-tiptap-content :not(pre) > code {
@@ -145,6 +158,13 @@
   padding: 4px 10px;
   border: 1px solid var(--kn-table-line);
   vertical-align: top;
+}
+/* Header labels keep their measure; the table wrapper takes the overflow. */
+:is(.kn-tiptap-content, .kn-tiptap-reading-table) th,
+:is(.kn-tiptap-content, .kn-tiptap-reading-table) th > p {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .kn-tiptap-content th { background: var(--surface-subtle); font-weight: 600; }
 .kn-tiptap-content tr:first-child > th,

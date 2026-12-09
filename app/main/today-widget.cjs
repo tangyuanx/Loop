@@ -215,11 +215,13 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
   const pendingMutations = new Map();
 
   function widgetState() {
+    const visible = Boolean(preferences.visible && widgetWindow && !widgetWindow.isDestroyed());
     return {
       ...preferences,
       // Manual height and position can be reset from the settings surface.
       customFrame: preferences.docked || !preferences.autoHeight || preferences.position === "custom",
-      visible: Boolean(preferences.visible && widgetWindow && !widgetWindow.isDestroyed()),
+      visible,
+      bounds: visible ? widgetWindow.getBounds() : null,
     };
   }
 
@@ -283,6 +285,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     y = Math.max(area.y, Math.min(area.y + area.height - currentSize.height, y));
     programmedPosition = { x, y };
     widgetWindow.setBounds({ x, y, ...currentSize }, false);
+    broadcastState();
     if (options.persist !== false && !preferences.docked && preferences.position === "custom") {
       preferences = { ...preferences, customBounds: { x, y } };
       void persistPreferences();
@@ -1266,6 +1269,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
   }
 
   async function start() {
+    getMainWindow()?.on("move", broadcastState);
     preferences = await readTodayWidgetPreferences(app.getPath("userData"));
     currentContent = { width: WIDGET_WIDTHS.expanded, height: preferences.autoHeight ? DEFAULT_PREFERENCES.height : preferences.height };
     currentSize = windowSizeForContent(currentContent, preferences.docked);
@@ -1283,6 +1287,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
   }
 
   function stop() {
+    getMainWindow()?.removeListener("move", broadcastState);
     clearTimeout(widgetBlurTimer);
     clearTimeout(moveSaveTimer);
     clearTimeout(resizeSaveTimer);

@@ -38,7 +38,7 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
  await divider.focus();await page.keyboard.press('ArrowLeft');assert.ok(await page.evaluate(()=>knowledgeSplitLayout().ratio)<ratio);
  const keepRatio=await page.evaluate(()=>knowledgeSplitLayout().ratio);
  await pane('right').locator('.cm-content').focus();
- await page.keyboard.press(mod+'+Shift+F');await settle();assert.equal(await pane('left').isVisible(),true);assert.equal(await pane('right').isVisible(),true);
+ await page.keyboard.press(mod+'+Shift+F');await settle();assert.equal(await pane('left').isVisible(),false);assert.equal(await pane('right').isVisible(),true);
  await page.keyboard.press('Escape');await settle();assert.equal(await pane('left').isVisible(),true);assert.equal(await page.evaluate(()=>knowledgeSplitLayout().ratio),keepRatio);
  assert.equal(await page.evaluate(()=>__splitLeft===knowledgeCurrentEntry('owner')&&__splitRight===knowledgeCurrentEntry('right')),true);
  const swap=page.getByRole('button',{name:'左右互换',exact:true});
@@ -63,7 +63,7 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
  check('both outlines refresh after rapid edits in the two panes');
  const originalSidebars=await page.evaluate(()=>[state.navCollapsed,state.taskListCollapsed]);
  await pane('right').locator('[data-wb-action="focus"]').click();
- if (process.env.LOOP_ELECTRON_BACKGROUND !== '1') for(const enabled of [true,false]){
+ if (process.env.LOOP_ELECTRON_BACKGROUND !== '1' && process.env.LOOP_UI_TEST_HIDDEN !== '1') for(const enabled of [true,false]){
    const actual=await app.evaluate(async({BrowserWindow},enabled)=>{
      const w=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/index.html'));
      // Electron 42 on Windows emits this event before updating IsFullscreen().
@@ -75,12 +75,14 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
        w.once(event,changed);w.setFullScreen(enabled);
      });
    },enabled);assert.equal(actual,enabled);await settle();
-   assert.equal(await page.evaluate(()=>Workbench.focus),true);assert.equal(await pane('left').isVisible(),true);
+   assert.equal(await page.evaluate(()=>Workbench.focus),true);assert.equal(await pane('right').isVisible(),true);
  }
- await pane('right').locator('[data-wb-action="focus"]').click();await settle();
+ assert.equal(await pane('left').isVisible(),false);
+ assert.equal(await pane('right').isVisible(),true);
+ await page.locator('.kn-focus-exit').click();await settle();
  assert.deepEqual(await page.evaluate(()=>[state.navCollapsed,state.taskListCollapsed]),originalSidebars);
  assert.equal(await page.evaluate(()=>knowledgeSplitLayout().ratio),keepRatio);
- check(process.env.LOOP_ELECTRON_BACKGROUND === '1' ? 'in-app fullscreen keeps split and sidebar preferences; native transition skipped in background' : 'native fullscreen entry/exit preserves the split and sidebar preferences');
+ check(process.env.LOOP_ELECTRON_BACKGROUND === '1' || process.env.LOOP_UI_TEST_HIDDEN === '1' ? 'in-app fullscreen keeps split and sidebar preferences; native transition skipped in background' : 'native fullscreen entry/exit preserves the split and sidebar preferences');
  for(const theme of ['light','dark'])for(const [width,height,scale]of [[1280,850,'normal'],[1024,680,'largest']]){
    await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/index.html')).setSize(...size),[width,height]);
    await page.evaluate(({theme,scale})=>{state.theme=theme;state.fontScale=scale;render();},{theme,scale});await settle();

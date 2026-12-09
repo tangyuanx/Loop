@@ -14,6 +14,25 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
   const open = () => page.locator('[data-action="add-task"]').click();
   const disk = async () => JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8')).tasks;
   const count = () => page.evaluate(() => state.tasks.length);
+  const background = process.env.LOOP_UI_TEST_HIDDEN === '1';
+  const recoveryOutcome = async request => app.evaluate(async ({ BrowserWindow, ipcMain }, request) => {
+    const window = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/index.html'));
+    return new Promise((resolve, reject) => {
+      const channel = 'knowledge-recovery:flush-complete';
+      const timer = setTimeout(() => {
+        ipcMain.removeListener(channel, receive);
+        reject(Error('No renderer quit response'));
+      }, 5000);
+      function receive(event, outcome, receivedRequest) {
+        if (event.sender !== window.webContents || receivedRequest !== request) return;
+        clearTimeout(timer);
+        ipcMain.removeListener(channel, receive);
+        resolve(outcome);
+      }
+      ipcMain.on(channel, receive);
+      window.webContents.send('knowledge-recovery:flush-and-quit', false, request);
+    });
+  }, request);
   const quit = () => app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/index.html')).close();
   });
@@ -101,8 +120,11 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await title.press('Escape');
     assert.ok(await form.isVisible());
     assert.equal(await count(), 1);
-    await quit();
-    assert.ok(await page.evaluate(() => personalTaskTrack.windowControls.getState()));
+    if (background) assert.equal(await recoveryOutcome(1001), 'create-saving');
+    else {
+      await quit();
+      assert.ok(await page.evaluate(() => personalTaskTrack.windowControls.getState()));
+    }
     assert.equal(await app.evaluate(() => globalThis.createQuitPrompts.length), 0);
     await app.evaluate(() => {
       if (typeof globalThis.releaseCreateWrite !== 'function') throw Error('the disk write is not waiting');
@@ -152,6 +174,13 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     assert.equal(await title.inputValue(), '退出时仍未提交');
     await title.press('Escape');
     await form.waitFor({ state: 'detached' });
+    if (background) {
+      assert.equal(await recoveryOutcome(1002), 'create-draft');
+      assert.equal((await disk()).some(task => task.title === '退出时仍未提交'), false);
+      assert.deepEqual(errors, []);
+      console.log('Create form keyboard passed in hidden Electron: composition, write/retry, duplicate prevention, and renderer quit IPC outcomes. Native quit confirmation requires a desktop.');
+      return;
+    }
     await quit();
     // A user can take longer to answer than the normal recovery flush timeout.
     await new Promise(resolve => setTimeout(resolve, 2200));

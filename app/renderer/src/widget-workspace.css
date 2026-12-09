@@ -454,7 +454,7 @@ body #surface-host .wg-setting-switch input {
   display: block;
   border: 0;
   border-radius: 9px;
-  background: var(--workspace-line-strong);
+  background: var(--switch-off-bg);
   cursor: pointer;
 }
 body #surface-host .wg-setting-switch input::before {
@@ -467,8 +467,8 @@ body #surface-host .wg-setting-switch input::before {
   background: var(--canvas);
   transition: transform 140ms ease;
 }
-body #surface-host .wg-setting-switch input:checked { background: var(--accent-position); }
-body #surface-host .wg-setting-switch input:checked::before { transform: translateX(12px); }
+body #surface-host .wg-setting-switch input:checked { background: var(--switch-on-bg); }
+body #surface-host .wg-setting-switch input:checked::before { transform: translateX(12px); background: var(--switch-on-thumb); }
 .wg-pop-hint { margin: 0; color: var(--workspace-muted); font-size: calc(11px * var(--font-scale, 1)); line-height: 1.5; }
 .wg-pop-foot { display: grid; gap: 3px; padding-top: 5px; border-top: 1px solid var(--line); }
 .wg-pop-foot button { justify-content: flex-start; min-height: 26px; padding: 0 7px; border-radius: 5px; color: var(--secondary); text-align: left; }

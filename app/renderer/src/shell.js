@@ -329,7 +329,7 @@ function renderShellTopbar(task = shellActiveTask()) {
     <header class="topbar">
       ${!shellIsWide() ? '<div class="shell-list-header" aria-hidden="true"></div>' : ""}
       <div class="breadcrumb">
-        ${workspaceTask && !shellTaskIsNote(workspaceTask) ? `<button class="kn-focus-exit" type="button" data-wb-action="focus-exit">${shellIcon("knPrevious")}退出全屏</button>` : ""}
+        ${workspaceTask && !shellTaskIsNote(workspaceTask) ? `<button class="kn-focus-exit" type="button" data-wb-action="focus-exit">${shellIcon("knPrevious")}退出全屏</button><button class="kn-focus-side" type="button" data-kn-action="focus-side" hidden></button>` : ""}
         ${renderShellSidebarToggle(false)}
         ${!shellIsWide() ? renderShellTaskListToggle(false) : ""}
         ${route === "tasks" && state.globalListReturn ? `<button class="text-button" type="button" data-action="return-global-page">返回${state.globalListReturn.route === "calendar" ? "日历" : "回顾"}</button>${shellIcon("chevron")}` : ""}
@@ -705,7 +705,7 @@ function renderShellTaskList(list) {
       <div id="task-results" class="tasks-scroll" data-context="task-list">${renderShellQuickInbox()}${renderShellTaskRows(list, shellShowsTodayList() ? todaySections : null, at)}</div>
       ${shellBulk.active
         ? `<footer class="list-foot bulk-dock batch" aria-label="批量操作">${shellBulkFooter()}</footer>`
-        : `<footer class="list-foot"><span class="list-foot-count" title="${list.length} 项">${list.length ? `${list.length} 项` : ""}</span>${shellBulkFooter()}</footer>`}
+        : `<footer class="list-foot">${shellBulkFooter()}</footer>`}
     </aside>`;
 }
 
@@ -798,7 +798,6 @@ function workspaceSaveStatus() {
   const knowledgeError = receipt?.state === "failed"
     ? knowledgeSaveStatus(note)?.error || issue?.message || "" : "";
   const recoveryError = knowledgeRecoveryWriteErrors.values().next().value;
-  const time = localSavedAt ? SAVE_STATUS_CLOCK.format(localSavedAt) : "";
   let kind = "saved";
   if (dataProtectionMessage) kind = "protected";
   else if (dataTransferInProgress) kind = "transferring";
@@ -807,6 +806,7 @@ function workspaceSaveStatus() {
   else if (localSaveOutcome === "failed" || recoveryError || receipt?.state === "failed" || receipt?.state === "conflict") kind = "error";
   else if (saveInFlight || pendingPayload || nodeNoteDrafts.size || knowledgeRecoveryInFlight.size || knowledgeRecoveryTimers.size || (note && typeof knowledgeAutosaveTimers !== "undefined" && knowledgeAutosaveTimers.has(note.id))) kind = "saving";
   else if (receipt?.state === "pending") kind = "pending";
+  const time = kind === "saved" && localSavedAt ? SAVE_STATUS_CLOCK.format(localSavedAt) : "";
   return { kind, note, time, knowledgeError, recoveryError, fileUnavailable: receipt?.state === "conflict" && kind === "error" };
 }
 
@@ -816,7 +816,6 @@ function renderStatusbar(keysHtml = "", { flowShortcuts = false, knowledge = fal
       <span role="status" aria-live="polite" aria-atomic="true"></span><span class="sb-time" hidden></span>
     </button>
     <button class="sb-act" type="button" hidden></button>
-    <div data-workspace-status data-feedback-only></div>
     ${keysHtml ? `<span class="foot-shortcut keys"${flowShortcuts ? " data-flow-shortcuts" : ""}>${keysHtml}</span>` : ""}
     ${knowledge ? '<div class="kn-status-meta" data-kn-status-meta hidden><button type="button" data-kn-action="copy-path"></button><span aria-hidden="true">·</span><span data-note-metadata></span></div>' : ""}
   </footer>`;

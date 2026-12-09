@@ -235,9 +235,6 @@ body .knowledge-note-actions .kn-find-field {
   overflow-x: hidden;
   overscroll-behavior: contain;
 }
-@container (max-width: 700px) {
-  .knowledge-body:has(> .kn-outline-divider) { --kn-outline-default: 160px; }
-}
 @container (max-width: 460px) {
   .knowledge-body:has(> .kn-side-panel) { grid-template-columns: minmax(0, 1fr); }
   .knowledge-body > .kn-outline-divider { display: none; }
@@ -321,11 +318,7 @@ body .knowledge-note-actions .kn-find-field {
 .kn-collection[data-kn-directory="open"] > .kn-directory { display: flex; }
 .kn-collection[data-kn-directory="open"] > .kn-documents > .kn-docbar,
 .kn-collection[data-kn-directory="open"] .kn-docbar > [data-kn-action="directory"] { display: none; }
-@container kn-collection (min-width: 700px) {
-  .kn-collection[data-kn-directory="auto"][data-kn-auto="true"] > .kn-directory { display: flex; }
-  .kn-collection[data-kn-directory="auto"][data-kn-auto="true"] > .kn-documents > .kn-docbar { display: none; }
-}
-@container kn-collection (max-width: 600px) {
+@container kn-collection (max-width: 679px) {
   .kn-collection[data-kn-directory="open"] > .kn-directory {
     position: absolute;
     inset: 0 auto 0 0;
@@ -376,7 +369,7 @@ body .knowledge-note-actions .kn-find-field {
 .kn-focus-exit:focus-visible { outline: 1px solid var(--focus-line-strong); outline-offset: -1px; }
 :is(.kn-directory, .kn-docbar, .kn-temp-bar, .kn-quick-switch, .kn-resource-tabs, .kn-focus-exit) svg { width: 14px; height: 14px; flex: none; }
 .kn-directory-filter { padding: 5px 7px; }
-.kn-directory-list { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 4px 6px 14px; scrollbar-width: thin; }
+.kn-directory-list { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 4px 6px var(--scroll-end-padding); scrollbar-width: thin; }
 .kn-directory-section { display: flex; justify-content: space-between; padding: 9px 7px 4px; color: var(--secondary); font-size: var(--type-11); }
 .kn-nav-row, .kn-quick-row { display: flex; align-items: center; gap: 3px; min-width: 0; border-radius: 5px; padding-inline-end: 3px; }
 .kn-nav-row { position: relative; }
@@ -505,6 +498,41 @@ body.kn-collection-focus[data-window25] .app .topbar .breadcrumb { padding-inlin
   .knowledge-note-actions .kn-find-field > svg { display: none; }
   .knowledge-note-actions .kn-replace-row { flex-wrap: wrap; justify-content: flex-end; padding-left: 0; }
   .knowledge-note-actions .kn-replace-row > .kn-find-field { flex-basis: 100%; }
+}
+
+/* Compact layout changes only the visible panels, leaving editor DOM intact. */
+.kn-collection[data-kn-hide-panels] .knowledge-body:has(> .kn-side-panel) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.kn-collection[data-kn-hide-panels] .knowledge-body > .kn-main { grid-row: 1; }
+.kn-collection[data-kn-hide-panels] :is(.kn-side-panel, .kn-outline-divider),
+.knowledge-note-actions .kn-focus-button[hidden],
+.kn-focus-side[hidden] { display: none; }
+
+.kn-split-pane[data-active="false"] :is(.kn-rendered, .kn-tiptap-content) > h1:first-child { padding-inline-end: 0; }
+
+body.kn-collection-focus :is(.kn-documents, .kn-split-pane) {
+  --kn-focus-article-width: 740px;
+  --kn-focus-gutter: 40px;
+}
+body.kn-collection-focus :is(.kn-documents, .kn-split-pane):has(.width-narrow) { --kn-focus-article-width: 548px; }
+body.kn-collection-focus :is(.kn-documents, .kn-split-pane):has(.width-wide) { --kn-focus-article-width: 1180px; }
+body.kn-collection-focus :is(.kn-documents, .kn-split-pane):has(.width-full) { --kn-focus-article-width: 100%; }
+body.kn-collection-focus .kn-split { grid-template-columns: minmax(0, 1fr); }
+body.kn-collection-focus :is(.kn-split-divider, .kn-split-pane[data-active="false"]) { display: none; }
+body.kn-collection-focus .kn-split .knowledge-page { padding-inline: var(--kn-focus-gutter); }
+body.kn-collection-focus :is(.kn-documents, .kn-split-pane) > .kn-docbar {
+  background: var(--canvas);
+  padding-inline-start: calc(max(0px, (100% - var(--kn-focus-article-width)) / 2) + var(--kn-focus-gutter) - 6px);
+}
+body.kn-collection-focus .kn-docbar > [data-kn-action="directory"] { order: 1; }
+body.kn-collection-focus .kn-focus-side:not([hidden]) {
+  margin-inline-start: 6px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  color: var(--secondary);
+  background: var(--hover);
+  white-space: nowrap;
 }
 
 /* Directory drag and split drop preview. */

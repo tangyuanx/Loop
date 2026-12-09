@@ -21,7 +21,8 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await todayNav.click();
     const footer = page.locator('.list-foot');
     assert.deepEqual(await footer.locator('button').allTextContents(), ['定位当前', '多选']);
-    assert.equal(await footer.locator('.list-foot-count').textContent(), '90 项');
+    assert.equal(await page.locator('.list-heading .count').textContent(), '90');
+    assert.equal(await footer.locator('.list-foot-count').count(), 0);
     assert.equal(await page.locator('.today-strip').count(), 1);
     assert.equal(await page.locator('[data-action="toggle-today-done"]').getAttribute('aria-expanded'), 'true');
     assert.deepEqual(await footer.locator('button').allTextContents(), ['定位当前', '多选']);
@@ -43,18 +44,16 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
       const offsets = await footer.evaluate(footer => {
         const rect = footer.getBoundingClientRect();
         const style = getComputedStyle(footer);
-        const count = footer.querySelector('.list-foot-count').getBoundingClientRect();
         const locate = footer.querySelector('.scale20-locate').getBoundingClientRect();
         const bulk = footer.querySelector('.bulk-entry').getBoundingClientRect();
         return {
-          left: count.left - rect.left - parseFloat(style.paddingLeft),
+          left: locate.left - rect.left - parseFloat(style.paddingLeft),
           right: rect.right - bulk.right - parseFloat(style.paddingRight),
-          spaceBeforeLocate: locate.left - count.right,
           spaceAfterLocate: bulk.left - locate.right,
         };
       });
       assert.ok(Math.abs(offsets.left) <= 1 && Math.abs(offsets.right) <= 1, JSON.stringify(offsets));
-      assert.ok(offsets.spaceBeforeLocate >= 0 && offsets.spaceAfterLocate >= 0, JSON.stringify(offsets));
+      assert.ok(offsets.spaceAfterLocate >= 0, JSON.stringify(offsets));
     };
     const layout = () => page.evaluate(() => ({
       viewport: [scrollX, scrollY],

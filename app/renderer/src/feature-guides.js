@@ -67,6 +67,18 @@ const LoopFeatureGuides = (() => {
     sync();
   }
 
+  function widgetOverlapsGuide() {
+    const bounds = todayWidgetWindowState.visible && todayWidgetWindowState.bounds;
+    if (!bounds) return false;
+    const right = window.screenX + innerWidth - 18;
+    const bottom = window.screenY + innerHeight - 42;
+    const width = Math.min(358, innerWidth - 36);
+    // Reserve the corner for either step, even before the card is mounted.
+    const height = Math.max(320, card?.element.offsetHeight || 0);
+    return bounds.x < right && bounds.x + bounds.width > right - width
+      && bounds.y < bottom && bounds.y + bounds.height > bottom - height;
+  }
+
   function fallbackBlocked() {
     const route = shellRoute();
     return (route !== "today" && route !== "tasks")
@@ -75,7 +87,7 @@ const LoopFeatureGuides = (() => {
       || state.contextMenu || state.taskMenuOpen || state.knowledgeDraftPrompt
       || state.feedbackOpen || state.focusNodeTitleId || shellOverlayIsOpen()
       || pendingTaskCompletions.size || dataTransferInProgress || taskShareCommitBusy || dataProtectionMessage
-      || document.querySelector(inlinePopovers);
+      || widgetOverlapsGuide() || document.querySelector(inlinePopovers);
   }
 
   function sync() {
@@ -290,6 +302,7 @@ const LoopFeatureGuides = (() => {
     }
     document.addEventListener("compositionstart", event => { composingTarget = event.target; sync(); }, true);
     document.addEventListener("compositionend", () => { composingTarget = null; activity(); sync(); }, true);
+    window.addEventListener("resize", sync);
     document.addEventListener("click", handleClick);
     host.addEventListener("keydown", event => {
       if (event.key === "Escape" && !event.isComposing && card) {

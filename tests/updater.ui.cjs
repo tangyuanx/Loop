@@ -14,7 +14,7 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
   let app;
   try {
     app = await electron.launch({ executablePath: require("electron"),
-      args: [...(process.env.LOOP_UPDATE_HEADLESS ? ["--no-sandbox", "--disable-gpu", "--ozone-platform=headless"] : []), path.join(__dirname, "fixtures/updater-ui-main.cjs")],
+      args: [...(process.env.LOOP_UPDATE_HEADLESS ? ["--no-sandbox", "--disable-gpu", "--ozone-platform=headless"] : []), path.join(__dirname, "fixtures/updater-ui-main.cjs"), ...(env.LOOP_UI_TEST_HIDDEN === "1" ? ["--loop-ui-test-hidden"] : [])],
       cwd: root, env,
     });
     let page;
@@ -23,6 +23,8 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
       if (!page) await new Promise((resolve) => setTimeout(resolve, 100));
     }
     assert.ok(page, "the production main window opens");
+    if (env.LOOP_UI_TEST_HIDDEN === "1") assert.equal(await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().every(window => !window.isVisible() && !window.isFocused())), true);
     page.setDefaultTimeout(10_000);
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
@@ -45,9 +47,10 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
     assert.equal(await page.locator('.utility-popover [data-update-action="download"]').innerText(), "下载更新");
     assert.equal(await page.locator('.utility-popover [data-update-release="0.1.251"]').getAttribute("open"), "");
     await app.evaluate(() => { global.__loopUpdaterTest.pauseCheck = true; });
-    await popoverCheck.click({ clickCount: 2 });
+    await popoverCheck.click();
     await page.waitForFunction(() => appUpdateState.status === "checking");
     assert.equal(await popoverCheck.isDisabled(), true);
+    await popoverCheck.dispatchEvent("click");
     assert.equal(await popoverCheck.innerText(), "检查中…");
     assert.equal(await settingsCheck.isDisabled(), true);
     assert.equal(await popover.locator('[data-update-action="download"]').count(), 0);

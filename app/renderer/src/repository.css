@@ -1269,11 +1269,6 @@ body .list-foot .text-button {
   font-size: var(--type-11);
   color: var(--workspace-secondary);
 }
-body .list-foot .list-foot-count {
-  font: var(--type-11) var(--font-mono);
-  color: var(--workspace-faint);
-  white-space: nowrap;
-}
 body[data-scale20-enabled] .list-foot .scale20-locate {
   margin-inline-start: 0;
 }

@@ -208,22 +208,26 @@ test('table context selection keeps both cell endpoints and moves to an unselect
   assert.equal(editor.can().addRowAfter(), true);
 });
 
-test('the table toolbar fits above the first row and hides when that space scrolls away', t => {
+test('the table toolbar fits above the row, then moves below the pane edge and hides offscreen', t => {
   const { adapter, editor } = editorFixture(t, '| A | B |\n| --- | --- |\n| one | two |');
   editor.commands.setTextSelection(nodePositions(editor.state.doc, 'tableCell')[0] + 2);
   let tableTop = 180;
   const wrapper = {
     isConnected: true,
     getClientRects: () => [{}],
-    getBoundingClientRect: () => ({ left: 36, width: 300, bottom: tableTop + 64 }),
+    getBoundingClientRect: () => ({ left: 36, right: 336, width: 300, bottom: tableTop + 64 }),
     querySelector: () => ({ getBoundingClientRect: () => ({ top: tableTop }) }),
   };
   window.innerHeight = 580;
+  let actions;
   adapter.root = {
-    closest: () => ({ getBoundingClientRect: () => ({ top: 90, bottom: 540 }) }),
+    closest: () => ({
+      clientWidth: 310, getBoundingClientRect: () => ({ left: 28, top: 90, bottom: 540 }),
+      querySelector: () => actions && { getBoundingClientRect: () => actions },
+    }),
     getBoundingClientRect: () => ({ top: 100, left: 24 }),
   };
-  adapter.toolbar = { offsetHeight: 32, style: {} };
+  adapter.toolbar = { offsetHeight: 32, style: {}, getBoundingClientRect: () => ({ width: 300 }) };
   adapter.tableButtons = [];
   adapter.tiptap = {
     get state() { return editor.state; },
@@ -235,6 +239,26 @@ test('the table toolbar fits above the first row and hides when that space scrol
   assert.deepEqual(adapter.toolbar.style, { left: '12px', maxWidth: '300px', top: '43px' });
 
   tableTop = 120;
+  adapter.updateToolbar();
+  assert.equal(adapter.toolbar.hidden, false);
+  assert.equal(adapter.toolbar.style.top, '25px');
+
+  actions = { left: 244, right: 330, top: 100, bottom: 150, height: 50 };
+  adapter.updateToolbar();
+  assert.equal(adapter.toolbar.hidden, false);
+  assert.equal(adapter.toolbar.style.top, '56px');
+
+  actions = { ...actions, left: 340, right: 420 };
+  adapter.updateToolbar();
+  assert.equal(adapter.toolbar.style.top, '25px');
+
+  actions = undefined;
+  tableTop = 40;
+  adapter.updateToolbar();
+  assert.equal(adapter.toolbar.hidden, false);
+  assert.equal(adapter.toolbar.style.top, '-2px');
+
+  tableTop = 20;
   adapter.updateToolbar();
   assert.equal(adapter.toolbar.hidden, true);
 });

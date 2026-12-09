@@ -7611,7 +7611,7 @@ test('core viewport snapshots cannot undo new input or revive an older render', 
   const harness = await rendererHarness();
   harness.evaluate(`
     globalThis.viewportElement = {dataset:{taskRepositoryView:'same'},scrollTop:140,scrollLeft:60,scrollHeight:1000,clientHeight:200,scrollWidth:800,clientWidth:300};
-    document.querySelector = () => viewportElement;
+    document.querySelector = selector => selector === '#viewport' ? viewportElement : null;
     globalThis.viewportSnapshot = captureScrollViewport('#viewport', 'taskRepositoryView', 'same');
     viewportElement.scrollTop = 210; viewportElement.scrollLeft = 90;
   `);

@@ -18,8 +18,8 @@
   --workspace-hover: rgba(24, 26, 32, 0.04);
   --workspace-text: #1b1c20;
   --workspace-secondary: #44454b;
-  --workspace-muted: #76777e;
-  --workspace-faint: #a4a5ab;
+  --workspace-muted: #64666f;
+  --workspace-faint: #7e8089;
   --workspace-line: #ececef;
   --workspace-line-strong: #dfe0e5;
   --surface-navigation: #f7f7f8;
@@ -34,7 +34,8 @@
   --border-float: rgb(0 0 0 / 10%);
   --footer-height: 36px;
   --footer-button-height: 26px;
-  --scroll-end-mask: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+  --scroll-end-padding: 16px;
+  --scroll-end-mask: linear-gradient(to bottom, #000 calc(100% - var(--scroll-end-padding)), transparent);
 
   /* Legacy aliases */
   --canvas: var(--workspace-canvas);
@@ -69,8 +70,8 @@
   --action-fg: #ffffff;
   --action-border: transparent;
   --switch-off-bg: #d7d8de;
-  --switch-on-bg: #44454b;
-  --switch-on-thumb: #ffffff;
+  --switch-on-bg: var(--accent-position);
+  --switch-on-thumb: var(--accent-position-ink);
   --dossier-bg: #f7f7f9;
   --stage-card-bg: #ffffff;
 
@@ -111,17 +112,17 @@
   --workspace-hover: rgba(255, 255, 255, 0.045);
   --workspace-text: #e7e7ea;
   --workspace-secondary: #bebfc5;
-  --workspace-muted: #8c8d94;
-  --workspace-faint: #5e5f66;
+  --workspace-muted: #989aa3;
+  --workspace-faint: #7c7e88;
   --workspace-line: #2a2b30;
   --workspace-line-strong: #37383e;
-  --surface-navigation: #1d1e21;
+  --surface-navigation: #141518;
   --surface-navigation-hover: rgba(255, 255, 255, 0.045);
   --surface-navigation-selected: rgba(255, 255, 255, 0.08);
-  --surface-task-list: #1a1b1e;
+  --surface-task-list: #16171b;
   --surface-task-hover: rgba(255, 255, 255, 0.045);
   --surface-task-selected: rgba(255, 255, 255, 0.08);
-  --surface-raised: #26272b;
+  --surface-raised: #212227;
   --surface-subtle: #1f2024;
   --border-subtle: #2a2b30;
   --border-float: rgb(255 255 255 / 10%);
@@ -145,8 +146,8 @@
   --action-fg: #18191c;
   --action-border: transparent;
   --switch-off-bg: #37383e;
-  --switch-on-bg: #bebfc5;
-  --switch-on-thumb: #18191c;
+  --switch-on-bg: var(--accent-position);
+  --switch-on-thumb: var(--accent-position-ink);
   --dossier-bg: #1f2024;
   --stage-card-bg: #232428;
 
@@ -703,13 +704,11 @@ html[data-os="windows"] {
   --sans: var(--windows-ui-sans);
   --font-mono: "Cascadia Mono", Consolas, "Loop Windows CJK", monospace;
   --workspace-secondary: #4f5563;
-  --workspace-muted: #767d8b;
   --ui-emphasis-weight: 400;
 }
 
 html[data-os="windows"][data-theme="dark"] {
   --workspace-secondary: #afb5c3;
-  --workspace-muted: #828a9a;
 }
 
 html[data-os="windows"] body :is(.task-title, .task-title .title-edit, .settings-document h2,

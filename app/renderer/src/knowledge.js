@@ -289,9 +289,7 @@ function renderShellKnowledge(owner) {
     documents = renderKnowledgeDocbar(note, collection) + (resource ? '' : renderKnowledgeTemporaryBar(owner, note, collection)) + renderKnowledgeDocument(note);
   }
   const resources = typeof renderKnowledgeResourceTabs === 'function' ? renderKnowledgeResourceTabs(owner) : '';
-  const view = knowledgeDirectoryState(owner);
-  const preference = Workbench.focus ? (view.focusOpen ? 'open' : 'closed') : view.preference;
-  return `<div class="kn-collection" data-kn-directory="${preference}" data-kn-auto="${!split && collection.ordered.length >= 2}" data-kn-split="${Boolean(split)}">
+  return `<div class="kn-collection" data-kn-auto="${!split && collection.ordered.length >= 2}" data-kn-split="${Boolean(split)}">
     ${renderKnowledgeDirectory(owner, collection, note)}
     <div class="kn-documents">${resources ? `<div class="kn-resource-tabs" role="tablist" aria-label="已打开的资源">${resources}</div>` : ''}${documents}</div>
   </div>`;
@@ -419,8 +417,8 @@ function shellKnowledgeFileMenu(trigger) {
       <div class="menu-divider"></div>
       <button class="button" type="button" role="menuitem" data-wb-action="format">格式与插入…</button>
       <button class="button" type="button" role="menuitem" data-wb-action="format-document">格式化文档…</button>
-      <button class="button" type="button" role="menuitemcheckbox" data-kn-action="panels" aria-checked="${knowledgeOutlineOpen(task)}">显示大纲</button>
-      <button class="button" type="button" role="menuitemcheckbox" data-kn-action="backlinks" aria-checked="${knowledgeBacklinkPanels.has(task.id)}">显示反向链接</button>
+      <button class="button" type="button" role="menuitemcheckbox" data-kn-action="panels" aria-checked="${Boolean(knowledgePane(task.id)?.querySelector('.kn-outline')?.getClientRects().length)}">显示大纲</button>
+      <button class="button" type="button" role="menuitemcheckbox" data-kn-action="backlinks" aria-checked="${Boolean(knowledgePane(task.id)?.querySelector('.kn-backlinks')?.getClientRects().length)}">显示反向链接</button>
       ${renderShellKnowledgeWidthButton()}
       <button class="button" type="button" role="menuitem" data-action="open-knowledge-settings">全局笔记设置…</button>
       ${!state.uiPreferences.knowledgeShowFilename ? '<button class="button" type="button" role="menuitem" data-kn-action="rename-title">重命名文档标题…</button>' : ''}

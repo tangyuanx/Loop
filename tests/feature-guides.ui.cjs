@@ -38,6 +38,7 @@ const seed = {
     await fs.mkdir(profile, { recursive: true });
     const h = await launchRepository(data, name, '', [], { appRoot, profile });
     const { page, app } = h;
+    await page.waitForFunction(() => workspaceLoaded);
     const card = page.locator(cardSelector);
     const prefs = () => page.evaluate(() => structuredClone(state.uiPreferences));
     const disk = async () => JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8'));
