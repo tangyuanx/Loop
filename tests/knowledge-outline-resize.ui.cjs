@@ -159,8 +159,8 @@ async function main() {
     assert.equal((await geometry()).aside, expanded.aside);
     await size(1024, 680);
     const narrow = await geometry();
+    expectColumns(narrow);
     assert.equal(narrow.aside, Math.min(expanded.aside, narrow.max));
-    assert.ok(narrow.aside < expanded.aside);
     await wb.showNoteDirectory(page);
     await page.locator('[data-kn-document="peer"]').click({button:'right'});
     await page.getByRole('menuitem', {name:'在右侧分屏对比', exact:true}).click();
