@@ -70,6 +70,7 @@ function knowledgeSyncFocus() {
   const enabled = Workbench.focus && state.taskPane === 'notes' && !!document.querySelector('.knowledge-pane');
   document.body.classList.toggle('wb-focus',enabled);
   const owner = activeTask(), collection = document.querySelector('.kn-collection');
+  document.body.classList.toggle('kn-collection-focus', enabled && Boolean(collection));
   if (owner && collection) {
     const view = knowledgeDirectoryView(owner);
     collection.dataset.knDirectory = enabled ? (view.focusOpen ? 'open' : 'closed') : view.preference;

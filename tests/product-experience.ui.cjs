@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs/promises');
-const { launchRepository, task } = require('./electron-ui-helpers.cjs');
+const { launchRepository, resizeRepositoryWindow, task } = require('./electron-ui-helpers.cjs');
 
 (async () => {
   const run = await launchRepository({ taskGroups: [{ id: 'work', title: '开发工作', order: 1 }, { id: 'other', title: '另一分组', order: 2 }], tasks: [
@@ -128,9 +128,13 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await page.locator('[data-task-menu] [data-manage24="task-move-menu"]').click();
     await page.locator('[data-manage24="move-to-group"][data-group-id="other"]').click();
     await page.waitForFunction(() => state.tasks.find(t => t.id === 'later').groupId === 'other');
+    await page.getByRole('menu', { name: '移动到分组', exact: true }).waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => state.activeGroupId), 'group_all');
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'later').recurrence.frequency), 'daily');
+    await resizeRepositoryWindow(app, page, 1280, 820);
     const list = page.locator('#task-results');
+    await list.locator('[data-task-row="long"]').waitFor();
+    await list.locator('[data-task-row="today"]').waitFor();
     await list.evaluate(element => { element.scrollTop = 0; });
     const [source, target] = await list.evaluate(element =>
       ['long', 'today'].map(id => {
@@ -170,7 +174,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     assert.equal(await page.evaluate(() => shellRoute()), 'review');
     await page.locator('.navigation [data-value="active"]').click();
     for (const theme of ['light', 'dark']) for (const width of [1024, 1280]) {
-      await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(width, 820), width);
+      await resizeRepositoryWindow(app, page, width, 820);
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
       await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
       const rows = await page.locator('.task-rows > .task-item').evaluateAll(es => es.map(e => ({ height: e.getBoundingClientRect().height, width: e.getBoundingClientRect().width, parent: e.parentElement.getBoundingClientRect().width })));
