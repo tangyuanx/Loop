@@ -139,9 +139,7 @@ async function verifyToday(theme) {
     assert.equal((await saved()).overdue.deadlineAt, firstDeadline);
 
     await action('open-combined-filter').click();
-    await action('open-advanced-list-filter').click();
-    await page.locator('#record-priority').selectOption('high', { force: true });
-    await page.locator('#combined-filter-form button[type="submit"]').click();
+    await page.locator('.filter-menu [data-action="set-list-priority"][data-value="high"]').click();
     const bulk = action('defer-all-overdue');
     await bulk.locator('..').hover();
     await bulk.click();
@@ -150,7 +148,7 @@ async function verifyToday(theme) {
     assert.equal(filteredSave.overdue.deadlineAt, stamp(28, '08:42'));
     assert.equal(filteredSave['other-overdue'].deadlineAt, secondDeadline);
     await action('undo-defer-today').click();
-    await page.locator('.active-list-filters [data-action="clear-list-filters"]').click();
+    await page.locator('.chips button[data-value="priority"]').click();
     await bulk.locator('..').hover();
     await bulk.click();
     assert.equal(await feedback.innerText(), '已将 2 项逾期任务顺延到今天');

@@ -418,12 +418,13 @@ body[data-scale20-enabled] .nav-groups {
   min-height: 0;
   margin-top: 16px;
   margin-inline: 0;
-  padding: 0 0 1px;
+  padding: 0 0 15px;
   border-top: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: auto;
   scrollbar-width: none;
+  mask-image: var(--scroll-end-mask);
 }
 body .nav-groups::-webkit-scrollbar { display: none; }
 body .navigation .group-nav-row,
@@ -573,10 +574,10 @@ body .surface-popover.grp-pop { display: grid; gap: 10px; padding: 12px; max-wid
 
 /* Navigation Bottom — Unified 36px footer bar aligned across all 3 columns */
 body .navigation .nav-bottom {
-  border-top: 1px solid var(--workspace-line);
+  border-top: 0;
   height: var(--footer-height, 36px);
   min-height: var(--footer-height, 36px);
-  padding: 0 8px;
+  padding: 0 10px;
   margin-inline: -10px;
   flex-shrink: 0;
   flex-direction: row;
@@ -585,8 +586,8 @@ body .navigation .nav-bottom {
 }
 body .navigation .nav-bottom .nav-button {
   width: auto;
-  min-height: 26px;
-  height: 26px;
+  min-height: var(--footer-button-height);
+  height: var(--footer-button-height);
   margin: 0;
   padding-inline: 8px;
 }
@@ -596,8 +597,8 @@ body .nav-bottom-actions .brand-update-slot { display: flex; flex: 0 0 auto; mar
 body .nav-bottom-actions .brand-update-slot:empty { display: none; }
 body .nav-bottom-actions .brand-update {
   display: inline-flex;
-  width: 26px;
-  height: 26px;
+  width: var(--footer-button-height);
+  height: var(--footer-button-height);
   padding: 6px;
   color: var(--accent-position);
   border-radius: 5px;
@@ -922,7 +923,11 @@ body .scope-chip {
 }
 
 /* 4. Breathing Task Queue Rows — Outer 10px, inner icon at x = 18px, soft borderless selection */
-body .task-list-pane .tasks-scroll { padding: 6px 8px 12px; scrollbar-gutter: auto; }
+body .task-list-pane .tasks-scroll {
+  padding: 6px 8px 14px;
+  scrollbar-gutter: auto;
+  mask-image: var(--scroll-end-mask);
+}
 body .repository-empty { padding: 32px 8px; color: var(--workspace-muted); font-size: var(--type-12); overflow-wrap: anywhere; text-align: center; }
 body .repository-empty-actions { display: flex; justify-content: center; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 10px; }
 body .repository-empty-actions button { margin: 0; }
@@ -1252,16 +1257,22 @@ body .list-foot {
   min-height: var(--footer-height, 36px);
   flex-shrink: 0;
   padding-inline: 12px;
-  border-top: 1px solid var(--workspace-line);
+  border-top: 0;
   background: transparent;
   color: var(--workspace-muted);
   font-size: var(--type-11);
 }
 body .list-foot .text-button {
-  min-height: 24px;
+  height: var(--footer-button-height);
+  min-height: var(--footer-button-height);
   padding: 2px 6px;
   font-size: var(--type-11);
   color: var(--workspace-secondary);
+}
+body .list-foot .list-foot-count {
+  font: var(--type-11) var(--font-mono);
+  color: var(--workspace-faint);
+  white-space: nowrap;
 }
 body[data-scale20-enabled] .list-foot .scale20-locate {
   margin-inline-start: 0;
@@ -1295,8 +1306,13 @@ body .list-foot .bulk-entry svg { width: 14px; height: 14px; }
 body .list-foot.batch {
   height: auto; min-height: 0; display: flex; align-items: stretch; flex-direction: column;
   padding: 8px 10px 9px; gap: 7px; background: var(--surface-raised); color: var(--workspace-text);
+  border-top: 1px solid rgb(24 26 32 / 7%);
+  box-shadow: 0 -4px 16px -8px rgb(0 0 0 / 10%);
 }
-:root[data-theme="dark"] body .list-foot.batch { background: var(--surface-navigation); }
+:root[data-theme="dark"] body .list-foot.batch {
+  background: var(--surface-navigation);
+  border-top-color: rgb(255 255 255 / 7.5%);
+}
 .batch-top, .batch-acts { display: flex; align-items: center; gap: 6px; }
 .batch-top b { font-size: calc(12.5px * var(--ui-scale)); font-weight: 560; }
 .batch-top .icon-button { margin-left: auto; width: 28px; height: 28px; padding: 0; }

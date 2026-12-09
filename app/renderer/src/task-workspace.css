@@ -697,7 +697,10 @@ body .flow-view-options button:hover { background: var(--hover); }
 body .flow-view-options button:focus-visible { outline: none; box-shadow: inset 0 -1px var(--focus-line); }
 body .flow-view-options small { color: var(--secondary); font-family: var(--font-mono); font-size: var(--type-11); font-variant-numeric: tabular-nums; }
 body .flow-option-check { width: 13px; height: 13px; flex-shrink: 0; }
-body .flow-scroll { padding: 0 var(--task-work-inset, 34px) 32px 2px; }
+body .flow-scroll {
+  padding: 0 var(--task-work-inset, 34px) 32px 2px;
+  mask-image: var(--scroll-end-mask);
+}
 
 /* Empty Workspace & Empty Flow States */
 body .workspace > .workspace-empty { display: flex; flex: 1; min-height: 0; overflow: auto; padding: 28px; }
@@ -1457,13 +1460,13 @@ body #node-share-error:empty, body #node-share-link-status:empty { display: none
 
 /* Workspace save status and the shared bottom row. */
 body .workspace-foot.statusbar {
-  display: flex; align-items: center; height: 36px; min-height: 36px; flex: none;
+  display: flex; align-items: center; height: var(--footer-height); min-height: var(--footer-height); flex: none;
   justify-content: flex-start; gap: 8px; padding: 0 16px 0 14px;
-  border-top: 1px solid var(--line); background: transparent; color: var(--faint);
+  border-top: 0; background: var(--workspace-canvas); color: var(--faint);
   font-size: 11.5px; white-space: nowrap; overflow: hidden;
 }
 .statusbar .sb-btn {
-  display: inline-flex; align-items: center; flex: none; gap: 6px; height: 24px;
+  display: inline-flex; align-items: center; flex: none; gap: 6px; height: var(--footer-button-height);
   padding: 0 7px; border-radius: 5px; color: var(--muted); transition: background .12s, color .12s;
 }
 .statusbar .sb-btn:hover { background: var(--hover); color: var(--ink); }
@@ -1477,7 +1480,7 @@ body .workspace-foot.statusbar {
 @keyframes sbPulse { 0%,100% { opacity: .35; } 50% { opacity: 1; } }
 .statusbar .sb-time, .sb-pop .sb-time { font: 10.5px var(--mono); color: var(--faint); }
 .statusbar .sb-act {
-  flex: none; height: 22px; padding: 0 7px; border-radius: 5px; font-size: 11.5px;
+  flex: none; height: var(--footer-button-height); padding: 0 7px; border-radius: 5px; font-size: 11.5px;
   font-weight: 520; transition: background .12s;
 }
 .sb-act.err { background: var(--block-soft); color: var(--block); }

@@ -165,7 +165,6 @@ function renderKnowledgeDirectory(owner, collection, active) {
       <div data-kn-temporary ${temporary.some(note => matches(note, view.query)) ? '' : 'hidden'}><div class="kn-directory-section">临时打开 <small>${temporary.length}</small></div>${temporary.map(note => row(note, true)).join('')}</div>
       <p data-kn-directory-empty ${ordered.some(note => matches(note, view.query)) ? 'hidden' : ''}>没有匹配的笔记</p>
     </div>
-    <div class="kn-directory-foot"><button type="button" data-kn-action="open-file">${shellIcon('folder')}打开本地文件…</button></div>
   </aside>`;
 }
 
@@ -253,9 +252,10 @@ function knowledgeText(task) {
 function renderKnowledgeEmpty() {
   return `<div class="kn-empty-document kn-empty">
     <h3>当前任务还没有笔记</h3>
-    <p>新建笔记会加入本任务。也可以从右上角「⋯」临时打开本地 Markdown。</p>
+    <p>新建笔记会加入本任务。</p>
     <div class="kn-empty-acts">
       <button type="button" class="button primary" data-kn-action="new-note">新建笔记</button>
+      <button type="button" class="button" data-kn-action="open-file">打开本地 Markdown…</button>
     </div>
   </div>`;
 }

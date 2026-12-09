@@ -1,4 +1,3 @@
-:root { --footer-height:42px; }
 .navigation .nav-bottom { display:flex; align-items:center; height:var(--footer-height); min-height:var(--footer-height); flex-shrink:0; margin-inline:-11px; padding:0 11px; gap:4px; }
 .navigation .nav-bottom .nav-button { width:auto; height:30px; margin:0; padding:0 7px; flex:0 0 auto; font-size:calc(11px * var(--font-scale,1)); }
 .navigation .nav-bottom .local-status { margin:0 3px 0 auto; min-width:0; white-space:nowrap; font-size:calc(10px * var(--font-scale,1)); gap:5px; }

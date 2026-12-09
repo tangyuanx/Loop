@@ -823,7 +823,7 @@ body button.preview-date.is-preview { color: #3651d4; }
   --update-prompt-wash: 255 255 255;
   position: fixed;
   right: 18px;
-  bottom: 18px;
+  bottom: calc(var(--footer-height) + 12px);
   width: 348px;
   max-width: calc(100vw - 36px);
   z-index: 26;
@@ -839,7 +839,7 @@ body button.preview-date.is-preview { color: #3651d4; }
 #updatePromptHost:has(> .upd-prompt)::before {
   content: "";
   position: absolute;
-  inset: -42px -62px -36px;
+  inset: -42px -62px -12px;
   z-index: -1;
   background: radial-gradient(ellipse at 52% 61%,
     rgb(var(--update-prompt-wash) / 68%) 0%,

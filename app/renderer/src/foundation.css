@@ -33,6 +33,8 @@
   --border-subtle: #ececef;
   --border-float: rgb(0 0 0 / 10%);
   --footer-height: 36px;
+  --footer-button-height: 26px;
+  --scroll-end-mask: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
 
   /* Legacy aliases */
   --canvas: var(--workspace-canvas);

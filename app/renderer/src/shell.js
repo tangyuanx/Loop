@@ -415,13 +415,6 @@ function shellListTitle() {
   return "任务";
 }
 
-function shellListFoot() {
-  if (shellRoute() === "today") {
-    return state.captureSourceFilter === "quick" ? "随手记录，稍后整理" : "";
-  }
-  return "";
-}
-
 function shellShowsTodayList() {
   return shellRoute() === "today" && state.captureSourceFilter !== "quick";
 }
@@ -684,7 +677,6 @@ function renderShellTaskList(list) {
   const todaySections = shellRoute() === "today" ? shellTodaySections(list, localDateKey(at)) : null;
   const chips = shellListFilterChips();
   const searching = Boolean(state.searchOpen || state.query.trim());
-  const footLabel = shellListFoot();
   return `
     <aside id="task-list-panel" class="task-list-pane ${shellRoute() === "today" ? "today-clean " : ""}" aria-label="任务列表">
       <span class="list-resizer" data-action="resize-list-column" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整任务列表宽度" aria-valuemin="230" aria-valuemax="460" aria-valuenow="${normalizeSidebarWidth(state.sidebarWidth)}" title="拖动调整任务列表宽度"></span>
@@ -713,7 +705,7 @@ function renderShellTaskList(list) {
       <div id="task-results" class="tasks-scroll" data-context="task-list">${renderShellQuickInbox()}${renderShellTaskRows(list, shellShowsTodayList() ? todaySections : null, at)}</div>
       ${shellBulk.active
         ? `<footer class="list-foot bulk-dock batch" aria-label="批量操作">${shellBulkFooter()}</footer>`
-        : `<footer class="list-foot">${footLabel ? `<span>${esc(footLabel)}</span>` : ""}${shellBulkFooter()}</footer>`}
+        : `<footer class="list-foot"><span class="list-foot-count" title="${list.length} 项">${list.length ? `${list.length} 项` : ""}</span>${shellBulkFooter()}</footer>`}
     </aside>`;
 }
 
