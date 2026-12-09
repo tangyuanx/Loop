@@ -439,11 +439,11 @@ body .knowledge-note-actions .kn-find-field {
 }
 .kn-status-meta > button:hover { color: var(--text); background: var(--hover); }
 .kn-focus-exit { display: none; height: 26px; gap: 4px; padding: 0 8px; font-size: var(--type-12); }
-body.wb-focus:has(.kn-collection) .kn-focus-exit { display: inline-flex; }
-body.wb-focus:has(.kn-collection) .topbar .breadcrumb > :is(.shell-pane-toggle, .shell-task-path) { display: none; }
-body.wb-focus:has(.kn-collection) .topbar > .shell-list-header { display: none; }
-body.wb-focus[data-window25]:has(.kn-collection) .app .topbar > .brand { display: none; }
-body.wb-focus[data-window25="mac"]:not([data-window25-fullscreen]):has(.kn-collection) .app .topbar > .brand {
+body.kn-collection-focus .kn-focus-exit { display: inline-flex; }
+body.kn-collection-focus .topbar .breadcrumb > :is(.shell-pane-toggle, .shell-task-path) { display: none; }
+body.kn-collection-focus .topbar > .shell-list-header { display: none; }
+body.kn-collection-focus[data-window25] .app .topbar > .brand { display: none; }
+body.kn-collection-focus[data-window25="mac"]:not([data-window25-fullscreen]) .app .topbar > .brand {
   display: flex;
   flex: 0 0 82px;
   width: 82px;
@@ -451,8 +451,8 @@ body.wb-focus[data-window25="mac"]:not([data-window25-fullscreen]):has(.kn-colle
   background: transparent;
   box-shadow: none;
 }
-body.wb-focus[data-window25="mac"]:has(.kn-collection) .app .topbar > .brand > :not(.window25-native-traffic) { display: none; }
-body.wb-focus[data-window25]:has(.kn-collection) .app .topbar .breadcrumb { padding-inline-start: 10px; }
+body.kn-collection-focus[data-window25="mac"] .app .topbar > .brand > :not(.window25-native-traffic) { display: none; }
+body.kn-collection-focus[data-window25] .app .topbar .breadcrumb { padding-inline-start: 10px; }
 
 @container (max-width: 520px) {
   .knowledge-note-actions { right: 10px; max-width: calc(100% - 20px); }
