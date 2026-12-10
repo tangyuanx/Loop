@@ -248,7 +248,8 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
       assert.equal(await tab.count(),1);
     });
     await test('S2-13-close-new-note-and-cancel-save-picker',async()=>{
-      await page.locator(':is(.kn-directory-head, .kn-docbar) [data-kn-action="new-note"]:visible').click();
+      const directory=await wb.showNoteDirectory(page);
+      await directory.getByRole('button',{name:'新建笔记',exact:true}).click();
       const newId=await page.evaluate(()=>knowledgeActiveDocument().id);
       await page.waitForFunction(id=>knowledgeCurrentEntry(id)?.view,newId);
       await edit(newId,'待保存的新笔记');
