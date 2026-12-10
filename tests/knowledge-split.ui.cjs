@@ -1,6 +1,6 @@
 // Real production CodeMirror sessions, BrowserWindow and disk persistence.
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path');
-const {launchRepository,task}=require('./electron-ui-helpers.cjs'),wb=require('./workbench-helpers.cjs');
+const {launchRepository,resizeRepositoryWindow,task}=require('./electron-ui-helpers.cjs'),wb=require('./workbench-helpers.cjs');
 const out=path.resolve(process.env.LOOP_SPLIT_QA_DIR||'.local-review/memo-20261112/stage4/ui');
 const report={checks:[],errors:[],limitations:['native Windows','physical cross-monitor/DPI and human IME']};
 (async()=>{await fs.mkdir(out,{recursive:true});const text=side=>'# '+side+'笔记\n\n'+Array.from({length:90},(_,i)=>`${side} 第${i+1}行，共同查找词，保留正文与撤销。`).join('\n\n');
@@ -10,13 +10,20 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
  const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
  const pane=side=>page.locator(`[data-kn-side="${side}"]`),entry=(id,fn)=>page.evaluate(({id,fn})=>Function('entry','return ('+fn+')(entry)')(knowledgeCurrentEntry(id)),{id,fn:String(fn)});
  try{
- await page.locator('[data-pane="notes"]').click();await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);await wb.mode(page,'source');await wb.showNoteDirectory(page);
- await wb.showNoteDirectory(page);await page.locator('[data-kn-document="right"]').click({button:'right'});await page.getByRole('menuitem',{name:'在右侧分屏对比',exact:true}).click();
+ await page.locator('[data-pane="notes"]').click();await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);await wb.mode(page,'source');
+ await resizeRepositoryWindow(app,page,1024,820);
+ const directory=await wb.showNoteDirectory(page);
+ assert.equal(await directory.evaluate(el=>getComputedStyle(el).position),'absolute','the directory floats above the narrow collection');
+ await directory.locator('[data-kn-document="right"]').click({button:'right'});
+ await page.getByRole('menuitem',{name:'在右侧分屏对比',exact:true}).click();
  await page.locator('[data-kn-side="right"] .cm-content').waitFor();await page.waitForFunction(()=>knowledgeCurrentEntry('owner')?.view&&knowledgeCurrentEntry('right')?.view);
  assert.equal(await page.locator('.knowledge-pane').count(),2);
  assert.equal(await page.evaluate(()=>knowledgeToolbarBindings.size),2);
  await page.evaluate(()=>{window.__splitLeft=knowledgeCurrentEntry('owner');window.__splitRight=knowledgeCurrentEntry('right');});
  assert.equal(await page.evaluate(()=>knowledgeActiveDocument().id),'right');
+ // At compact widths the open directory floats above the left editor.
+ await directory.getByRole('button',{name:'收起笔记目录'}).click();
+ await directory.waitFor({state:'hidden'});
  await pane('left').locator('.cm-content').click();await page.keyboard.press(mod+'+Home');await page.keyboard.insertText('LEFT-EDIT ');
  await pane('right').locator('.cm-content').click();await page.keyboard.press(mod+'+Home');await page.keyboard.insertText('RIGHT-EDIT ');
  assert.ok((await entry('owner',e=>e.getEditorText())).startsWith('LEFT-EDIT '));assert.ok((await entry('right',e=>e.getEditorText())).startsWith('RIGHT-EDIT '));
@@ -47,6 +54,8 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
  await swap.click();
  assert.deepEqual(await page.evaluate(()=>[knowledgeSplitLayout().leftId,knowledgeSplitLayout().rightId,knowledgeSplitLayout().ratio]),['owner','right',keepRatio]);
  check('scroll positions survive redraw; divider supports pointer/keyboard; focus restores both editors and width');
+ await resizeRepositoryWindow(app,page,1440,850);
+ assert.ok(await page.locator('.kn-collection').evaluate(el=>el.clientWidth)>=680,'the collection has room for both outlines');
  for(const side of ['left','right']){
    await pane(side).locator('[data-wb-action="more"]').click();
    await page.locator('.wb-more-menu [data-kn-action="panels"]').click();

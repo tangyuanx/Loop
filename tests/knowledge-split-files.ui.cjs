@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
-const {launchRepository,task}=require('./electron-ui-helpers.cjs'),{readKnowledgeDocument}=require('../app/main/knowledge-file.cjs'),wb=require('./workbench-helpers.cjs');
+const {launchRepository,resizeRepositoryWindow,task}=require('./electron-ui-helpers.cjs'),{readKnowledgeDocument}=require('../app/main/knowledge-file.cjs'),wb=require('./workbench-helpers.cjs');
 const out=path.resolve(process.env.LOOP_SPLIT_FILES_QA_DIR||'.local-review/memo-20261112/stage4/files');
 (async()=>{await fs.mkdir(out,{recursive:true});const dir=await fs.mkdtemp(path.join(os.tmpdir(),'loop-split-files-')),leftPath=path.join(dir,'left.md'),rightPath=path.join(dir,'right.md');
  await fs.writeFile(leftPath,'# 左文件\n\n独立文件保存。\n');await fs.writeFile(rightPath,'# 右文件\n\n独立文件保存。\n');
@@ -9,8 +9,14 @@ const out=path.resolve(process.env.LOOP_SPLIT_FILES_QA_DIR||'.local-review/memo-
  const {app,page}=run,report={checks:[]},check=s=>{report.checks.push(s);console.log('PASS '+s);};
  const pane=id=>page.locator(`.knowledge-pane[data-task-id="${id}"]`);
  try{
- await page.locator('[data-pane="notes"]').click();await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);await wb.mode(page,'source');await wb.showNoteDirectory(page);
- await page.locator('[data-kn-document="right"]').click({button:'right'});await page.getByRole('menuitem',{name:'在右侧分屏对比',exact:true}).click();await page.waitForFunction(()=>knowledgeCurrentEntry('right')?.view);
+ await page.locator('[data-pane="notes"]').click();await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);await wb.mode(page,'source');
+ await resizeRepositoryWindow(app,page,1024,820);
+ const directory=await wb.showNoteDirectory(page);
+ await directory.locator('[data-kn-document="right"]').click({button:'right'});
+ await page.getByRole('menuitem',{name:'在右侧分屏对比',exact:true}).click();
+ await page.waitForFunction(()=>knowledgeCurrentEntry('right')?.view);
+ await directory.getByRole('button',{name:'收起笔记目录'}).click();
+ await directory.waitFor({state:'hidden'});
  await page.evaluate(()=>{window.__leftFileEditor=knowledgeCurrentEntry('owner');window.__rightFileEditor=knowledgeCurrentEntry('right');for(const [id,text]of [['owner','LEFT-DISK '],['right','RIGHT-DISK ']]){const e=knowledgeCurrentEntry(id);e.view.dispatch({selection:{anchor:0}});e.insertText(text);}});
  const saved=await page.evaluate(async()=>({left:await saveKnowledgeTask('owner'),right:await saveKnowledgeTask('right')}));assert.equal(saved.left.success,true);assert.equal(saved.right.success,true);
  assert.ok((await fs.readFile(leftPath,'utf8')).startsWith('LEFT-DISK '));assert.ok((await fs.readFile(rightPath,'utf8')).startsWith('RIGHT-DISK '));
