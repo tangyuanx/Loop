@@ -15,8 +15,7 @@ const out=path.resolve(process.env.LOOP_SPLIT_FILES_QA_DIR||'.local-review/memo-
  await directory.locator('[data-kn-document="right"]').click({button:'right'});
  await page.getByRole('menuitem',{name:'在右侧分屏对比',exact:true}).click();
  await page.waitForFunction(()=>knowledgeCurrentEntry('right')?.view);
- await directory.getByRole('button',{name:'收起笔记目录'}).click();
- await directory.waitFor({state:'hidden'});
+ await wb.closeNoteDirectory(page);
  await page.evaluate(()=>{window.__leftFileEditor=knowledgeCurrentEntry('owner');window.__rightFileEditor=knowledgeCurrentEntry('right');for(const [id,text]of [['owner','LEFT-DISK '],['right','RIGHT-DISK ']]){const e=knowledgeCurrentEntry(id);e.view.dispatch({selection:{anchor:0}});e.insertText(text);}});
  const saved=await page.evaluate(async()=>({left:await saveKnowledgeTask('owner'),right:await saveKnowledgeTask('right')}));assert.equal(saved.left.success,true);assert.equal(saved.right.success,true);
  assert.ok((await fs.readFile(leftPath,'utf8')).startsWith('LEFT-DISK '));assert.ok((await fs.readFile(rightPath,'utf8')).startsWith('RIGHT-DISK '));

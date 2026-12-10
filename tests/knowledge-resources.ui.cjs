@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),http=require('node:http');
 const {launchRepository,task}=require('./electron-ui-helpers.cjs');
-const {selectNote}=require('./workbench-helpers.cjs');
+const {closeNoteDirectory,selectNote}=require('./workbench-helpers.cjs');
 const {readKnowledgeDocument}=require('../app/main/knowledge-file.cjs');
 function smallPDF(){
  const stream='BT /F1 16 Tf 30 120 Td (Loop PDF Preview) Tj ET';
@@ -16,7 +16,10 @@ function smallPDF(){
  const metadata=await readKnowledgeDocument(filePath);const h=await launchRepository({activeTaskId:'source',tasks:[task('source',{title:'来源笔记',notes:source,knowledgeNote:{noteId:'note-source',title:'来源笔记',documentState:'SAVED',...metadata}})]},'resource-tabs');
  await fs.writeFile(path.join(directory,'report.pdf'),smallPDF());
  const {app,page:p}=h;
- const selectSource = () => selectNote(p, 'source');
+ const selectSource = async () => {
+  await selectNote(p, 'source');
+  await closeNoteDirectory(p);
+ };
  try{
   await p.locator('[data-pane="notes"]').click();await p.waitForFunction(()=>knowledgeCurrentEntry()?.view);
   await p.evaluate(()=>{globalThis.__sourceEntry=knowledgeCurrentEntry();globalThis.__sourceView=knowledgeCurrentEntry().view;});

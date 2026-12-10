@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const {launchRepository,task}=require('./electron-ui-helpers.cjs');
+const {launchRepository,resizeRepositoryWindow,task}=require('./electron-ui-helpers.cjs');
 const {more,showNoteDirectory}=require('./workbench-helpers.cjs');
 
 (async()=>{
@@ -12,6 +12,7 @@ const {more,showNoteDirectory}=require('./workbench-helpers.cjs');
   const {app,page:p}=h;
   try{
     await p.locator('[data-pane="notes"]').click();await p.waitForFunction(()=>knowledgeCurrentEntry()?.view);
+    await resizeRepositoryWindow(app,p,1440,850);
     assert.equal(await p.locator('.kn-fold-toggle,.cm-foldGutter').count(),0);
     assert.equal(await p.locator('.kn-callout.is-collapsed,.kn-callout-title[aria-expanded]').count(),0);assert.ok((await p.locator('.kn-callout').innerText()).includes('始终可见的提示内容'));
     assert.ok(await p.locator('.kn-outline-link').count());assert.equal(await p.locator('.kn-backlink').count(),0);

@@ -44,6 +44,11 @@ async function showNoteDirectory(page) {
   }
   return directory;
 }
+async function closeNoteDirectory(page) {
+  const directory = page.locator('.kn-directory');
+  await directory.getByRole('button', { name: '收起笔记目录' }).click();
+  await directory.waitFor({ state: 'hidden' });
+}
 async function selectNote(page, id) {
   const directory = await showNoteDirectory(page);
   await directory.locator(`[data-kn-document="${id}"]`).click();
@@ -57,4 +62,4 @@ async function openFlowOptions(page){
   await page.getByRole('button',{name:/^处理流选项/}).click();
   return page.getByRole('dialog',{name:'处理流选项'});
 }
-module.exports={minimizeTaskInfo,mode,more,context,format,panels,width,showNoteDirectory,selectNote,removeNoteFromTask,openFlowOptions};
+module.exports={minimizeTaskInfo,mode,more,context,format,panels,width,showNoteDirectory,closeNoteDirectory,selectNote,removeNoteFromTask,openFlowOptions};

@@ -22,8 +22,7 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
  await page.evaluate(()=>{window.__splitLeft=knowledgeCurrentEntry('owner');window.__splitRight=knowledgeCurrentEntry('right');});
  assert.equal(await page.evaluate(()=>knowledgeActiveDocument().id),'right');
  // At compact widths the open directory floats above the left editor.
- await directory.getByRole('button',{name:'收起笔记目录'}).click();
- await directory.waitFor({state:'hidden'});
+ await wb.closeNoteDirectory(page);
  await pane('left').locator('.cm-content').click();await page.keyboard.press(mod+'+Home');await page.keyboard.insertText('LEFT-EDIT ');
  await pane('right').locator('.cm-content').click();await page.keyboard.press(mod+'+Home');await page.keyboard.insertText('RIGHT-EDIT ');
  assert.ok((await entry('owner',e=>e.getEditorText())).startsWith('LEFT-EDIT '));assert.ok((await entry('right',e=>e.getEditorText())).startsWith('RIGHT-EDIT '));

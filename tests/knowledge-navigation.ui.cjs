@@ -43,7 +43,7 @@ const paragraphs=label=>Array.from({length:100},(_,i)=>`${label}第${i+1}段：�
 
   // Closing a reused target returns to the actual opener, not the adjacent tab.
   await p.evaluate(id=>knowledgeAttach(knowledgeFindDocument(id)),bId);await active('B.md');
-  await wb.selectNote(p, 'source');await active('source.md');
+  await wb.selectNote(p, 'source');await wb.closeNoteDirectory(p);await active('source.md');
   const webPosition=await place('[打开网页]',1800);
   await p.evaluate(url => knowledgeOpenResource(url), url);await p.waitForFunction(()=>knowledgeActiveResource()?.status==='ready');
   await p.locator('.kn-document-tab:has([data-kn-resource][aria-selected="true"]) [data-kn-resource-close]').click();

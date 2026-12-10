@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { launchRepository, task } = require('./electron-ui-helpers.cjs');
+const { launchRepository, resizeRepositoryWindow, task } = require('./electron-ui-helpers.cjs');
 const wb = require('./workbench-helpers.cjs');
 
 (async () => {
@@ -15,7 +15,7 @@ const wb = require('./workbench-helpers.cjs');
     markdownMode: 'source',
     knowledgeWorkspace: { taskId: 'owner', visible: true, activeId: 'a', tabsByTask: { owner: ids }, lastByTask: { owner: 'a' } },
   }, 'split-directory');
-  const { page, profile } = run;
+  const { app, page, profile } = run;
   const note = id => page.locator(`[data-kn-document="${id}"]`);
   const pane = side => page.locator(`[data-kn-side="${side}"]`);
   const preview = page.locator('.kn-tab-drop-preview');
@@ -48,6 +48,7 @@ const wb = require('./workbench-helpers.cjs');
   };
   try {
     await page.waitForFunction(() => knowledgeCurrentEntry('a')?.view);
+    await resizeRepositoryWindow(app, page, 1024, 820);
     await wb.showNoteDirectory(page);
     await page.evaluate(() => {
       const entry = window.originalEditor = knowledgeCurrentEntry('a');
@@ -72,6 +73,7 @@ const wb = require('./workbench-helpers.cjs');
     assert.equal(await page.evaluate(() => knowledgeCurrentEntry('a') === originalEditor), true);
     assert.equal(await page.evaluate(() => originalEditor.getMarkdown()), original);
 
+    await wb.closeNoteDirectory(page);
     await switchPane('left', 'b');
     await switchPane('right', 'c');
     assert.deepEqual(await groups(), [['a', 'b'], ['d', 'c']]);
