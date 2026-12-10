@@ -65,7 +65,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       }
       return result;
     }, { kind, id });
-    assert.equal(result.success, true, 'the native controller accepts opening this surface');
+    assert.equal(result.success, true, `the native controller accepts opening ${kind}: ${result.code || 'no error code'}`);
     surface = app.windows().find(p => p.url().endsWith('/widget-surface.html')) || await app.waitForEvent('window');
     surface.setDefaultTimeout(10000);
     if (!surface.__s7Observed) { surface.__s7Observed = true; surface.on('pageerror', e => report.errors.push(e.message)); }
@@ -310,6 +310,8 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     await open('delete', 'quick-c'); await surface.locator('[data-widget12="confirm-delete"]').click();
     await page.waitForFunction(() => !state.tasks.some(t => t.id === 'quick-c'));
     assert.equal(await page.evaluate(() => r26Archive().some(e => e.objectId === 'quick-c')), true);
+    // The model changes before persistence acknowledges the native mutation.
+    await surface.locator('.dialog').waitFor({ state: 'detached' });
     check('real auxiliary menu keyboard, reorder, both lane transfers, promotion and recoverable deletion');
 
     // Failure response is local fault injection, not a claim of disk failure.
