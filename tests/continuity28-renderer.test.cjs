@@ -24,7 +24,7 @@ function renderer(options = {}) {
   const win = { addEventListener: (k, fn) => handlers.set(k, fn) };
   const context = vm.createContext({ window: win, document: { querySelector: key => elements.get(key) || null,
     querySelectorAll: key => options.queryAll?.(key) || (key === '.node-title[data-node-id="n1"]' ? [elements.get(key)] : []) },
-    render: baseRender, matchMedia: () => media, localStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) },
+    render: baseRender, shellLocatingFlowNode: false, matchMedia: () => media, localStorage: { getItem: k => storage.get(k), setItem: (k, v) => storage.set(k, v) },
     requestAnimationFrame: fn => { frames.push(fn); return frames.length; }, performance: { now: () => 10 }, CSS: { escape: value => value },
     shellSettingsRow: (_label, _desc, control) => control, shellSettingsToggle: (_label, _desc, _checked, attrs) => attrs });
   baseRender(); vm.runInContext(fs.readFileSync(path.join(__dirname, '../app/renderer/src/continuity28.js'), 'utf8'), context);
@@ -63,6 +63,19 @@ test('node selection shares the task flow position while records keep independen
   r.go('A', 'flow', 'n2'); r.flush(); assert.equal(r.get('.inspector-body').scrollTop, 110);
   r.go('B', 'flow', 'n2'); r.flush(); assert.equal(r.get('.flow-scroll').scrollTop, 0);
   r.go('A', 'flow', 'n2'); r.flush(); assert.equal(r.get('.flow-scroll').scrollTop, 140);
+
+  r.context.shellLocatingFlowNode = true;
+  r.go('A', 'flow', 'n1');
+  r.context.shellLocatingFlowNode = false;
+  assert.equal(r.get('.flow-scroll').scrollTop, 140, 'locating starts from the remembered flow position');
+  r.get('.flow-scroll').scrollTop = 620;
+  r.get('.inspector-body').scrollTop = 0;
+  r.flush();
+  assert.equal(r.get('.flow-scroll').scrollTop, 620, 'deferred restoration respects the locator scroll');
+  assert.equal(r.get('.inspector-body').scrollTop, 270, 'deferred restoration still applies to the record');
+  r.go('B', 'flow'); r.flush();
+  r.go('A', 'flow'); r.flush();
+  assert.equal(r.get('.flow-scroll').scrollTop, 620, 'returning to the task remembers the locator scroll');
 });
 test('stale render callbacks cannot restore another task; offsets clamp to actual boundaries', () => {
   const r = renderer(); r.get('.flow-scroll').scrollTop = 700;

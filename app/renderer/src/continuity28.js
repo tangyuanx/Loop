@@ -27,9 +27,10 @@
     }
     while (memory.size > 180) memory.delete(memory.keys().next().value);
   }
-  function restore(c) {
+  function restore(c, restoreFlow = true) {
     if (!c.task) return;
     for (const selector of selectors) {
+      if (!restoreFlow && selector === '.flow-scroll') continue;
       const el = document.querySelector(selector), saved = memory.get(key(c, selector)); if (!el||el.getClientRects?.().length===0) continue;
       el.scrollTop = Math.min(saved?.top || 0, Math.max(0, el.scrollHeight - el.clientHeight));
       el.scrollLeft = Math.min(saved?.left || 0, Math.max(0, el.scrollWidth - el.clientWidth));
@@ -92,17 +93,20 @@
   const priorRender = render;
   render = function continuity28Render() {
     const viewportRevision = ++viewportEpoch;
+    const locatingFlowNode = shellLocatingFlowNode;
     const click = bridge?.currentClick(), old = context();
     if (!click) bridge?.cancel(); // Background/later redraws cannot reuse a press.
     const oldGroup = click && one(click.selector);
     const interaction = intent && performance.now() - intent.time < 500 ? intent : null;
     const anchorSelector = interaction?.action === 'toggle-node-collapse' && interaction.node ? `.collapse[data-node-id="${CSS.escape(interaction.node)}"]` : null;
     const anchor = anchorSelector && rect(one(anchorSelector));
-    const branches = typeof shellCaptureBranches === 'function' ? shellCaptureBranches(preferences.continuous && !reduced.matches) : null;
+    // Locator results need the final branch geometry before scrolling.
+    const animateBranches = !locatingFlowNode && preferences.continuous && !reduced.matches;
+    const branches = typeof shellCaptureBranches === 'function' ? shellCaptureBranches(animateBranches) : null;
     remember(old);
     if (!click?.claimed) { epoch++; for (const a of animations) a.cancel(); animations.clear(); }
     priorRender(); // Preserve all caches, drafts, recovery, save and file bindings.
-    if (branches) shellAnimateBranches(branches, preferences.continuous && !reduced.matches);
+    if (branches) shellAnimateBranches(branches, animateBranches);
     decorate();
     const next = context(), renderEpoch = epoch;
     let scrollAdjustment = 0;
@@ -117,7 +121,7 @@
     }
     const restoreLater = () => {
       if (viewportEpoch !== viewportRevision || epoch !== renderEpoch || JSON.stringify(context()) !== JSON.stringify(next)) return;
-      restore(next);
+      restore(next, !locatingFlowNode);
       const scroll = document.querySelector('.flow-scroll'); if (scroll && scrollAdjustment) scroll.scrollTop += scrollAdjustment;
     };
     requestAnimationFrame(() => { restoreLater(); decorate(); requestAnimationFrame(restoreLater); });

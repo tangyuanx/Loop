@@ -2619,6 +2619,7 @@ function render() {
   const settingsFocus = typeof shellSettingsCaptureView === "function" ? shellSettingsCaptureView() : null;
   if (protectedWorkspaceAtStartup) return renderProtectedWorkspace();
   const viewportRevision = ++renderViewportEpoch;
+  const locatingFlowNode = shellLocatingFlowNode;
   clearFilteredTasksCache();
   if (typeof shellBulkPrune === "function") shellBulkPrune();
   if (typeof shellBeforeRender === "function") shellBeforeRender();
@@ -2761,9 +2762,11 @@ function render() {
     const groupScroller = document.querySelector("[data-sheet-tabs]");
     if (groupScroller) groupScroller.scrollLeft = groupScrollLeft;
   };
-  const restoreRenderViewports = () => {
+  // Restore the starting flow position during render. After a locator jump,
+  // deferred passes still stabilize the other viewports.
+  const restoreRenderViewports = ({ restoreFlow = !locatingFlowNode } = {}) => {
     restoreScrollViewport(repositoryViewport, "[data-task-repository-scroll]");
-    restoreScrollViewport(flowViewport, "[data-processing-flow-scroll]");
+    if (restoreFlow) restoreScrollViewport(flowViewport, "[data-processing-flow-scroll]");
     restoreScrollViewport(nodeDetailViewport, "[data-node-detail-scroll]");
     restoreScrollViewport(knowledgeViewport, "[data-knowledge-scroll]");
     for (const [selector, viewport] of knowledgePaneViewports) restoreScrollViewport(viewport, selector);
@@ -2773,10 +2776,10 @@ function render() {
   // resets it. Their measured cost is ~0.075ms per render, so keeping the
   // original sequence is cheaper than re-deriving that rule.
   restoreGroupScroll();
-  restoreRenderViewports();
+  restoreRenderViewports({ restoreFlow: true });
   focusPendingElement(draftSelection);
   restoreGroupScroll();
-  restoreRenderViewports();
+  restoreRenderViewports({ restoreFlow: true });
   publishTodayWidgetSnapshot();
   publishDeadlineReminderSnapshot();
   renderUpdatePromptCard();
@@ -9469,8 +9472,8 @@ async function action(data, event = null) {
     if (fromLocator) shellCloseOverlay({ restoreFocus: false });
     selectNodeForInspector(data.taskId, data.nodeId);
     shellFlowSelectionOnly = data.action === "select-flow-node";
-    render();
-    if (fromLocator) shellFocusFlowNode(data.nodeId);
+    if (fromLocator) shellRevealLocatedFlowNode(data.nodeId);
+    else render();
     return;
   }
   if (data.action === "navigate-node-detail" && data.nodeId) {

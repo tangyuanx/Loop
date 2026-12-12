@@ -20,6 +20,7 @@ const SHELL_DEADLINE_SCOPE_LABELS = { all: "全部截止", today: "今天截止"
 let shellNodeRenameDraft = null;
 let shellConclusionDraft = null;
 let shellFlowSelectionOnly = false;
+let shellLocatingFlowNode = false;
 const shellExpandedConclusions = new Set();
 const shellExpandedTitles = new Set();
 let shellReviewOnly = false;
@@ -669,7 +670,7 @@ function shellBeforeRender() {
   }
   if (shellNodeRenameDraft) shellNodeRenameDraft.rendering = true;
   const changed = task?.id !== shellLastFlowTaskId || state.selectedNodeId !== shellLastFlowNodeId;
-  if (task && state.selectedNodeId && changed) {
+  if (task && state.selectedNodeId && (changed || shellLocatingFlowNode)) {
     shellNodePath(task, state.selectedNodeId).slice(0, -1).forEach((node) => { node.collapsed = false; });
   }
   shellFlowFocus = null;
@@ -837,6 +838,16 @@ function shellFocusFlowNode(nodeId, { reveal = false } = {}) {
   const target = title || document.querySelector(".flow-tools [data-action='add-root-node']");
   target?.focus({ preventScroll: true });
   if (reveal) title?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function shellRevealLocatedFlowNode(nodeId) {
+  shellLocatingFlowNode = true;
+  try {
+    render();
+  } finally {
+    shellLocatingFlowNode = false;
+  }
+  shellFocusFlowNode(nodeId, { reveal: true });
 }
 
 function shellAdjacentFlowNode(nodeId, excludedIds, { previousOnly = false } = {}) {
