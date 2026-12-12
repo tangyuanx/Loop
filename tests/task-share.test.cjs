@@ -216,7 +216,14 @@ test('task activity and restored versions share the committed workspace transact
   const reopened = taskShareStore(options);
   const events = (await reopened.historyFor(task.id)).events;
   assert.equal(events.length, 2);
-  const previousNode = events.find(event => event.targetId === 'node_record');
+  const previousNode = events.find(event => event.targetKind === 'node');
+  assert.deepEqual(previousNode.changes, [{ field: 'note' }]);
+  assert.equal(Object.hasOwn(previousNode, 'targetId'), false);
+  const original = await reopened.historyEvent(task.id, previousNode.id);
+  assert.equal(original.targetId, 'node_record');
+  assert.deepEqual(original.changes, [{ field: 'note', before: '旧版记录', after: '新版记录' }]);
+  assert.equal(await reopened.historyEvent('unrelated-task', previousNode.id), null);
+  assert.equal(await reopened.historyEvent(task.id, 'missing'), null);
   rejectWrite = true;
   const request = { taskId: task.id, eventId: previousNode.id, field: 'note', side: 'before', revision: 0 };
   await assert.rejects(reopened.restoreHistory(request), { code: 'ENOSPC' });

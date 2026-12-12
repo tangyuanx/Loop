@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
   },
   taskHistory: {
     read: (taskId, beforeId) => ipcRenderer.invoke("task-history:read", taskId, beforeId),
+    event: (taskId, eventId) => ipcRenderer.invoke("task-history:event", taskId, eventId),
     restore: (payload) => ipcRenderer.invoke("task-history:restore", payload),
   },
   dataBackup: {

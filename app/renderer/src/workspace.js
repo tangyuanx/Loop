@@ -1154,7 +1154,7 @@ async function shellUndoTaskActivity() {
   if (!receipt) return;
   showWorkspaceFeedback("已撤销历史恢复");
   render();
-  document.querySelector("[data-task-activity]")?.reloadTaskActivity?.(receipt.restoredEventId);
+  document.querySelector(`[data-task-activity="${CSS.escape(request.taskId)}"]`)?.reloadTaskActivity?.(receipt.restoredEventId);
 }
 
 function bindTaskActivityPane() {
@@ -1178,14 +1178,22 @@ function bindTaskActivityPane() {
   let filter = "all";
   let selectedId = "";
   let selected;
+  let detailRequest = 0;
+  let detailState = "";
   let detailMarkup = "";
   let loaded = [];
+  let rows = new Map();
+  let days = new Map();
+  const labels = new WeakMap();
   const detail = pane.querySelector("[data-activity-detail]");
   const task = () => state.tasks.find(item => item.id === taskId);
   const legacy = () => (task()?.history || []).map(([at, title], i) => ({ id: `summary-${i}`, at, title, legacy: true }));
+
   function drawDetail(record = task()) {
     if (!record || restoring) return;
-    const markup = renderTaskActivityDetail(selected, record, loaded[0]?.id === selected?.id);
+    const markup = detailState === "loading" ? '<p role="status">正在读取变更…</p>'
+      : detailState === "failed" ? '<p role="status">未能读取变更</p><button class="button" type="button" data-activity-retry>重试</button>'
+      : renderTaskActivityDetail(selected, record, loaded[0]?.id === selected?.id);
     if (markup === detailMarkup) return;
     detailMarkup = markup;
     const compare = detail.contains(document.activeElement) && document.activeElement.dataset.activityCompare;
@@ -1193,27 +1201,111 @@ function bindTaskActivityPane() {
     if (compare) detail.querySelector(`[data-activity-compare="${compare}"]`)?.focus({ preventScroll: true });
   }
 
-  function draw() {
-    const record = task();
-    if (!record) return;
-    const visible = [...loaded, ...legacy()].filter(event => filter === "all" || taskActivityCategory(event) === filter);
-    selected = visible.find(event => event.id === selectedId) || visible[0];
-    selectedId = selected?.id || "";
-    let previousDay;
-    events.innerHTML = visible.map(event => {
-      const date = event.legacy ? null : safeDate(event.at);
-      const day = date ? shellDisplayDate(date).replaceAll(" ", "") : "简报编辑摘要";
-      const heading = day !== previousDay ? `<h4 class="task-activity-day">${day}</h4>` : "";
-      previousDay = day;
-      const current = event === loaded[0];
-      return `${heading}<button class="task-activity-event ${current ? "is-current" : ""}" type="button" data-activity-event="${escAttr(event.id)}" data-kind="${escAttr(taskActivityCategory(event))}" aria-pressed="${selectedId === event.id}">
-        <span>${esc(taskActivityHeading(event))}</span><span class="task-activity-event-meta">${current ? '<small class="cur-badge">当前</small>' : ""}<time>${esc(date ? shellTimeLabel(date) : event.at)}</time></span></button>`;
-    }).join("");
-    drawDetail(record);
+  async function select(summary, refresh = false) {
+    const id = summary?.id || "";
+    if (id === selectedId && !refresh) return;
+    rows.get(selectedId)?.setAttribute("aria-pressed", "false");
+    selectedId = id;
+    rows.get(id)?.setAttribute("aria-pressed", "true");
+    const request = ++detailRequest;
+    selected = summary?.legacy ? summary : undefined;
+    detailState = id && !summary.legacy ? "loading" : "";
+    drawDetail();
+    if (!detailState) return;
+    try {
+      const record = await bridge.event(taskId, id);
+      if (!pane.isConnected || request !== detailRequest) return;
+      if (!record || record.id !== id) throw new Error("历史记录已无法读取");
+      selected = record;
+      detailState = "";
+    } catch (error) {
+      if (!pane.isConnected || request !== detailRequest) return;
+      console.error("读取任务历史详情失败", error);
+      detailState = "failed";
+    }
+    drawDetail();
   }
 
-  async function load(reset = false) {
-    if (loading || restoring || !bridge?.read) return;
+  function buildRow(event, label, current) {
+    const row = document.createElement("button");
+    row.className = "task-activity-event";
+    row.type = "button";
+    row.dataset.activityEvent = event.id;
+    row.dataset.kind = taskActivityCategory(event);
+    row.setAttribute("aria-pressed", String(event.id === selectedId));
+    row.innerHTML = `<span>${esc(taskActivityHeading(event))}</span><span class="task-activity-event-meta"><time>${esc(label)}</time></span>`;
+    updateCurrentRow(row, current);
+    return row;
+  }
+
+  function updateCurrentRow(row, current) {
+    if (row.classList.contains("is-current") === current) return;
+    row.classList.toggle("is-current", current);
+    const meta = row.lastElementChild;
+    if (current) {
+      const badge = document.createElement("small");
+      badge.className = "cur-badge";
+      badge.textContent = "当前";
+      meta.prepend(badge);
+    } else meta.querySelector(".cur-badge")?.remove();
+  }
+
+  function drawList({ refresh = false, preferredId = selectedId } = {}) {
+    const nextRows = new Map();
+    const nextDays = new Map();
+    const ordered = [];
+    let previousDay;
+    let first;
+    let requested;
+    for (const event of [...loaded, ...legacy()]) {
+      if (filter !== "all" && taskActivityCategory(event) !== filter) continue;
+      first ??= event;
+      if (event.id === preferredId) requested = event;
+      let label = labels.get(event);
+      if (!label) {
+        const date = event.legacy ? null : safeDate(event.at);
+        label = { day: date ? shellDisplayDate(date).replaceAll(" ", "") : "简报编辑摘要",
+          time: date ? shellTimeLabel(date) : event.at };
+        labels.set(event, label);
+      }
+      const { day, time } = label;
+      if (day !== previousDay) {
+        const key = event.id;
+        const heading = days.get(key) || document.createElement("h4");
+        heading.className = "task-activity-day";
+        if (heading.textContent !== day) heading.textContent = day;
+        nextDays.set(key, heading);
+        ordered.push(heading);
+        previousDay = day;
+      }
+      const current = event === loaded[0];
+      const row = rows.get(event.id) || buildRow(event, time, current);
+      updateCurrentRow(row, current);
+      nextRows.set(event.id, row);
+      ordered.push(row);
+    }
+    for (const [id, row] of rows) if (!nextRows.has(id)) row.remove();
+    for (const [id, heading] of days) if (!nextDays.has(id)) heading.remove();
+    const focused = events.contains(document.activeElement) ? document.activeElement : null;
+    let previous = null;
+    for (const node of ordered) {
+      const next = previous ? previous.nextSibling : events.firstChild;
+      if (node !== next) events.insertBefore(node, next);
+      previous = node;
+    }
+    rows = nextRows;
+    days = nextDays;
+    if (focused?.isConnected && focused !== document.activeElement) focused.focus({ preventScroll: true });
+    void select(requested ?? first, refresh);
+    drawDetail();
+  }
+
+  let resetAfterLoad;
+  async function load(reset = false, preferredId) {
+    if (loading || restoring || !bridge?.read) {
+      if (loading && reset) resetAfterLoad = { preferredId };
+      return;
+    }
     loading = true;
     more.disabled = true;
     status.textContent = "正在读取历史…";
@@ -1223,7 +1315,7 @@ function bindTaskActivityPane() {
       if (!pane.isConnected) return;
       const list = Array.isArray(result?.events) ? result.events : [];
       loaded = reset ? list : [...loaded, ...list];
-      draw();
+      drawList({ refresh: reset, preferredId });
       cursor = result?.beforeId || null;
       status.textContent = !saved && !dataProtectionMessage ? "显示已保存的记录，当前修改尚未写入" : "";
       more.hidden = !cursor;
@@ -1236,9 +1328,31 @@ function bindTaskActivityPane() {
     } finally {
       loading = false;
       more.disabled = false;
+      if (resetAfterLoad && pane.isConnected) {
+        const { preferredId } = resetAfterLoad;
+        resetAfterLoad = null;
+        void load(true, preferredId);
+      }
     }
   }
 
+  const pickRow = row => {
+    const id = row.dataset.activityEvent;
+    if (id !== selectedId) void select(loaded.find(event => event.id === id) ?? legacy().find(event => event.id === id));
+    row.focus({ preventScroll: true });
+  };
+  events.addEventListener("keydown", event => {
+    const row = event.target.closest("[data-activity-event]");
+    if (!row || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const buttons = [...rows.values()];
+    const index = buttons.indexOf(row);
+    const next = event.key === "ArrowDown" ? buttons[index + 1] : event.key === "ArrowUp" ? buttons[index - 1]
+      : event.key === "Home" ? buttons[0] : event.key === "End" ? buttons.at(-1) : null;
+    if (!next) return;
+    event.preventDefault();
+    pickRow(next);
+    next.scrollIntoView({ block: "nearest" });
+  });
   more.addEventListener("click", () => void load(!cursor));
   pane.addEventListener("click", async (event) => {
     const filterButton = event.target.closest("[data-activity-filter]");
@@ -1249,14 +1363,16 @@ function bindTaskActivityPane() {
         button.classList.toggle("active", active);
         button.setAttribute("aria-pressed", String(active));
       });
-      draw();
+      drawList();
       return;
     }
     const row = event.target.closest("[data-activity-event]");
     if (row) {
-      selectedId = row.dataset.activityEvent;
-      draw();
-      events.querySelector(`[data-activity-event="${CSS.escape(selectedId)}"]`)?.focus({ preventScroll: true });
+      pickRow(row);
+      return;
+    }
+    if (event.target.closest("[data-activity-retry]")) {
+      void select(loaded.find(item => item.id === selectedId), true);
       return;
     }
     const compare = event.target.closest("[data-activity-compare]");
@@ -1287,14 +1403,11 @@ function bindTaskActivityPane() {
       { source: "task-activity-restore", onDismiss: () => { shellTaskActivityUndo = null; } });
     shellTaskActivityUndo = { taskId, eventId: receipt.restoredEventId };
     render();
-    document.querySelector("[data-task-activity]")?.reloadTaskActivity?.(receipt.restoredEventId);
+    document.querySelector(`[data-task-activity="${CSS.escape(taskId)}"]`)?.reloadTaskActivity?.(receipt.restoredEventId);
   });
   pane.refreshTaskActivity = () => drawDetail();
-  pane.reloadTaskActivity = eventId => {
-    selectedId = eventId || "";
-    void load(true);
-  };
-  draw();
+  pane.reloadTaskActivity = eventId => void load(true, eventId);
+  drawList();
   void load(true);
 }
 

@@ -238,7 +238,17 @@ function recordTaskActivity(previous, next, { now = new Date(), source = "save",
   return workspace;
 }
 
-function readTaskActivity(data, taskId, beforeId) {
+function taskActivityBelongsTo(event, taskId) {
+  return event.taskId === taskId || event.taskIds?.includes(taskId);
+}
+
+function taskActivitySummary({ id, at, title, targetKind, kind, changes }) {
+  const statusId = value => typeof value === "string" ? value : value?.id;
+  return { id, at, title, targetKind, kind, changes: changes.map(({ field, before, after }) =>
+    field === "status" ? { field, before: statusId(before), after: statusId(after) } : { field }) };
+}
+
+function readTaskActivity(data, taskId, beforeId, project = event => event) {
   if (typeof taskId !== "string" || !Array.isArray(data?.taskActivity)) return { events: [], beforeId: null };
   const entries = data.taskActivity;
   const cursor = typeof beforeId === "string" ? entries.findIndex(entry => entry.id === beforeId) : -1;
@@ -246,11 +256,20 @@ function readTaskActivity(data, taskId, beforeId) {
   const events = [];
   for (let index = cursor >= 0 ? cursor - 1 : entries.length - 1; index >= 0; index -= 1) {
     const event = entries[index];
-    if (event.taskId !== taskId && !event.taskIds?.includes(taskId)) continue;
+    if (!taskActivityBelongsTo(event, taskId)) continue;
     if (events.length === PAGE_SIZE) return { events, beforeId: events.at(-1).id };
-    events.push(event);
+    events.push(project(event));
   }
   return { events, beforeId: null };
+}
+
+function readTaskActivitySummaries(data, taskId, beforeId) {
+  return readTaskActivity(data, taskId, beforeId, taskActivitySummary);
+}
+
+function findTaskActivity(data, taskId, eventId) {
+  if (typeof taskId !== "string" || typeof eventId !== "string") return null;
+  return data?.taskActivity?.find(event => event.id === eventId && taskActivityBelongsTo(event, taskId)) ?? null;
 }
 
 function activityNode(nodes, id) {
@@ -333,4 +352,5 @@ function restoreTaskActivityValue(data, { taskId, eventId, field, side, undo }, 
   return { next: { ...data, tasks: data.tasks.map(item => item === task ? updatedTask : item) }, receipt };
 }
 
-module.exports = { normalizeTaskActivity, readTaskActivity, recordTaskActivity, restoreTaskActivityValue };
+module.exports = { normalizeTaskActivity, readTaskActivity, readTaskActivitySummaries, findTaskActivity,
+  recordTaskActivity, restoreTaskActivityValue };

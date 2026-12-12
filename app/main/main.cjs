@@ -570,6 +570,7 @@ function registerStorageHandlers() {
     ? { workspaceProtection }
     : taskStore.readForRenderer());
   ipcMain.handle("task-history:read", (_event, taskId, beforeId) => taskStore.historyFor(taskId, beforeId));
+  ipcMain.handle("task-history:event", (_event, taskId, eventId) => taskStore.historyEvent(taskId, eventId));
   ipcMain.handle("task-history:restore", (_event, payload) => taskStore.restoreHistory(payload));
   ipcMain.handle("data-backup:overview", async () => {
     const snapshots = await automaticBackupController?.refresh() || [];

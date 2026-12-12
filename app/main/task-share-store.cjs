@@ -1,5 +1,5 @@
 const { assertShare } = require('./task-share-archive.cjs');
-const { readTaskActivity, recordTaskActivity, restoreTaskActivityValue } = require('./task-history.cjs');
+const { readTaskActivitySummaries, findTaskActivity, recordTaskActivity, restoreTaskActivityValue } = require('./task-history.cjs');
 
 function taskShareStore({ read, write, assertWritable, now = () => new Date() }) {
   let queue = Promise.resolve();
@@ -61,7 +61,8 @@ function taskShareStore({ read, write, assertWritable, now = () => new Date() })
       revision += 1;
       return { ...result, success: true, revision };
     }),
-    historyFor: (taskId, beforeId) => serialize(async () => readTaskActivity(await snapshot(), taskId, beforeId)),
+    historyFor: (taskId, beforeId) => serialize(async () => readTaskActivitySummaries(await snapshot(), taskId, beforeId)),
+    historyEvent: (taskId, eventId) => serialize(async () => findTaskActivity(await snapshot(), taskId, eventId)),
     restoreHistory: payload => serialize(async () => {
       assertWritable();
       verify(payload?.revision ?? 0);
