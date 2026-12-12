@@ -1280,6 +1280,11 @@ function bindTaskActivityPane() {
       }
       const current = event === loaded[0];
       const row = rows.get(event.id) || buildRow(event, time, current);
+      if (refresh && rows.has(event.id)) {
+        row.dataset.kind = taskActivityCategory(event);
+        row.firstElementChild.textContent = taskActivityHeading(event);
+        row.querySelector("time").textContent = time;
+      }
       updateCurrentRow(row, current);
       nextRows.set(event.id, row);
       ordered.push(row);
@@ -1297,10 +1302,11 @@ function bindTaskActivityPane() {
     days = nextDays;
     if (focused?.isConnected && focused !== document.activeElement) focused.focus({ preventScroll: true });
     void select(requested ?? first, refresh);
-    drawDetail();
+    if (!detailMarkup) drawDetail();
   }
 
   let resetAfterLoad;
+  let failedLoad;
   async function load(reset = false, preferredId) {
     if (loading || restoring || !bridge?.read) {
       if (loading && reset) resetAfterLoad = { preferredId };
@@ -1311,6 +1317,7 @@ function bindTaskActivityPane() {
     status.textContent = "正在读取历史…";
     try {
       const saved = !reset || await flushSave();
+      if (!pane.isConnected) return;
       const result = await bridge.read(taskId, reset ? null : cursor);
       if (!pane.isConnected) return;
       const list = Array.isArray(result?.events) ? result.events : [];
@@ -1320,8 +1327,11 @@ function bindTaskActivityPane() {
       status.textContent = !saved && !dataProtectionMessage ? "显示已保存的记录，当前修改尚未写入" : "";
       more.hidden = !cursor;
       more.textContent = "加载更早记录";
+      failedLoad = null;
     } catch (error) {
+      if (!pane.isConnected) return;
       console.error("读取任务历史失败", error);
+      failedLoad = { reset, preferredId };
       status.textContent = "未能读取历史记录";
       more.textContent = "重试";
       more.hidden = false;
@@ -1353,7 +1363,7 @@ function bindTaskActivityPane() {
     pickRow(next);
     next.scrollIntoView({ block: "nearest" });
   });
-  more.addEventListener("click", () => void load(!cursor));
+  more.addEventListener("click", () => void load(failedLoad?.reset ?? !cursor, failedLoad?.preferredId));
   pane.addEventListener("click", async (event) => {
     const filterButton = event.target.closest("[data-activity-filter]");
     if (filterButton) {

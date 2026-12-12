@@ -242,7 +242,7 @@ function taskActivityBelongsTo(event, taskId) {
   return event.taskId === taskId || event.taskIds?.includes(taskId);
 }
 
-function taskActivitySummary({ id, at, title, targetKind, kind, changes }) {
+function taskActivitySummary({ id, at, title, targetKind, kind, changes = [] }) {
   const statusId = value => typeof value === "string" ? value : value?.id;
   return { id, at, title, targetKind, kind, changes: changes.map(({ field, before, after }) =>
     field === "status" ? { field, before: statusId(before), after: statusId(after) } : { field }) };

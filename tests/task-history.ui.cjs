@@ -91,11 +91,10 @@ const oldRows = Array.from({ length: 42 }, (_, index) => ({
     assert.deepEqual(saved.taskActivity.at(-1).changes, [{ field: "tags", before: [], after: ["blocked"] }]);
 
     await app.evaluate(({ dialog }) => {
-      const original = dialog.showMessageBox;
       dialog.showMessageBox = (...args) => {
         const options = args.at(-1);
         if (options.title === "恢复历史版本" && options.buttons[1] === "恢复版本") return Promise.resolve({ response: 1 });
-        return original(...args);
+        throw new Error(`Unexpected native confirmation: ${options.title}`);
       };
     });
     await record.click();
@@ -128,6 +127,8 @@ const oldRows = Array.from({ length: 42 }, (_, index) => ({
     await page.reload();
     await switchPane("history");
     await current().filter({ hasText: "恢复版本 · 节点" }).waitFor();
+    if (process.env.LOOP_UI_TEST_HIDDEN === "1") assert.equal(await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().every(window => !window.isVisible() && !window.isFocused())), true);
     assert.deepEqual(errors, []);
     console.log("Task activity UI passed: paging, live comparison, field and whole-record restore, undo, durable audit, light/dark.");
   } finally {
