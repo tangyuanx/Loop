@@ -53,7 +53,7 @@ test("#108 点击提醒定位、精确关联列表、草稿保护与失效目标
     tasks: [
       task("current", { title: "当前任务", groupId: "origin", priority: "high" }),
       task("target", { title: "提醒时的任务名", groupId: "origin", deadlineAt: oldDue }),
-      task("other-linked", { title: "整理附件与回归记录", groupId: "origin", deadlineAt: due }),
+      task("other-linked", { title: "整理附件与回归记录", groupId: "origin", deadlineAt: due, notes: "# 验收笔记" }),
       task("same-name", { title: "同名任务", groupId: "origin", deadlineAt: oldDue }),
       ...Array.from({ length: 24 }, (_, index) => task(`other-${index}`, {
         title: `其他任务 ${index}`, groupId: "moved", order: index + 2,
@@ -218,6 +218,52 @@ test("#108 点击提醒定位、精确关联列表、草稿保护与失效目标
     assert.equal(await page.evaluate(id => state.tasks.find(task => findNode(task.nodes, id))?.nodes.find(node => node.id === id)?.title, draftId),
       "未提交的处理流节点");
     console.log("PASS 处理流节点编辑可取消保留，也可保存后继续定位");
+
+    const brief = page.locator('.brief21-input[data-k="bg"]');
+    await brief.fill("保存或跳转前的简报修改");
+    await sendOpen(delivery("brief-edit", ["target"]));
+    await page.locator(".desk19-guard[open]").waitFor();
+    await click(page, '.desk19-guard footer [data-reminder-choice="cancel"]');
+    assert.equal(await brief.inputValue(), "保存或跳转前的简报修改");
+    await sendOpen(delivery("brief-edit", ["target"]));
+    await page.locator(".desk19-guard[open]").waitFor();
+    await click(page, '[data-reminder-choice="discard"]');
+    await waitActive(page, "target");
+    assert.equal(await page.evaluate(() => state.tasks.find(task => task.id === "other-linked").description), "");
+    console.log("PASS 简报保护涵盖自动保存编辑会话，取消保留，放弃恢复编辑前内容");
+
+    await page.evaluate(() => shellOpenCreateDialog());
+    await page.locator("#create-description").fill("待补标题的创建草稿");
+    await sendOpen(delivery("invalid-create", ["other-linked"]));
+    await page.locator(".desk19-guard[open]").waitFor();
+    await click(page, '[data-reminder-choice="save"]');
+    await page.locator(".desk19-guard [role=alert]").waitFor();
+    assert.equal(await page.evaluate(() => state.activeTaskId), "target");
+    await click(page, '.desk19-guard footer [data-reminder-choice="cancel"]');
+    assert.equal(await page.locator("#create-description").inputValue(), "待补标题的创建草稿");
+    await page.locator("#create-title").fill("保存后从提醒跳转的任务");
+    await sendOpen(delivery("invalid-create", ["other-linked"]));
+    await page.locator(".desk19-guard[open]").waitFor();
+    await click(page, '[data-reminder-choice="save"]');
+    await waitActive(page, "other-linked");
+    assert.equal(await page.evaluate(() => state.tasks.filter(task => task.title === "保存后从提醒跳转的任务").length), 1);
+    console.log("PASS 创建草稿校验失败时留在原编辑，补全后保存一次并重试成功");
+
+    await click(page, '.pane-tab[data-pane="notes"]');
+    await page.waitForFunction(() => knowledgeCurrentEntry()?.getMarkdown().includes("验收笔记"));
+    await page.evaluate(() => knowledgeCurrentEntry().insertText("保留未写入文件的内容"));
+    await sendOpen(delivery("knowledge-edit", ["target"]));
+    await page.locator(".desk19-guard[open]").waitFor();
+    assert.match(await page.locator(".desk19-guard-drafts").innerText(), /知识笔记/);
+    await click(page, '.desk19-guard footer [data-reminder-choice="cancel"]');
+    assert.match(await page.evaluate(() => knowledgeCurrentEntry().getMarkdown()), /保留未写入文件的内容/);
+    await sendOpen(delivery("knowledge-edit", ["target"]));
+    await page.locator(".desk19-guard[open]").waitFor();
+    await page.locator('[data-reminder-choice="save"]').getByText("保留草稿并跳转").waitFor();
+    await click(page, '[data-reminder-choice="save"]');
+    await waitActive(page, "target");
+    assert.match(await page.evaluate(() => state.tasks.find(task => task.id === "other-linked").notes), /保留未写入文件的内容/);
+    console.log("PASS 知识笔记取消后保留编辑实例内容，也可保留草稿并定位");
     assert.deepEqual(run.errors, []);
   } finally { await run.close(); }
 });

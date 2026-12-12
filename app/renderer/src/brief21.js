@@ -124,6 +124,23 @@ function brief21Flush(key) {
   save();
 }
 
+function brief21ReminderDraft() {
+  const editor = document.activeElement;
+  if (!editor?.matches(".brief21-input")) return null;
+  const key = editor.dataset.brief21Key;
+  const before = BRIEF21_SESSIONS.get(key);
+  if (before === undefined || before === editor.value) return null;
+  return {
+    label: "任务简报",
+    save: () => { brief21Retain(editor); brief21Flush(key); },
+    discard: () => {
+      editor.value = before;
+      brief21Retain(editor);
+      BRIEF21_SESSIONS.delete(key);
+    },
+  };
+}
+
 /**
  * The flow pane's 任务简报 switch: one control for all three fields, whose state
  * is remembered per task for this session. A narrow node drawer shows the
@@ -217,7 +234,7 @@ render = function brief21Render() {
   if (editing) brief21Retain(active);
   const continuing = cursor?.key.split(":")[0] === state.activeTaskId
     && brief21Open(state.activeTaskId) && !state.settingsOpen && !state.calendarOpen && !state.reviewOpen ? cursor?.key : null;
-  [...BRIEF21_SESSIONS.keys()].filter(key => key !== continuing).forEach(brief21Flush);
+  if (!desktopReminderGuardOpen()) [...BRIEF21_SESSIONS.keys()].filter(key => key !== continuing).forEach(brief21Flush);
   brief21Rendering = true;
   try { brief21PriorRender(); } finally { brief21Rendering = false; }
   brief21SetupFlowBrief();
@@ -254,7 +271,7 @@ window.addEventListener("input", (event) => {
 window.addEventListener("focusout", (event) => {
   const el = event.target;
   if (!el.matches?.(".brief21-input")) return;
-  if (brief21Rendering) return;
+  if (brief21Rendering || desktopReminderGuardOpen()) return;
   brief21Retain(el);
   brief21Flush(el.dataset.brief21Key);
 });

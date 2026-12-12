@@ -485,6 +485,8 @@ document.addEventListener?.("mousedown", (event) => {
 
 function desktopReminderDrafts() {
   const drafts = globalThis.LoopManagementDrafts?.() || [];
+  const brief = typeof brief21ReminderDraft === "function" && brief21ReminderDraft();
+  if (brief) drafts.push(brief);
   const node = document.querySelector("[data-shell-node-draft]");
   if (node) drafts.push({
     label: "新建处理流节点",
@@ -537,7 +539,7 @@ function desktopReminderDrafts() {
     const form = document.querySelector("#create-form");
     drafts.push({
       label: "新建任务或速记",
-      ...(form ? { save: () => shellSubmitCreateDialog({ preventDefault() {}, currentTarget: form }) } : {}),
+      ...(form ? { save: async () => (await shellSubmitCreateDialog({ preventDefault() {}, currentTarget: form })) === true } : {}),
       keep: true,
       discard: () => { state.createDraft = null; state.createError = ""; state.createResumed = false; },
     });
