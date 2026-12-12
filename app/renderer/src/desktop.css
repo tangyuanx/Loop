@@ -29,6 +29,7 @@ body .desk19-scope-chip{display:flex;align-items:center;gap:7px}
 .desk19-scope-chip > svg{width:14px;height:14px;color:var(--accent-position);flex:none}
 .desk19-scope-chip .icon-button{margin-inline-start:auto}
 body .desk19-scope-row .task-select{display:grid;gap:4px;padding:8px 10px}
+.desk19-scope-row.jump-flash{--search-mark-active:color-mix(in srgb,var(--accent-position) 20%,var(--workspace-selected))}
 .desk19-scope-row .task-row-sub{white-space:normal}
 .desk19-scope-missing{display:grid;gap:5px;margin:4px 0;padding:8px 10px;border:1px dashed var(--workspace-line-strong);border-radius:7px;color:var(--workspace-muted);font-size:var(--type-11);overflow-wrap:anywhere}
 .desk19-scope-missing strong{font-size:var(--type-12);text-decoration:line-through;font-weight:var(--ui-medium-weight)}
