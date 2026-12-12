@@ -1,43 +1,65 @@
-import MarkdownIt from 'markdown-it';
+import { htmlTableLayout } from './knowledge-tiptap-markdown.js';
 
-const { escapeHtml } = MarkdownIt().utils;
+const cellLimit = 50000;
+const columnLimit = 1000;
 
-const cellLimit=50000;
-const columnLimit=1000;
+function tableAttributes(element) {
+  return Object.fromEntries(['style', 'width', 'span', 'colwidth', 'data-colwidth']
+    .map(name => [name, element.getAttribute(name)]));
+}
 
-function htmlGrid(html) {
-  // Template contents are inert. Only cell text is carried into the note.
-  const template=document.createElement('template');
-  template.innerHTML=html;
-  for(const ignored of template.content.querySelectorAll('script,style,meta,link,title'))ignored.remove();
-  const table=template.content.querySelector('table');
-  if(!table?.rows.length||table.rows.length>cellLimit)return null;
-  // A copied article may contain paragraphs and several tables. Converting
-  // just its first table silently discards the rest of the selection.
-  const remainder=template.content.cloneNode(true);
-  const tables=[...remainder.querySelectorAll('table')].filter(table=>!table.parentElement?.closest('table'));
-  if(tables.length!==1||table.querySelector('table')||table.caption?.textContent.trim())return false;
-  tables[0].remove();
-  if(remainder.textContent.trim()||remainder.querySelector('img,hr,video,audio'))return false;
-  const rows=Array.from(table.rows,()=>[]);
-  let width=0;
-  for(const row of table.rows){
-    let column=0;
-    for(const cell of row.cells){
-      const target=rows[row.rowIndex];
-      while(target[column]!==undefined)column++;
-      const end=column+cell.colSpan;
-      if(end>columnLimit||end*rows.length>cellLimit)return null;
-      for(const ignored of cell.querySelectorAll('script,style,table'))ignored.remove();
-      for(const br of cell.querySelectorAll('br'))br.replaceWith('\n');
-      const height=Math.min(cell.rowSpan||row.parentElement.rows.length-row.sectionRowIndex,rows.length-row.rowIndex);
-      for(let y=row.rowIndex;y<row.rowIndex+height;y++)for(let x=column;x<end;x++)rows[y][x]='';
-      target[column]=cell.textContent.trim();
-      column=end;
+export function normalizeClipboardTables(html) {
+  if (!/<table[\s>]/i.test(html)) return html;
+  // Keep the input inert and let the editor's schema parse the normalized HTML.
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const doc = template.content.ownerDocument;
+  for (const table of [...template.content.querySelectorAll('table')].reverse()) {
+    if (table.parentElement?.closest('table')) {
+      const paragraphs = Array.from(table.rows, row => {
+        const block = doc.createElement('p');
+        block.textContent = Array.from(row.cells, cell => cell.textContent.trim()).join('\t');
+        return block;
+      });
+      if (table.caption?.textContent.trim()) {
+        const caption = doc.createElement('p');
+        caption.append(...table.caption.childNodes);
+        paragraphs.unshift(caption);
+      }
+      table.replaceWith(...paragraphs);
+      continue;
     }
-    width=Math.max(width,column);
+    if (table.caption) {
+      const caption = doc.createElement('p');
+      caption.append(...table.caption.childNodes);
+      if (caption.textContent.trim() || caption.querySelector('img')) table.before(caption);
+      table.caption.remove();
+    }
+    const layout = htmlTableLayout();
+    for (const group of table.querySelectorAll(':scope > colgroup')) {
+      layout.beginColumns(tableAttributes(group));
+      for (const col of group.querySelectorAll(':scope > col')) layout.addColumn(tableAttributes(col));
+      layout.endColumns();
+    }
+    let section;
+    for (const row of table.rows) {
+      if (row.parentElement !== section) {
+        section = row.parentElement;
+        layout.nextGroup();
+      }
+      layout.nextRow();
+      const rowsLeft = section.rows.length - row.sectionRowIndex;
+      for (const cell of row.cells) {
+        const rowspan = Math.min(cell.rowSpan || rowsLeft, rowsLeft);
+        const { width } = layout.cell(tableAttributes(cell), { rowspan, colspan: cell.colSpan });
+        if (rowspan !== cell.rowSpan) cell.rowSpan = rowspan;
+        cell.removeAttribute('data-colwidth');
+        if (width) cell.setAttribute('colwidth', width);
+        else cell.removeAttribute('colwidth');
+      }
+    }
   }
-  return width?rows.map(row=>Array.from({length:width},(_,column)=>row[column]??'')):null;
+  return template.innerHTML;
 }
 
 function delimitedGrid(text,delimiter) {
@@ -65,50 +87,33 @@ function delimitedGrid(text,delimiter) {
   return width*rows.length<=cellLimit?rows:null;
 }
 
+function textGrid(data) {
+  const csv = data?.getData('text/csv');
+  const plain = data?.getData('text/plain') || '';
+  const input = (csv || plain).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\n$/, '');
+  if (!input || input.length > 2_000_000) return null;
+  if (!csv && (input.includes('\t') || /(?:^|\n)"/.test(input))) {
+    const grid = delimitedGrid(input, '\t');
+    if (grid?.some(row => row.length > 1 || /[\t\n"]/.test(row[0]))) return grid;
+  }
+  if (!input.includes(',') || !csv && !input.includes('\n')) return null;
+  const grid = delimitedGrid(input, ',');
+  // Plain text requires a consistent rectangle. The CSV flavor is explicit.
+  return grid?.[0].length > 1 && (csv || grid.every(row => row.length === grid[0].length)) ? grid : null;
+}
+
 export function clipboardTable(data) {
-  const html=data?.getData('text/html');
-  if(html&&html.length<=4_000_000){
-    const grid=htmlGrid(html);
-    // A mixed HTML selection must bypass delimited-text detection.
-    if(grid===false)return false;
-    if(grid)return grid;
-  }
-  const csv=data?.getData('text/csv');
-  const plain=data?.getData('text/plain')||'';
-  const input=(csv||plain).replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').replace(/\n$/,'');
-  if(!input||input.length>2_000_000)return null;
-  if(!csv&&input.includes('\t')){
-    const grid=delimitedGrid(input,'\t');
-    return grid?.some(row=>row.length>1)?grid:null;
-  }
-  if(!input.includes(',')||!csv&&!input.includes('\n'))return null;
-  const grid=delimitedGrid(input,',');
-  // Plain text requires a consistent multi-line rectangle before treating the
-  // commas as separators. An explicit CSV clipboard flavor is unambiguous.
-  return grid?.[0].length>1&&(csv||grid.every(row=>row.length===grid[0].length))?grid:null;
+  const grid = textGrid(data);
+  const html = data?.getData('text/html')?.trim();
+  if (!grid || !html) return grid;
+  // Some clipboard sources send HTML metadata alongside their actual text payload.
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  for (const element of template.content.querySelectorAll('script,style,meta,link,title,template')) element.remove();
+  return template.content.textContent.trim() || template.content.querySelector('table,img,hr') ? null : grid;
 }
 
-export function clipboardPlainText(data) {
-  const plain=data?.getData('text/plain');
-  if(plain)return plain;
-  const html=data?.getData('text/html');
-  if(!html||html.length>4_000_000)return '';
-  const template=document.createElement('template');
-  template.innerHTML=html;
-  for(const ignored of template.content.querySelectorAll('script,style,meta,link,title'))ignored.remove();
-  const text=node=>{
-    if(node.nodeType===3)return node.data;
-    const body=Array.from(node.childNodes,text).join('');
-    if(node.nodeName==='BR')return '\n';
-    if(node.nodeName==='IMG')return node.getAttribute('alt')||'';
-    if(/^(TD|TH)$/.test(node.nodeName))return body+'\t';
-    if(node.nodeName==='TR')return body.replace(/\t$/,'')+'\n';
-    return /^(P|DIV|H[1-6]|LI|BLOCKQUOTE|PRE|TABLE)$/.test(node.nodeName)?body+'\n':body;
-  };
-  return text(template.content).replace(/^\n+|\n+$/g,'');
-}
-
-export function copyTableGrid(data,rows) {
-  data.setData('text/plain',rows.map(row=>row.join('\t')).join('\n'));
-  data.setData('text/html','<table><tbody>'+rows.map(row=>'<tr>'+row.map(value=>'<td>'+escapeHtml(value)+'</td>').join('')+'</tr>').join('')+'</tbody></table>');
+export function serializeTableGrid(rows) {
+  return rows.map(row => row.map(value => /[\t\r\n"]/.test(value) ? '"' + value.replaceAll('"', '""') + '"' : value)
+    .join('\t')).join('\n');
 }

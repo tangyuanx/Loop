@@ -214,7 +214,7 @@ async function main() {
       return [clipboardData.getData('text/plain'), clipboardData.getData('text/html')];
     });
     assert.equal(copied[0], 'alpha text\tbeta\ngamma\tdelta');
-    assert.match(copied[1], /<td>alpha text<\/td><td>beta<\/td>/);
+    assert.match(copied[1], /<td[^>]*><p><strong>alpha<\/strong> text<\/p><\/td><td[^>]*><p>beta<\/p><\/td>/);
     await command(cell(1,1), '合并单元格');
     await table.locator('td[rowspan="2"][colspan="2"]').waitFor();
     assert.equal(await table.locator('th[scope=col]').count(), 2);

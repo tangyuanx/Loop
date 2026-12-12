@@ -190,11 +190,23 @@ function cssValue(style, name) {
     .filter(([property]) => property.toLowerCase() === name).at(-1)?.[1]?.trim();
 }
 
+function pixelWidth({ style, width }) {
+  const css = cssValue(style, 'width');
+  const value = /^\d+(?:\.\d+)?px$/i.test(css) ? css : width?.trim();
+  return /^\d+(?:\.\d+)?(?:px)?$/i.test(value) ? Number.parseFloat(value) : null;
+}
+
+export function tableHeaderScope(value) {
+  const scope = value?.trim().toLowerCase();
+  return ['row', 'rowgroup', 'colgroup'].includes(scope) ? scope : null;
+}
+
 function rowLayout() {
   const occupiedUntil = new Map();
   let row = -1;
   let column = 0;
   return {
+    nextGroup() { occupiedUntil.clear(); },
     nextRow() { row++; column = 0; },
     place(rowspan, colspan) {
       while ((occupiedUntil.get(column) ?? -1) > row) column++;
@@ -203,6 +215,41 @@ function rowLayout() {
         if (rowspan > 1) occupiedUntil.set(column, row + rowspan);
       }
       return start;
+    },
+  };
+}
+
+export function htmlTableLayout() {
+  const widths = [];
+  const layout = rowLayout();
+  let group;
+  const appendColumns = (attrs, fallback = null) => {
+    const span = Math.min(1000 - widths.length, positiveInteger(attrs.span, 1, 1000));
+    const width = normalizeTableColwidths([pixelWidth(attrs)])?.[0] ?? fallback;
+    widths.push(...Array(span).fill(width));
+  };
+  return {
+    nextRow: layout.nextRow,
+    nextGroup: layout.nextGroup,
+    beginColumns(attrs) {
+      group = { attrs, start: widths.length, width: normalizeTableColwidths([pixelWidth(attrs)])?.[0] ?? null };
+    },
+    addColumn(attrs) {
+      appendColumns(attrs, group?.width);
+    },
+    endColumns() {
+      if (group?.start === widths.length) appendColumns(group.attrs);
+      group = undefined;
+    },
+    cell(attrs, { rowspan = positiveInteger(attrs.rowspan, 1, 65534),
+      colspan = positiveInteger(attrs.colspan, 1, 1000) } = {}) {
+      const column = layout.place(rowspan, colspan);
+      const explicit = normalizeTableColwidths(attrs.colwidth?.split(',')) ??
+        normalizeTableColwidths(attrs['data-colwidth']?.split(','));
+      // An undivided width for a merged cell gives no per-column width.
+      const fallback = colspan === 1 ? pixelWidth(attrs) : null;
+      const resolved = explicit ?? Array.from({ length: colspan }, (_, index) => widths[column + index] ?? fallback);
+      return { column, rowspan, colspan, width: cellWidths(resolved, colspan) };
     },
   };
 }
@@ -243,6 +290,7 @@ function cleanHTML(html, sourceLines = false) {
     const table = tables.at(-1);
     if (closing) {
       if (tag === 'table') tables.pop();
+      if (tag === 'colgroup') table?.layout.endColumns();
       if (htmlTags.has(tag) && !voidTags.has(tag)) output.push(`</${tag}>`);
       continue;
     }
@@ -251,27 +299,25 @@ function cleanHTML(html, sourceLines = false) {
     let safeAttrs = '';
     if (tag === 'table') {
       const columns = /^[lcr]+$/.test(attrs['data-align']) ? attrs['data-align'] : '';
-      tables.push({ columns, widths: [], layout: rowLayout(), legacy: attrs['data-loop-table'] === '1' });
+      tables.push({ columns, layout: htmlTableLayout(), legacy: attrs['data-loop-table'] === '1' });
       safeAttrs = attr('data-loop-table', attrs['data-loop-table'] === '1' ? '1' : null) +
         attr('data-align', columns || null);
+    } else if (tag === 'colgroup' && table) {
+      table.layout.beginColumns(attrs);
     } else if (tag === 'col' && table) {
-      const pixels = cssValue(attrs.style, 'width') ?? attrs.width;
-      const width = /^\d+(?:\.\d+)?(?:px)?$/i.test(pixels) ? Number.parseFloat(pixels) : null;
-      const span = positiveInteger(attrs.span, 1, 1000);
-      if (table.widths.length < 1000) table.widths.push(...Array(span).fill(width));
+      table.layout.addColumn(attrs);
+    } else if (['thead', 'tbody', 'tfoot'].includes(tag) && table) {
+      table.layout.nextGroup();
     } else if (tag === 'tr' && table) {
+      table.layout.endColumns();
       table.layout.nextRow();
     } else if (tag === 'th' || tag === 'td') {
-      const rowspan = positiveInteger(attrs.rowspan, 1, 65534);
-      const colspan = positiveInteger(attrs.colspan, 1, 1000);
-      const column = table?.layout.place(rowspan, colspan) ?? 0;
-      const explicit = normalizeTableColwidths(attrs.colwidth?.split(',')) ??
-        normalizeTableColwidths(attrs['data-colwidth']?.split(','));
-      const widths = explicit ?? table?.widths.slice(column, column + colspan);
+      const { rowspan, colspan, column, width } = (table?.layout ?? htmlTableLayout()).cell(attrs);
       const legacy = table?.columns[column];
       const align = alignment(cssValue(attrs.style, 'text-align')) ?? alignment(attrs.align) ??
         alignment(attrs['data-align']) ?? (legacy === 'l' ? null : alignments[legacy]);
-      safeAttrs = spanAttributes(rowspan, colspan) + attr('colwidth', cellWidths(widths, colspan)) + alignStyle(align);
+      safeAttrs = spanAttributes(rowspan, colspan) + attr('colwidth', width) + alignStyle(align) +
+        attr('scope', tag === 'th' ? tableHeaderScope(attrs.scope) : null);
     } else if (!htmlTags.has(tag)) {
       continue;
     } else if (tag === 'a' || tag === 'img') {
@@ -513,7 +559,7 @@ function tableRows(node) {
 function simpleCell(entry, row, headerAlign) {
   const children = content(entry.cell);
   // GFM fixes the first row as the header and uses one alignment per column.
-  return entry.rowspan === 1 && entry.colspan === 1 && !entry.width &&
+  return entry.rowspan === 1 && entry.colspan === 1 && !entry.width && !entry.cell.attrs?.scope &&
     entry.cell.type === (row === 0 ? 'tableHeader' : 'tableCell') &&
     entry.align === headerAlign &&
     children.length === 1 && children[0].type === 'paragraph' &&
@@ -558,12 +604,13 @@ function serializeTable(node, forceHTML = false) {
   const htmlRows = rows.map(row => '<tr>' + row.map(entry => {
     const { cell, rowspan, colspan, width, align } = entry;
     const tag = cell.type === 'tableHeader' ? 'th' : 'td';
-    const attrs = spanAttributes(rowspan, colspan) + alignStyle(align) + attr('data-colwidth', width);
+    const attrs = spanAttributes(rowspan, colspan) + alignStyle(align) + attr('data-colwidth', width) +
+      attr('scope', tag === 'th' ? tableHeaderScope(cell.attrs?.scope) : null);
     // Keep each row on one line for Loop's legacy HTML table reader.
     const value = content(cell).map(blockHTML).join('').replace(/\n/g, '&#10;');
     return `<${tag}${attrs}>${value}</${tag}>`;
   }).join('') + '</tr>');
-  const hasHeader = header.every(({ cell }) => cell.type === 'tableHeader');
+  const hasHeader = header.every(({ cell, rowspan }) => cell.type === 'tableHeader' && rowspan === 1);
   const thead = hasHeader ? `\n<thead>${htmlRows.shift()}</thead>` : '';
   return `<table data-loop-table="1" data-align="${align}">${thead}\n<tbody>\n${htmlRows.join('\n')}${htmlRows.length ? '\n' : ''}</tbody>\n</table>`;
 }

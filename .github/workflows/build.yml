@@ -70,6 +70,12 @@ jobs:
         run: node tests/knowledge-table-report.ui.cjs
       - name: Verify complete clipboard content and code caret geometry
         run: node tests/knowledge-clipboard-caret.ui.cjs
+      - name: Verify rich table clipboard fixtures
+        run: npm run test:ui:knowledge-clipboard-tables
+      - name: Verify task history detail, restoration and list continuity
+        env:
+          LOOP_UI_TEST_HIDDEN: '1'
+        run: npm run test:ui:task-history
       - name: Verify inline conclusions and existing node interactions
         # Explicit Bash propagates the first failure on Windows as well.
         shell: bash

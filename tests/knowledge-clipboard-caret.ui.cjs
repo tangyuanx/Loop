@@ -9,12 +9,27 @@ async function main(){
  const file=path.join(evidence,'Clipboard.md');await fs.writeFile(file,'start\n\nend');
  const disk=await readKnowledgeDocument(file);
  let run=await launchRepository({activeTaskId:'qa',taskPane:'notes',tasks:[task('qa',{notes:disk.content,knowledgeNote:{...disk,title:'Clipboard',documentState:'SAVED',dirty:false}})]},'clipboard-caret',process.env.LOOP_APP_EXECUTABLE);
- const cases=[],originalClipboard=await run.app.evaluate(({clipboard})=>({text:clipboard.readText(),html:clipboard.readHTML()}));
+ const hidden=process.env.LOOP_UI_TEST_HIDDEN==='1';
+ const cases=[],originalClipboard=hidden?null:await run.app.evaluate(({clipboard})=>({text:clipboard.readText(),html:clipboard.readHTML()}));
+ const restoreClipboard=()=>originalClipboard&&run.app.evaluate(({clipboard},original)=>clipboard.write(original),originalClipboard);
  try{
   let {page}=run;await page.locator('[data-pane=notes]').click();await wb.minimizeTaskInfo(page);
   const editor=page.locator('.knowledge-pane .kn-tiptap-content');
   await editor.waitFor();
   const source=()=>page.evaluate(()=>knowledgeCurrentEntry().getMarkdown());
+  const paste=async ({html,text},target=editor)=>{
+   if(!hidden){
+    await run.app.evaluate(({clipboard},sample)=>clipboard.write(sample),{html,text});
+    await page.keyboard.press(mod+'+v');
+    return;
+   }
+   await target.evaluate((element,sample)=>{
+    const data=new DataTransfer();
+    data.setData('text/html',sample.html);
+    data.setData('text/plain',sample.text);
+    element.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
+   },{html,text});
+  };
   const reset=async text=>{
    await page.evaluate(text=>{
     const entry=knowledgeCurrentEntry();
@@ -28,11 +43,11 @@ async function main(){
   };
   const table='<table><tr><th>A</th><th>B</th></tr><tr><td>one</td><td>two</td></tr></table>';
   const selections=[
-   {name:'mixed article',html:'<h2>Before</h2>'+table+'<p>After</p>',text:'Before\nA\tB\none\ttwo\nAfter'},
-   {name:'two tables',html:table+'<p>Between</p>'+table,text:'A\tB\none\ttwo\nBetween\nA\tB\none\ttwo'},
-   {name:'tabular surrounding text',html:'<p>Before</p>'+table+'<p>After</p>',text:'Before\tintro\nA\tB\none\ttwo\nAfter\tending'},
-   {name:'table caption',html:table.replace('<table>','<table><caption>Caption</caption>'),text:'Caption\nA\tB\none\ttwo'},
-   {name:'nested table',html:'<table><tr><td>Outer'+table+'</td></tr></table>',text:'Outer\nA\tB\none\ttwo'},
+   {name:'mixed article',tables:1,html:'<h2>Before</h2>'+table+'<p>After</p>',text:'Before\nA\tB\none\ttwo\nAfter'},
+   {name:'two tables',tables:2,html:table+'<p>Between</p>'+table,text:'A\tB\none\ttwo\nBetween\nA\tB\none\ttwo'},
+   {name:'tabular surrounding text',tables:1,html:'<p>Before</p>'+table+'<p>After</p>',text:'Before\tintro\nA\tB\none\ttwo\nAfter\tending'},
+   {name:'table caption',tables:1,html:table.replace('<table>','<table><caption>Caption</caption>'),text:'Caption\nA\tB\none\ttwo'},
+   {name:'nested table',tables:1,html:'<table><tr><td>Outer'+table+'</td></tr></table>',text:'Outer\nA\tB\none\ttwo'},
   ];
   for(const sample of selections){
    await reset('start\n\nend');
@@ -40,19 +55,25 @@ async function main(){
     const {tiptap}=knowledgeCurrentEntry(),{doc}=tiptap.state;
     tiptap.commands.setTextSelection(doc.content.size-doc.lastChild.nodeSize+1);
    });
-   await run.app.evaluate(({clipboard},sample)=>clipboard.write({text:sample.text,html:sample.html}),sample);
-   await page.keyboard.press(mod+'+v');await page.waitForTimeout(100);
-   assert.equal(await source(),'start\n\n'+sample.text+'end',sample.name+' preserves the complete plain-text selection');
-   await page.keyboard.press(mod+'+z');assert.equal(await source(),'start\n\nend');await page.keyboard.press(redoKey);assert.equal(await source(),'start\n\n'+sample.text+'end');cases.push(sample.name);
+   await paste(sample);
+   await editor.locator('table').first().waitFor();
+   assert.equal(await editor.locator('table').count(),sample.tables,sample.name);
+   const pasted=await source();
+   for(const text of ['start','A','B','one','two','end'])assert.ok(pasted.includes(text),sample.name+' '+text);
+   if(sample.name==='tabular surrounding text')assert.doesNotMatch(pasted,/intro|ending/);
+   await page.keyboard.press(mod+'+z');assert.equal(await source(),'start\n\nend');
+   await page.keyboard.press(redoKey);assert.equal(await source(),pasted);
+   cases.push(sample.name);
   }
-  await reset('');await run.app.evaluate(({clipboard},html)=>clipboard.write({text:'A\tB\none\ttwo',html}),'<html><head><style>td{color:red}</style></head><body><div>'+table+'</div></body></html>');await page.keyboard.press(mod+'+v');
+  await reset('');
+  await paste({text:'A\tB\none\ttwo',html:'<html><head><style>td{color:red}</style></head><body><div>'+table+'</div></body></html>'});
   await editor.locator('table').waitFor();assert.match(await source(),/\| A \| B \|/);assert.match(await source(),/one/);cases.push('whole HTML table retains table conversion');
   await reset('');
   await editor.evaluate((element,html)=>{
    const data=new DataTransfer();data.setData('text/html',html);
    element.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,cancelable:true,clipboardData:data}));
   },'<p>Before</p>'+table+'<p>After</p><script>evil()</script>');
-  const htmlOnly=await source();assert.ok(htmlOnly.startsWith('Before\n')&&htmlOnly.includes('one\ttwo')&&htmlOnly.endsWith('After'),htmlOnly);assert.ok(!htmlOnly.includes('evil'));cases.push('HTML-only mixed content retains all visible text');
+  const htmlOnly=await source();assert.ok(htmlOnly.startsWith('Before\n')&&htmlOnly.includes('| one | two |')&&htmlOnly.endsWith('After'),htmlOnly);assert.ok(!htmlOnly.includes('evil'));cases.push('HTML-only mixed content retains all visible text');
   await require('./knowledge-selection-stability.cjs')({page,reset,source,cases,mod,redoKey});
   const code='plain before\n\n```js\nconst value = 42;\nconst other = 9;\n```\n\nplain after [legal]';
   for(const theme of ['light','dark'])for(const scale of [1,1.3]){
@@ -105,11 +126,11 @@ async function main(){
    await page.screenshot({path:path.join(evidence,theme+'-'+scale+'.png')});cases.push(theme+' '+scale+' code rows, stable selection, legitimate bracket and undo');
   }
   await wb.mode(page,'source');await page.locator('.kn-tiptap-source .cm-content').click();await page.keyboard.press(mod+'+a');await page.keyboard.insertText('```text\nkeep code\n```');
-  await page.keyboard.press('ArrowUp');await page.keyboard.press('Home');await run.app.evaluate(({clipboard},html)=>clipboard.write({text:'A\tB\none\ttwo',html}),table);await page.keyboard.press(mod+'+v');assert.ok((await source()).includes('A\tB'));cases.push('source mode preserves plain text');
+  await page.keyboard.press('ArrowUp');await page.keyboard.press('Home');await paste({text:'A\tB\none\ttwo',html:table},page.locator('.kn-tiptap-source .cm-content'));assert.ok((await source()).includes('A\tB'));cases.push('source mode preserves plain text');
   const expected=await source();assert.equal((await page.evaluate(()=>saveKnowledgeTask('qa'))).success,true);assert.equal(await fs.readFile(file,'utf8'),expected);
   await page.evaluate(async()=>{save();await flushSave();});const saved=JSON.parse(await fs.readFile(path.join(run.profile,'task-data.json'),'utf8'));const errors=run.errors.slice();
-  await run.app.evaluate(({clipboard},original)=>clipboard.write(original),originalClipboard);await run.close();run=await launchRepository(saved,'clipboard-caret-reopen',process.env.LOOP_APP_EXECUTABLE);page=run.page;await page.locator('[data-pane=notes]').click();await page.waitForFunction(()=>knowledgeCurrentEntry()?.tiptap.view.dom.isConnected);assert.equal(await source(),expected);assert.deepEqual(errors.concat(run.errors),[]);
+  await restoreClipboard();await run.close();run=await launchRepository(saved,'clipboard-caret-reopen',process.env.LOOP_APP_EXECUTABLE);page=run.page;await page.locator('[data-pane=notes]').click();await page.waitForFunction(()=>knowledgeCurrentEntry()?.tiptap.view.dom.isConnected);assert.equal(await source(),expected);assert.deepEqual(errors.concat(run.errors),[]);
   await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify({passed:true,cases,htmlOnly,expected,errors},null,2));console.log(JSON.stringify({passed:true,evidence,cases:cases.length}));
- }finally{await run.app.evaluate(({clipboard},original)=>clipboard.write(original),originalClipboard).catch(()=>{});await run.close();}
+ }finally{await Promise.resolve(restoreClipboard()).catch(()=>{});await run.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

@@ -26,8 +26,8 @@ import { GFM } from '@lezer/markdown';
 import { SearchQuery } from '@codemirror/search';
 import { documentFormat } from './knowledge-format.js';
 import { KnowledgeFind, knowledgeFindMarks } from './knowledge-search.js';
-import { markdownToTiptapHTML, tiptapJSONToMarkdown, normalizeTableColwidths } from './knowledge-tiptap-markdown.js';
-import { clipboardTable, clipboardPlainText, copyTableGrid } from './knowledge-table-clipboard.js';
+import { markdownToTiptapHTML, tiptapJSONToMarkdown, normalizeTableColwidths, tableHeaderScope } from './knowledge-tiptap-markdown.js';
+import { clipboardTable, normalizeClipboardTables, serializeTableGrid } from './knowledge-table-clipboard.js';
 
 const modes = ['edit', 'source', 'preview'];
 const savedImageReferencesKey = new PluginKey('loopSavedImageReferences');
@@ -213,7 +213,7 @@ export class TiptapFind extends KnowledgeFind {
   }
 }
 
-function alignedCell(extension) {
+function alignedCell(extension, header = false) {
   return extension.extend({
     addAttributes() {
       const { align, colwidth, ...parent } = this.parent();
@@ -224,7 +224,7 @@ function alignedCell(extension) {
           parseHTML: element => {
             const widths = element.getAttribute('colwidth') || element.getAttribute('data-colwidth');
             const span = Math.max(1, Math.min(1000, Number(element.getAttribute('colspan')) || 1));
-            const parsed = normalizeTableColwidths(widths?.split(',').slice(0, span) ?? colwidth.parseHTML(element));
+            const parsed = normalizeTableColwidths(widths?.split(',').slice(0, span));
             return parsed && Array.from({ length: span }, (_, index) => parsed[index] ?? 0);
           },
           renderHTML: ({ colwidth: widths }) => widths?.length ? { colwidth: widths.join(',') } : {},
@@ -235,6 +235,11 @@ function alignedCell(extension) {
             .map(value => normalizedAlignment(value?.trim().toLowerCase())).find(Boolean) ?? null,
           renderHTML: ({ textAlign }) => normalizedAlignment(textAlign) ? { style: 'text-align:' + textAlign } : {},
         },
+        ...(header ? { scope: {
+          default: null,
+          parseHTML: element => tableHeaderScope(element.getAttribute('scope')),
+          renderHTML: ({ scope }) => ({ scope: tableHeaderScope(scope) ?? 'col' }),
+        } } : {}),
       };
     },
   });
@@ -398,29 +403,9 @@ const KnowledgeQuote = Blockquote.extend({
 
 function pasteTableContent(view, event) {
   const { state } = view;
-  const data = event.clipboardData;
-  const html = data?.getData('text/html') ?? '';
-  if (/\bdata-pm-slice\s*=/i.test(html)) return false;
-  const grid = clipboardTable(data);
-  if (grid === false) {
-    const text = clipboardPlainText(data).replace(/\r\n?/g, '\n');
-    if (!text) return false;
-    const tr = closeHistory(state.tr);
-    if (state.selection.$from.parent.type.spec.code) tr.insertText(text);
-    else {
-      const { schema } = state;
-      const inline = text.split('\n').flatMap((line, index) => [
-        ...(index ? [schema.nodes.hardBreak.create({ soft: true })] : []),
-        ...(line ? [schema.text(line)] : []),
-      ]);
-      tr.replaceSelection(new Slice(Fragment.fromArray(inline), 0, 0));
-    }
-    event.preventDefault();
-    view.dispatch(tr.scrollIntoView());
-    return true;
-  }
-  // The native parser retains spans from a complete merged table.
-  if (!grid || /\b(?:colspan|rowspan)\s*=/i.test(html) || state.selection.$from.parent.type.spec.code) return false;
+  if (state.selection.$from.parent.type.spec.code) return false;
+  const grid = clipboardTable(event.clipboardData);
+  if (!grid) return false;
   const { table, tableRow, tableHeader, tableCell, paragraph, hardBreak } = state.schema.nodes;
   const inTable = isInTable(state);
   const width = Math.max(...grid.map(row => row.length));
@@ -437,20 +422,40 @@ function pasteTableContent(view, event) {
   return true;
 }
 
+function pasteMixedTableBlocks(view, event, slice) {
+  if (slice.content.childCount < 2 || !slice.openStart && !slice.openEnd || isInTable(view.state)) return false;
+  const html = event.clipboardData?.getData('text/html');
+  if (!html || /\bdata-pm-slice\s*=/i.test(html)) return false;
+  let containsTable = false;
+  slice.content.forEach(node => { if (node.type === view.state.schema.nodes.table) containsTable = true; });
+  if (!containsTable) return false;
+  // Keep the boundary blocks intact when an external fragment splits a paragraph.
+  view.dispatch(view.state.tr.replaceSelection(new Slice(slice.content, 0, 0))
+    .scrollIntoView().setMeta('paste', true).setMeta('uiEvent', 'paste'));
+  return true;
+}
+
 function copyCellSelection(view, event) {
   const { state } = view;
   if (!(state.selection instanceof CellSelection) || !event.clipboardData) return false;
-  const { table, map, left, right, top, bottom } = selectedRect(state);
+  // The native cell slice clips both spans and their per-column widths.
+  const { content } = state.selection.content();
+  const table = content.firstChild?.type === state.schema.nodes.table ? content : Fragment.from(state.schema.nodes.table.create(null, content));
+  const node = table.firstChild;
+  const map = TableMap.get(node);
   const copied = new Set();
-  const rows = Array.from({ length: bottom - top }, (_, row) => Array.from({ length: right - left }, (_, column) => {
-    const offset = map.map[(top + row) * map.width + left + column];
+  const rows = Array.from({ length: map.height }, (_, row) => Array.from({ length: map.width }, (_, column) => {
+    const offset = map.map[row * map.width + column];
     if (copied.has(offset)) return '';
     copied.add(offset);
-    const cell = table.nodeAt(offset);
+    const cell = node.nodeAt(offset);
     return cell.textBetween(0, cell.content.size, '\n', node => node.type.name === 'hardBreak' ? '\n' : node.attrs.alt ?? '');
   }));
+  const { dom } = view.serializeForClipboard(new Slice(table, 0, 0));
   event.preventDefault();
-  copyTableGrid(event.clipboardData, rows);
+  event.clipboardData.clearData();
+  event.clipboardData.setData('text/html', dom.innerHTML);
+  event.clipboardData.setData('text/plain', serializeTableGrid(rows));
   return true;
 }
 
@@ -576,7 +581,7 @@ export function knowledgeExtensions(options, safeURL, savedReferences = new Map(
       },
     }),
     KnowledgeTable,
-    KnowledgeRow, alignedCell(TableHeader).configure({ HTMLAttributes: { scope: 'col' } }), alignedCell(TableCell),
+    KnowledgeRow, alignedCell(TableHeader, true), alignedCell(TableCell),
     TaskList, TaskItem.configure({ nested: true, HTMLAttributes: { 'data-type': 'taskItem' } }),
     highlight,
     knowledgeImage(options, safeURL),
@@ -665,6 +670,8 @@ export class TiptapKnowledgeEditor {
         handleKeyDown: (view, event) => this.finishTableOnEnter(view, event) ||
           this.copySelectedImage(event) || richSelectionKeys(view, event),
         handleTextInput: replaceLinkLabel,
+        handlePaste: pasteMixedTableBlocks,
+        transformPastedHTML: normalizeClipboardTables,
         handleDOMEvents: {
           keydown: (_view, event) => event.key === 'Enter' &&
             (event.isComposing || event.keyCode === 229 || this.composing),
@@ -2155,6 +2162,8 @@ export class TiptapKnowledgeEditor {
   }
 
   transferImages(event, data, pos) {
+    // Some applications also put a raster preview of a copied table on the clipboard.
+    if (event.type === 'paste' && /<table[\s>]/i.test(data?.getData('text/html') || '')) return false;
     const files = Array.from(data?.files || []).filter(file => /^image\//i.test(file.type));
     if (!files.length && data?.items) {
       for (const item of data.items) {
@@ -2370,7 +2379,7 @@ function readingWithTables(renderer, source, options, safeURL, core) {
     content.innerHTML = markdownToTiptapHTML(tables[index].html);
     const table = content.content.querySelector('table');
     if (!table) continue;
-    for (const cell of table.tHead?.querySelectorAll('th') ?? []) cell.scope = 'col';
+    for (const cell of table.tHead?.querySelectorAll('th:not([scope])') ?? []) cell.scope = 'col';
     for (const image of table.querySelectorAll('img')) {
       paintImage(image, { src: image.getAttribute('src'), alt: image.alt, title: image.title }, options, safeURL);
     }
