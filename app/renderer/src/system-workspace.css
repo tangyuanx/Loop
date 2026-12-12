@@ -1001,6 +1001,9 @@ body .dialog:is(.settings-backup-modal, .recovery26-confirm.compact-modal) foote
 .settings-backup-modal .prefs-backup-fields { display: grid; gap: 8px; min-width: 0; font-size: 12.5px; }
 .settings-backup-modal .prefs-backup-fields p { margin: 0; }
 [data-reduced-settings-motion="true"] :is(.set[data-current-settings], .tr-wrap, .settings-backup-modal) * { transition-duration: .001ms; animation-duration: .001ms; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.set[data-current-settings], .tr-wrap, .settings-backup-modal) * { transition-duration: .001ms; animation-duration: .001ms; }
+}
 .settings-backup-modal .bak-scope { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--field); color: var(--ink-2); line-height: 1.55; }
 .settings-backup-modal .pw-row { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 9px; }
 body[data-controls22-enabled] .help14-form .help14-field :is(input,select,textarea) {

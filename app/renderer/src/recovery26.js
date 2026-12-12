@@ -1340,9 +1340,15 @@ async function recovery26PurgeConfirm() {
 // Public entry points
 // ------------------------------------------------------------
 
-function recovery26Open() {
+function recovery26Open({ entryId = "" } = {}) {
   recovery26Capture();
   shellCloseOverlay({ restoreFocus: false });
+  desktopReminderRestoreScope();
+  if (entryId) {
+    recovery26Active = entryId;
+    recovery26Query = "";
+    recovery26Filter = "all";
+  }
   state.taskMenuOpen = false;
   state.contextMenu = null;
   state.settingsOpen = state.reviewOpen = state.calendarOpen = false;

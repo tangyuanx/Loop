@@ -43,15 +43,23 @@ function createHarness(userDataPath, initialNow = new Date("2026-08-24T02:00:00.
   let clock = initialNow;
   const handlers = new Map();
   const messages = [];
-  const window = {
-    isDestroyed: () => false,
-    isMinimized: () => false,
-    showCalled: 0,
-    focusCalled: 0,
-    show() { this.showCalled += 1; },
-    focus() { this.focusCalled += 1; },
-    webContents: { send: (...args) => messages.push(args) },
+  const createWindow = ({ loading = false, minimized = false } = {}) => {
+    const contents = Object.assign(new EventEmitter(), {
+      mainFrame: {}, loading, destroyed: false,
+      isLoadingMainFrame() { return this.loading; },
+      isDestroyed() { return this.destroyed; },
+      send: (...args) => messages.push(args),
+    });
+    return {
+      webContents: contents, minimized, showCalled: 0, focusCalled: 0,
+      isDestroyed: () => contents.destroyed,
+      isMinimized() { return this.minimized; },
+      restore() { this.minimized = false; },
+      show() { this.showCalled += 1; },
+      focus() { this.focusCalled += 1; },
+    };
   };
+  let window = createWindow();
   const controller = createDeadlineReminderController({
     app: { getPath: () => userDataPath },
     Notification: FakeNotification,
@@ -60,14 +68,22 @@ function createHarness(userDataPath, initialNow = new Date("2026-08-24T02:00:00.
       removeHandler: (channel) => handlers.delete(channel),
     },
     getMainWindow: () => window,
-    ensureMainWindow: () => window,
+    ensureMainWindow: () => (window = createWindow({ loading: true })),
     now: () => new Date(clock),
+    capabilityReader: { read: async () => ({ state: "allowed" }) },
+    windowTimeoutMs: 100,
   });
   return {
     controller,
     handlers,
     messages,
-    window,
+    get window() { return window; },
+    replaceWindow(value) { window = value; },
+    createWindow,
+    ready(contents = window.webContents, frame = contents.mainFrame) {
+      handlers.get("deadline-reminders:renderer-ready")({ sender: contents, senderFrame: frame });
+    },
+    opens: () => messages.filter(([channel]) => channel === "deadline-reminders:open-task").map(([, payload]) => payload),
     setNow(value) { clock = new Date(value); },
   };
 }
@@ -138,27 +154,111 @@ test("changing a deadline re-arms its configured reminder and disabled reminders
   await fs.rm(directory, { recursive: true, force: true });
 });
 
-test("notification clicks return to one task or the calendar for grouped reminders", async () => {
+const turn = () => new Promise(resolve => setImmediate(resolve));
+
+test("notification clicks share the delivered snapshot for single and grouped tasks", async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "task-deadline-click-"));
   FakeNotification.instances = [];
   const harness = createHarness(directory);
+  t.after(async () => {
+    await harness.controller.stop();
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  harness.controller.registerIpc();
+  harness.ready();
+  harness.window.minimized = true;
   await harness.controller.start({ schedule: false });
   await harness.controller.sync([
     { id: "task-a", title: "任务 A", status: "active", deadlineAt: "2026-08-24T03:00:00.000Z" },
   ]);
   FakeNotification.instances[0].emit("click");
-  assert.deepEqual(harness.messages.at(-1), ["deadline-reminders:open-task", { taskId: "task-a" }]);
+  await turn();
+  assert.deepEqual(harness.opens()[0].taskIds, ["task-a"]);
+  assert.equal(harness.window.isMinimized(), false);
 
   await harness.controller.sync([
     { id: "task-b", title: "任务 B", status: "active", deadlineAt: "2026-08-24T03:30:00.000Z", deadlineReminderMinutes: 120 },
-    { id: "task-c", title: "任务 C", status: "active", deadlineAt: "2026-08-24T03:45:00.000Z", deadlineReminderMinutes: 120 },
+    { id: "loop-cycle:task-c", taskId: "task-c", title: "任务 C", status: "active", deadlineAt: "2026-08-24T03:45:00.000Z", deadlineReminderMinutes: 120 },
+    { id: "task-c", title: "任务 C", status: "active", deadlineAt: "2026-08-24T03:46:00.000Z", deadlineReminderMinutes: 120 },
   ]);
-  FakeNotification.instances.at(-1).emit("click");
-  assert.deepEqual(harness.messages.at(-1), ["deadline-reminders:open-calendar", undefined]);
-  assert.equal(harness.window.showCalled > 0, true);
-  assert.equal(harness.window.focusCalled > 0, true);
-  await harness.controller.stop();
-  await fs.rm(directory, { recursive: true, force: true });
+  const grouped = FakeNotification.instances.at(-1);
+  const delivered = harness.controller.getState().delivered[0];
+  assert.deepEqual(delivered.taskIds, ["task-b", "task-c"]);
+  assert.deepEqual(delivered.tasks, [{ id: "task-b", title: "任务 B" }, { id: "task-c", title: "任务 C" }]);
+  assert.notEqual(delivered.notificationId, harness.opens()[0].notificationId);
+  assert.equal(delivered.stage, "upcoming");
+  assert.equal(delivered.reminderMinutes, 120);
+  assert.equal(delivered.at, "2026-08-24T02:00:00.000Z");
+  assert.equal(delivered.title, grouped.options.title);
+  assert.match(grouped.options.body, /2 项任务/);
+  // The business records can be edited or gone by the time the user clicks.
+  await harness.controller.sync([]);
+  grouped.emit("click");
+  grouped.emit("click");
+  await turn();
+  assert.deepEqual(harness.opens().slice(1), [delivered]);
+  assert.equal(harness.window.showCalled, 2);
+  assert.equal(harness.window.focusCalled, 2);
+});
+
+test("notification waits for renderer workspace readiness across load, failure and recreation", async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "task-deadline-window-"));
+  FakeNotification.instances = [];
+  const harness = createHarness(directory);
+  t.after(async () => {
+    await harness.controller.stop();
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  harness.controller.registerIpc();
+  await harness.controller.start({ schedule: false });
+  await harness.controller.sync([
+    { id: "task-a", title: "任务 A", deadlineAt: "2026-08-24T03:00:00.000Z" },
+  ]);
+  const notification = FakeNotification.instances[0];
+  harness.replaceWindow(null);
+  notification.emit("click");
+  const oldContents = harness.window.webContents;
+  oldContents.loading = false;
+  oldContents.emit("did-finish-load");
+  await turn();
+  assert.equal(harness.opens().length, 0, "document loaded before workspace ready");
+  harness.ready(oldContents, {});
+  await turn();
+  assert.equal(harness.opens().length, 0, "subframe cannot register readiness");
+  harness.ready();
+  await turn();
+  assert.equal(harness.opens().length, 1);
+
+  oldContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  notification.emit("click");
+  oldContents.emit("did-fail-load", {}, -3, "", "", true);
+  await turn();
+  assert.equal(harness.opens().length, 1);
+  harness.ready();
+  await turn();
+  assert.equal(harness.opens().length, 1, "early readiness still waits for load");
+  oldContents.emit("did-finish-load");
+  await turn();
+  assert.equal(harness.opens().length, 2);
+  oldContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  notification.emit("click");
+  oldContents.emit("did-fail-load", {}, -2, "", "", true);
+  await turn();
+  assert.equal(harness.opens().length, 2);
+  assert.equal(oldContents.listenerCount("did-fail-load"), 0);
+
+  notification.emit("click");
+  oldContents.destroyed = true;
+  oldContents.emit("destroyed");
+  await turn();
+  assert.notEqual(harness.window.webContents, oldContents);
+  assert.equal(harness.opens().length, 2);
+  harness.ready(oldContents);
+  harness.ready();
+  harness.window.webContents.emit("did-finish-load");
+  await turn();
+  assert.equal(harness.opens().length, 3);
+  assert.equal(harness.opens()[0].notificationId, harness.opens()[2].notificationId);
 });
 
 

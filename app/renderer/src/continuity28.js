@@ -40,7 +40,7 @@
   function enabled() { return available && preferences.follow && preferences.continuous && !reduced.matches; }
   function applyPreferences() {
     bridge?.setEnabled(enabled());
-    document.documentElement?.setAttribute?.("data-reduced-settings-motion", String(!preferences.continuous || reduced.matches));
+    document.documentElement?.setAttribute?.("data-reduced-settings-motion", String(!preferences.continuous));
   }
   function setPreference(key, value) {
     preferences[key] = value === true;
@@ -182,6 +182,7 @@
     },
     preferences: () => ({ ...preferences, available, reduced: reduced.matches }),
   };
+  applyPreferences();
   bridge?.status().then(status => { available = status.available === true; applyPreferences(); }).catch(() => { available = false; applyPreferences(); });
   decorate();
 })();

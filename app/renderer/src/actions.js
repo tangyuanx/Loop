@@ -140,6 +140,10 @@ function shellOverlayDismissBlocked() {
     || (typeof recovery26Busy !== "undefined" && recovery26Busy && document.querySelector("#overlay .recovery26-manager, #overlay .recovery26-confirm")));
 }
 
+function desktopReminderGuardOpen() {
+  return Boolean(document.querySelector(".desk19-guard[open]"));
+}
+
 /**
  * Overlay surfaces are created after render(), so their controls cannot be
  * bound per render. Delegate from #overlay instead: both the shared action
@@ -500,6 +504,7 @@ async function shellSubmitCreateDialog(event) {
   save();
   // Demo phase 17: creation shows the same inline receipt as completion.
   shellShowJourneyReceipt({ id: task.id, kind: "created", context: null, occurrence: "", date: loopTodayKey() });
+  return true;
 }
 
 
@@ -2919,8 +2924,8 @@ async function shellAction(data, event) {
       state.reviewOpen = false;
       render();
       return true;
-    case "desk19-preview-open":
-      desktopReminderOpenEntry(data.index);
+    case "desk19-history":
+      desktopReminderPreviewPanel(trigger, desktopReminderState.delivered);
       return true;
     case "time18-clock":
       shellRenderClockPanel(trigger || shellDeadlineTrigger || document.body);
@@ -3494,7 +3499,7 @@ function shellBindInlineNodeTitles() {
       },()=>shellFinishNodeTitleEdit(true,{restoreFocus:true}));
     });
     input.addEventListener("blur", () => {
-      if (!input.dataset.committing && input.isConnected && shellNodeRenameDraft?.nodeId === input.dataset.nodeId
+      if (!desktopReminderGuardOpen() && !input.dataset.committing && input.isConnected && shellNodeRenameDraft?.nodeId === input.dataset.nodeId
         && !shellNodeRenameDraft.rendering) {
         if (!input.value.trim()) { shellFinishNodeTitleEdit(false); return; }
         const draft = shellNodeRenameDraft;
@@ -3712,7 +3717,7 @@ function shellBindNodeConclusions() {
     }
     shellSyncConclusionLayout();
   }, () => {
-    if (!editor.dataset.committing && shellConclusionDraft === draft && editor.isConnected && !draft.rendering) shellFinishNodeConclusionEdit(true);
+    if (!desktopReminderGuardOpen() && !editor.dataset.committing && shellConclusionDraft === draft && editor.isConnected && !draft.rendering) shellFinishNodeConclusionEdit(true);
   });
   editor.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;
@@ -3729,7 +3734,7 @@ function shellBindNodeDraft() {
     document.__loopNodeDraftDismissBound = true;
     const dismissEmptyDraft = (event) => {
       const input = document.querySelector("[data-shell-node-draft]");
-      if (!state.focusNodeTitleId || !input || input.value.trim()
+      if (!state.focusNodeTitleId || !input || input.value.trim() || desktopReminderControl(event.target)
         || event.target.closest?.("[data-shell-node-draft]")) return;
       // Keep the clicked control mounted so its action and focus still work.
       shellCancelNodeDraft({ renderView: false });
@@ -3765,7 +3770,7 @@ function shellBindNodeDraft() {
     });
     input.addEventListener("blur", () => {
       window.setTimeout(() => {
-        if (!input.isConnected || input.dataset.committing || document.activeElement === input) return;
+        if (desktopReminderGuardOpen() || !input.isConnected || input.dataset.committing || document.activeElement === input) return;
         if (state.focusNodeTitleId !== nodeId || shellActiveTask()?.id !== taskId) return;
         if (!input.value.trim()) { shellCancelNodeDraft({ renderView: false }); return; }
         void shellPersistInput(input,null,()=>shellCommitNodeDraft(taskId,nodeId));
@@ -4003,7 +4008,7 @@ function shellBindOverlayDismissal() {
   });
   let consumeOutsideClick = false;
   document.addEventListener("keydown", (event) => {
-    if (event.isComposing || event.keyCode === 229) return;
+    if (event.isComposing || event.keyCode === 229 || desktopReminderGuardOpen()) return;
     if (state.taskMenuOpen && !shellOverlayIsOpen()) {
       const menu = document.querySelector("[data-task-menu]");
       if (event.key === "Tab") {
@@ -4058,6 +4063,7 @@ function shellBindOverlayDismissal() {
   }, true);
   document.addEventListener("pointerdown", (event) => {
     consumeOutsideClick = false;
+    if (desktopReminderGuardOpen()) return;
     // This menu lives in the shell, outside #overlay. Remove only its
     // DOM so the clicked input/control can keep focus and handle this pointer.
     if (state.taskMenuOpen && !event.target.closest?.('[data-task-menu], [data-action="open-task-menu"]')) {

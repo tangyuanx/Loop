@@ -44,7 +44,7 @@
   const queueFor = (data, kind) => queueIds(data, kind).map((id) => taskById(data, id)).filter(Boolean);
   const toast = (message) => (typeof shellToast === "function" ? shellToast(message) : undefined);
   let panelSignature = "";
-  const signature = (data) => `${Math.floor(now().getTime() / 60000)}:${JSON.stringify(data)}`;
+  const signature = (data, at) => `${Math.floor(at.getTime() / 60000)}:${JSON.stringify(data)}`;
 
   function closePanel({ restoreFocus = true } = {}) {
     ui.panelOpen = false;
@@ -52,13 +52,15 @@
     syncPill();
   }
 
-  function phaseView(data) {
-    const resolved = model.resolvePhase(now(), data.navigation);
+  function phaseView(data, at = now()) {
+    const resolved = model.resolvePhase(at, data.navigation);
     const kind = resolved.phase?.type === "growth" ? "growth" : "work";
     const paused = resolved.mode === "active" && ["break", "meeting"].includes(resolved.phase?.type);
     const list = queueFor(data, kind);
     return {
-      state: resolved, kind, list, task: taskById(data, kind === "growth" ? data.activeGrowthTaskId : data.activeWorkTaskId), paused,
+      state: resolved, at, currentPhase: resolved.mode === "active" && model.localDateKey(at) === model.localDateKey(new Date())
+        ? resolved.phase : null,
+      kind, list, task: taskById(data, kind === "growth" ? data.activeGrowthTaskId : data.activeWorkTaskId), paused,
       canAct: resolved.mode === "active" && ["growth", "work"].includes(resolved.phase?.type),
     };
   }
@@ -74,7 +76,7 @@
   // ------------------------------------------------------------
   // Topbar pill
   // ------------------------------------------------------------
-  function syncPill() {
+  function syncPill(data, view) {
     const sidebar = document.querySelector(".navigation");
     let sidebarEntry = sidebar?.querySelector(".work15-nav");
     if (!ui.enabled) {
@@ -82,8 +84,9 @@
       sidebarEntry?.remove();
       return;
     }
-    const data = snap(); if (!data) return;
-    const view = phaseView(data);
+    data ||= snap();
+    if (!data) return;
+    view ||= phaseView(data);
     const mount = document.querySelector(".topbar .shell-actions");
     if (!mount) return;
     let pill = mount.querySelector(".work15-pill");
@@ -104,12 +107,12 @@
       sidebarEntry.title = pill.title;
       sidebarEntry.querySelector(".work15-nav-phase").textContent = view.state.mode === "active" ? label : "";
     }
-    pill.dataset.phaseType = view.state.mode === "active" ? view.state.phase?.type || "idle" : "idle";
+    pill.dataset.phaseType = view.currentPhase?.type || "idle";
     const expanded = String(Boolean(document.querySelector(".work15-dialog")));
     pill.setAttribute("aria-expanded", expanded);
     sidebarEntry?.setAttribute("aria-expanded", expanded);
     if (ui.panelOpen && document.querySelector(".work15-dialog")) {
-      if (panelSignature !== signature(data)) openPanel();
+      if (panelSignature !== signature(data, view.at)) openPanel(data, view);
     } else ui.panelOpen = false;
   }
 
@@ -207,18 +210,17 @@
     });
   }
 
-  function openPanel() {
-    const data = snap(); if (!data) return;
+  function openPanel(data = snap(), view = data && phaseView(data)) {
+    if (!data) return;
     ui.panelOpen = true;
-    panelSignature = signature(data);
-    const view = phaseView(data);
+    panelSignature = signature(data, view.at);
     const tabs = [["current", "当前阶段"], ["schedule", "全天安排"], ["queue", "任务队列"]];
-    const body = ui.tab === "current" ? currentBody(view) : ui.tab === "schedule" ? scheduleBody(view) : queueBody(view);
+    const body = ui.tab === "current" ? currentBody(view) : ui.tab === "schedule" ? scheduleBody(view, data.navigation) : queueBody(view);
     const footer = ui.tab === "current" && view.canAct && view.task
       ? `${view.list.length > 1 ? `${btn("skip", "跳过一次")}${btn("defer", "移至末尾")}` : ""}${btn("block", "卡住")}${btn("complete", "完成并继续", true, taskCompletionKind(view.task) ? 'title="点击检查完成条件 · Shift+点击直接完成"' : "")}`
       : `${btn("import", "批量添加任务")}${btn("close", "完成")}`;
     dialog("工作与成长", `<div class="work15-tabbar">${tabs.map(([value, label]) => `<button type="button" data-work15="tab" data-tab="${value}" class="${ui.tab === value ? "active" : ""}" aria-pressed="${ui.tab === value}">${label}</button>`).join("")}<button class="text-button" type="button" data-work15="settings">导航设置</button></div><main class="work15-body">${body}${ui.actionError ? `<p class="work15-error" role="alert">${esc(ui.actionError)}</p>` : ""}</main>`, footer);
-    syncPill();
+    syncPill(data, view);
   }
 
   const btn = (action, label, primary = false, extra = "") => `<button type="button" class="button${primary ? " primary" : ""}" data-work15="${action}" ${extra}>${label}</button>`;
@@ -258,14 +260,30 @@
     </div>`;
   }
 
-  function scheduleBody(view) {
-    const data = snap(); if (!data) return "";
-    const phases = model.phasesForDate(data.navigation, now());
-    const total = phases.reduce((sum, phase) => sum + model.minutes(phase.end) - model.minutes(phase.start), 0) || 1;
-    const weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][now().getDay()];
-    return `<p class="work15-note">${model.localDateKey(now())} · ${weekday}${now().getDay() === 5 && phases.length ? " · 含固定例会" : ""} · 手动选择在下一个时间边界恢复自动导航。</p>
-      <div class="work15-timeline" aria-hidden="true">${phases.map((phase) => `<i class="${esc(phase.type)}" style="flex:${Math.max(1, model.minutes(phase.end) - model.minutes(phase.start)) / total}"></i>`).join("")}</div>
-      ${phases.map((phase) => `<button class="work15-phase ${view.state.mode === "active" && view.state.phase?.id === phase.id ? "active" : ""}" type="button" data-work15="phase" data-phase="${esc(phase.id)}" ${view.paused || !["work", "growth"].includes(phase.type) ? "disabled" : ""}><time>${esc(phase.start)}–${esc(phase.end)}</time><span>${esc(phase.label)}</span><small>${view.state.mode === "active" && view.state.phase?.id === phase.id ? "当前" : ["work", "growth"].includes(phase.type) ? "进入" : "自动"}</small></button>`).join("") || '<p class="work15-empty">今日未安排工作时段。</p>'}`;
+  function scheduleBody(view, navigation) {
+    const { at, currentPhase } = view;
+    let phases = navigation.config.workdays.includes(at.getDay()) ? model.phasesForDate(navigation, at) : [];
+    if (view.state.weekend && view.state.phase) {
+      const { phase } = view.state;
+      const manualStart = safeDate(navigation.runtime.weekendStartedAt);
+      const start = manualStart ? shellTimeLabel(manualStart) : phase.start;
+      if (start) {
+        const end = (model.minutes(start) + navigation.config.growth.weekendDurationMinutes) % 1440;
+        const endLabel = `${String(Math.floor(end / 60)).padStart(2, "0")}:${String(end % 60).padStart(2, "0")}`;
+        phases = [{ ...phase, start, end: endLabel }];
+      }
+    }
+    const duration = ({ start, end }) => Math.max(1, (model.minutes(end) - model.minutes(start) + 1440) % 1440);
+    const total = phases.reduce((sum, phase) => sum + duration(phase), 0) || 1;
+    const weekday = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][at.getDay()];
+    const isCurrent = (phase) => currentPhase?.id === phase.id;
+    return `<p class="work15-note">${model.localDateKey(at)} · ${weekday}${at.getDay() === 5 && phases.length ? " · 含固定例会" : ""} · 手动选择在下一个时间边界恢复自动导航。</p>
+      <div class="work15-timeline" aria-hidden="true">${phases.map((phase) => `<i class="${esc(phase.type)}${isCurrent(phase) ? " is-cur" : ""}" data-phase-type="${esc(phase.type)}" style="flex:${duration(phase) / total}"></i>`).join("")}</div>
+      ${phases.map((phase) => {
+        const current = isCurrent(phase);
+        const canEnter = !view.state.weekend && ["work", "growth"].includes(phase.type);
+        return `<button class="work15-phase${current ? " active" : ""}" type="button" data-work15="phase" data-phase="${esc(phase.id)}" data-phase-type="${esc(phase.type)}" ${current ? 'aria-current="time"' : ""} ${view.paused || !canEnter ? "disabled" : ""}><i class="work15-phase-dot" aria-hidden="true"></i><time>${esc(phase.start)}–${esc(phase.end)}</time><span>${esc(phase.label)}</span><small>${current ? "当前" : canEnter ? "进入" : "自动"}</small></button>`;
+      }).join("") || '<p class="work15-empty">今日未安排工作时段。</p>'}`;
   }
 
   function queueBody(view) {

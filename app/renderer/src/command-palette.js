@@ -236,7 +236,7 @@ function shellCommandPresentation(entry, pattern) {
   return view;
 }
 
-function shellCommandRevealTask(task, { nodeId = "", keepToday = false } = {}) {
+function shellCommandRevealTask(task, { nodeId = "", keepToday = false, keepReminderScope = false } = {}) {
   knowledgeCapturePosition();
   captureMountedMilkdownDrafts();
   flushNodeNoteDrafts({ persist: true });
@@ -245,7 +245,7 @@ function shellCommandRevealTask(task, { nodeId = "", keepToday = false } = {}) {
   shellCloseTaskMenu();
   const today = keepToday && shellRoute() === "today" && !shellTaskIsNote(task)
     && (task.status === "done" ? shellCompletedToday().includes(task) : isTaskInTodayList(task));
-  openTaskFromGlobalList(task.id, nodeId, { keepToday: today });
+  openTaskFromGlobalList(task.id, nodeId, { keepToday: today, keepReminderScope });
   if (today) {
     state.todayFilter = "all";
     if (task.status === "done") state.todayDoneOpen = true;
@@ -255,7 +255,7 @@ function shellCommandRevealTask(task, { nodeId = "", keepToday = false } = {}) {
   state.searchOpen = state.focusSearch = state.taskFocus = false;
   workbenchSetFocus(false);
   state.taskPane = "flow";
-  shellSetTaskListCollapsed(false);
+  shellSetTaskListCollapsed(false, { persist: !keepReminderScope });
   state.revealTaskId = task.id;
 }
 

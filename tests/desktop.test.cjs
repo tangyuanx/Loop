@@ -355,7 +355,8 @@ function rendererHarness(personalTaskTrack = undefined) {
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "app.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "workbench.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "feature-guides.js"), "utf8"),
-  ]).then(([documentSource, recoverySource, navigationSource, clockSource, shellSource, workspaceSource, paletteSource, actionsSource, bulkSource, knowledgeSource, pagesSource, settingsSource, source, workbenchSource, guideSource]) => {
+    fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "desktop.js"), "utf8"),
+  ]).then(([documentSource, recoverySource, navigationSource, clockSource, shellSource, workspaceSource, paletteSource, actionsSource, bulkSource, knowledgeSource, pagesSource, settingsSource, source, workbenchSource, guideSource, desktopSource]) => {
       vm.runInContext(documentSource, context, {
         filename: "app/renderer/src/knowledge-document.js",
       });
@@ -396,6 +397,9 @@ function rendererHarness(personalTaskTrack = undefined) {
       });
       vm.runInContext(guideSource, context, {
         filename: "app/renderer/src/feature-guides.js",
+      });
+      vm.runInContext(desktopSource, context, {
+        filename: "app/renderer/src/desktop.js",
       });
       vm.runInContext(source.replace(/\nbootstrap\(\);\s*$/, "\nworkspaceLoaded = true;\n"), context, {
         filename: "app/renderer/src/app.js",
@@ -4510,7 +4514,7 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
 
   // a reminder return preserves the open draft
   assert.match(rendererApp, /function shellPreserveDraftsForReturn\(\)/);
-  assert.match(rendererApp, /onOpenTask\?\.\(\(\{ taskId \} = \{\}\) => \{[\s\S]*shellPreserveDraftsForReturn\(\)/);
+  assert.match(rendererApp, /onOpenTask\?\.\(\(entry\) => void desktopReminderNavigate\(entry\)\)/);
 
   // the widget payload carries today's completion count
   assert.match(widgetMain, /completedToday: Math\.max\(0, Math\.floor\(Number\(raw\.completedToday\) \|\| 0\)\)/);
@@ -6481,7 +6485,7 @@ test("extended task cycles survive production storage and use local calendar cad
         monthPreview: recurrenceUpcomingLabels(tasks.month.recurrence, at("2026-02-01"), 2),
         sparse: localDateKey(nextRecurrenceDate(tasks.sparse.recurrence, at("2026-02-01"))),
         reminder: deadlineReminderSnapshot(at("2026-02-28")).find(task => task.id === "loop-cycle:month"),
-        reminderTarget: deadlineReminderTargetId("loop-cycle:month"),
+        reminderTarget: desktopReminderBinding({ taskId: "loop-cycle:month" }).items[0].id,
         invalidInterval: normalizeTaskRecurrence({frequency: "monthly", interval: 113, anchorDate: "2026-02-31"}).interval,
       };
     })()`);
@@ -6587,7 +6591,7 @@ test("app switching restores native and Milkdown editing selections", async () =
   assert.match(app, /function captureAppSwitchEditingFocus\(/);
   assert.match(app, /function restoreAppSwitchEditingFocus\(/);
   assert.match(app, /if \(!event\.relatedTarget && !appEditingPointerDown && captureAppSwitchEditingFocus\(event\.target\)\)/);
-  assert.match(app, /window\.addEventListener\("focus", \(\) => \{\s*publishTodayWidgetSnapshot\(\);\s*if \(restoreAppSwitchEditingFocus\(\)\) return;/);
+  assert.match(app, /window\.addEventListener\("focus", \(\) => \{\s*publishTodayWidgetSnapshot\(\);\s*if \(desktopReminderGuardOpen\(\)\) return;\s*if \(restoreAppSwitchEditingFocus\(\)\) return;/);
   assert.match(app, /editor\.addEventListener\("blur",[\s\S]*captureAppSwitchEditingFocus/);
   assert.match(milkdown, /editorViewCtx/);
   assert.match(milkdown, /getSelection:/);

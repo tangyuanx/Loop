@@ -356,13 +356,15 @@ function shellSetNavCollapsed(collapsed) {
   shellSyncPaneVisibility();
 }
 
-function shellSetTaskListCollapsed(collapsed) {
+function shellSetTaskListCollapsed(collapsed, { persist = true } = {}) {
   const next = collapsed === true;
   if (next === state.taskListCollapsed) return;
   const list = document.querySelector("#task-results");
   if (next && list) shellTaskListViewport = { view: taskRepositoryViewKey(), top: list.scrollTop, left: list.scrollLeft };
   state.taskListCollapsed = next;
-  try { localStorage.setItem(TASK_LIST_COLLAPSED_KEY, next ? "1" : "0"); } catch {}
+  if (persist) {
+    try { localStorage.setItem(TASK_LIST_COLLAPSED_KEY, next ? "1" : "0"); } catch {}
+  }
   shellSyncPaneVisibility();
 }
 
@@ -672,6 +674,7 @@ function renderShellScopeChip() {
 }
 
 function renderShellTaskList(list) {
+  if (desktopReminderScope) return desktopReminderScopeList();
   const note = state.captureSourceFilter === "quick";
   const at = loopNow();
   const todaySections = shellRoute() === "today" ? shellTodaySections(list, localDateKey(at)) : null;

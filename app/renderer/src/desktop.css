@@ -12,15 +12,32 @@
 .desk19-panel footer{margin-top:16px}
 .desk19-panel footer .schedule-hint{margin:0 auto 0 0;font-size:calc(11px * var(--font-scale,1))}
 .desk19-notifications{display:grid;gap:12px;margin-top:14px}
-.desk19-notification{display:block;text-align:left;width:100%;padding:14px 0;border-bottom:1px solid var(--line);border-radius:0;color:var(--text)}
-.desk19-notification:last-child{border-bottom:0}
-.desk19-notification header{display:flex;align-items:center;gap:7px;margin-bottom:11px;font-size:calc(11px * var(--font-scale,1));color:var(--secondary)}
+.desk19-notification{position:relative;border:1px solid var(--workspace-line);border-radius:10px;background:var(--surface-raised)}
+.desk19-notification:hover{background:var(--workspace-hover)}
+.desk19-notification-open{display:block;text-align:left;width:100%;padding:11px 13px;border-radius:inherit;color:var(--text)}
+.desk19-notification-head{display:flex;align-items:center;gap:7px;margin-bottom:7px;padding-inline-end:27px;font-size:var(--type-11);color:var(--secondary)}
 .desk19-notification img{width:19px;height:19px;object-fit:contain}
-.desk19-notification header time{margin-left:auto;font-variant-numeric:tabular-nums}
+.desk19-notification time{margin-left:auto;font-variant-numeric:tabular-nums}
 .desk19-notification strong{display:block;font-size:calc(14px * var(--font-scale,1));font-weight:600;margin-bottom:5px}
-.desk19-notification p{font-size:calc(12px * var(--font-scale,1));line-height:1.75}
-.desk19-notification small{display:flex;align-items:center;gap:6px;margin-top:10px;color:var(--green);font-size:calc(11px * var(--font-scale,1))}
+.desk19-notification-body{display:block;font-size:var(--type-12);line-height:1.5;color:var(--workspace-secondary)}
+.desk19-notification small{display:flex;align-items:center;gap:6px;margin-top:8px;color:var(--accent-position);font-size:var(--type-11)}
 .desk19-notification small svg{width:13px;height:13px}
+.desk19-notification-close{position:absolute;inset-block-start:7px;inset-inline-end:7px}
+.desk19-notifications{max-height:calc(100dvh - 190px);overflow:auto;padding:2px}
+
+body .desk19-scope-chip{display:flex;align-items:center;gap:7px}
+.desk19-scope-chip > svg{width:14px;height:14px;color:var(--accent-position);flex:none}
+.desk19-scope-chip .icon-button{margin-inline-start:auto}
+body .desk19-scope-row .task-select{display:grid;gap:4px;padding:8px 10px}
+.desk19-scope-row .task-row-sub{white-space:normal}
+.desk19-scope-missing{display:grid;gap:5px;margin:4px 0;padding:8px 10px;border:1px dashed var(--workspace-line-strong);border-radius:7px;color:var(--workspace-muted);font-size:var(--type-11);overflow-wrap:anywhere}
+.desk19-scope-missing strong{font-size:var(--type-12);text-decoration:line-through;font-weight:var(--ui-medium-weight)}
+.desk19-scope-missing button{justify-self:start;padding:0}
+.desk19-guard[open]{position:fixed;inset:0;margin:auto;width:min(460px,calc(100vw - 40px));height:max-content;color:var(--text);background:var(--surface-raised)}
+.desk19-guard::backdrop{background:rgb(0 0 0 / 32%)}
+.desk19-guard-body{padding:4px 20px 12px;color:var(--workspace-secondary);font-size:var(--type-12)}
+.desk19-guard-drafts{padding:8px 10px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--surface-subtle);overflow-wrap:anywhere}
+.desk19-guard > footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;padding:12px 20px 16px}
 .desk19-status{display:flex;align-items:flex-start;gap:10px;padding:12px 0;font-size:calc(12px * var(--font-scale,1));line-height:1.8}
 .desk19-status>svg{margin-top:3px;color:var(--secondary)}
 .desk19-status strong{font-weight:500;display:block}

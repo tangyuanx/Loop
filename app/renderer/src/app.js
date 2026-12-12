@@ -471,7 +471,6 @@ let unsubscribeTodayWidgetMoveItem = null;
 let unsubscribeTodayWidgetReorder = null;
 let unsubscribeTodayWidgetSchedule = null;
 let unsubscribeDeadlineReminderTask = null;
-let unsubscribeDeadlineReminderCalendar = null;
 let unsubscribeKnowledgeFileChanges = null;
 let todayWidgetWindowState = { visible: Boolean(desktopTodayWidget) };
 let deadlineReminderSignature = "";
@@ -2147,15 +2146,18 @@ function save() {
   if (!workspaceLoaded) return;
   if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) { updateLocalSaveReceipt(); return; }
   state.knowledgeWorkspace.visible = state.taskPane === "notes" && !shellTaskIsNote(shellActiveTask());
+  const listPreferences = desktopReminderScope?.previous || state;
   const payload = {
     version: DATA_VERSION,
     knowledgeSchemaVersion: KNOWLEDGE_MIGRATION_VERSION,
     ...(state.onboardingSeeded ? { onboardingSeeded: true } : {}),
     tasks: tasksWithoutBlankNodeDraft(),
     knowledgeDocuments: state.knowledgeDocuments,
-    knowledgeWorkspace: state.knowledgeWorkspace,
+    knowledgeWorkspace: desktopReminderScope
+      ? { ...state.knowledgeWorkspace, visible: desktopReminderScope.knowledgeVisible }
+      : state.knowledgeWorkspace,
     taskGroups: state.taskGroups,
-    activeGroupId: state.activeGroupId,
+    activeGroupId: listPreferences.activeGroupId,
     flowWidths: state.flowWidths,
     nodeStates: LoopNodeStates.normalizeDefinitions(state.nodeStates),
     sidebarWidth: state.sidebarWidth,
@@ -2165,9 +2167,9 @@ function save() {
     zhFont: state.zhFont,
     enFont: state.enFont,
     fontScale: state.fontScale,
-    taskFilter: state.taskFilter,
-    priorityFilter: state.priorityFilter,
-    captureSourceFilter: state.captureSourceFilter,
+    taskFilter: listPreferences.taskFilter,
+    priorityFilter: listPreferences.priorityFilter,
+    captureSourceFilter: listPreferences.captureSourceFilter,
     newTaskPriority: state.newTaskPriority,
     knowledgeWidth: normalizeKnowledgeWidth(state.knowledgeWidth),
     markdownMode: normalizeKnowledgeMode(state.markdownMode),
@@ -2184,9 +2186,9 @@ function save() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload.tasks));
       localStorage.setItem('loop-node-states-v1', JSON.stringify(payload.nodeStates));
       localStorage.setItem('loop-knowledge-documents-v1', JSON.stringify(state.knowledgeDocuments));
-      localStorage.setItem('loop-knowledge-workspace-v1', JSON.stringify(state.knowledgeWorkspace));
+      localStorage.setItem('loop-knowledge-workspace-v1', JSON.stringify(payload.knowledgeWorkspace));
       localStorage.setItem(TASK_GROUPS_KEY, JSON.stringify(state.taskGroups));
-      localStorage.setItem(ACTIVE_GROUP_KEY, state.activeGroupId);
+      localStorage.setItem(ACTIVE_GROUP_KEY, payload.activeGroupId);
       localStorage.setItem(FLOW_WIDTH_KEY, JSON.stringify(state.flowWidths));
       localStorage.setItem(SIDEBAR_WIDTH_KEY, String(state.sidebarWidth));
       localStorage.setItem(DETAIL_HEIGHT_KEY, String(state.detailHeight));
@@ -2195,9 +2197,9 @@ function save() {
       localStorage.setItem(ZH_FONT_KEY, state.zhFont);
       localStorage.setItem(EN_FONT_KEY, state.enFont);
       localStorage.setItem(FONT_SCALE_KEY, state.fontScale);
-      localStorage.setItem(TASK_FILTER_KEY, state.taskFilter);
-      localStorage.setItem(PRIORITY_FILTER_KEY, state.priorityFilter);
-      localStorage.setItem(CAPTURE_SOURCE_FILTER_KEY, state.captureSourceFilter);
+      localStorage.setItem(TASK_FILTER_KEY, payload.taskFilter);
+      localStorage.setItem(PRIORITY_FILTER_KEY, payload.priorityFilter);
+      localStorage.setItem(CAPTURE_SOURCE_FILTER_KEY, payload.captureSourceFilter);
       localStorage.setItem(NEW_TASK_PRIORITY_KEY, state.newTaskPriority);
       localStorage.setItem(KNOWLEDGE_WIDTH_KEY, payload.knowledgeWidth);
       localStorage.setItem(KNOWLEDGE_MODE_KEY, payload.markdownMode);
@@ -2408,6 +2410,7 @@ function workbenchStyle() {
 
 function taskRepositoryViewKey() {
   return JSON.stringify([
+    desktopReminderScope?.key || "",
     state.activeGroupId,
     state.query.trim().toLowerCase(),
     state.taskFilter,
@@ -4254,6 +4257,7 @@ function filteredTasksCacheKey(at) {
 }
 
 function filteredTasks({ includeQuery = true, at = loopNow() } = {}) {
+  if (desktopReminderScope) return desktopReminderScopeTasks();
   if (!includeQuery) return computeFilteredTasks({ includeQuery, at });
   const key = filteredTasksCacheKey(at);
   if (filteredTasksCache && filteredTasksCache.key === key) return filteredTasksCache.value;
@@ -4325,6 +4329,7 @@ function matchesTaskListState(task, at) {
 }
 
 function taskListScopeTasks() {
+  if (desktopReminderScope) return desktopReminderScopeTasks();
   return state.taskFilter === "today"
     ? state.tasks
     : tasksInActiveGroup();
@@ -7017,6 +7022,7 @@ function bindTaskRepositoryRows(scope = document) {
   });
 
   scope.querySelectorAll(".task-item[data-task-id]").forEach((element) => {
+    if (element.matches?.(".desk19-scope-row")) return;
     // Reusing a list region across renders means this runs again over live
     // nodes. Bound markers keep selection and drag handlers single-shot so a
     // reused row cannot accumulate duplicate listeners.
@@ -7063,7 +7069,7 @@ function bindTaskRepositoryRows(scope = document) {
   });
 
   if (scope !== document) {
-    scope.querySelectorAll(".task-item[data-task-id]").forEach((element) => {
+    scope.querySelectorAll(".task-item[data-task-id]:not(.desk19-scope-row)").forEach((element) => {
       element.addEventListener("dragstart", (event) => {
         if (event.target.closest(".task-check, input, textarea, select, button, [contenteditable]")) {
           event.preventDefault();
@@ -7931,6 +7937,7 @@ function applySetting(key, value) {
   if (key === "knowledge-mode") state.markdownMode = normalizeKnowledgeMode(value);
   if (key === 'resource-open-mode') state.knowledgeWorkspace.resourceOpenMode=value==='external'?'external':'internal';
   if (key === "task-filter") {
+    desktopReminderRestoreScope();
     state.globalListReturn = null;
     state.taskFilter = normalizeTaskFilter(value);
     if (state.taskFilter === "today") state.todayFilter = "all";
@@ -8941,6 +8948,18 @@ async function pickEditorImageFile() {
  * @param {Event|null} event - Original DOM event, used for position calculations
  */
 async function action(data, event = null) {
+  switch (data.action) {
+    case "desk19-preview-open": return desktopReminderOpenEntry(data.index);
+    case "desk19-preview-dismiss": return desktopReminderDismissEntry(data.index);
+    case "desk19-scope-task": return desktopReminderOpenScopedTask(data.taskId);
+    case "desk19-scope-exit": return desktopReminderExitScope();
+    case "desk19-archive": return desktopReminderOpenArchive(data.taskId);
+    case "select-nav-group":
+    case "toggle-calendar":
+    case "toggle-review":
+    case "toggle-settings":
+      desktopReminderRestoreScope();
+  }
   if (["toggle-task-done", "calendar-complete-task", "force-task-done"].includes(data.action)) {
     let trigger = event?.currentTarget?.closest?.("[data-action]") || event?.target?.closest?.("[data-action]");
     const calendar = data.action === "calendar-complete-task";
@@ -9666,6 +9685,7 @@ function rememberGlobalListReturn(focusSelector) {
 function openTaskFromGlobalList(taskId, nodeId = "", options = {}) {
   const task = state.tasks.find((item) => item.id === taskId);
   if (!task) return;
+  if (!options.keepReminderScope) desktopReminderRestoreScope();
   state.trashOpen = false;
   state.quickInboxOpen = false;
   const fromPage = state.calendarOpen || state.reviewOpen;
@@ -11387,17 +11407,12 @@ function recurringReminderId(task) {
   return `loop-cycle:${task.id}`.slice(0, 160);
 }
 
-function deadlineReminderTargetId(id) {
-  return state.tasks.find((task) => task.id === id)?.id
-    || state.tasks.find((task) => recurringReminderId(task) === id)?.id || id;
-}
-
 function deadlineReminderSnapshot(at = new Date()) {
   if (state.uiPreferences?.deadlineReminders === false) return [];
   const today = new Date(at);
   today.setHours(0, 0, 0, 0);
   return state.tasks.flatMap((task) => {
-    const common = { id: task.id, title: task.title || "未命名任务", status: task.status, priority: task.priority };
+    const common = { id: task.id, taskId: task.id, title: task.title || "未命名任务", status: task.status, priority: task.priority };
     const result = [];
     if (safeDate(task.deadlineAt)) result.push({ ...common, deadlineAt: task.deadlineAt, deadlineReminderMinutes: task.deadlineReminderMinutes });
     const rule = normalizeTaskRecurrence(task.recurrence);
@@ -11435,22 +11450,7 @@ function initializeDeadlineReminderBridge() {
   if (!desktopDeadlineReminders) return;
   if (typeof desktopBindReminderState === "function") desktopBindReminderState();
   unsubscribeDeadlineReminderTask?.();
-  unsubscribeDeadlineReminderCalendar?.();
-  unsubscribeDeadlineReminderTask = desktopDeadlineReminders.onOpenTask?.(({ taskId } = {}) => {
-    if (!taskId) return;
-    // Phase19: coming back from a reminder must not lose the open draft.
-    shellPreserveDraftsForReturn();
-    openTaskFromGlobalList(deadlineReminderTargetId(taskId));
-    render();
-  });
-  unsubscribeDeadlineReminderCalendar = desktopDeadlineReminders.onOpenCalendar?.(() => {
-    shellPreserveDraftsForReturn();
-    ensureCalendarState();
-    state.calendarOpen = true;
-    state.settingsOpen = false;
-    state.reviewOpen = false;
-    render();
-  });
+  unsubscribeDeadlineReminderTask = desktopDeadlineReminders.onOpenTask?.((entry) => void desktopReminderNavigate(entry));
 }
 
 function syncTodayWidgetRestoreButton() {
@@ -11686,6 +11686,9 @@ async function bootstrap() {
   syncRecurringTasks(loopNow());
   render();
   LoopFeatureGuides.mount();
+  void desktopDeadlineReminders?.rendererReady?.().catch((error) => {
+    console.error("Failed to register the deadline reminder renderer.", error);
+  });
   await startKnowledgeFileWatchers();
   startRecurringSchedule();
   startRecentlyDeletedRetention();
@@ -11702,6 +11705,7 @@ window.addEventListener("blur", () => {
 
 window.addEventListener("focus", () => {
   publishTodayWidgetSnapshot();
+  if (desktopReminderGuardOpen()) return;
   if (restoreAppSwitchEditingFocus()) return;
   window.requestAnimationFrame(() => {
     if (!restoreAppSwitchEditingFocus() && state.restoreMarkdownFocus) restoreMarkdownSelection();

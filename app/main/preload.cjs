@@ -118,7 +118,7 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
     check: () => ipcRenderer.invoke("deadline-reminders:check"),
     onState: (callback) => subscribe("deadline-reminders:state", callback),
     onOpenTask: (callback) => subscribe("deadline-reminders:open-task", callback),
-    onOpenCalendar: (callback) => subscribe("deadline-reminders:open-calendar", callback),
+    rendererReady: () => ipcRenderer.invoke("deadline-reminders:renderer-ready"),
   },
   workRhythm: {
     verifyPassword: async (password) => verifyWorkRhythmPassword(password),

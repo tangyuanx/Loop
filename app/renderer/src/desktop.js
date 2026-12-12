@@ -22,6 +22,9 @@ let desktopReminderSeenAt = "";
 let desktopReminderSubscribed = false;
 let desktopReminderReadFailed = false;
 let desktopReminderChecking = false;
+let desktopReminderScope = null;
+let desktopReminderNavigationPending = false;
+let desktopReminderLastNavigation = null;
 
 function desktopReminderCapability() {
   if (desktopReminderUnavailable()) return "unsupported";
@@ -115,6 +118,7 @@ function desktopReminderStatusPanel(trigger) {
       <div class="desk19-status-actions">
         <button class="button" type="button" data-action="desk19-check" ${desktopReminderChecking ? "disabled" : ""}>${desktopReminderChecking ? "检查中…" : retry ? "重试提醒" : "检查提醒"}</button>
         <button class="button" type="button" data-action="desk19-calendar">查看日历</button>
+        ${desktopReminderState.delivered.length ? '<button class="button" type="button" data-action="desk19-history">已发送提醒</button>' : ""}
         <button class="text-button" type="button" data-action="desk19-help">检查设置</button>
       </div>
       ${desktopReminderMessage ? `<p class="desk19-result" role="status">${esc(desktopReminderMessage)}</p>` : ""}
@@ -154,17 +158,21 @@ function desktopReminderHelpPanel(trigger) {
   );
 }
 
-/** Labelled content preview of what the system notification showed. */
 function desktopReminderPreviewPanel(trigger, entries) {
+  desktopReminderPreviewEntries = entries;
   const rows = entries.map((entry, index) => {
-    const multiple = (entry.tasks?.length || 0) > 1;
+    const count = desktopReminderBinding(entry).items.length;
+    const cta = count > 1 ? `查看关联任务（${count} 项）` : count === 1 ? "打开任务" : "此提醒没有关联任务信息";
     const time = String(entry.at || "").replace("T", " ").slice(11, 16);
-    return `<button class="desk19-notification" type="button" data-action="desk19-preview-open" data-index="${index}">
-      <header><img src="./src/assets/loop-icon.png" alt="" /><span>Loop</span><time>${esc(time)}</time></header>
-      <strong>${esc(entry.title || "任务截止提醒")}</strong>
-      <p>${esc(entry.body || "")}</p>
-      <small>${multiple ? "打开日历" : "打开任务"}${shellIcon("arrow")}</small>
-    </button>`;
+    return `<article class="desk19-notification">
+      <button class="desk19-notification-open" type="button" data-action="desk19-preview-open" data-index="${index}">
+        <span class="desk19-notification-head"><img src="./src/assets/loop-icon.png" alt="" /><span>Loop</span><time>${esc(time)}</time></span>
+        <strong>${esc(entry.title || "任务截止提醒")}</strong>
+        <span class="desk19-notification-body">${esc(entry.body || "")}</span>
+        <small>${cta}${count ? shellIcon("arrow") : ""}</small>
+      </button>
+      <button class="icon-button desk19-notification-close" type="button" data-action="desk19-preview-dismiss" data-index="${index}" aria-label="关闭此提醒">${shellIcon("close")}</button>
+    </article>`;
   }).join("");
   desktopReminderMount(
     `<section class="surface-popover entry16-panel desk19-panel" role="dialog" aria-modal="true" aria-label="通知内容预览">${shellSurfaceHeader("通知内容预览")}
@@ -234,20 +242,396 @@ async function desktopReminderCheck(trigger) {
 }
 
 /** Opening a reminder: one task, or the calendar when it was merged. */
+function desktopReminderDismissEntry(index) {
+  const panel = document.querySelector(".desk19-panel");
+  if (!panel || shellOverlayDismissBlocked()) return;
+  const trigger = document.querySelector(panel.dataset.returnFocus || '[data-action="desk19-status"]');
+  const remaining = desktopReminderPreviewEntries.filter((_entry, position) => position !== Number(index));
+  desktopReminderPreviewEntries = remaining;
+  if (remaining.length) {
+    desktopReminderPreviewPanel(trigger, remaining);
+    const buttons = document.querySelectorAll('[data-action="desk19-preview-dismiss"]');
+    buttons[Math.min(Number(index), buttons.length - 1)]?.focus({ preventScroll: true });
+  } else shellCloseOverlay();
+}
+
+function desktopReminderArchiveMatch(id) {
+  for (const entry of state.recentlyDeleted) {
+    if (["task", "quick"].includes(entry.kind) && entry.objectId === id) return { entry, title: entry.title };
+    if (entry.kind !== "group") continue;
+    const member = entry.members?.find(({ record }) => record.id === id);
+    if (member) return { entry, title: member.record.title };
+  }
+  return null;
+}
+
+function desktopReminderLegacyId(id) {
+  if (!id.startsWith("loop-cycle:") || state.tasks.some(task => task.id === id) || desktopReminderArchiveMatch(id)) return id;
+  const ids = [...state.tasks.map(task => task.id), ...state.recentlyDeleted.flatMap(entry =>
+    ["task", "quick"].includes(entry.kind) ? [entry.objectId] : (entry.members || []).map(member => member.record.id))];
+  const targets = [...new Set(ids.filter(candidate => recurringReminderId({ id: candidate }) === id))];
+  return targets.length === 1 ? targets[0] : id;
+}
+
+function desktopReminderBinding(entry = {}) {
+  const legacy = !Array.isArray(entry.taskIds);
+  const snapshots = Array.isArray(entry.tasks) ? entry.tasks : [];
+  const ids = legacy ? [...snapshots.map(task => task?.id), entry.taskId] : entry.taskIds;
+  const items = new Map();
+  for (const rawId of ids) {
+    if (typeof rawId !== "string" || !rawId.trim()) continue;
+    const id = legacy ? desktopReminderLegacyId(rawId) : rawId;
+    if (!items.has(id)) items.set(id, { id, title: snapshots.find(task => task?.id === rawId)?.title || "" });
+  }
+  return {
+    key: entry.notificationId || JSON.stringify([entry.at, entry.stage, entry.reminderMinutes, [...items.keys()]]),
+    items: [...items.values()],
+    title: entry.title || "到期提醒",
+  };
+}
+
 function desktopReminderOpenEntry(index) {
-  const entry = desktopReminderPreviewEntries[Number(index)];
-  if (!entry) return;
+  return desktopReminderNavigate(desktopReminderPreviewEntries[Number(index)]);
+}
+
+function desktopReminderScopeTasks() {
+  const current = new Map(state.tasks.map(task => [task.id, task]));
+  return desktopReminderScope.items.map(({ id }) => current.get(id)).filter(Boolean);
+}
+
+function desktopReminderCaptureScope() {
+  return {
+    previous: {
+      ...shellCaptureJourneyContext(),
+      settingsOpen: state.settingsOpen, trashOpen: state.trashOpen, quickInboxOpen: state.quickInboxOpen,
+      taskListSort: state.taskListSort, taskListState: state.taskListState, taskListTag: state.taskListTag,
+      todayFilter: state.todayFilter, todayDoneOpen: state.todayDoneOpen,
+      searchOpen: state.searchOpen, searchCursor: state.searchCursor, taskListCollapsed: state.taskListCollapsed,
+      globalListReturn: state.globalListReturn, recordDraft: state.recordDraft,
+      nodeDetailFullscreen: state.nodeDetailFullscreen, nodeDetailPosition: state.nodeDetailPosition,
+    },
+    knowledgeVisible: state.knowledgeWorkspace.visible,
+  };
+}
+
+function desktopReminderRestoreScope() {
+  if (!desktopReminderScope) return null;
+  const { previous } = desktopReminderScope;
+  desktopReminderScope = null;
+  const { scroll, ...values } = previous;
+  Object.assign(state, values);
+  return previous;
+}
+
+function desktopReminderScopeList() {
+  const { items } = desktopReminderScope;
+  const tasks = new Map(desktopReminderScopeTasks().map(task => [task.id, task]));
+  const rows = items.map(({ id, title }) => {
+    const task = tasks.get(id);
+    if (task) {
+      const due = safeDate(task.deadlineAt);
+      const dueLabel = due ? `截止 ${localDateKey(due)} ${shellTimeLabel(due)}` : "无截止日期";
+      const detail = `${shellGroupTitle(task.groupId)} · ${dueLabel}${task.status === "done" ? " · 已完成" : ""}`;
+      return `<li class="task-item desk19-scope-row ${task.id === state.activeTaskId ? "selected" : ""}" data-task-id="${escAttr(id)}">
+        <button class="task-select" type="button" data-action="desk19-scope-task" data-task-id="${escAttr(id)}" aria-pressed="${task.id === state.activeTaskId}">
+          <span class="task-item-title">${esc(task.title || "未命名任务")}</span><span class="task-row-sub">${esc(detail)}</span></button>
+        </li>`;
+    }
+    const deleted = desktopReminderArchiveMatch(id);
+    return `<li class="desk19-scope-missing" data-reminder-missing-id="${escAttr(id)}">
+      <strong>${esc(deleted?.title || title || "原任务")}</strong>
+      <span>${deleted ? "已移至最近删除" : "任务已不存在或不可用"}</span>
+      ${deleted ? desktopReminderArchiveButton(id) : ""}
+    </li>`;
+  }).join("");
+  return `<aside id="task-list-panel" class="task-list-pane" aria-label="关联任务">
+    <span class="list-resizer" data-action="resize-list-column" role="separator" tabindex="0" aria-orientation="vertical" aria-label="调整任务列表宽度" aria-valuemin="230" aria-valuemax="460" aria-valuenow="${normalizeSidebarWidth(state.sidebarWidth)}"></span>
+    <div class="list-heading">${renderShellSidebarToggle(false)}${renderShellTaskListToggle(true)}
+      <div class="list-heading-label"><h2><span class="list-title">关联任务</span></h2></div></div>
+    <div class="scope-chip desk19-scope-chip">${shellIcon("clock")}
+      <span role="status"><strong>到期提醒</strong> · 关联 ${items.length} 项</span>
+      <button class="icon-button" type="button" data-action="desk19-scope-exit" aria-label="退出提醒关联列表" title="退出提醒关联列表">${shellIcon("close")}</button>
+    </div>
+    <div id="task-results" class="tasks-scroll"><ol class="task-rows desk19-scope-rows" aria-label="提醒关联任务">${rows}</ol></div>
+  </aside>`;
+}
+
+function desktopReminderArchiveButton(id) {
+  return `<button class="text-button" type="button" data-action="desk19-archive" data-task-id="${escAttr(id)}">前往最近删除</button>`;
+}
+
+function desktopReminderTaskUnavailable({ id, title }) {
+  const deleted = desktopReminderArchiveMatch(id);
+  const name = deleted?.title || title;
+  showWorkspaceFeedback(
+    `${name ? `原任务「${name}」` : "原任务"}${deleted ? "已移至最近删除" : "已不存在或不可用，无法定位"}。`,
+    deleted ? desktopReminderArchiveButton(id) : "",
+    { source: "deadline-reminder" },
+  );
+}
+
+function desktopReminderCloseSurfaces() {
   shellCloseOverlay({ restoreFocus: false });
-  if ((entry.tasks?.length || 0) > 1) {
-    ensureCalendarState();
-    state.calendarOpen = true;
-    state.settingsOpen = false;
-    state.reviewOpen = false;
-    render();
+  closeContextMenu();
+  shellCloseTaskMenu();
+  shellBulkStop();
+  state.taskFocus = false;
+  if (Workbench.focus) workbenchSetFocus(false);
+  closeBugReport();
+  taskPriorityMenu = null;
+  recurrencePopoverTaskId = taskGroupSelectTaskId = deadlinePopoverTaskId = "";
+  repositoryGroupPickerOpen = repositoryFilterMenuOpen = repositoryPriorityFilterMenuOpen = false;
+  clearWorkspaceFeedback("deadline-reminder");
+}
+
+function desktopReminderReveal(task, { scoped = false } = {}) {
+  shellCommandRevealTask(task, { keepReminderScope: scoped });
+  state.activeGroupId = task.groupId || UNGROUPED_TASKS_GROUP_ID;
+  state.globalListReturn = null;
+  render();
+  const row = document.querySelector(`#task-results .task-item[data-task-id="${CSS.escape(task.id)}"]`);
+  row?.classList.add("jump-flash");
+  row?.querySelector(".task-select")?.focus({ preventScroll: true });
+  if (row) window.setTimeout(() => row.classList.remove("jump-flash"), 1400);
+}
+
+async function desktopReminderNavigate(entry) {
+  if (!entry || !workspaceLoaded || desktopReminderNavigationPending) return;
+  const binding = desktopReminderBinding(entry);
+  if (!binding.items.length) {
+    showWorkspaceFeedback("此提醒缺少关联任务信息，无法定位原任务。", "", { source: "deadline-reminder" });
     return;
   }
-  const taskId = entry.tasks?.[0]?.id;
-  if (!taskId) return;
-  openTaskFromGlobalList(deadlineReminderTargetId(taskId));
-  render();
+  const [item] = binding.items;
+  const multiple = binding.items.length > 1;
+  const singleTarget = multiple ? null : state.tasks.find(task => task.id === item.id);
+  if (!multiple && !singleTarget) {
+    desktopReminderTaskUnavailable(item);
+    return;
+  }
+  const targetLabel = multiple ? `到期提醒关联列表（${binding.items.length} 项）` : singleTarget.title || item.title || binding.title;
+  await desktopReminderRunNavigation(binding.key, targetLabel, () => {
+    if (!multiple) {
+      const target = state.tasks.find(task => task.id === item.id);
+      if (!target) { desktopReminderTaskUnavailable(item); return false; }
+      desktopReminderRestoreScope();
+      desktopReminderCloseSurfaces();
+      desktopReminderReveal(target);
+      return true;
+    }
+    const context = desktopReminderScope || desktopReminderCaptureScope();
+    desktopReminderCloseSurfaces();
+    desktopReminderScope = { ...context, ...binding };
+    const first = desktopReminderScopeTasks()[0];
+    if (first) desktopReminderReveal(first, { scoped: true });
+    else {
+      state.trashOpen = state.calendarOpen = state.reviewOpen = state.settingsOpen = state.quickInboxOpen = false;
+      state.taskPane = "flow";
+      state.taskFilter = state.captureSourceFilter = "all";
+      state.activeTaskId = null;
+      state.selectedNodeId = "";
+      state.globalListReturn = null;
+      shellSetTaskListCollapsed(false, { persist: false });
+      render();
+      document.querySelector('[data-action="desk19-scope-exit"]')?.focus({ preventScroll: true });
+    }
+    return true;
+  });
+}
+
+async function desktopReminderOpenScopedTask(id) {
+  if (!desktopReminderScope?.items.some(item => item.id === id) || id === state.activeTaskId) return;
+  const scope = desktopReminderScope;
+  await desktopReminderRunNavigation(`${scope.key}:${id}`, "关联任务", () => {
+    if (desktopReminderScope !== scope) return false;
+    const task = state.tasks.find(item => item.id === id);
+    if (!task) { desktopReminderTaskUnavailable(scope.items.find(item => item.id === id)); render(); return false; }
+    desktopReminderCloseSurfaces();
+    desktopReminderReveal(task, { scoped: true });
+    return true;
+  });
+}
+
+async function desktopReminderOpenArchive(id) {
+  await desktopReminderRunNavigation(`archive:${id}`, "最近删除", () => {
+    const deleted = desktopReminderArchiveMatch(id);
+    if (!deleted) { desktopReminderTaskUnavailable({ id }); return false; }
+    desktopReminderRestoreScope();
+    desktopReminderCloseSurfaces();
+    clearWorkspaceFeedback("deadline-reminder");
+    recovery26Open({ entryId: deleted.entry.id });
+    return true;
+  });
+}
+
+async function desktopReminderExitScope() {
+  if (!desktopReminderScope) return;
+  await desktopReminderRunNavigation("", "原任务列表", () => {
+    desktopReminderCloseSurfaces();
+    shellRestoreJourneyContext(desktopReminderRestoreScope());
+    return true;
+  });
+}
+
+function desktopReminderControl(target) {
+  return target.closest?.('.desk19-guard, [data-action="desk19-preview-open"], [data-action="desk19-scope-task"], [data-action="desk19-scope-exit"], [data-action="desk19-archive"]');
+}
+
+// Starting a guarded click must not commit an editor through pointer focusout.
+document.addEventListener?.("mousedown", (event) => {
+  const control = desktopReminderControl(event.target);
+  if (control?.matches("button") && event.button === 0) event.preventDefault();
+}, true);
+
+function desktopReminderDrafts() {
+  const drafts = globalThis.LoopManagementDrafts?.() || [];
+  const node = document.querySelector("[data-shell-node-draft]");
+  if (node) drafts.push({
+    label: "新建处理流节点",
+    save: () => {
+      if (!node.value.trim()) return false;
+      shellCommitNodeDraft(state.activeTaskId, node.dataset.nodeId);
+      return !state.focusNodeTitleId;
+    },
+    discard: () => shellCancelNodeDraft({ renderView: false }),
+  });
+  if (shellNodeRenameDraft) drafts.push({
+    label: "节点标题",
+    save: () => {
+      if (!document.querySelector("[data-shell-node-rename]")?.value.trim()) return false;
+      shellFinishNodeTitleEdit(true);
+    },
+    discard: () => shellFinishNodeTitleEdit(false),
+  });
+  if (shellConclusionDraft) drafts.push({
+    label: "节点结论",
+    save: () => shellFinishNodeConclusionEdit(true),
+    discard: () => shellFinishNodeConclusionEdit(false),
+  });
+  for (const field of document.querySelectorAll("[data-shell-draft]")) {
+    drafts.push({
+      label: "任务简报",
+      save: () => shellFinishBriefDraft(field.dataset.shellDraft, true),
+      discard: () => shellFinishBriefDraft(field.dataset.shellDraft, false),
+    });
+  }
+  captureMountedMilkdownDrafts();
+  if (state.taskPane === "notes" && !shellIsWide()) {
+    const notes = new Set([...document.querySelectorAll(".knowledge-pane[data-task-id]")]
+      .map(pane => knowledgeAllDocuments().find(note => note.id === pane.dataset.taskId)));
+    for (const note of notes) {
+      if (!note?.knowledgeNote || !knowledgeHasUnsavedContent(note)) continue;
+      drafts.push({
+        label: `知识笔记「${LoopKnowledgeCore.noteTitle(note)}」`,
+        ...(note.knowledgeNote.filePath && note.knowledgeNote.documentState === "DIRTY" ? {
+          save: async () => (await saveKnowledgeTask(note.id))?.success && !note.knowledgeNote.dirty,
+        } : {}),
+        keep: true,
+      });
+    }
+  }
+  if (document.querySelector("[data-shell-node-record]")?.recordEditing && nodeNoteDrafts.size) {
+    drafts.push({ label: "节点记录", keep: true });
+  }
+  if (shellHasUnsubmittedCreateDraft()) {
+    const form = document.querySelector("#create-form");
+    drafts.push({
+      label: "新建任务或速记",
+      ...(form ? { save: () => shellSubmitCreateDialog({ preventDefault() {}, currentTarget: form }) } : {}),
+      keep: true,
+      discard: () => { state.createDraft = null; state.createError = ""; state.createResumed = false; },
+    });
+  }
+  const title = document.querySelector("#editable-title, #manage24-settings-title");
+  if (title && title.value !== title.defaultValue) drafts.push({ label: "标题修改", discard() {} });
+  // These editors hold staged control values until their own save action.
+  if (document.querySelector("#manage24-property-form, #help14-form, [data-knowledge-conflict], [data-knowledge-close]")) {
+    drafts.push({ label: "当前弹层中的编辑", discard() {} });
+  }
+  return drafts;
+}
+
+function desktopReminderConfirmDrafts(drafts, target) {
+  const originalFocus = document.activeElement;
+  const dialog = document.createElement("dialog");
+  dialog.className = "dialog desk19-guard";
+  dialog.setAttribute("aria-labelledby", "desk19-guard-title");
+  const labels = [...new Set(drafts.map(draft => draft.label))].join("、");
+  const canSave = drafts.every(draft => draft.save || draft.keep);
+  const canDiscard = drafts.every(draft => draft.discard);
+  const keep = drafts.some(draft => !draft.save && draft.keep);
+  dialog.innerHTML = `<header class="dialog-head"><h2 id="desk19-guard-title">当前有未保存的编辑内容</h2>
+    <button type="button" class="icon-button" data-reminder-choice="cancel" aria-label="取消跳转">${shellIcon("close")}</button></header>
+    <div class="desk19-guard-body"><p>即将跳转到「${esc(target)}」。取消将保留当前编辑。</p>
+      <p class="desk19-guard-drafts">${esc(labels)}</p><p class="error" role="alert" hidden></p></div>
+    <footer>
+      <button class="button" type="button" data-reminder-choice="cancel" autofocus>取消</button>
+      ${canDiscard ? '<button class="button" type="button" data-reminder-choice="discard">放弃修改并跳转</button>' : ""}
+      ${canSave ? `<button class="button primary" type="button" data-reminder-choice="save">${keep ? "保留草稿并跳转" : "保存并跳转"}</button>` : ""}
+    </footer>`;
+  return new Promise((resolve) => {
+    let busy = false;
+    const finish = (proceed) => {
+      dialog.close();
+      dialog.remove();
+      if (!proceed && originalFocus?.isConnected) originalFocus.focus({ preventScroll: true });
+      resolve(proceed);
+    };
+    const cancel = event => {
+      event.preventDefault();
+      if (!busy) finish(false);
+    };
+    dialog.addEventListener("cancel", cancel);
+    dialog.addEventListener("keydown", event => {
+      event.stopPropagation();
+      if (event.key === "Escape" && !event.isComposing) cancel(event);
+    });
+    dialog.addEventListener("click", async event => {
+      event.stopPropagation();
+      const choice = event.target.closest("[data-reminder-choice]")?.dataset.reminderChoice;
+      if (!choice || busy) return;
+      if (choice === "cancel") { finish(false); return; }
+      if (shellOverlayDismissBlocked()) return;
+      busy = true;
+      dialog.setAttribute("aria-busy", "true");
+      const error = dialog.querySelector("[role=alert]");
+      error.hidden = true;
+      try {
+        for (const draft of drafts) {
+          if (await draft[choice]?.() === false) throw new Error("请检查当前编辑，再尝试保存。");
+        }
+        await flushAllDataForTransfer();
+        finish(true);
+      } catch (failure) {
+        error.textContent = "未能完成当前编辑，请取消返回检查后重试。";
+        error.hidden = false;
+      } finally {
+        busy = false;
+        dialog.removeAttribute("aria-busy");
+      }
+    });
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+async function desktopReminderRunNavigation(key, target, navigate) {
+  if (desktopReminderNavigationPending) return;
+  if (key && desktopReminderLastNavigation?.key === key && performance.now() - desktopReminderLastNavigation.at < 500) return;
+  if (shellOverlayDismissBlocked() || state.knowledgeDraftPrompt || document.querySelector("[data-committing='true']")) {
+    shellToast("当前操作尚未完成，请稍后再打开提醒。");
+    return;
+  }
+  desktopReminderNavigationPending = true;
+  try {
+    const drafts = desktopReminderDrafts();
+    if (drafts.length && !await desktopReminderConfirmDrafts(drafts, target)) return;
+    if (shellOverlayDismissBlocked()) return;
+    if (navigate() && key) desktopReminderLastNavigation = { key, at: performance.now() };
+  } catch (error) {
+    console.error("Failed to navigate from a deadline reminder.", error);
+    shellToast("暂时无法定位到期提醒，请重试。");
+  } finally {
+    desktopReminderNavigationPending = false;
+  }
 }

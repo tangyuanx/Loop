@@ -1296,6 +1296,7 @@
   }
 
   window.addEventListener("click", (event) => {
+    if (desktopReminderControl(event.target)) return;
     const stamp = performance.now();
     if (event.detail > 0 && manage24SuppressGroupClick > stamp) {
       manage24SuppressGroupClick = 0;
@@ -1351,7 +1352,7 @@
   }, true);
 
   window.addEventListener("focusout", (event) => {
-    if (manage24Rendering) return;
+    if (manage24Rendering || desktopReminderGuardOpen()) return;
     if (event.target.id === "manage24-row-title" && manage24RowTitleSession) {
       manage24EndRowTitle({ cancel: false, fromBlur: true });
     }
@@ -1362,6 +1363,21 @@
       void manage24FinishGroupEdit(state.editingGroupId, { cancel: false });
     }
   });
+
+  globalThis.LoopManagementDrafts = () => {
+    const drafts = [];
+    for (const [session, finish] of [[manage24RowTitleSession, manage24EndRowTitle], [manage24TitleSession, manage24EndTitle]]) {
+      if (!session) continue;
+      drafts.push({ label: "任务标题", save: () => finish(), discard: () => finish({ cancel: true }) });
+    }
+    const group = state.editingGroupId;
+    if (group) drafts.push({
+      label: "分组名称",
+      ...(group === MANAGE24_NEW_GROUP ? {} : { save: () => manage24FinishGroupEdit(group) }),
+      discard: () => manage24FinishGroupEdit(group, { cancel: true }),
+    });
+    return drafts;
+  };
 
   window.addEventListener("input", (event) => {
     if (event.target.id === "manage24-row-title" && manage24RowTitleSession) {

@@ -6,6 +6,7 @@ const { createNotificationCapabilityReader } = require("./notification-capabilit
 const REMINDER_STATE_FILE = "deadline-reminders.json";
 const REMINDER_STATE_VERSION = 2;
 const REMINDER_SCAN_INTERVAL_MS = 60_000;
+const REMINDER_WINDOW_TIMEOUT_MS = 15_000;
 const DEADLINE_REMINDER_MINUTES = new Set([0, 5, 15, 30, 60, 120, 1440, 2880, 10080]);
 const DEFAULT_DEADLINE_REMINDER_MINUTES = 60;
 
@@ -20,6 +21,7 @@ function normalizeReminderTask(value) {
   if (!id || !Number.isFinite(deadline.getTime())) return null;
   return {
     id,
+    taskId: typeof raw.taskId === "string" && raw.taskId.trim() ? raw.taskId : id,
     title: String(raw.title || "未命名任务").trim().slice(0, 240) || "未命名任务",
     status: raw.status === "done" ? "done" : "active",
     priority: ["high", "medium", "low"].includes(raw.priority) ? raw.priority : "medium",
@@ -176,6 +178,8 @@ function createDeadlineReminderController({
   ipcMain,
   getMainWindow,
   ensureMainWindow,
+  hiddenUiTest = false,
+  windowTimeoutMs = REMINDER_WINDOW_TIMEOUT_MS,
   now = () => new Date(),
   appId = "",
   // Phase19: the real notification-permission probe (Electron exposes none).
@@ -186,6 +190,11 @@ function createDeadlineReminderController({
   let timer = null;
   let runQueue = Promise.resolve();
   const liveNotifications = new Set();
+  const readyContents = new WeakSet();
+  const loadedContents = new WeakSet();
+  const trackedContents = new WeakSet();
+  const readyWaiters = new Map();
+  const opening = new Set();
   // Phase19 surfaces: what was delivered (for the labelled content preview and
   // the reminder-status row) and the last failure (so a retry can be offered
   // without ever marking the offset as notified).
@@ -197,14 +206,95 @@ function createDeadlineReminderController({
   const userDataPath = () => app.getPath("userData");
   const isSupported = () => Boolean(Notification?.isSupported?.());
 
-  function focusMainWindow(taskId = "", openCalendar = false) {
-    const window = getMainWindow?.() || ensureMainWindow?.();
-    if (!window || window.isDestroyed?.()) return;
-    if (window.isMinimized?.()) window.restore?.();
-    window.show?.();
-    window.focus?.();
-    if (openCalendar) window.webContents?.send("deadline-reminders:open-calendar", undefined);
-    else window.webContents?.send("deadline-reminders:open-task", { taskId });
+  function currentMainWindow() {
+    const window = getMainWindow?.();
+    return window && !window.isDestroyed?.() && !window.webContents?.isDestroyed?.() ? window : null;
+  }
+
+  function trackRenderer(contents) {
+    if (trackedContents.has(contents)) return;
+    trackedContents.add(contents);
+    if (!contents.isLoadingMainFrame?.()) loadedContents.add(contents);
+    contents.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
+      if (isMainFrame && !isSameDocument) {
+        readyContents.delete(contents);
+        loadedContents.delete(contents);
+      }
+    });
+    contents.on("did-finish-load", () => {
+      loadedContents.add(contents);
+      readyWaiters.get(contents)?.forEach((check) => check());
+    });
+    contents.on("render-process-gone", () => readyContents.delete(contents));
+  }
+
+  function rendererCanReceive(contents) {
+    return readyContents.has(contents) && loadedContents.has(contents) && !contents.isDestroyed?.();
+  }
+
+  function waitForRenderer(contents) {
+    trackRenderer(contents);
+    // The renderer subscribes after loading the actual task data. A loaded
+    // document alone can still be waiting for workspace and recovery IPC.
+    if (rendererCanReceive(contents)) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const fail = () => finish(false);
+      const check = (cancel = false) => {
+        if (cancel || rendererCanReceive(contents)) finish(!cancel);
+      };
+      const failedLoad = (_event, code, _description, _url, mainFrame) => {
+        if (mainFrame && code !== -3) fail(); // A superseding navigation aborts the previous load.
+      };
+      function finish(ready) {
+        clearTimeout(timeout);
+        contents.removeListener("did-fail-load", failedLoad);
+        contents.removeListener("destroyed", fail);
+        contents.removeListener("render-process-gone", fail);
+        const waiters = readyWaiters.get(contents);
+        waiters?.delete(check);
+        if (!waiters?.size) readyWaiters.delete(contents);
+        resolve(ready);
+      }
+      const timeout = setTimeout(fail, windowTimeoutMs);
+      const waiters = readyWaiters.get(contents) || new Set();
+      waiters.add(check);
+      readyWaiters.set(contents, waiters);
+      contents.on("did-fail-load", failedLoad);
+      contents.once("destroyed", fail);
+      contents.once("render-process-gone", fail);
+      if (contents.isDestroyed?.()) fail();
+      else check();
+    });
+  }
+
+  async function focusMainWindow(reminder) {
+    if (opening.has(reminder.notificationId)) return;
+    opening.add(reminder.notificationId);
+    try {
+      let window = currentMainWindow() || ensureMainWindow?.();
+      // A destroyed window can be replaced while a notification is waiting.
+      for (let attempt = 0; attempt < 2 && window && !window.isDestroyed?.(); attempt++) {
+        const contents = window.webContents;
+        if (!contents) break;
+        const ready = await waitForRenderer(contents);
+        if (ready && currentMainWindow() === window && rendererCanReceive(contents)) {
+          if (!hiddenUiTest) {
+            if (window.isMinimized?.()) window.restore?.();
+            window.show?.();
+            window.focus?.();
+          }
+          contents.send("deadline-reminders:open-task", reminder);
+          return;
+        }
+        const replacement = currentMainWindow();
+        if (replacement === window && !ready) break;
+        window = replacement || (window.isDestroyed?.() ? ensureMainWindow?.() : null);
+      }
+    } catch (error) {
+      console.error("Failed to open task deadline reminder.", error);
+    } finally {
+      opening.delete(reminder.notificationId);
+    }
   }
 
   async function persist() {
@@ -212,20 +302,20 @@ function createDeadlineReminderController({
   }
 
   function broadcastState() {
-    const window = getMainWindow?.() || ensureMainWindow?.();
-    if (!window || window.isDestroyed?.() || !window.webContents) return;
+    const window = currentMainWindow();
+    if (!window?.webContents) return;
     window.webContents.send("deadline-reminders:state", getState());
   }
 
   async function evaluate() {
     lastRunAt = now().toISOString();
+    if (!isSupported()) return { supported: false, notified: 0, delivered: [], error: null, permission };
     permission = await capabilityReader.read().catch(() => ({ state: "unknown", source: "none", detail: "" }));
     if (permission.state === "blocked") {
       // The system holds a record that allows no notification style for Loop.
       // Reminders stay pending — nothing is marked as notified.
       return { supported: true, notified: 0, delivered: [], error: null, permission };
     }
-    if (!isSupported()) return { supported: false, notified: 0, delivered: [], error: null, permission };
     const at = now();
     const groups = deadlineReminderGroups(tasks, at, state);
 
@@ -234,15 +324,20 @@ function createDeadlineReminderController({
     let error = null;
     for (const group of groups) {
       const { stage, reminderMinutes, tasks: dueTasks } = group;
-      const copy = reminderCopy(stage, dueTasks, reminderMinutes);
+      const targets = [...new Map(dueTasks.map(({ taskId, id, title }) => {
+        const targetId = taskId || id;
+        return [targetId, { id: targetId, title }];
+      })).values()];
+      const copy = reminderCopy(stage, targets, reminderMinutes);
+      const reminder = {
+        notificationId: crypto.randomUUID(), stage, reminderMinutes, ...copy,
+        at: now().toISOString(), taskIds: targets.map((task) => task.id), tasks: targets,
+      };
       let notification;
       try {
         notification = new Notification({ title: copy.title, body: copy.body, silent: false });
         liveNotifications.add(notification);
-        notification.on?.("click", () => {
-          if (dueTasks.length === 1) focusMainWindow(dueTasks[0].id, false);
-          else focusMainWindow("", true);
-        });
+        notification.on?.("click", () => void focusMainWindow(reminder));
         notification.on?.("close", () => liveNotifications.delete(notification));
         notification.show();
       } catch (failure) {
@@ -258,7 +353,7 @@ function createDeadlineReminderController({
         state.tasks[task.id] = { deadlineAt: task.deadlineAt, notifiedMinutes: Array.from(new Set([...existing, reminderMinutes])) };
       });
       notified += dueTasks.length;
-      batch.push({ id: group.id, stage, reminderMinutes, title: copy.title, body: copy.body, at: now().toISOString(), tasks: dueTasks.map((task) => ({ id: task.id, title: task.title })) });
+      batch.push(reminder);
     }
     if (notified) {
       delivered = [...batch, ...delivered].slice(0, DELIVERED_LIMIT);
@@ -276,12 +371,17 @@ function createDeadlineReminderController({
     return runQueue;
   }
 
-  async function sync(value) {
-    tasks = normalizeReminderTasks(value);
-    const reconciled = reconcileDeadlineReminderState(tasks, state);
-    state = reconciled.state;
-    if (reconciled.changed) await persist();
-    return run();
+  function sync(value) {
+    const nextTasks = normalizeReminderTasks(value);
+    const apply = async () => {
+      tasks = nextTasks;
+      const reconciled = reconcileDeadlineReminderState(tasks, state);
+      state = reconciled.state;
+      if (reconciled.changed) await persist();
+      return evaluate();
+    };
+    runQueue = runQueue.then(apply, apply);
+    return runQueue;
   }
 
   /** Phase19: everything the reminder surfaces render from. */
@@ -293,7 +393,7 @@ function createDeadlineReminderController({
       capability,
       permission: { ...permission },
       pending: deadlineReminderGroups(tasks, now(), state).length,
-      delivered: delivered.map((entry) => ({ ...entry, tasks: entry.tasks.map((task) => ({ ...task })) })),
+      delivered: structuredClone(delivered),
       error: lastError ? { ...lastError } : null,
       lastRunAt,
     };
@@ -302,7 +402,7 @@ function createDeadlineReminderController({
   async function check() {
     // `state` is the cumulative picture the surfaces render; `outcome` is what
     // this particular scan did, which is what a content preview may show.
-    permission = await capabilityReader.read({ force: true }).catch(() => permission);
+    if (isSupported()) permission = await capabilityReader.read({ force: true }).catch(() => permission);
     const outcome = await run();
     return { state: getState(), outcome };
   }
@@ -311,6 +411,14 @@ function createDeadlineReminderController({
     ipcMain.handle("deadline-reminders:sync", (_event, value) => sync(value));
     ipcMain.handle("deadline-reminders:get-state", () => getState());
     ipcMain.handle("deadline-reminders:check", () => check());
+    ipcMain.handle("deadline-reminders:renderer-ready", (event) => {
+      const contents = currentMainWindow()?.webContents;
+      if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame) return false;
+      trackRenderer(contents);
+      readyContents.add(contents);
+      readyWaiters.get(contents)?.forEach((check) => check());
+      return true;
+    });
   }
 
   async function start({ schedule = true } = {}) {
@@ -325,6 +433,7 @@ function createDeadlineReminderController({
   async function stop() {
     if (timer) clearInterval(timer);
     timer = null;
+    for (const waiters of readyWaiters.values()) waiters.forEach((check) => check(true));
     await runQueue.catch(() => {});
     liveNotifications.clear();
     delivered = [];

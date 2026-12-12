@@ -58,18 +58,53 @@ body .work15-pill span {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
-body .work15-pill i {
-  width: 5px;
-  height: 5px;
+body :is(.work15-pill, .work15-phase.active) i {
+  position: relative;
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
   border-radius: 50%;
-  background: var(--workspace-muted);
+  color: var(--work15-phase-color, var(--workspace-muted));
+  background: currentColor;
 }
-body .work15-pill[data-phase-type="work"] i { background: var(--accent-position); }
-body .work15-pill[data-phase-type="growth"] i {
-  background: var(--status-done);
+body [data-phase-type="work"] { --work15-phase-color: var(--accent-position); }
+body [data-phase-type="growth"] { --work15-phase-color: var(--status-done); }
+body :is([data-phase-type="meeting"], [data-phase-type="break"]) { --work15-phase-color: var(--status-warn); }
+body :is(.work15-pill, .work15-phase.active):is([data-phase-type="work"], [data-phase-type="growth"], [data-phase-type="meeting"]) i::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  background: currentColor;
+  pointer-events: none;
+  animation: work15-phase-breathe 3s ease-in-out infinite;
 }
-body .work15-pill:is([data-phase-type="meeting"], [data-phase-type="break"]) i {
-  background: var(--status-warn);
+@keyframes work15-phase-breathe {
+  0% { transform: scale(.5); opacity: .30; }
+  65% { transform: scale(1); opacity: .08; }
+  100% { transform: scale(1); opacity: 0; }
+}
+body :is(.work15-pill, .work15-phase.active)[data-phase-type="break"] i::after {
+  content: "";
+  position: absolute;
+  inset: -2.5px;
+  border-radius: inherit;
+  background: currentColor;
+  pointer-events: none;
+  opacity: .16;
+}
+:root[data-reduced-settings-motion="true"] :is(.work15-pill, .work15-phase.active):is([data-phase-type="work"], [data-phase-type="growth"], [data-phase-type="meeting"]) i::after {
+  animation: none;
+  inset: -2.5px;
+  opacity: .22;
+}
+@media (prefers-reduced-motion: reduce) {
+  body :is(.work15-pill, .work15-phase.active):is([data-phase-type="work"], [data-phase-type="growth"], [data-phase-type="meeting"]) i::after {
+    animation: none;
+    inset: -2.5px;
+    opacity: .22;
+  }
 }
 
 /* ── Work & Growth Dialog ─────────────────────────────────────────────── */
@@ -167,26 +202,36 @@ body .work15-timeline {
   margin: 0 0 18px;
 }
 body .work15-timeline i {
-  background: var(--status-done);
-  opacity: 0.78;
+  background: var(--work15-phase-color, var(--workspace-line-strong));
+  opacity: .42;
 }
 body .work15-timeline i.break {
   background: var(--workspace-line-strong);
-  opacity: 0.55;
 }
-body .work15-timeline i.meeting {
-  background: var(--status-warn);
-  opacity: 0.85;
+body .work15-timeline:has(.is-cur) i:not(.is-cur) {
+  opacity: .32;
+}
+body .work15-timeline i.is-cur {
+  background: var(--work15-phase-color);
+  opacity: 1;
 }
 body .work15-phase {
   display: grid;
-  grid-template-columns: 96px minmax(0, 1fr) auto;
+  grid-template-columns: 6px 96px minmax(0, 1fr) auto;
+  align-items: center;
   gap: 10px;
   margin-block-end: 5px;
   padding: 8px 11px;
   font-size: var(--type-12);
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
+}
+body .work15-phase-dot {
+  width: 4px;
+  height: 4px;
+  margin-inline: auto;
+  border-radius: 50%;
+  background: var(--workspace-line-strong);
 }
 body .work15-phase:hover:not([disabled]) {
   background: var(--hover);

@@ -1322,11 +1322,12 @@ app.whenReady().then(async () => {
   todayWidgetController.registerIpc();
   deadlineReminderController = createDeadlineReminderController({
     app,
-    Notification,
+    Notification: hiddenUiTest ? undefined : Notification,
     ipcMain,
     appId: desktopIdentity?.appId || DESKTOP_APP_ID,
     getMainWindow: () => mainWindow,
     ensureMainWindow: createWindow,
+    hiddenUiTest,
   });
   deadlineReminderController.registerIpc();
   const fetch = (url, options) => net.fetch(url, options);
