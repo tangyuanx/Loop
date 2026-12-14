@@ -81,10 +81,4 @@ body[data-management24-enabled] .surface-popover.manage24-group-menu[role=menu]>
 .manage24-context-receipt button{margin-left:auto;color:var(--green);white-space:nowrap}
 .manage24-context-receipt button+button{margin-left:0}
 body[data-management24-enabled] .group-error{color:var(--orange)}
-body[data-management24-enabled] .nav-group-editor{flex-wrap:wrap}
-body[data-management24-enabled] .nav-group-editor input{flex:1}
-body[data-management24-enabled] .nav-group-editor{padding:4px 10px}
-body[data-management24-enabled] .nav-group-editor #group-title{height:26px;min-height:26px;padding:0;font-size:calc(13px * var(--font-scale,1));line-height:1.5;color:var(--text);background:transparent;border:0;border-bottom:1px solid var(--field22-focus,var(--green));border-radius:0;outline:none;box-shadow:none;caret-color:var(--green)}
-body[data-management24-enabled] .nav-group-editor #group-title:focus{background:transparent;border-color:var(--field22-focus,var(--green));box-shadow:none}
-body[data-management24-enabled] .nav-group-editor #group-title[aria-invalid=true]{border-color:var(--orange)}
 @media(prefers-reduced-motion:no-preference){.manage24-destination,.manage24-choice{transition:background-color 160ms ease-out,color 160ms ease-out}}

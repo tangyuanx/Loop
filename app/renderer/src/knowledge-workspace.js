@@ -84,7 +84,7 @@ function knowledgeSyncFocus() {
     button.setAttribute('aria-pressed', String(enabled));
     const label = enabled ? '退出全屏' : '全屏';
     button.querySelector('span').textContent = label;
-    button.title = label + ' · ' + (desktopPlatform === 'darwin' ? '⇧⌘F' : 'Ctrl+Shift+F');
+    button.title = label;
   }
 }
 function renderKnowledgeSplitActions() {
@@ -259,7 +259,7 @@ function knowledgeShowRowMenu(tab, trigger, point) {
   const { owned, ordered } = knowledgeCollection(owner), member = owned.includes(note);
   const id = escAttr(note.id);
   const menu = shellMountSurface(`<div class="surface-popover kn-split-menu" data-light-dismiss role="menu" aria-label="笔记操作">
-    <button type="button" class="button" role="menuitem" data-kn-row-action="rename">重命名 <small>双击</small></button>
+    <button type="button" class="button" role="menuitem" data-kn-row-action="rename">重命名 </button>
     ${ordered.length > 1 ? `<button type="button" class="button" role="menuitem" data-kn-split-note="${id}" data-side="left">在左侧分屏打开</button><button type="button" class="button" role="menuitem" data-kn-split-note="${id}" data-side="right">在右侧分屏对比</button>` : ''}
     <button type="button" class="button" role="menuitem" data-kn-row-action="copy-path">复制相对路径</button>
     ${note.knowledgeNote.filePath && desktopKnowledgeFile?.reveal ? '<button type="button" class="button" role="menuitem" data-kn-row-action="reveal-file">打开所在文件夹</button>' : ''}
@@ -1208,7 +1208,6 @@ function knowledgeSavePresentation(task) {
   return {
     ...knowledgeReceiptState(task),
     destination:bound?'file':'loop',
-    shortcut:`⌘ / Ctrl + S ${bound?'保存到文件':'选择位置并保存'}`,
     menuLabel:bound?'保存到文件':'保存…',
   };
 }
@@ -1254,7 +1253,7 @@ function knowledgeUpdateChrome(task) {
   const receipt = knowledgeReceipt(task), target = pane.querySelector('[data-kn-receipt]');
   if (target) {target.textContent = receipt.text;target.dataset.state=receipt.state;target.title=knowledgeSaveStatus(task)?.error||receipt.text;target.hidden=receipt.state!=='conflict' && (receipt.state!=='failed' || (localSaveOutcome==='failed' && !knowledgeSaveStatus(task)?.error && !state.knowledgeFileIssues?.[task.knowledgeNote.noteId]));}
   const saveButton = pane.querySelector('[data-note-save]');
-  if (saveButton) {saveButton.hidden=receipt.state==='saved';saveButton.disabled=knowledgeFileWriteBusy.has(task.id); saveButton.title=receipt.shortcut;saveButton.innerHTML=shellIcon('check')+(knowledgeFileWriteBusy.has(task.id)?'保存中…':'保存');}
+  if (saveButton) {saveButton.hidden=receipt.state==='saved';saveButton.disabled=knowledgeFileWriteBusy.has(task.id); saveButton.innerHTML=shellIcon('check')+(knowledgeFileWriteBusy.has(task.id)?'保存中…':'保存到文件');}
   const menuSave=document.querySelector(`[data-knowledge-save-label][data-task-id="${CSS.escape(task.id)}"]`);
   if(menuSave){menuSave.textContent=receipt.menuLabel;menuSave.disabled=knowledgeFileWriteBusy.has(task.id);}
   pane.querySelector('[data-note-recovery]')?.remove();
@@ -1609,7 +1608,7 @@ function knowledgeShowSwitcher(trigger, candidates = null, anchor = '') {
     <div class="kn-quick-head"><label class="kn-switcher-search">${shellIcon('search')}<input id="kn-switcher-query" type="search" placeholder="搜索笔记…" aria-label="搜索笔记" aria-controls="kn-switcher-list" aria-expanded="true" role="combobox" autocomplete="off" spellcheck="false" autofocus><span data-kn-results></span></label></div>
     <div id="kn-switcher-list" class="kn-quick-list" role="listbox" aria-label="笔记列表"></div>
     <p class="knowledge-membership-error" data-kn-membership-status role="alert" hidden></p>
-    <div class="kn-quick-foot"><span>↑↓ 选择 · ↵ 打开 · Esc 关闭</span>${renderKnowledgeNew()}</div>
+    <div class="kn-quick-foot">${renderKnowledgeNew()}</div>
   </section>`, origin, 348);
   if (!surface) return;
   surface.dataset.returnFocus = returnFocus;
@@ -1795,7 +1794,7 @@ function knowledgeRename(task,trigger,documentTitle = Boolean(trigger?.dataset.k
   let surface,error;
   if(tab){
     surface=document.createElement('div');surface.className='kn-inline-rename';
-    surface.innerHTML=input+`<button type="button" id="kn-rename-commit" aria-label="保存名称" title="保存名称（Enter）">${shellIcon('check')}</button>`;
+    surface.innerHTML=input+`<button type="button" id="kn-rename-commit" aria-label="保存名称" title="保存名称">${shellIcon('check')}</button>`;
     tab.after(surface);tab.parentElement.toggleAttribute('data-renaming',true);
     const host=document.querySelector('.kn-documents') || knowledgePane(task.id)?.querySelector('.knowledge-note-surface');
     host?.insertAdjacentHTML('beforeend',message);
@@ -1920,7 +1919,7 @@ function knowledgeTableMenu({widget,row=0,column=0,cellSelection=null,scope='tab
   const rowCount=table.rows.length-2,columnCount=table.rows[0].length;
   const caption=scope==='row'?(row===0?'表头行':`第 ${row} 行`):scope==='column'?`第 ${column+1} 列`:`${rowCount} 行 · ${columnCount} 列`;
   const cell=editor.tableCellAt(widget,row,column);
-  const item=(operation,label,{disabled=false,value,checked,shortcut=''}={})=>`<button type="button" role="${checked===undefined?'menuitem':'menuitemradio'}" ${checked===undefined?'':`aria-checked="${checked}"`} data-table-command="${operation}" ${value===undefined?'':`data-value="${escAttr(String(value))}"`} ${disabled?'disabled':''}><span>${label}</span>${shortcut?`<kbd>${shortcut}</kbd>`:''}</button>`;
+  const item=(operation,label,{disabled=false,value,checked}={})=>`<button type="button" role="${checked===undefined?'menuitem':'menuitemradio'}" ${checked===undefined?'':`aria-checked="${checked}"`} data-table-command="${operation}" ${value===undefined?'':`data-value="${escAttr(String(value))}"`} ${disabled?'disabled':''}><span>${label}</span></button>`;
   const divider='<div class="menu-divider" role="separator"></div>';
   const align=table.rows[1][column]||'---',alignment=/^:.*:$/.test(align)?'center':/:$/.test(align)?'right':'left';
   const rowItems=()=>(row>0?item('row-fit','最合适的行高')+divider:'')+item('row-before','上方插入行')+item('row-add','下方插入行')+item('row-duplicate','复制一行',{disabled:row===0})+divider+

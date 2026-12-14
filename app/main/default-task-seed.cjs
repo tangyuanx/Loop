@@ -3,7 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { readTaskPackage } = require('./task-share-format.cjs');
 const { assertAssetTypes, remapImportedContent } = require('./task-share-content.cjs');
-const { ASSET_DIRECTORY, stageImportedAssets } = require('./task-share-assets.cjs');
+const { stageImportedAssets } = require('./task-share-assets.cjs');
 const { prepareImport } = require('./task-share-import-model.cjs');
 
 const exampleFile = 'loop-onboarding.looptask';
@@ -62,30 +62,8 @@ async function appendExample({ userDataPath, appPath, data, write, groupId, now 
   }
 }
 
-async function seedFreshWorkspaceIfNeeded({ userDataPath, appPath, verifyTaskWorkspace, writeTaskData, now }) {
-  const existing = await verifyTaskWorkspace(userDataPath);
-  if (existing) return { seeded: false, reason: 'existing-workspace' };
-  try {
-    await appendExample({
-      userDataPath, appPath, now, groupId: inboxId,
-      data: {
-        taskGroups: [{ id: inboxId, title: '默认', order: 1 }],
-        activeGroupId: 'group_all',
-        taskFilter: 'active',
-      },
-      write: data => writeTaskData(userDataPath, data),
-    });
-    return { seeded: true };
-  } catch (error) {
-    // A failed first write must leave an empty profile retryable. Only remove
-    // the asset root when it is empty after aborting this import.
-    await fs.rmdir(path.join(userDataPath, ASSET_DIRECTORY)).catch(() => {});
-    throw error;
-  }
-}
-
 async function importDefaultExampleTask({ userDataPath, appPath, store, revision, groupId, now }) {
   return store.append(revision, (data, write) => appendExample({ userDataPath, appPath, data, write, groupId, now }));
 }
 
-module.exports = { readBundledExamplePackage, seedFreshWorkspaceIfNeeded, importDefaultExampleTask };
+module.exports = { readBundledExamplePackage, importDefaultExampleTask };

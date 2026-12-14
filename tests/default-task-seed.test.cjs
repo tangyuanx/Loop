@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { seedFreshWorkspaceIfNeeded, importDefaultExampleTask } = require('../app/main/default-task-seed.cjs');
+const { importDefaultExampleTask } = require('../app/main/default-task-seed.cjs');
 const { readTaskData, verifyTaskWorkspace, writeTaskData } = require('../app/main/storage.cjs');
 const { managedAsset } = require('../app/main/task-share-assets.cjs');
 const { taskShareStore } = require('../app/main/task-share-store.cjs');
@@ -15,17 +15,25 @@ const pathToData = profile => path.join(profile, 'task-data.json');
 async function fixture(t) {
   const userDataPath = await fs.mkdtemp(path.join(os.tmpdir(), 'loop-example-test-'));
   t.after(() => fs.rm(userDataPath, { force: true, recursive: true }));
-  return { userDataPath, appPath, now, verifyTaskWorkspace, writeTaskData };
+  return { userDataPath, appPath, now };
 }
 
 function allNodes(nodes) {
   return nodes.flatMap(node => [node, ...allNodes(node.children)]);
 }
 
-test('a fresh workspace gets the complete example once, even if the user deletes it', async t => {
+function exampleStore(userDataPath, write = data => writeTaskData(userDataPath, data)) {
+  return taskShareStore({ read: () => readTaskData(userDataPath), write, assertWritable() {} });
+}
+
+test('an explicit import in an empty workspace stores the complete example', async t => {
   const profile = await fixture(t);
   const { userDataPath } = profile;
-  assert.deepEqual(await seedFreshWorkspaceIfNeeded(profile), { seeded: true });
+  await writeTaskData(userDataPath, {
+    tasks: [], taskGroups: [{ id: 'group_inbox', title: '默认' }], activeGroupId: 'group_all', taskFilter: 'active',
+  });
+  const result = await importDefaultExampleTask({ ...profile, store: exampleStore(userDataPath), revision: 0 });
+  assert.equal(result.success, true);
   const data = await readTaskData(userDataPath);
   assert.equal(data.onboardingSeeded, true);
   assert.equal(data.tasks.length, 1);
@@ -60,31 +68,35 @@ test('a fresh workspace gets the complete example once, even if the user deletes
   for (const asset of example.sharedAssets) {
     assert.ok(await managedAsset(userDataPath, data, asset.id, asset.owners[0]));
   }
-  assert.equal((await seedFreshWorkspaceIfNeeded(profile)).seeded, false);
-  await writeTaskData(userDataPath, { ...data, tasks: [], knowledgeDocuments: [] });
-  assert.equal((await seedFreshWorkspaceIfNeeded(profile)).seeded, false);
-  assert.deepEqual((await readTaskData(userDataPath)).tasks, []);
 });
 
-test('pre-existing empty workspaces and missing databases are never seeded', async t => {
+test('startup verification preserves existing empty data and detects a missing database', async t => {
   const profile = await fixture(t);
   const { userDataPath } = profile;
   const database = pathToData(userDataPath);
   const original = '{"version":2,"tasks":[]}\n';
   await fs.writeFile(database, original);
-  assert.equal((await seedFreshWorkspaceIfNeeded(profile)).seeded, false);
+  assert.ok(await verifyTaskWorkspace(userDataPath));
   assert.equal(await fs.readFile(database, 'utf8'), original);
   await fs.rm(database);
-  await assert.rejects(seedFreshWorkspaceIfNeeded(profile), { code: 'MISSING_TASK_DATA' });
+  await assert.rejects(verifyTaskWorkspace(userDataPath), { code: 'MISSING_TASK_DATA' });
   await assert.rejects(fs.access(database), { code: 'ENOENT' });
 });
 
 test('a failed first write rolls back staged attachments and can retry', async t => {
   const profile = await fixture(t);
   const error = new Error('first write failed');
-  await assert.rejects(seedFreshWorkspaceIfNeeded({ ...profile, writeTaskData: async () => { throw error; } }), error);
-  assert.deepEqual(await fs.readdir(profile.userDataPath), []);
-  assert.equal((await seedFreshWorkspaceIfNeeded(profile)).seeded, true);
+  let fail = true;
+  const store = exampleStore(profile.userDataPath, data => {
+    if (fail) throw error;
+    return writeTaskData(profile.userDataPath, data);
+  });
+  await assert.rejects(importDefaultExampleTask({ ...profile, store, revision: 0 }), error);
+  assert.equal(await readTaskData(profile.userDataPath), null);
+  const files = await fs.readdir(profile.userDataPath, { recursive: true });
+  assert.ok(files.every(file => !/\.(png|svg|pdf|md|json)$/.test(file)), files.join(', '));
+  fail = false;
+  assert.equal((await importDefaultExampleTask({ ...profile, store, revision: 0 })).success, true);
 });
 
 test('manual imports keep existing records and give each copy independent tabs and assets', async t => {

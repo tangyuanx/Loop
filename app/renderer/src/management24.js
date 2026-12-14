@@ -140,12 +140,8 @@
     if (typeof shellCloseOverlay === "function") shellCloseOverlay({ restoreFocus: false });
   }
 
-  /**
-   * The Demo's mount(): close whatever is open, place the surface next to the
-   * trigger (or at the pointer for a context menu) and keep it inside the
-   * viewport. `width` is the panel's own width from the frozen sheet.
-   */
-  function manage24Mount(markup, { trigger = null, width = 0, point = null, returnFocus = "" } = {}) {
+  /** Place the action surface next to its control and inside the viewport. */
+  function manage24Mount(markup, { trigger = null, width = 0, returnFocus = "" } = {}) {
     manage24CloseSurface();
     const host = trigger
       || manage24Node('[data-action="open-task-menu"]')
@@ -154,10 +150,7 @@
     const rect = host?.getBoundingClientRect?.() || { left: 12, bottom: 48, width: 40 };
     const surface = shellMountSurface(markup, host, width || 320);
     if (!surface) return null;
-    if (point) {
-      surface.style.left = `${Math.max(12, Math.min(point.x, window.innerWidth - surface.offsetWidth - 12))}px`;
-      surface.style.top = `${Math.max(12, Math.min(point.y, window.innerHeight - surface.offsetHeight - 12))}px`;
-    } else if (width) {
+    if (width) {
       surface.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`;
       surface.style.top = `${Math.max(12, Math.min(rect.bottom + 7, window.innerHeight - 48 - surface.offsetHeight))}px`;
     }
@@ -255,23 +248,23 @@
       const active = shellRoute() === "tasks" && state.activeGroupId === group.id;
       return `
         <div class="group-nav-row" data-group-row="${manage24Attr(group.id)}">
-          <button class="nav-button ${active ? "active" : ""}" type="button" data-action="select-nav-group" data-group-id="${manage24Attr(group.id)}" title="${manage24Attr(group.title)}" aria-label="分组：${manage24Attr(group.title)}" aria-haspopup="dialog" aria-current="${active ? "page" : "false"}">
+          <button class="nav-button ${active ? "active" : ""}" type="button" data-action="select-nav-group" data-group-id="${manage24Attr(group.id)}" title="${manage24Attr(group.title)}" aria-label="分组：${manage24Attr(group.title)}" aria-haspopup="menu" aria-current="${active ? "page" : "false"}">
             <i class="grp-slot" aria-hidden="true"><i class="grp-dot"></i><i class="grp-grip"></i></i><span>${manage24Esc(group.title)}</span><span class="count">${shellGroupOpenCount(group.id)}</span>
           </button>
-          <button class="icon-button group-nav-menu" type="button" data-manage24="group-menu" data-group-id="${manage24Attr(group.id)}" aria-label="${manage24Attr(group.title)} 分组操作" aria-haspopup="dialog">${shellIcon("moreHorizontal")}</button>
+          <button class="icon-button group-nav-menu" type="button" data-manage24="group-menu" data-group-id="${manage24Attr(group.id)}" aria-label="${manage24Attr(group.title)} 分组操作" aria-haspopup="menu" aria-expanded="false">${shellIcon("moreHorizontal")}</button>
         </div>`;
     }).join("");
     const ungroupedActive = shellRoute() === "tasks" && state.activeGroupId === UNGROUPED_TASKS_GROUP_ID;
     const ungrouped = `
       <div class="group-nav-row">
-        <button class="nav-button ${ungroupedActive ? "active" : ""}" type="button" data-action="select-nav-group" data-group-id="${manage24Attr(UNGROUPED_TASKS_GROUP_ID)}" title="未分组" aria-label="未分组" aria-current="${ungroupedActive ? "page" : "false"}">
+        <button class="nav-button ${ungroupedActive ? "active" : ""}" type="button" data-action="select-nav-group" data-group-id="${manage24Attr(UNGROUPED_TASKS_GROUP_ID)}" title="未分组" aria-label="未分组" aria-haspopup="menu" aria-current="${ungroupedActive ? "page" : "false"}">
           <i class="grp-slot" aria-hidden="true"><i class="grp-dot none"></i></i><span>未分组</span><span class="count">${shellGroupOpenCount(UNGROUPED_TASKS_GROUP_ID)}</span>
         </button>
       </div>`;
     const trashCount = Array.isArray(state.recentlyDeleted) ? state.recentlyDeleted.length : 0;
     const trashBtn = `<div class="nav-trash-slot"><button class="nav-button ${state.trashOpen ? "active" : ""}" type="button" data-recovery26="open" title="最近删除" aria-label="最近删除" aria-current="${state.trashOpen ? "page" : "false"}">${shellIcon("trash")}<span>最近删除</span><span class="count">${trashCount}</span></button></div>`;
     return `
-      <div class="nav-groups" data-context="task-list">
+      <div class="nav-groups" data-group-context>
         <div class="nav-section-heading">
           <span>分组</span>
           <span class="manage24-heading-actions"><button class="icon-button" type="button" data-action="add-group" aria-label="新建分组" title="新建分组">${shellIcon("plus")}</button></span>
@@ -636,65 +629,41 @@
   // 3. Group settings and ordering
   // ============================================================
 
-  function manage24ShowGroupMenu(groupId, trigger) {
-    const group = manage24Group(groupId);
-    if (!group) return;
-    const selector = `.navigation [data-group-row="${escSelectorValue(groupId)}"]`;
-    const row = manage24Node(selector);
-    const fromMenu = trigger?.matches(".group-nav-menu");
-    const returnFocus = `${selector} ${fromMenu ? ".group-nav-menu" : ".nav-button"}`;
-    const bounds = row?.getBoundingClientRect();
+  function manage24OpenGroupMenu(trigger, point) {
+    if (!trigger || shellOverlayIsOpen()) return;
+    const bounds = trigger.getBoundingClientRect();
+    taskContextMenuReturnFocus = trigger;
+    state.contextMenu = {
+      kind: "nav-groups",
+      groupId: trigger.dataset.groupId || "",
+      x: point?.clientX ?? bounds.left,
+      y: point?.clientY ?? bounds.bottom,
+    };
+    syncContextMenuRoot();
+    manage24Node(".nav-group-context-menu [role='menuitem']")?.focus({ preventScroll: true });
+  }
+
+  function manage24CanDeleteGroup(groupId) {
+    return groupId !== defaultTaskGroup.id && Boolean(manage24Group(groupId));
+  }
+
+  function manage24GroupMenuMarkup(menu) {
+    const item = (action, label, icon, { disabled = false, danger = false } = {}) =>
+      `<button type="button" role="menuitem" data-group-command="${action}" ${disabled ? "disabled" : ""}${danger ? ' class="danger"' : ""}>${icon}<span>${label}</span></button>`;
+    const group = manage24Group(menu.groupId);
     const groups = manage24SortedGroups();
     const index = groups.indexOf(group);
-    const count = manage24ImpactCounts(groupId);
-    const active = manage24TaskCounts(groupId).tasks;
-    const surface = manage24Mount(`<section class="surface-popover grp-pop" role="dialog" aria-label="分组设置" data-light-dismiss>
-      <header class="grp-pop-head"><h2>分组设置</h2><span>${active}/${count.tasks} 任务${count.notes ? ` · ${count.notes} 速记` : ""}</span></header>
-      <form id="manage24-group-settings-name" novalidate>
-        <label for="manage24-settings-title">分组名称</label>
-        <div class="grp-pop-name"><input id="manage24-settings-title" required maxlength="24" value="${manage24Attr(group.title)}" aria-describedby="manage24-settings-error">
-        <button type="submit" class="button">保存</button></div>
-        <p class="manage24-error" id="manage24-settings-error" role="status" hidden></p>
-      </form>
-      <div class="grp-pop-order"><span>显示顺序</span><div>
-        <button type="button" class="button" data-manage24="group-up" data-group-id="${manage24Attr(groupId)}" ${index === 0 ? "disabled" : ""}>上移</button>
-        <button type="button" class="button" data-manage24="group-down" data-group-id="${manage24Attr(groupId)}" ${index === groups.length - 1 ? "disabled" : ""}>下移</button>
-      </div><small>也可在左侧长按分组或拖动手柄直接排序</small></div>
-      <div class="grp-pop-actions">
-        <button type="button" data-manage24="group-create-task" data-group-id="${manage24Attr(groupId)}">${shellIcon("plus")}在此分组新建任务</button>
-        <button type="button" class="danger-action" data-manage24="group-delete" data-group-id="${manage24Attr(groupId)}">${manage24Icon("remove")}删除分组…</button>
-      </div>
-    </section>`, { trigger, width: 276, point: bounds ? { x: bounds.right + 6, y: bounds.top } : null, returnFocus });
-    if (!surface) return;
-    surface.addEventListener("click", event => event.stopPropagation());
-    const form = surface.querySelector("form");
-    const input = form.querySelector("input");
-    const submit = form.querySelector('button[type="submit"]');
-    const session = { id: groupId, model: group, error: "", saving: false };
-    const feedback = () => manage24NameFeedback(session, input.id, "manage24-settings-error");
-    input.oninput = () => { session.error = ""; feedback(); };
-    form.onkeydown = event => {
-      if (!event.isComposing && event.keyCode !== 229) return;
-      if (event.key === "Enter") shellIgnoreImplicitSubmit(form);
-      event.stopPropagation();
-    };
-    form.onsubmit = async event => {
-      event.preventDefault();
-      if (session.saving || shellSuppressImplicitSubmit.has(form)) return;
-      const value = input.value.trim();
-      session.error = manage24GroupNameIssue(value, groupId);
-      feedback();
-      if (session.error || value === group.title) return;
-      input.readOnly = submit.disabled = true;
-      const saved = await manage24PersistName(session, value, manage24Group);
-      input.readOnly = submit.disabled = false;
-      if (saved) {
-        render();
-        manage24Receipt("分组名称已修改");
-      }
-      if (surface.isConnected) { feedback(); input.focus({ preventScroll: true }); }
-    };
+    return `<div class="context-menu nav-group-context-menu" role="menu" aria-label="分组操作">
+      ${item("new", "新建分组", shellIcon("plus"))}
+      ${group ? `<hr role="separator">
+        ${item("rename", "重命名", manage24Icon("edit"))}
+        ${item("up", "上移", shellIcon("down"), { disabled: manage24OrderBusy || index === 0 })}
+        ${item("down", "下移", shellIcon("down"), { disabled: manage24OrderBusy || index === groups.length - 1 })}
+        <hr role="separator">
+        ${item("delete", "删除分组…", manage24Icon("remove"), { disabled: !manage24CanDeleteGroup(group.id), danger: true })}` : ""}
+    </div>`;
   }
+  globalThis.renderNavGroupContextMenu = manage24GroupMenuMarkup;
 
   async function manage24SaveGroupOrder(groups) {
     const original = state.taskGroups;
@@ -713,7 +682,7 @@
     return saved;
   }
 
-  async function manage24MoveGroup(groupId, delta, { reopen = false, settings = null } = {}) {
+  async function manage24MoveGroup(groupId, delta, { reopen = false } = {}) {
     if (manage24OrderBusy) return false;
     const groups = manage24SortedGroups();
     const index = groups.findIndex(group => group.id === groupId);
@@ -728,8 +697,6 @@
     if (!saved) return false;
     if (reopen && manage24Node(".manage24-organizer")) {
       manage24Organize(null, groupId);
-    } else if (settings?.isConnected) {
-      manage24ShowGroupMenu(groupId, manage24Node(settings.dataset.returnFocus));
     }
     manage24Receipt("已调整分组顺序", "undo-group-order", "撤销");
     manage24OrderUndo = { previous, applied: groups.map(group => group.id) };
@@ -828,7 +795,7 @@
   function manage24OrganizerRowMarkup(group, index, total) {
     const counts = manage24TaskCounts(group.id);
     const growth = manage24GrowthSourceId() === group.id;
-    return `<div class="manage24-organizer-row">${shellIcon("folder")}<div class="manage24-group-copy"><button type="button" data-manage24="group-open" data-group-id="${manage24Attr(group.id)}" title="${manage24Attr(group.title)}">${manage24Esc(group.title)}</button><small>${counts.tasks} 个未完成任务 · ${counts.notes} 条速记${growth ? ' · <span class="manage24-source">成长来源</span>' : ""}</small></div><div class="manage24-row-actions"><button class="icon-button manage24-up" type="button" data-manage24="group-up" data-group-id="${manage24Attr(group.id)}" aria-label="上移${manage24Attr(group.title)}" ${index === 0 ? "disabled" : ""}>${manage24Icon("up")}</button><button class="icon-button manage24-down" type="button" data-manage24="group-down" data-group-id="${manage24Attr(group.id)}" aria-label="下移${manage24Attr(group.title)}" ${index === total - 1 ? "disabled" : ""}>${manage24Icon("down")}</button><button class="icon-button" type="button" data-manage24="group-rename" data-group-id="${manage24Attr(group.id)}" aria-label="重命名${manage24Attr(group.title)}">${manage24Icon("edit")}</button><button class="icon-button" type="button" data-manage24="group-delete" data-group-id="${manage24Attr(group.id)}" aria-label="删除${manage24Attr(group.title)}">${manage24Icon("remove")}</button></div></div>`;
+    return `<div class="manage24-organizer-row">${shellIcon("folder")}<div class="manage24-group-copy"><button type="button" data-manage24="group-open" data-group-id="${manage24Attr(group.id)}" title="${manage24Attr(group.title)}">${manage24Esc(group.title)}</button><small>${counts.tasks} 个未完成任务 · ${counts.notes} 条速记${growth ? ' · <span class="manage24-source">成长来源</span>' : ""}</small></div><div class="manage24-row-actions"><button class="icon-button manage24-up" type="button" data-manage24="group-up" data-group-id="${manage24Attr(group.id)}" aria-label="上移${manage24Attr(group.title)}" ${index === 0 ? "disabled" : ""}>${manage24Icon("up")}</button><button class="icon-button manage24-down" type="button" data-manage24="group-down" data-group-id="${manage24Attr(group.id)}" aria-label="下移${manage24Attr(group.title)}" ${index === total - 1 ? "disabled" : ""}>${manage24Icon("down")}</button><button class="icon-button" type="button" data-manage24="group-rename" data-group-id="${manage24Attr(group.id)}" aria-label="重命名${manage24Attr(group.title)}">${manage24Icon("edit")}</button><button class="icon-button" type="button" data-manage24="group-delete" data-group-id="${manage24Attr(group.id)}" aria-label="删除${manage24Attr(group.title)}" ${manage24CanDeleteGroup(group.id) ? "" : "disabled"}>${manage24Icon("remove")}</button></div></div>`;
   }
 
   function manage24DrawOrganizer() {
@@ -1146,7 +1113,7 @@
   }
 
   function manage24ShowDeleteGroup(groupId, trigger) {
-    if (!manage24Group(groupId) || manage24DeleteBusy) return;
+    if (!manage24CanDeleteGroup(groupId) || manage24DeleteBusy) return;
     state.contextMenu = null;
     manage24DeleteDraft = { groupId, remove: false, replacement: "" };
     const impact = manage24ImpactCounts(groupId);
@@ -1340,16 +1307,16 @@
   }, true);
 
   window.addEventListener("contextmenu", (event) => {
-    const row = event.target.closest?.(".nav-groups .group-nav-row [data-action='select-nav-group']");
-    const groupId = row?.dataset.groupId;
-    if (!groupId || groupId === UNGROUPED_TASKS_GROUP_ID || !manage24Group(groupId)) return;
+    const nav = event.target.closest?.("[data-group-context]");
+    if (!nav || event.target.closest("input, textarea, select, [contenteditable], .nav-trash-slot")) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     manage24LastRowTitle = null;
-    // A right-click never changes the current list.
-    if (manage24Node("#overlay")?.firstElementChild) { manage24CloseSurface(); return; }
-    if (state.contextMenu) { state.contextMenu = null; render(); return; }
-    manage24ShowGroupMenu(groupId, row);
+    const row = event.target.closest(".group-nav-row");
+    const trigger = event.target.closest(".group-nav-menu") || row?.querySelector(".nav-button")
+      || nav.querySelector('[data-action="add-group"]');
+    // Inspecting another group leaves the current task and list alone.
+    manage24OpenGroupMenu(trigger, event);
   }, true);
 
   window.addEventListener("focusout", (event) => {
@@ -1473,13 +1440,13 @@
       return;
     }
 
-    const groupRow = event.target.closest?.(".nav-groups .group-nav-row [data-action='select-nav-group']");
+    const groupRow = event.target.closest?.("[data-group-context] :is([data-action='select-nav-group'], [data-action='add-group'], .group-nav-menu)");
     const groupId = groupRow?.dataset.groupId;
-    const editableGroup = Boolean(groupId && groupId !== UNGROUPED_TASKS_GROUP_ID && manage24Group(groupId));
-    if (editableGroup && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
+    const editableGroup = Boolean(manage24Group(groupId));
+    if (groupRow && (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      manage24ShowGroupMenu(groupId, groupRow);
+      manage24OpenGroupMenu(groupRow);
       return;
     }
     if (event.key === "F2") {
@@ -1547,6 +1514,19 @@
 
   /** The overlay's own controls: one vocabulary, one place. */
   window.addEventListener("click", (event) => {
+    const command = event.target.closest?.(".nav-group-context-menu [data-group-command]");
+    if (command && state.contextMenu?.kind === "nav-groups") {
+      event.stopImmediatePropagation();
+      const { groupId } = state.contextMenu;
+      const trigger = taskContextMenuReturnFocus;
+      const operation = command.dataset.groupCommand;
+      closeContextMenu(operation !== "new" && operation !== "rename");
+      if (operation === "new") manage24StartNewGroup();
+      if (operation === "rename") manage24StartGroupEdit(groupId);
+      if (operation === "up" || operation === "down") void manage24MoveGroup(groupId, operation === "up" ? -1 : 1);
+      if (operation === "delete") manage24ShowDeleteGroup(groupId, trigger);
+      return;
+    }
     const add = event.target.closest?.('.nav-groups [data-action="add-group"]');
     if (add) {
       event.preventDefault();
@@ -1561,8 +1541,8 @@
     if (action === "group-menu") {
       event.preventDefault();
       event.stopPropagation();
-      if (manage24Node(".grp-pop")) shellCloseOverlay();
-      else manage24ShowGroupMenu(button.dataset.groupId, button);
+      if (state.contextMenu?.kind === "nav-groups" && taskContextMenuReturnFocus === button) closeContextMenu(true);
+      else manage24OpenGroupMenu(button);
       return;
     }
     if (action === "task-move-menu") {
@@ -1635,20 +1615,13 @@
     if (action === "group-up" || action === "group-down") {
       const inside = Boolean(button.closest(".manage24-organizer"));
       const groupId = button.dataset.groupId;
-      void manage24MoveGroup(groupId, action === "group-up" ? -1 : 1, { reopen: inside, settings: button.closest(".grp-pop") });
+      void manage24MoveGroup(groupId, action === "group-up" ? -1 : 1, { reopen: inside });
       return;
     }
     if (action === "group-rename") {
       const groupId = button.dataset.groupId;
       manage24CloseSurface();
       manage24StartGroupEdit(groupId);
-      return;
-    }
-    if (action === "group-create-task") {
-      const groupId = button.dataset.groupId;
-      const returnFocus = manage24Node(".grp-pop")?.dataset.returnFocus;
-      manage24CloseSurface();
-      shellOpenCreateDialog({ groupId, returnFocus });
       return;
     }
     if (action === "group-delete") {

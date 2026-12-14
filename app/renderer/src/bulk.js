@@ -70,9 +70,9 @@ function shellBulkFooter() {
   const count = shellBulk.ids.size;
   const all = visible.length > 0 && visible.length === count;
   return `<div class="batch-top">
-      <b role="status" aria-live="polite">${count ? `已选 ${count} 项` : "点击或 Shift 连选任务"}</b>
+      <b role="status" aria-live="polite">${count ? `已选 ${count} 项` : "未选择任务"}</b>
       <button class="batch-link" type="button" data-bulk-action="all" ${visible.length ? "" : "disabled"}>${all ? "取消全选" : "全选列表"}</button>
-      <button class="icon-button" type="button" data-bulk-action="exit" aria-label="退出多选" title="退出多选（Esc）">${shellIcon("close")}</button>
+      <button class="icon-button" type="button" data-bulk-action="exit" aria-label="退出多选" title="退出多选">${shellIcon("close")}</button>
     </div>
     <div class="batch-acts">
       ${shellBulkAction("complete", `${shellIcon("check")}完成`, count ? "" : "disabled")}

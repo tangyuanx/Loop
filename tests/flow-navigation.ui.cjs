@@ -249,7 +249,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await p.evaluate(()=>{state.activeTaskId='empty';state.selectedNodeId='';render();});await settle();
     assert.equal(await p.evaluate(()=>state.flowFocusBranchNodeId),'');
     assert.equal(await bar.count(),0,'an empty flow leaves the path bar hidden');
-    await p.getByRole('button',{name:'添加第一个节点',exact:true}).click();
+    await p.getByRole('button',{name:'添加节点',exact:true}).click();
     const firstDraft=p.locator('[data-shell-node-draft]');
     assert.equal(await bar.count(),0,'an unsaved first node leaves the path bar hidden');
     await firstDraft.fill('新的起点');

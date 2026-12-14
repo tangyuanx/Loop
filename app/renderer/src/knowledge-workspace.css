@@ -428,7 +428,7 @@ body .knowledge-note-actions .kn-find-field {
 .kn-switcher-search { display: flex; align-items: center; gap: 6px; min-width: 0; height: 30px; margin: 0; padding: 0 7px; border-radius: 5px; color: var(--secondary); }
 .kn-switcher-search > input { width: 0; min-width: 0; flex: 1; padding: 0; font: inherit; font-size: var(--type-12); }
 .kn-quick-list { max-height: min(320px, 55vh); overflow: auto; padding: 4px; }
-.kn-quick-foot { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; border-top: 1px solid var(--line); color: var(--secondary); font-size: var(--type-11); }
+.kn-quick-foot { display: flex; align-items: center; justify-content: flex-end; padding: 4px 8px; border-top: 1px solid var(--line); color: var(--secondary); font-size: var(--type-11); }
 .kn-resource-tabs { display: flex; flex: none; gap: 4px; overflow-x: auto; padding: 4px 12px; border-bottom: 1px solid var(--line); }
 .kn-document-tab { display: flex; align-items: center; flex: none; max-width: min(180px, 80%); border-radius: 5px; background: var(--list); }
 .kn-document-tab:has([aria-selected="true"]) { background: var(--selected); }

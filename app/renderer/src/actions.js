@@ -272,8 +272,7 @@ function shellCreateSection(draft, groups, error) {
               <div><label for="create-cycle-time">进入今日的时间</label><input type="time" id="create-cycle-time" name="cycleTime" value="${escAttr(recurrence.time)}" /></div>
               ${recurrence.frequency === "weekly" ? `<div><label id="entry16-week-label">重复日期</label><div class="recurrence-weekdays" role="group" aria-labelledby="entry16-week-label">${recurrenceWeekdayOrder.map((day) => shellCreateChoice(day, SHELL_WEEKDAY_LABELS[day], "data-entry16-weekday", recurrence.weekdays.includes(day))).join("")}</div></div>` : ""}
             </div>
-            <p class="error" role="status">${error === "请为每周循环选择至少一天" ? esc(error) : ""}</p>
-            <p class="schedule-hint">到期后进入今日；完成本次后，下个周期重新出现。</p>`}`;
+            <p class="error" role="status">${error === "请为每周循环选择至少一天" ? esc(error) : ""}</p>`}`;
   }
   return "";
 }
@@ -307,17 +306,17 @@ function shellRenderCreateDialog(focusSelector) {
           <button type="button" class="${quick ? "active" : ""}" aria-pressed="${quick}" data-composer-type="quick">速记</button>
         </div>
         ${state.createResumed && edited ? '<span class="cr-draft-tag" role="status">已恢复上次草稿</span>' : ""}
-        <button type="button" class="icon-button" data-action="close-dialog" aria-label="关闭" title="关闭并保留本次草稿（Esc）">${shellIcon("close")}</button>
+        <button type="button" class="icon-button" data-action="close-dialog" aria-label="关闭" title="关闭">${shellIcon("close")}</button>
       </div>
       ${quick ? "" : `<div class="entry16-title-row">
         <div class="entry16-title-field">
-          <input id="create-title" name="title" maxlength="160" autocomplete="off" value="${escAttr(draft.title)}" placeholder="${quick ? "写下想法" : "任务标题"}" aria-label="${quick ? "速记标题" : "任务标题"}" aria-required="true" aria-describedby="entry16-error" aria-invalid="${error === "请输入标题后再保存"}" />
+          <input id="create-title" name="title" maxlength="160" autocomplete="off" value="${escAttr(draft.title)}" placeholder="任务标题" aria-label="任务标题" aria-required="true" aria-describedby="entry16-error" aria-invalid="${error === "请输入标题后再保存"}" />
           <p class="error" role="status" id="entry16-error">${error === "请输入标题后再保存" ? esc(error) : ""}</p>
         </div>
       </div>`}
       <div class="entry16-body">
         ${quick
-          ? `<textarea id="create-title" name="quickText" rows="4" aria-label="速记内容" aria-required="true" aria-describedby="entry16-error" aria-invalid="${error === "请输入标题后再保存"}" placeholder="随手记下想法、线索或待查问题…">${esc(draft.quickText)}</textarea><p class="error" role="status" id="entry16-error">${error === "请输入标题后再保存" ? "请先填写速记内容" : ""}</p>`
+          ? `<textarea id="create-title" name="quickText" rows="4" aria-label="速记内容" aria-required="true" aria-describedby="entry16-error" aria-invalid="${error === "请输入标题后再保存"}" placeholder="记下想法或待办…">${esc(draft.quickText)}</textarea><p class="error" role="status" id="entry16-error">${error === "请输入标题后再保存" ? "请先填写速记内容" : ""}</p>`
           : `<textarea id="create-description" name="description" rows="3" aria-label="任务背景（可选）" placeholder="补充背景（可选）">${esc(draft.description)}</textarea>`}
         <div class="entry16-attributes" role="group" aria-label="${quick ? "速记属性" : "任务属性"}">
           ${attributes.map((attribute) => shellCreateAttribute(draft, attribute)).join("")}
@@ -327,12 +326,12 @@ function shellRenderCreateDialog(focusSelector) {
         </div>
       </div>
       <footer>
-        <span class="entry16-status ${error === SHELL_CREATE_WRITE_ERROR ? "error" : ""}" role="status">${error === SHELL_CREATE_WRITE_ERROR ? esc(error) : `关闭保留草稿 · ${desktopPlatform === "darwin" ? "⌘↵" : "Ctrl+Enter"} ${quick ? "保存" : "创建"}`}</span>
+        <span class="entry16-status ${error === SHELL_CREATE_WRITE_ERROR ? "error" : ""}" role="status">${error === SHELL_CREATE_WRITE_ERROR ? esc(error) : ""}</span>
         <div class="entry16-tools">
           <button type="button" class="entry16-discard" data-entry16="cancel">放弃</button>
           ${quick ? "" : '<button type="button" class="button entry16-continue" data-entry16="continue">创建并继续</button>'}
         </div>
-        <button type="submit" class="button entry16-submit"><span>${error === SHELL_CREATE_WRITE_ERROR ? "重试保存" : quick ? "保存速记" : "创建任务"}</span><span class="entry16-enter" aria-hidden="true">↵</span></button>
+        <button type="submit" class="button entry16-submit"><span>${error === SHELL_CREATE_WRITE_ERROR ? "重试保存" : quick ? "保存速记" : "创建任务"}</span></button>
       </footer>
     </form>
   </div>`;
@@ -3801,12 +3800,9 @@ function shellCommitNodeDraft(taskId = shellActiveTask()?.id, nodeId = state.foc
   shellReviewOnly = false;
   const restoreFocus = document.activeElement?.matches("[data-shell-node-draft]");
   if (restoreFocus) shellSelectFlowNode(nodeId);
-  const showConclusionHint = !state.uiPreferences.nodeConclusionHintSeen && workspaceFeedback?.source !== "error";
-  if (showConclusionHint) state.uiPreferences.nodeConclusionHintSeen = true;
   save();
   render();
   if (restoreFocus) shellFocusFlowNode(nodeId);
-  if (showConclusionHint && workspaceFeedback?.source !== "error") showWorkspaceFeedback("可在节点右侧添加结论，双击结论可修改。", "", { source: "node-conclusion-hint" });
 }
 
 function shellCancelNodeDraft({ renderView = true, restoreFocus = false, previousOnly = false } = {}) {

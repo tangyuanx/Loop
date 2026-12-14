@@ -551,20 +551,24 @@ body .nav-groups .nav-section-heading [data-action="add-group"]:is(:hover, :focu
 
 body .nav-groups .count { font-size: 10.5px; }
 
-body .surface-popover.grp-pop { display: grid; gap: 10px; padding: 12px; max-width: calc(100vw - 24px); }
-.grp-pop .grp-pop-head, .grp-pop .grp-pop-name { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
-.grp-pop .grp-pop-head h2 { margin: 0; font-size: var(--type-13); font-weight: 600; }
-.grp-pop .grp-pop-head span { color: var(--workspace-muted); font: var(--type-11) var(--font-mono); }
-.grp-pop form, .grp-pop .grp-pop-order { display: grid; gap: 5px; color: var(--secondary); font-size: var(--type-12); }
-.grp-pop .grp-pop-name input { flex: 1; min-width: 0; }
-.grp-pop .grp-pop-name button, .grp-pop .grp-pop-order button { min-height: 27px; padding: 2px 9px; }
-.grp-pop .grp-pop-order > div { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.grp-pop .grp-pop-order small { color: var(--workspace-muted); }
-.grp-pop .grp-pop-actions { display: grid; gap: 2px; padding-top: 5px; border-top: 1px solid var(--line); }
-.grp-pop .grp-pop-actions button { justify-content: flex-start; padding: 3px 6px; border-radius: 5px; min-height: 27px; text-align: start; font-size: var(--type-12); }
-.grp-pop .grp-pop-actions svg { width: 13px; }
-.grp-pop .grp-pop-actions button:hover { background: var(--hover); }
-.grp-pop .grp-pop-actions .danger-action { color: var(--status-danger); }
+body .nav-group-editor { flex-wrap: wrap; padding: 4px 10px; }
+body .nav-group-editor input {
+  flex: 1;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font-size: var(--type-13);
+  line-height: 1.5;
+}
+body .nav-group-context-menu { width: max-content; min-width: 148px; }
+body .nav-group-context-menu [data-group-command="up"] svg { rotate: 180deg; }
+body .nav-group-context-menu button:disabled {
+  color: var(--secondary);
+  opacity: .5;
+  background: transparent;
+}
 .del-grp-opts { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
 .del-grp-opts legend { margin-bottom: 5px; color: var(--workspace-muted); font-size: var(--type-12); }
 .del-grp-opts label { display: flex; align-items: flex-start; gap: 8px; padding: 8px; margin: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--input-surface); }

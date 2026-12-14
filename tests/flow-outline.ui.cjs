@@ -39,12 +39,12 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     await page.locator('.flow-scroll').waitFor();
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(1280,900));
     await minimizeTaskInfo(page);
-    // Successful creation alone shows a durable, dismissible introduction.
+    // Neither canceling nor saving a new node displays the removed teaching toast.
     await page.locator('.add-node').click();await page.locator('[data-shell-node-draft]').press('Escape');
     assert.equal(await page.getByText(conclusionHint,{exact:true}).count(),0);
     await page.locator('.add-node').click();await page.locator('[data-shell-node-draft]').fill('首次新建');await page.locator('[data-shell-node-draft]').press('Enter');
-    await page.getByText(conclusionHint,{exact:true}).waitFor();
-    await page.getByRole('button',{name:'关闭操作反馈',exact:true}).click();
+    await page.getByRole('button',{name:'首次新建',exact:true}).waitFor();
+    assert.equal(await page.getByText(conclusionHint,{exact:true}).count(),0);
     await page.evaluate(()=>flushSave());await page.reload();await page.locator('.flow-scroll').waitFor();await minimizeTaskInfo(page);
     await page.locator('.add-node').click();await page.locator('[data-shell-node-draft]').fill('第二次新建');await page.locator('[data-shell-node-draft]').press('Enter');
     assert.equal(await page.getByText(conclusionHint,{exact:true}).count(),0);
@@ -95,8 +95,8 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     await (await openFlowOptions(page)).getByRole('button',{name:/^仅看待确认/}).click();assert.equal(await row('review').count(),1);assert.equal(await row('parent').count(),1);assert.equal(await row('blank').count(),0);
     assert.deepEqual(await page.evaluate(()=>shellActiveTask().nodes),before);await (await openFlowOptions(page)).getByRole('button',{name:/^仅看待确认/}).click();
     await page.evaluate(()=>flushSave());const disk=JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8'));
-    assert.equal(disk.uiPreferences.nodeConclusionHintSeen,true);assert.equal(disk.tasks[0].nodes[0].children[1].status,'review');
+    assert.equal(await page.locator('.workspace-toast').filter({hasText:'可在节点右侧添加结论'}).count(),0);assert.equal(disk.tasks[0].nodes[0].children[1].status,'review');
     await page.reload();await page.locator('.flow-scroll').waitFor();assert.ok((await model('parent')).conclusion.includes('保存后的新内容'));assert.deepEqual(errors,[]);
-    console.log('PASS: compact outline, legacy records, three-state persistence, one-time hint, real children, double-click editors, save/cancel, automatic height, light/dark focus and completed single-line/hover/pinned reading.');
+    console.log('PASS: compact outline, legacy records, three-state persistence, no first-node hint, real children, double-click editors, save/cancel, automatic height, light/dark focus and completed single-line/hover/pinned reading.');
   } catch(error){await shot('outline-failure');throw error;} finally {await run.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

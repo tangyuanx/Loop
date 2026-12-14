@@ -147,9 +147,9 @@ export class KnowledgeFind {
         <button type="button" name="regexp" aria-label="正则表达式" aria-pressed="false" title="正则表达式">.*</button>
       </div>
       <output class="kn-find-count" aria-live="polite" aria-atomic="true"></output>
-      <button type="button" name="previous" aria-label="上一处匹配" title="上一处匹配（Shift+Enter）">${icon('up')}</button>
-      <button type="button" name="next" aria-label="下一处匹配" title="下一处匹配（Enter）">${icon('down')}</button>
-      <button type="button" name="close" aria-label="关闭查找" title="关闭查找（Esc）">${icon('close')}</button>
+      <button type="button" name="previous" aria-label="上一处匹配" title="上一处匹配">${icon('up')}</button>
+      <button type="button" name="next" aria-label="下一处匹配" title="下一处匹配">${icon('down')}</button>
+      <button type="button" name="close" aria-label="关闭查找" title="关闭查找">${icon('close')}</button>
     </div><div class="kn-replace-row" hidden>
       <div class="kn-find-field"><input type="text" name="replace" aria-label="替换为" placeholder="替换为" autocomplete="off" spellcheck="false"/></div>
       <button type="button" name="replaceNext" title="替换当前匹配">替换</button><button type="button" name="replaceAll">全部替换</button>

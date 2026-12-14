@@ -7,7 +7,6 @@ const shellRecentJumps = [];
 let shellCommandOrigin = null;
 
 function shellCommandActions(owner) {
-  const mod = desktopPlatform === "darwin" ? "⌘" : "Ctrl+";
   const run = (name) => () => void action({ action: name });
   const go = (filter) => () => {
     state.taskFocus = false;
@@ -17,9 +16,9 @@ function shellCommandActions(owner) {
   };
   const focused = state.taskFocus || Workbench.focus;
   const items = [
-    ["create", "新建任务或速记", "打开统一新建窗口", "plus", run("add-task"), `${mod}N`],
+    ["create", "新建任务或速记", "打开统一新建窗口", "plus", run("add-task")],
     ["widget", todayWidgetWindowState.visible ? "隐藏今日浮窗" : "打开今日浮窗", "显示或收起桌面今日清单", "widget", run("toggle-today-widget-visibility")],
-    ["theme", "切换明暗主题", "切换浅色与深色外观", "moon", run("toggle-theme"), desktopPlatform === "darwin" ? "⇧⌘L" : "Ctrl+Shift+L"],
+    ["theme", "切换明暗主题", "切换浅色与深色外观", "moon", run("toggle-theme")],
     ["focus", focused ? "退出专注模式" : "进入专注模式", "专注当前工作区", "expandRecord", () => {
       if (focused) {
         state.taskFocus = false;
@@ -78,9 +77,9 @@ function shellCommandActions(owner) {
       })]);
     }
   }
-  return items.map(([id, title, description, icon, run, shortcut]) => ({
-    type: "cmd", key: id, title, description, icon, run, shortcut, context: [description],
-    kind: "命令", meta: [shortcut || "即时执行"], body: description, hint: "回车执行命令",
+  return items.map(([id, title, description, icon, run]) => ({
+    type: "cmd", key: id, title, description, icon, run, context: [description],
+    kind: "命令", meta: [], body: description,
   }));
 }
 
@@ -127,7 +126,6 @@ function shellCommandEntries() {
       meta: [group, task.status === "done" ? "已完成" : "进行中", total ? `节点 ${done}/${total}` : "无节点", due].filter(Boolean),
       description: [group, due, ...tags].filter(Boolean).join(" · "), context, content,
       badge: review ? `${review} 待确认` : total ? `${done}/${total}` : "", review: Boolean(review),
-      hint: "回车打开任务处理流",
     };
     // Quick capture is stored as a task. Preserve its task link while giving
     // unfinished captures their own search results and inbox destination.
@@ -141,7 +139,7 @@ function shellCommandEntries() {
     entries.quick.push({
       type: "quick", key: task.id, task, title: task.title || "未命名速记", icon: "bolt",
       description: "速记收件箱 · 待整理", badge: time, kind: "速记收件箱", body: task.description,
-      meta: [absoluteTime, "待整理"], context: [time, absoluteTime], hint: "回车在速记收件箱定位",
+      meta: [absoluteTime, "待整理"], context: [time, absoluteTime],
     });
   }
 
@@ -222,7 +220,6 @@ function shellCommandPresentation(entry, pattern) {
   if (entry.type === "node") {
     if (entry.body) view.snippet = `结论：${shellCommandSnippet(entry.body, pattern, 74)}`;
     view.mono = /(?:```|~~~)|^\s*\|[-: |]+\|/m.test(entry.body);
-    view.hint = bodyMatch ? "回车展开并定位到节点结论" : "回车定位并高亮节点";
   }
   if (entry.type === "note") {
     const heading = bodyMatch ? shellCommandHeading(entry.body, pattern) : "";
@@ -230,7 +227,6 @@ function shellCommandPresentation(entry, pattern) {
     view.meta = [...entry.meta, heading ? `章节：${heading}` : `${entry.body.length} 字符`];
     view.snippet = shellCommandSnippet(entry.body, pattern, 78);
     view.body = shellCommandNoteContext(entry.body, pattern);
-    view.hint = pattern ? "回车打开笔记并查找匹配" : "回车打开此知识笔记";
   }
   if (entry.type === "quick" && entry.body) view.snippet = shellCommandSnippet(entry.body, pattern, 74);
   return view;
@@ -320,10 +316,9 @@ function shellOpenCommandPalette(trigger) {
   captureMountedMilkdownDrafts();
   const entries = shellCommandEntries();
   overlay.innerHTML = `<div class="dialog-backdrop command-backdrop" data-light-dismiss><section class="dialog command-palette" role="dialog" aria-modal="true" aria-label="全局搜索与命令">
-    <div class="command-search">${shellIcon("search")}<span class="pal-prefix" hidden></span><input type="search" role="combobox" aria-expanded="true" aria-controls="command-results" aria-autocomplete="list" aria-label="搜索任务、节点、知识笔记、速记或命令" placeholder="搜索任务、节点、知识笔记、速记，或输入 &gt; 执行命令" autocomplete="off" spellcheck="false"><button type="button" class="pal-clear" tabindex="-1" aria-label="清除搜索" hidden>${shellIcon("close")}</button><kbd>Esc</kbd></div>
+    <div class="command-search">${shellIcon("search")}<span class="pal-prefix" hidden></span><input type="search" role="combobox" aria-expanded="true" aria-controls="command-results" aria-autocomplete="list" aria-label="搜索任务、节点、知识笔记、速记或命令" placeholder="搜索任务、节点、知识笔记、速记或命令" autocomplete="off" spellcheck="false"><button type="button" class="pal-clear" tabindex="-1" aria-label="清除搜索" hidden>${shellIcon("close")}</button></div>
     <div class="pal-scopes" role="group" aria-label="搜索范围">${shellCommandScopes.map(([key, label]) => `<button type="button" data-scope="${key}" tabindex="-1" aria-pressed="false">${label}<span class="pal-count"></span></button>`).join("")}</div>
     <div class="pal-body"><div id="command-results" class="pal-list" role="listbox" aria-label="搜索结果"></div><aside class="pal-pv" aria-label="结果预览"></aside></div>
-    <div class="pal-foot"><span><kbd>↑↓</kbd>选择</span><span><kbd>↵</kbd>直达</span><span><kbd>Tab</kbd>切换范围</span><i></i><span><kbd>&gt;</kbd>命令</span><span><kbd>#</kbd>节点结论</span><span><kbd>@</kbd>知识笔记</span></div>
   </section></div>`;
   const dialog = overlay.querySelector(".command-palette");
   const input = dialog.querySelector("input");
@@ -362,9 +357,8 @@ function shellOpenCommandPalette(trigger) {
     if (scroll) button.scrollIntoView({ block: "nearest" });
     preview.innerHTML = `<div class="pal-pv-kind">${esc(entry.kind)}</div>
       <div class="pal-pv-title">${mark(entry.title)}</div>
-      <div class="pal-pv-meta">${entry.meta.map(value => `<span>${mark(value)}</span>`).join("")}</div>
-      <div class="pal-pv-box${entry.mono ? " mono" : ""}">${mark(entry.body || "暂无内容")}</div>
-      <div class="pal-pv-hint">${esc(entry.hint)}<kbd>↵</kbd></div>`;
+      ${entry.meta.length ? `<div class="pal-pv-meta">${entry.meta.map(value => `<span>${mark(value)}</span>`).join("")}</div>` : ""}
+      <div class="pal-pv-box${entry.mono ? " mono" : ""}">${mark(entry.body || "暂无内容")}</div>`;
     preview.scrollTop = 0;
   }
 
@@ -423,7 +417,7 @@ function shellOpenCommandPalette(trigger) {
         return `<button id="pal-result-${i}" type="button" class="pal-item" data-result="${i}" data-kind="${entry.type}" tabindex="-1" role="option" aria-selected="false">
           <span class="pal-ic">${entry.type === "node" ? `<i class="pal-dot${entry.review ? " review" : ""}${entry.done ? " done" : ""}${entry.color ? " custom" : ""}" ${dot}></i>` : shellIcon(entry.icon)}</span>
           <span class="pal-main"><span class="pal-row"><span class="pal-title${entry.done ? " done" : ""}">${mark(entry.title)}</span>${entry.badge ? `<span class="pal-badge${entry.review ? " review" : ""}" title="${escAttr(entry.badge)}">${mark(entry.badge)}</span>` : ""}</span>
-          <span class="pal-sub">${mark(entry.description)}</span>${entry.snippet ? `<span class="pal-snip">${mark(entry.snippet)}</span>` : ""}</span>${entry.shortcut ? `<kbd>${esc(entry.shortcut)}</kbd>` : ""}
+          <span class="pal-sub">${mark(entry.description)}</span>${entry.snippet ? `<span class="pal-snip">${mark(entry.snippet)}</span>` : ""}</span>
         </button>`;
       }).join("")}</div>`;
     }).join("") || `<div class="pal-empty" role="status">${query ? `没有找到「${esc(query)}」` : "这个范围暂无结果"}</div>`;

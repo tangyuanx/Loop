@@ -263,7 +263,6 @@ function shellSettingsAppearance() {
 }
 
 function shellSettingsTasks() {
-  const modifier = desktopPlatform === "darwin" ? "⌘" : "Ctrl";
   const widgetUnavailable = !desktopTodayWidget;
   const widgetInactive = widgetUnavailable || !todayWidgetWindowState.visible;
   const remindersAvailable = !desktopReminderUnavailable();
@@ -280,13 +279,13 @@ function shellSettingsTasks() {
     ${shellSettingsGroup("task-lists", "任务列表与新建默认", `
       ${shellSettingsChoice("task-filter", "打开「任务」视图时的初始状态筛选")}
       ${shellSettingsChoice("priority-filter", "打开列表时的默认优先级范围")}
-      ${shellSettingsChoice("new-task-group", `通过 ${modifier} + N 新建任务时的默认归属`)}
+      ${shellSettingsChoice("new-task-group", "新建任务时的默认归属")}
       ${shellSettingsChoice("new-task-priority", "新建任务时的初始优先级")}
       ${shellSettingsAction("节点状态", `内置 3 项状态（未完成 / 待确认 / 已完成），已添加 ${state.nodeStates.length} 个自定义状态`, "管理状态", 'data-action="manage-node-states"')}`)}
     ${shellSettingsGroup("today-widget", "今日浮窗", `
       ${shellSettingsToggle("显示今日浮窗", "常驻桌面余光清单，支持贴边折叠与快速速记", todayWidgetWindowState.visible, 'data-action="toggle-today-widget-visibility"', widgetUnavailable)}
       ${shellSettingsToggle("始终置顶", "浮窗保持在其他普通应用窗口之上", todayWidgetWindowState.alwaysOnTop, 'data-action="toggle-today-widget-always-on-top"', widgetInactive)}
-      ${shellSettingsToggle("鼠标穿透", `点击直接穿过浮窗作用于下方窗口 · ${modifier} + Shift + T`, todayWidgetWindowState.clickThrough, 'data-action="toggle-today-widget-click-through"', widgetInactive)}`)}
+      ${shellSettingsToggle("鼠标穿透", "点击直接穿过浮窗作用于下方窗口", todayWidgetWindowState.clickThrough, 'data-action="toggle-today-widget-click-through"', widgetInactive)}`)}
   </div>`;
 }
 

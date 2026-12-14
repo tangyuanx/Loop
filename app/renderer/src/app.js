@@ -719,16 +719,6 @@ function knowledgeActiveDocument(task=state.tasks.find(t=>t.id===state.activeTas
     const legacy=knowledgeFindDocument(task.activeKnowledgeId)||((task.notes?.trim()||task.knowledgeNote?.filePath)?task:null);
     let target=remembered||(!hasRemembered?legacy:null);
     if ((!target || target.knowledgeNote?.isDeleted) && state.taskPane === 'notes') target = knowledgeTaskNotes(task)[0];
-    // A task's first notebook visit starts its own independent blank draft.
-    // Never inherit the document that happened to be active in another task.
-    if(!target&&!hasRemembered&&state.taskPane==='notes'){
-      const stamp=now(),documentId=id('document'),title='未命名';
-      target={id:documentId,title,creatorTaskId:task.id,notes:'',createdAt:stamp,updatedAt:stamp,
-        knowledgeNote:knowledgeDocument.createKnowledgeNoteMetadata({taskId:documentId,title,createdAt:stamp})};
-      state.knowledgeDocuments.push(target);
-      task.knowledgeNoteIds = knowledgeDocument.normalizeNoteLinks([...knowledgeDocument.taskNoteIds(task, state.knowledgeDocuments), documentId]);
-      session.recentIds=[documentId,...session.recentIds].slice(0,40);
-    }
     session.taskId=task.id;
     session.activeId=target&&!target.knowledgeNote?.isDeleted?target.id:'';
     if(session.activeId&&!session.openIds.includes(session.activeId))session.openIds.push(session.activeId);
@@ -1942,7 +1932,7 @@ async function loadAppData() {
       localSavedAt = stored ? Date.parse(stored.updatedAt) || 0 : 0;
       const tasks = stored && Array.isArray(stored.tasks) ? normalizeTasks(stored.tasks, stored.knowledgeDocuments) : [];
       const nodeStates = LoopNodeStates.normalizeDefinitions(stored?.nodeStates);
-      const taskGroups = normalizeTaskGroups(stored?.taskGroups, tasks);
+      const taskGroups = normalizeTaskGroups(stored ? stored.taskGroups : [defaultTaskGroup], tasks);
       const activeGroupId = stored && Object.hasOwn(stored, "activeGroupId")
         ? normalizeActiveGroupId(stored.activeGroupId, taskGroups)
         : ALL_TASKS_GROUP_ID;
@@ -2908,7 +2898,6 @@ function renderGlobalSearch() {
       <label class="gooey-search-field" for="search">
         ${briefFieldIcon("search", "app-command-icon")}
         <input id="search" type="search" value="${escAttr(state.query)}" placeholder="搜索" aria-label="搜索任务、节点或内容" autocomplete="off" enterkeyhint="search" tabindex="0" />
-        <span class="search-shortcut" aria-hidden="true">⌘ K</span>
       </label>
     </div>
   `;
@@ -3018,7 +3007,7 @@ function renderGlobalSearchPanel() {
   return `
     <section class="global-search-panel" data-global-search-panel role="dialog" aria-modal="false" aria-label="全局搜索结果">
       <div class="global-search-results" data-global-search-results aria-live="polite">${renderGlobalSearchResults()}</div>
-      <footer class="global-search-footer"><span>输入关键词筛选</span><span><kbd>Esc</kbd> 关闭</span></footer>
+      <footer class="global-search-footer"><span>输入关键词筛选</span></footer>
     </section>
   `;
 }
@@ -3610,7 +3599,7 @@ function renderTaskHistory(task) {
                   (node) => `<article class="task-history-item"><time>${formatShort(node.updatedAt)}</time><span>${esc(node.title || "未命名节点")}</span><b>${esc(nodeStatusText(node.status))}</b></article>`,
                 )
                 .join("")
-            : `<div class="task-history-empty">暂无历史记录</div>`
+            : `<div class="task-history-empty">暂无记录</div>`
         }
       </div>
     </section>
@@ -4058,21 +4047,11 @@ function markdownImages(value) {
     .filter((image) => image.src);
 }
 
-function renderEmptyPage() {
-  const hasTasks = state.tasks.length > 0;
-  return `
-    <section class="task-page empty-page">
-      <div class="empty-page-tools"><div class="topbar-rhythm-slot" aria-live="polite"></div></div>
-      <h2>${hasTasks ? "没有符合筛选的任务" : "没有任务"}</h2>
-      ${hasTasks ? "" : "<p>双击左侧任务列表的空白区域，即可创建新的处理流。</p>"}
-    </section>
-  `;
-}
-
 let taskContextMenuReturnFocus = null;
 
 window.addEventListener("pointerdown", (event) => {
-  if (state.contextMenu && event.button !== 2 && !event.target?.closest?.(".context-menu, [data-action='open-task-list-menu']")) closeContextMenu();
+  if (!state.contextMenu || event.button === 2 || event.target?.closest?.(".context-menu, [data-action='open-task-list-menu'], [data-manage24='group-menu']")) return;
+  closeContextMenu();
 }, true);
 window.addEventListener("scroll", (event) => {
   if (state.contextMenu && !event.target?.closest?.(".context-menu")) closeContextMenu();
@@ -4148,6 +4127,7 @@ function renderContextMenu() {
   if (state.contextMenu?.kind === "group") return "";
   if (!state.contextMenu) return "";
   const menu = state.contextMenu;
+  if (menu.kind === "nav-groups") return globalThis.renderNavGroupContextMenu?.(menu) || "";
   if (menu.kind === "editor") {
     return `
       <div class="context-menu" style="left:${menu.x}px; top:${menu.y}px">
@@ -4233,6 +4213,10 @@ function syncContextMenuRoot() {
   root.innerHTML = renderContextMenu();
   LoopFeatureGuides.sync();
   document.querySelector('[data-action="open-task-list-menu"]')?.setAttribute("aria-expanded", String(state.contextMenu?.kind === "task-list-more"));
+  document.querySelectorAll('.group-nav-menu[aria-expanded="true"]').forEach(button => button.setAttribute("aria-expanded", "false"));
+  if (state.contextMenu?.kind === "nav-groups" && taskContextMenuReturnFocus?.matches(".group-nav-menu")) {
+    taskContextMenuReturnFocus.setAttribute("aria-expanded", "true");
+  }
   document.querySelectorAll(".task-item[data-task-id]").forEach((row) => {
     row.classList.toggle("context-menu-target", state.contextMenu?.kind === "task" && row.dataset.taskId === state.contextMenu.taskId);
   });
@@ -4248,7 +4232,7 @@ function syncContextMenuRoot() {
     menu.style.left = `${Math.max(margin, Math.min(x, window.innerWidth - rect.width - margin))}px`;
     menu.style.top = `${Math.max(margin, Math.min(y, bottom - rect.height))}px`;
     root.onkeydown = (event) => {
-      const buttons = [...menu.querySelectorAll("button")];
+      const buttons = [...menu.querySelectorAll("button:not(:disabled)")];
       if (!buttons.length) return;
       if (event.key === "Escape") {
         event.preventDefault();
@@ -4256,7 +4240,7 @@ function syncContextMenuRoot() {
         closeContextMenu(true);
         return;
       }
-      if (event.key === "Tab") { closeContextMenu(); return; }
+      if (event.key === "Tab") { closeContextMenu(state.contextMenu?.kind === "nav-groups"); return; }
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -5218,7 +5202,7 @@ function renderSettingsPanel() {
           <button class="settings-switch" type="button" role="switch" aria-checked="${todayWidgetWindowState.clickThrough === true}" data-action="toggle-today-widget-click-through" aria-label="今日任务浮窗鼠标穿透" ${!desktopTodayWidget ? "disabled" : ""}></button>
         `)}
       </section>
-      <p class="settings-page-note">浮窗关闭后可在这里重新开启。快捷键：⌘/Ctrl + Shift + T</p>
+      <p class="settings-page-note">浮窗关闭后可在这里重新开启。</p>
     `,
     data: `
       <h3 class="settings-section-label" id="data-backup-title">备份与恢复</h3>
@@ -10473,8 +10457,7 @@ function taskCompletionKind(task) {
 function taskCompletionAttributes(task, source) {
   const kind = taskCompletionKind(task);
   const title = task.status === "done" ? "恢复任务"
-    : kind === "pending-nodes" ? "点击检查完成条件 · 长按或 Shift+点击强制完成"
-    : kind ? "点击检查完成条件 · 长按或 Shift+点击直接完成" : "完成任务";
+    : kind ? "点击检查完成条件" : "完成任务";
   return `data-complete-source="${source}" data-complete-kind="${kind}" title="${title}"${kind ? ` aria-description="${title}"` : ""} draggable="false"`;
 }
 
@@ -11190,7 +11173,7 @@ function splitMarkdownTableRow(line) {
 function renderMarkdownTable(headers, rows, headerLine = null) {
   const renderCell = (tag, value, line, column) => {
     const editable = headerLine !== null;
-    const attrs = editable ? ` data-flow-table-line="${line}" data-flow-table-column="${column}" tabindex="0" title="双击或按 Enter 编辑单元格"` : "";
+    const attrs = editable ? ` data-flow-table-line="${line}" data-flow-table-column="${column}" tabindex="0" title="编辑单元格"` : "";
     const content = value.split(/<br\s*\/?\s*>/i).map(part => renderInlineMarkdown(part.replaceAll("\\|", "|"))).join("<br>");
     return `<${tag}${attrs}>${content}</${tag}>`;
   };

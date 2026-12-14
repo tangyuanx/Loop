@@ -233,7 +233,6 @@ body .entry16-dialog footer {
 #overlay #create-form .entry16-submit:not(:disabled):hover {
   background: var(--action-bg-hover);
 }
-.entry16-enter { font-size: 1em; opacity: .72; }
 @media (max-width: 590px) {
   body .entry16-dialog .entry16-cycle-fields { grid-template-columns: minmax(0, 1fr); }
 }

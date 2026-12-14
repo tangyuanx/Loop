@@ -3886,7 +3886,7 @@ test("an isolated profile never triggers legacy user-data recovery", async () =>
   assert.match(mainSource, /const desktopIdentity = configureDesktopIdentity\(app\)/);
   assert.match(
     mainSource,
-    /if \(!workspaceProtection && !desktopIdentity\.usesExplicitProfile\) \{\r?\n\s+\(\{ migrated: migratedWorkspace \} = await recoverLegacyUserData\(\{/,
+    /if \(!workspaceProtection && !desktopIdentity\.usesExplicitProfile\) \{\r?\n\s+await recoverLegacyUserData\(\{/,
     "a caller-provided profile must not pull the real database in",
   );
 });
@@ -4327,7 +4327,8 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
   assert.match(surfaceRuntime, /data-widget12="hide"/);
   assert.match(surfaceRuntime, /surface-popover widget13-menu/);
   assert.match(surfaceRuntime, /widget13-menu-rule/);
-  assert.match(surfaceRuntime, /"Alt ↑"/);
+  assert.match(runtime, /aria-keyshortcuts="Alt\+ArrowUp Alt\+ArrowDown"/);
+  assert.doesNotMatch(surfaceRuntime, /Alt [↑↓]/);
   assert.match(surfaceRuntime, /surface-popover widget13-promote/);
   assert.match(surfaceRuntime, /class="dialog" role="dialog"/);
   assert.match(surfaceRuntime, /danger-action/);
@@ -5231,7 +5232,7 @@ test("repository and task page omit redundant section labels", async () => {
 
   assert.doesNotMatch(app, /<span>任务仓库<\/span>/);
   assert.doesNotMatch(app, /class="page-kicker kicker">工作台<\/div>/);
-  assert.match(app, /双击左侧任务列表的空白区域，即可创建新的处理流。/);
+  assert.doesNotMatch(app, /双击左侧任务列表的空白区域，即可创建新的处理流。/);
 });
 
 test("sidebar resize keeps a broad transparent hit area with a one-pixel visible divider", async () => {
