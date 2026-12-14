@@ -53,3 +53,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_REQUEST: ${{ steps.candidate.outputs.tag }}
+          VERIFIED_LEGACY_RUN_ID: ${{ steps.candidate.outputs.run_id }}

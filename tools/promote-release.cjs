@@ -17,7 +17,7 @@ const gateNames = [
     ...['editing', 'documents'].map(suite => `Packaged knowledge (${platform}, ${suite})`),
   ]),
 ];
-const numericId = /^[1-9]\d{0,15}$/;
+const numericId = /^[1-9]\d{0,14}$/;
 
 async function inspectCandidate(api, {repo, runId, tag, verifySource}) {
   if (!numericId.test(runId || '') || !stableTag.test(tag || '') || !semver.valid(tag)) {
@@ -89,13 +89,17 @@ async function promoteRelease({api, upload}, candidate, assets, notes, dryRun) {
   const releases = await releaseList(api);
   const matches = releases.filter(r => r.tag_name === tag || String(r.body || '').endsWith(marker));
   if (matches.length > 1) throw Error('Multiple release records match ' + tag);
+  const newerStable = r => !r.draft && !r.prerelease && stableTag.test(r.tag_name) && semver.gt(r.tag_name, version);
   let release = matches[0];
   if (release && !release.draft) {
     if (tagSha !== sha) throw Error('Published release tag does not match the candidate');
     validateRemoteRelease(release, assets, tag, false);
+    if (!releases.some(newerStable) && (await api('releases/latest')).id !== release.id) {
+      throw Error('Existing release assets are correct, but GitHub does not report this release as Latest');
+    }
     return release;
   }
-  if (releases.some(r => !r.draft && !r.prerelease && stableTag.test(r.tag_name) && semver.gt(r.tag_name, version))) {
+  if (releases.some(newerStable)) {
     throw Error('A newer stable release is already public');
   }
   if (release) {
@@ -131,7 +135,7 @@ async function promoteRelease({api, upload}, candidate, assets, notes, dryRun) {
   validateRemoteRelease(release, assets, tag);
   await assertReleaseTag(api, tag, sha);
   const current = await releaseList(api);
-  if (current.some(r => !r.draft && !r.prerelease && stableTag.test(r.tag_name) && semver.gt(r.tag_name, version))) {
+  if (current.some(newerStable)) {
     throw Error('A newer stable release became public during staging');
   }
   await api(route, 'PATCH', {tag_name: tag, draft: false, make_latest: 'true'});

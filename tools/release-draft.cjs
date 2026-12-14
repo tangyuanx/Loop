@@ -36,7 +36,7 @@ function writeManifest(manifest) {
 }
 
 const platforms = ['macOS', 'Windows'];
-const stableTag = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+const stableTag = /^v(?:0|[1-9]\d{0,14})\.(?:0|[1-9]\d{0,14})\.(?:0|[1-9]\d{0,14})$/;
 const commitSha = /^[a-f0-9]{40}$/;
 const candidateBranch = /^codex\/release-validation\/.+$/;
 

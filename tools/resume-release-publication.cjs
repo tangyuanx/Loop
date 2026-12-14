@@ -121,6 +121,7 @@ async function main(command, manifestDirectory) {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=${candidate.tag}\nsha=${candidate.sha}\nrun_id=${candidate.runId}\n`);
     console.log('Verified original source and both native gates for ' + candidate.tag);
   } else if (command === 'publish') {
+    if (String(candidate.runId) !== process.env.VERIFIED_LEGACY_RUN_ID) throw Error('Historical recovery run changed');
     const manifests = ['macOS', 'Windows'].map(platform =>
       JSON.parse(fs.readFileSync(path.join(manifestDirectory, platform + '.json'), 'utf8')));
     const published = await publishVerified(api, candidate, manifests, candidate.sha, version);
