@@ -61,7 +61,7 @@ function knowledgeActivateSide(side) {
     tab.setAttribute('aria-current', String(tab.dataset.knDocument === target));
   }
   if (directory) knowledgeRefreshDirectoryFilter(directory, knowledgeDirectoryView(activeTask()).query);
-  updateSaveStatusbar();
+  updateWorkspaceSaveStatus();
   if (changed) { knowledgeResourceEpoch++; save(); }
   knowledgeSyncFocus();
   for (const binding of knowledgeToolbarBindings.values()) binding.schedule();
@@ -419,6 +419,7 @@ function knowledgeScheduleResourceView() {
 }
 function knowledgeBindResources() {
   const surface=document.querySelector('.knowledge-note-surface'),item=knowledgeActiveResource();
+  surface?.parentElement.querySelector('[data-kn-status-meta]')?.toggleAttribute('hidden', Boolean(item));
   for(const el of surface?.querySelectorAll(':scope > .knowledge-body,:scope > .knowledge-note-actions,:scope > .kn-save-feedback,:scope > .kn-empty-document')||[])el.toggleAttribute('hidden',Boolean(item));
   let panel=surface?.querySelector('.kn-resource');
   if(!item)panel?.remove();
@@ -1224,9 +1225,20 @@ function knowledgeReceiptState(task) {
   return {text:note.filePath ? '已保存到文件' : '草稿已保留 · 尚未保存为文件',state:note.filePath?'saved':'draft'};
 }
 function knowledgeUpdateChrome(task) {
-  updateSaveStatusbar();
+  updateWorkspaceSaveStatus();
   const pane = knowledgePane(task?.id);
   if (!pane || pane.dataset.taskId !== task?.id) return;
+  const metadata = pane.querySelector("[data-kn-status-meta]");
+  if (metadata) {
+    const path = knowledgeRelativePath(task);
+    const copy = metadata.querySelector("button");
+    if (copy.textContent !== path) copy.textContent = path;
+    copy.title = "复制相对路径：" + path;
+    const info = metadata.querySelector("[data-note-metadata]");
+    const text = knowledgeMetadata(task);
+    if (info.textContent !== text) info.textContent = text;
+    info.title = text;
+  }
   const noteState=shellKnowledgeState(task);
   pane.dataset.knowledgeState=noteState.key;
   const noteSelector = CSS.escape(task.id);
@@ -2169,7 +2181,10 @@ document.addEventListener('click',event=>{
     else{knowledgeBacklinkPanels.add(task.id);view.compactPanel='outline';}
     shellCloseOverlay();knowledgeRefreshPanels(task);if(closing)knowledgePane(task.id)?.querySelector('[data-wb-action="more"]')?.focus({preventScroll:true});
   }
-  if(action==='copy-path')void knowledgeCopyPath(task);
+  if(action==='copy-path') {
+    const paneId = button.closest('[data-kn-status-meta]')?.closest('.knowledge-pane')?.dataset.taskId;
+    void knowledgeCopyPath(knowledgeFindDocument(paneId) || task);
+  }
   if(action==='rename'||action==='rename-title')knowledgeRename(task,button,action==='rename-title');
   if(action==='find')knowledgeCurrentEntry()?.openSearch();
   if(action==='table-tools')knowledgeTableTools();

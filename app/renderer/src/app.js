@@ -1296,7 +1296,7 @@ function persistKnowledgeRecoveryRecord(record, { strict = false } = {}) {
     });
   knowledgeRecoveryWriteQueue = writePromise.catch((error) => {
     knowledgeRecoveryWriteErrors.set(record.noteId, error);
-    if (typeof updateSaveStatusbar === "function") updateSaveStatusbar();
+    if (typeof updateWorkspaceSaveStatus === "function") updateWorkspaceSaveStatus();
     console.error("Failed to persist knowledge note recovery data.", error);
   });
   return strict ? writePromise : knowledgeRecoveryWriteQueue;
@@ -1336,10 +1336,10 @@ function flushKnowledgeRecovery(noteId, { strict = false } = {}) {
     }
   })().finally(() => {
     knowledgeRecoveryInFlight.delete(noteId);
-    if (typeof updateSaveStatusbar === "function") updateSaveStatusbar();
+    if (typeof updateWorkspaceSaveStatus === "function") updateWorkspaceSaveStatus();
   });
   knowledgeRecoveryInFlight.set(noteId, operation);
-  if (typeof updateSaveStatusbar === "function") updateSaveStatusbar();
+  if (typeof updateWorkspaceSaveStatus === "function") updateWorkspaceSaveStatus();
   return strict ? operation : operation.catch((error) => {
     console.error("Failed to persist the recovery draft.", error);
     showWorkspaceError("笔记恢复草稿尚未保存。请检查磁盘空间和权限，重试保存。");
@@ -2046,83 +2046,139 @@ function renderProtectedWorkspace() {
   bindDataBackupControls();
 }
 
-function localSaveReceipt() {
-  if (dataProtectionMessage) return { state: "protected", label: "只读保护 · 未写入" };
-  if (dataTransferInProgress) return { state: "transferring", label: "数据处理中…" };
-  if (saveInFlight) return { state: "saving", label: "正在保存到本机…" };
-  if (localSaveOutcome === "failed") return { state: "failed", label: "本地保存失败 · 待重试" };
-  if (pendingPayload || nodeNoteDrafts.size) return { state: "pending", label: "等待保存到本机…" };
-  return localSaveOutcome === "saved"
-    ? { state: "saved", label: "已保存到本机" }
-    : { state: "ready", label: "本地工作区" };
-}
-
-function renderLocalSaveReceipt() {
-  const receipt = localSaveReceipt();
-  return `<span data-local-save-status data-state="${receipt.state}" role="status" aria-live="polite" aria-atomic="true"><i class="dot"></i>${esc(receipt.label)}</span>`;
-}
-
-const WORKSPACE_FEEDBACK_MS = 3600;
+const WORKSPACE_NOTICE_MS = 3500;
+const WORKSPACE_ACTION_NOTICE_MS = 5500;
 let workspaceFeedback = null;
-let workspaceFeedbackTimer = 0;
 
-function clearWorkspaceFeedback(source = "") {
+function clearWorkspaceFeedback(source = "", { fade = false } = {}) {
   if (source && workspaceFeedback?.source !== source) return;
-  window.clearTimeout(workspaceFeedbackTimer);
   const previous = workspaceFeedback;
+  if (!previous) return;
   workspaceFeedback = null;
-  previous?.onDismiss?.();
-  updateLocalSaveReceipt();
+  window.clearTimeout(previous.timer);
+  previous.onDismiss?.();
+  updateWorkspaceFeedback({ fade });
 }
 
-function showWorkspaceFeedback(message, actions = "", { source = "notice", onDismiss = null } = {}) {
+function showWorkspaceFeedback(message, actions = "", { source = "notice", onDismiss = null, errorKind = "" } = {}) {
+  if (workspaceFeedback?.source === "error" && source !== "error") {
+    onDismiss?.();
+    return;
+  }
   clearWorkspaceFeedback();
-  const persistent = source === "error" || source === "recovery" || Boolean(actions) || Boolean(onDismiss);
-  const feedback = { message: String(message), actions, source, onDismiss, expiresAt: persistent ? Infinity : Date.now() + WORKSPACE_FEEDBACK_MS };
+  const duration = source === "error" ? 0 : actions ? WORKSPACE_ACTION_NOTICE_MS : WORKSPACE_NOTICE_MS;
+  const feedback = { message: String(message), actions, source, onDismiss, errorKind, duration,
+    remaining: duration, deadline: null, timer: 0, hover: false, focus: false, progress: null };
   workspaceFeedback = feedback;
-  workspaceFeedbackTimer = persistent ? 0 : window.setTimeout(() => {
-    if (workspaceFeedback === feedback) clearWorkspaceFeedback();
-  }, WORKSPACE_FEEDBACK_MS);
-  updateLocalSaveReceipt();
+  syncWorkspaceFeedbackTimer(feedback);
+  updateWorkspaceFeedback();
 }
 
-function showWorkspaceError(message) {
-  showWorkspaceFeedback(message, "", { source: "error" });
+function syncWorkspaceFeedbackTimer(feedback) {
+  if (feedback !== workspaceFeedback || !feedback.duration) return;
+  const paused = feedback.hover || feedback.focus;
+  if (paused && feedback.deadline !== null) {
+    feedback.remaining = Math.max(0, feedback.deadline - performance.now());
+    if (!feedback.remaining) {
+      clearWorkspaceFeedback("", { fade: true });
+      return;
+    }
+    feedback.deadline = null;
+    window.clearTimeout(feedback.timer);
+    feedback.timer = 0;
+    if (feedback.progress) {
+      feedback.progress.pause();
+      feedback.progress.currentTime = feedback.duration - feedback.remaining;
+    }
+  } else if (!paused && feedback.deadline === null) {
+    feedback.deadline = performance.now() + feedback.remaining;
+    const timer = window.setTimeout(() => {
+      if (workspaceFeedback === feedback && feedback.timer === timer) clearWorkspaceFeedback("", { fade: true });
+    }, feedback.remaining);
+    feedback.timer = timer;
+    feedback.progress?.play();
+  }
 }
 
-function renderWorkspaceStatus({ feedbackOnly = false } = {}) {
-  const local = localSaveReceipt();
-  if (!workspaceFeedback || workspaceFeedback.expiresAt <= Date.now()
-      || (["failed", "protected", "transferring"].includes(local.state)
-        && workspaceFeedback.source !== "error")) return feedbackOnly ? "" : renderLocalSaveReceipt();
-  const content = workspaceFeedback.source === "journey"
-    ? renderShellJourneyReceipt()
-    : `<span class="workspace-feedback-message" title="${escAttr(workspaceFeedback.message)}"><i class="dot"></i><span>${esc(workspaceFeedback.message)}</span></span>${workspaceFeedback.actions ? `<div class="workspace-feedback-actions">${workspaceFeedback.actions}</div>` : ""}`;
-  if (!content) return feedbackOnly ? "" : renderLocalSaveReceipt();
-  return `<div class="workspace-feedback" data-tone="${workspaceFeedback.source === "error" ? "error" : "notice"}" role="${workspaceFeedback.source === "error" ? "alert" : "status"}" aria-live="${workspaceFeedback.source === "error" ? "assertive" : "polite"}" aria-atomic="true">${content}<button class="workspace-feedback-dismiss" type="button" data-workspace-dismiss aria-label="关闭操作反馈">${shellIcon("close")}</button></div>`;
+function showWorkspaceError(message, errorKind = "") {
+  showWorkspaceFeedback(message, "", { source: "error", errorKind });
+}
+
+function renderWorkspaceStatus() {
+  const feedback = workspaceFeedback;
+  if (!feedback) return "";
+  const error = feedback.source === "error";
+  if (!error && (dataProtectionMessage || dataTransferInProgress || localSaveOutcome === "failed")) return "";
+  const content = feedback.source === "journey"
+    ? shellJourneyFeedback()
+    : { message: feedback.message, icon: error ? "alert" : "done", actions: feedback.actions };
+  if (!content) return "";
+  const { message, icon, actions, detail } = content;
+  return `<div class="workspace-feedback" data-tone="${error ? "error" : "notice"}">
+    <span class="workspace-feedback-message" role="${error ? "alert" : "status"}" title="${escAttr(detail ? `${message} · ${detail}` : message)}">${shellIcon(icon)}<span>${esc(message)}</span></span>
+    ${actions ? `<span class="workspace-feedback-separator" aria-hidden="true"></span><div class="workspace-feedback-actions">${actions}</div>` : ""}
+    <button class="workspace-feedback-dismiss" type="button" data-workspace-dismiss aria-label="关闭操作反馈">${shellIcon("close")}</button>
+    ${feedback.duration ? '<span class="workspace-feedback-progress" aria-hidden="true"></span>' : ""}
+  </div>`;
+}
+
+function updateWorkspaceFeedback({ fade = false } = {}) {
+  // This host sits outside #root so a workspace redraw preserves the focused
+  // button, pointer state, and running animation for the current message.
+  const host = document.querySelector("[data-workspace-status]");
+  if (!host) return;
+  const markup = renderWorkspaceStatus();
+  if (host.workspaceStatusMarkup === markup) return;
+  host.workspaceStatusMarkup = markup;
+  const outgoing = host.firstElementChild;
+  if (fade && outgoing?.animate && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    outgoing.inert = true;
+    outgoing.classList.add("workspace-feedback-exiting");
+    outgoing.animate([{ opacity: 1 }, { opacity: 0, transform: "translateY(6px)" }], { duration: 180, fill: "forwards" }).onfinish = () => outgoing.remove();
+    return;
+  }
+  const feedback = workspaceFeedback;
+  const focused = outgoing?.contains(document.activeElement) ? document.activeElement.outerHTML : "";
+  if (feedback?.progress) {
+    feedback.progress.cancel();
+    feedback.progress = null;
+  }
+  host.innerHTML = markup;
+  if (!feedback) return;
+  const toast = host.firstElementChild;
+  if (focused && toast) [...toast.querySelectorAll("button")].find(button => button.outerHTML === focused)?.focus({ preventScroll: true });
+  feedback.hover = toast?.matches(":hover") || false;
+  feedback.focus = toast?.contains(document.activeElement) || false;
+  const bar = toast?.querySelector(".workspace-feedback-progress");
+  feedback.progress = bar?.animate([{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }], {
+    duration: feedback.duration, fill: "both",
+  });
+  if (feedback.progress) {
+    const remaining = feedback.deadline === null ? feedback.remaining : Math.max(0, feedback.deadline - performance.now());
+    feedback.progress.currentTime = feedback.duration - remaining;
+    if (feedback.deadline === null) feedback.progress.pause();
+  }
+  syncWorkspaceFeedbackTimer(feedback);
+  if (!toast) return;
+  const pause = (reason, active) => {
+    feedback[reason] = active;
+    syncWorkspaceFeedbackTimer(feedback);
+  };
+  toast.addEventListener("pointerenter", () => pause("hover", true));
+  toast.addEventListener("pointerleave", () => pause("hover", false));
+  toast.addEventListener("focusin", () => pause("focus", true));
+  toast.addEventListener("focusout", event => {
+    if (!toast.contains(event.relatedTarget)) pause("focus", false);
+  });
 }
 
 function updateLocalSaveReceipt() {
-  if (typeof updateSaveStatusbar === "function") updateSaveStatusbar();
+  if (typeof updateWorkspaceSaveStatus === "function") updateWorkspaceSaveStatus();
   if (state.taskPane === "notes" && typeof knowledgeUpdateChrome === "function") {
     const task = state.tasks.find(item => item.id === state.activeTaskId);
     if (task) knowledgeUpdateChrome(task);
   }
-  const status = document.querySelector("[data-workspace-status]");
-  if (status) {
-    const markup = renderWorkspaceStatus({ feedbackOnly: status.hasAttribute?.("data-feedback-only") });
-    if (status.workspaceStatusMarkup !== markup) {
-      if (status.innerHTML !== markup) status.innerHTML = markup;
-      status.workspaceStatusMarkup = markup;
-    }
-    return;
-  }
-  const element = document.querySelector("[data-local-save-status]");
-  if (!element) return;
-  const receipt = localSaveReceipt();
-  if (element.dataset.state === receipt.state) return;
-  element.dataset.state = receipt.state;
-  element.innerHTML = `<i class="dot"></i>${esc(receipt.label)}`;
+  updateWorkspaceFeedback();
 }
 
 /**
@@ -2355,7 +2411,7 @@ async function flushSave({ newTask = null } = {}) {
         pendingPayloadFingerprint = "";
       }
       if (!newTask && (typeof Recovery26Persisting === "undefined" || !Recovery26Persisting)) {
-        showWorkspaceError("本地任务数据保存失败，请检查磁盘空间或权限后重试。Recovery 草稿将继续保留。");
+        showWorkspaceError("本地任务数据保存失败，请检查磁盘空间或权限后重试。Recovery 草稿将继续保留。", "task-save");
       }
       return false;
     }
@@ -2369,6 +2425,7 @@ async function flushSave({ newTask = null } = {}) {
   }
   saveInFlight = false;
   saveInFlightPromise = null;
+  if (success && !pendingPayload && workspaceFeedback?.errorKind === "task-save") clearWorkspaceFeedback("error");
   updateLocalSaveReceipt();
   if (!newTask && pendingPayload && success) return (await flushSave()) && success;
   return success;
@@ -2688,9 +2745,9 @@ function render() {
   const topbarMarkup = renderShellTopbar(task);
   const visibleTasks = shellWide ? [] : filteredTasks();
   const listMarkup = shellWide ? "" : renderShellTaskList(visibleTasks);
-  let workspaceBody = state.trashOpen ? renderShellTrash() : state.calendarOpen ? renderShellCalendar() : state.reviewOpen ? renderShellReview() : state.settingsOpen ? renderShellSettings() : renderShellWorkspace(task, visibleTasks.length);
-  if (!workspaceBody.includes("data-save-statusbar")) workspaceBody += renderShellWorkspaceFooter();
+  const workspaceBody = state.trashOpen ? renderShellTrash() : state.calendarOpen ? renderShellCalendar() : state.reviewOpen ? renderShellReview() : state.settingsOpen ? renderShellSettings() : renderShellWorkspace(task, visibleTasks.length);
   const workspaceMarkup = `<section data-region="workspace" class="workspace ${shellWide ? "workspace-wide" : ""}${!shellWide && task && state.taskPane === "notes" && !shellTaskIsNote(task) ? " knowledge-workspace" : ""}" data-task-id="${escAttr(task?.id || "")}" aria-label="${shellWide ? "全屏页面" : "任务工作台"}">
+    <div data-workspace-save-alert></div>
     ${workspaceBody}
   </section>`;
   if (shellWide) retainedRegionMarkup.delete("workspace");
@@ -5917,7 +5974,7 @@ function refreshDataBackupOverview(force = false) {
   }).finally(() => {
     dataBackupOverviewPending = null;
     syncDataBackupControls();
-    updateSaveStatusbar();
+    updateWorkspaceSaveStatus();
     window.clearTimeout(dataBackupOverviewTimer);
     dataBackupOverviewTimer = window.setTimeout(() => refreshDataBackupOverview(), 15000);
   });

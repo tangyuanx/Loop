@@ -297,7 +297,7 @@ function shellSettingsData() {
   for (const document of state.knowledgeDocuments) {
     if (!document.knowledgeNote?.isDeleted) notes.add(document.knowledgeNote?.noteId || document.id);
   }
-  const restoreUnavailable = !desktopDataBackup || dataBackupOperation.busy || dataTransferInProgress;
+  const restoreUnavailable = !desktopDataBackup || dataBackupOperation.busy || dataTransferInProgress || Boolean(dataProtectionMessage);
   const retention = recentlyDeletedRetentionDays;
   return `${shellSettingsHead("数据与备份", "所有任务、处理历史、知识笔记与附件都保存在本机。加密备份使用你设置的密码加密，Loop 不会保存该密码。")}
   <div class="set-stack">
@@ -328,8 +328,8 @@ function shellSettingsData() {
   </div>`;
 }
 
-function shellOpenEncryptedBackup() {
-  if (!desktopDataBackup || dataBackupOperation.busy || dataTransferInProgress) return;
+function shellOpenEncryptedBackup(returnFocus = '[data-action="open-encrypted-backup"]') {
+  if (!desktopDataBackup || dataBackupOperation.busy || dataTransferInProgress || dataProtectionMessage) return;
   shellKnowledgeDialog("导出加密备份", `<form id="encrypted-backup-fields" class="prefs-backup-fields" novalidate>
     <p class="bak-scope">${shellIcon("lock", "i sm")}<span>加密备份包含任务、处理历史、笔记与附件。恢复时需要相同密码，Loop 不会保存该密码。</span></p>
     <label for="backup-export-password">备份密码</label>
@@ -337,7 +337,7 @@ function shellOpenEncryptedBackup() {
     <label for="backup-export-confirmation">再次输入</label>
     <div class="field pw-row"><input id="backup-export-confirmation" type="password" name="confirmation" autocomplete="new-password" required aria-describedby="backup-export-validation"></div>
     <p id="backup-export-validation" class="set-inline-status" role="status" data-backup-validation></p><p class="set-inline-status" role="status" data-backup-status="export"></p></form>`,
-    '<button type="button" class="set-btn ghost" data-action="close-dialog">取消</button><button type="submit" form="encrypted-backup-fields" class="set-btn primary" disabled>导出</button>', 420, '[data-action="open-encrypted-backup"]');
+    '<button type="button" class="set-btn ghost" data-action="close-dialog">取消</button><button type="submit" form="encrypted-backup-fields" class="set-btn primary" disabled>导出</button>', 420, returnFocus);
   const form = document.querySelector("#encrypted-backup-fields");
   const { password, confirmation } = form.elements;
   const submit = document.querySelector('button[form="encrypted-backup-fields"]');

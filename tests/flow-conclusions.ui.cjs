@@ -34,7 +34,8 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
   const shot = async name => { if (output) { await fs.mkdir(output, { recursive: true }); await page.screenshot({ path: path.join(output, name + '.png') }); } };
   const settle = () => page.evaluate(async () => {
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    await Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().endTime !== Infinity).map(a => a.finished.catch(() => {})));
+    const workspace = document.querySelector('.workspace');
+    await Promise.all(workspace.getAnimations({ subtree: true }).filter(a => a.effect?.getComputedTiming().endTime !== Infinity).map(a => a.finished.catch(() => {})));
   });
   const size = (width, height) => resizeRepositoryWindow(app, page, width, height);
   const activate = async id => {
@@ -47,28 +48,19 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
   const value = id => page.evaluate(id => findNode(shellActiveTask().nodes, id).conclusion, id);
   const pane = name => page.locator(`[data-action="switch-task-pane"][data-pane="${name}"]`);
   const taskRow = id => page.locator(`[data-task-row="${id}"] .task-select`);
-  const shortcuts = page.locator('[data-flow-shortcuts]');
-  const assertShortcuts = async editing => {
-    const move = process.platform === 'darwin' ? '⌥↑↓' : 'Alt ↑↓';
-    assert.deepEqual(await shortcuts.locator(':scope > span').allTextContents(), editing
-      ? ['↵ 保存', '⇧↵ 换行', 'Esc 取消', '支持 Markdown']
-      : ['↵ 同级', '⇧↵ 下级', 'Space 状态', 'N 结论', `${move} 移动`]);
-    if (editing) {
-      assert.equal(await shortcuts.locator('.sb-md-tag').evaluate(el => getComputedStyle(el).borderInlineStartWidth), '1px');
-    }
-  };
+  const assertNoShortcuts = async () => assert.equal(await page.locator('[data-flow-shortcuts], .workspace-foot').count(), 0);
   try {
     await page.locator('.flow-scroll').waitFor();
     await size(1440, 985);
     assert.equal(await page.locator('.nnote-fold').count(), 4);
     assert.equal(await page.locator('.node-conclusion-preview').count(), 2);
-    await assertShortcuts(false);
+    await assertNoShortcuts();
     await title('regression').click();
     await page.locator('[data-action="edit-node-conclusion"][data-node-id="regression"]').click();
     assert.equal(await editor.getAttribute('placeholder'), '写下结论…');
     assert.equal(await editor.getAttribute('aria-describedby'), null);
     assert.equal(await page.locator('.node-conclusion-keys').count(), 0);
-    await assertShortcuts(true);
+    await assertNoShortcuts();
     const initial = await editor.evaluate(el => ({
       rows: el.rows, height: el.clientHeight, lineHeight: parseFloat(getComputedStyle(el).lineHeight)
     }));
@@ -81,7 +73,7 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
     assert.equal(await editor.inputValue(), '第一行\n第二行');
     assert.ok(await editor.evaluate(el => el.clientHeight) > initial.height);
     await editor.press('Escape');
-    await assertShortcuts(false);
+    await assertNoShortcuts();
     assert.equal(await value('regression'), '');
 
     for (const [key, text] of [['Meta+Enter', 'Cmd 保存'], ['Control+Enter', 'Ctrl 保存']]) {
@@ -89,34 +81,34 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
       await editor.fill(text);
       await editor.press(key);
       await editor.waitFor({ state: 'detached' });
-      await assertShortcuts(false);
+      await assertNoShortcuts();
       assert.equal(await value('regression'), text);
     }
     await title('regression').press('n');
     await editor.fill('失焦保存');
     await page.keyboard.press('Tab');
     await editor.waitFor({ state: 'detached' });
-    await assertShortcuts(false);
+    await assertNoShortcuts();
     assert.equal(await value('regression'), '失焦保存');
     await title('regression').press('n');
     await title('solution').click();
-    await assertShortcuts(false);
+    await assertNoShortcuts();
     await title('regression').press('n');
     await page.evaluate(() => { openTaskFromGlobalList('normal', 'solution'); render(); });
     await editor.waitFor({ state: 'detached' });
-    await assertShortcuts(false);
+    await assertNoShortcuts();
     await title('regression').press('n');
     await pane('notes').click();
     await editor.waitFor({ state: 'detached' });
-    assert.equal(await page.locator('.statusbar .sb-md-tag').count(), 0);
+    await assertNoShortcuts();
     await pane('flow').click();
-    await assertShortcuts(false);
+    await assertNoShortcuts();
     await title('regression').press('n');
     await taskRow('edge').click();
     await editor.waitFor({ state: 'detached' });
-    await assertShortcuts(false);
+    await assertNoShortcuts();
     await taskRow('normal').click();
-    await assertShortcuts(false);
+    await assertNoShortcuts();
 
     await title('reproduce').click(); await settle();
     assert.equal(await page.locator('.node-record-window').count(), 0, 'title selection does not open a record');
@@ -135,20 +127,20 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
     await page.keyboard.insertText('新增结论');
     await page.evaluate(() => { window.__conclusionEditor = document.querySelector('[data-shell-node-conclusion]'); render(); });
     assert.equal(await editor.evaluate(el => el === window.__conclusionEditor && el === document.activeElement), true, 'rerenders reuse the focused editor');
-    await assertShortcuts(true);
+    await assertNoShortcuts();
     await page.keyboard.press(undoKey); assert.equal(await editor.inputValue(), originalEditorValue);
     await page.keyboard.press(redoKey); assert.equal(await editor.inputValue(), originalEditorValue + '新增结论');
     await editor.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
     assert.equal(await editor.count(), 1, 'IME confirmation never finishes editing');
     await page.keyboard.press('Escape');
-    await assertShortcuts(false);
+    await assertNoShortcuts();
     assert.equal(await value('reproduce'), original, 'Escape restores the edit session');
     await title('reproduce').press('n');
     await editor.fill('可搜索且持久保存的短结论');
     await editor.press('Shift+Enter'); await page.keyboard.insertText('保留原始性能日志');
     const savedConclusion = '可搜索且持久保存的短结论\n保留原始性能日志';
     await editor.press('Enter'); await editor.waitFor({ state: 'detached' });
-    await assertShortcuts(false);
+    await assertNoShortcuts();
     assert.equal(await value('reproduce'), savedConclusion);
     await page.locator('[data-recovery26="undo"]').click();
     await page.waitForFunction(value => findNode(shellActiveTask().nodes, 'reproduce').conclusion === value, original);

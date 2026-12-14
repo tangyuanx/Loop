@@ -43,6 +43,7 @@ const SHELL_ICON_PATHS = {
   check: "m5 12 4 4L19 6",
   circle: "M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0",
   info: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 11v6M12 7h.01",
+  alert: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v6M12 17h.01",
   done: "M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0m-12 0 3 3 5-6",
   blocked: "M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M8 12h8",
   later: "M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0M12 8v4l2 2",
@@ -303,7 +304,7 @@ function renderShellNavigation() {
       ${shellNavButton("review", "回顾", "history")}
       ${renderShellGroupNavigation()}
       <div class="nav-bottom">
-        <div class="nav-bottom-actions">${shellNavButton("settings", "设置", "settings")}<span class="brand-update-slot" data-brand-update-slot>${renderShellBrandUpdate()}</span></div>
+        <div class="nav-bottom-actions">${shellNavButton("settings", "设置", "settings")}<button class="sb-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="查看保存与快照状态"></button><span class="brand-update-slot" data-brand-update-slot>${renderShellBrandUpdate()}</span></div>
       </div>
     </aside>`;
 }
@@ -354,6 +355,7 @@ function shellSetNavCollapsed(collapsed) {
   state.navCollapsed = collapsed;
   try { localStorage.setItem(NAV_COLLAPSED_KEY, collapsed ? "1" : "0"); } catch {}
   shellSyncPaneVisibility();
+  updateWorkspaceSaveStatus();
 }
 
 function shellSetTaskListCollapsed(collapsed, { persist = true } = {}) {
@@ -783,7 +785,7 @@ const SAVE_STATUS_LABELS = {
   saving: ["正在保存到本机…", "正在写入本机工作区…"],
   error: ["本机保存失败", "最近一次保存未能完成"],
   conflict: ["检测到笔记外部修改", "检测到外部文件修改冲突"],
-  pending: ["笔记尚未同步到文件", "笔记文件尚未同步"],
+  pending: ["等待保存到本机", "等待保存"],
   protected: ["只读保护 · 未写入", "工作区处于只读保护"],
   transferring: ["数据处理中…", "正在处理工作区数据"],
 };
@@ -801,68 +803,80 @@ function workspaceSaveStatus() {
   const knowledgeError = receipt?.state === "failed"
     ? knowledgeSaveStatus(note)?.error || issue?.message || "" : "";
   const recoveryError = knowledgeRecoveryWriteErrors.values().next().value;
-  let kind = "saved";
+  const acknowledged = Boolean(localSavedAt || localSaveOutcome === "saved");
+  let kind = acknowledged ? "saved" : "pending";
   if (dataProtectionMessage) kind = "protected";
   else if (dataTransferInProgress) kind = "transferring";
-  else if (receipt?.state === "saving") kind = "saving";
   else if (receipt && metadata.documentState === "EXTERNAL_CHANGED") kind = "conflict";
   else if (localSaveOutcome === "failed" || recoveryError || receipt?.state === "failed" || receipt?.state === "conflict") kind = "error";
-  else if (saveInFlight || pendingPayload || nodeNoteDrafts.size || knowledgeRecoveryInFlight.size || knowledgeRecoveryTimers.size || (note && typeof knowledgeAutosaveTimers !== "undefined" && knowledgeAutosaveTimers.has(note.id))) kind = "saving";
-  else if (receipt?.state === "pending") kind = "pending";
+  else if (saveInFlight || receipt?.state === "saving" || knowledgeRecoveryInFlight.size) kind = "saving";
+  else if (pendingPayload || nodeNoteDrafts.size || knowledgeRecoveryTimers.size || receipt?.state === "pending"
+    || (note && typeof knowledgeAutosaveTimers !== "undefined" && knowledgeAutosaveTimers.has(note.id))) kind = "pending";
   const time = kind === "saved" && localSavedAt ? SAVE_STATUS_CLOCK.format(localSavedAt) : "";
-  return { kind, note, time, knowledgeError, recoveryError, fileUnavailable: receipt?.state === "conflict" && kind === "error" };
+  let labels = SAVE_STATUS_LABELS[kind];
+  if (kind === "pending" && receipt?.state === "pending") labels = [receipt.text, receipt.text];
+  else if (kind === "pending" && !pendingPayload && !nodeNoteDrafts.size && !acknowledged) labels = ["本地工作区", "本地工作区"];
+  return { kind, note, time, labels, knowledgeError, recoveryError, fileUnavailable: receipt?.state === "conflict" && kind === "error" };
 }
 
-function renderStatusbar(keysHtml = "", { flowShortcuts = false, knowledge = false } = {}) {
-  return `<footer class="workspace-foot statusbar" data-save-statusbar>
-    <button class="sb-btn" type="button" title="查看本机保存与快照状态" aria-haspopup="dialog" aria-expanded="false">
-      <span role="status" aria-live="polite" aria-atomic="true"></span><span class="sb-time" hidden></span>
-    </button>
-    <button class="sb-act" type="button" hidden></button>
-    ${keysHtml ? `<span class="foot-shortcut keys"${flowShortcuts ? " data-flow-shortcuts" : ""}>${keysHtml}</span>` : ""}
-    ${knowledge ? '<div class="kn-status-meta" data-kn-status-meta hidden><button type="button" data-kn-action="copy-path"></button><span aria-hidden="true">·</span><span data-note-metadata></span></div>' : ""}
-  </footer>`;
+function saveStatusButton(label, action, classes, disabled) {
+  return `<button class="${classes}" type="button" data-sb="${action}" ${disabled ? "disabled" : ""}>${label}</button>`;
 }
 
-function updateSaveStatusbar() {
-  const bar = document.querySelector("[data-save-statusbar]");
-  if (!bar?.querySelector) return;
+function renderSaveStatusActions({ kind, note, fileUnavailable, recoveryError }, classes, primary, inPopover = false) {
+  const blocked = Boolean(saveStatusAction || dataTransferInProgress);
+  if (kind === "error") {
+    const retryDisabled = blocked || (fileUnavailable && !recoveryError && localSaveOutcome !== "failed");
+    return saveStatusButton(inPopover ? "立即重试保存" : "重试保存", "retry", primary, retryDisabled)
+      + saveStatusButton("导出备份…", "backup", classes, blocked || dataBackupOperation.busy || !desktopDataBackup);
+  }
+  if (kind === "conflict") {
+    return saveStatusButton("保留本机版本", "keep-local", primary, blocked || !knowledgeExternalSnapshots.get(note.knowledgeNote.noteId)?.lastSavedHash)
+      + saveStatusButton("载入磁盘版本", "load-disk", classes, blocked);
+  }
+  return kind === "protected" && !inPopover ? saveStatusButton("数据与备份", "data-set", primary, false) : "";
+}
+
+function renderWorkspaceSaveAlert(status) {
+  const { kind, labels, fileUnavailable } = status;
+  if (!["error", "conflict", "protected"].includes(kind)) return "";
+  const message = kind === "protected" ? dataProtectionMessage
+    : kind === "conflict" ? "请选择要保留的版本。"
+    : fileUnavailable ? "请检查笔记文件位置或权限。" : "请重试保存或导出备份。";
+  return `<div class="workspace-save-alert" data-kind="${kind}">
+    <span class="workspace-save-alert-message" role="alert">${shellIcon("alert")}<span><strong>${esc(labels[0])}</strong> · ${esc(message)}</span></span>
+    <div class="workspace-save-alert-actions">${renderSaveStatusActions(status, "sb-act", "sb-act primary")}</div>
+  </div>`;
+}
+
+function updateWorkspaceSaveStatus() {
+  const anchor = document.querySelector(".nav-bottom .sb-btn");
+  const alert = document.querySelector("[data-workspace-save-alert]");
+  if (!anchor && !alert) return;
   const status = workspaceSaveStatus();
-  const { kind, note, time, fileUnavailable } = status;
-  const anchor = bar.querySelector(".sb-btn");
-  const [label] = SAVE_STATUS_LABELS[kind];
-  const title = anchor.querySelector('[role="status"]');
-  const stamp = anchor.querySelector(".sb-time");
-  const action = bar.querySelector(".sb-act");
+  const { kind, time, labels: [label] } = status;
   const pop = shellOverlay()?.querySelector(".sb-pop");
-  anchor.className = `sb-btn ${kind}`;
-  if (title.textContent !== label) title.textContent = label;
-  if (stamp.textContent !== time) stamp.textContent = time;
-  stamp.hidden = kind !== "saved" || !time;
-  anchor.setAttribute("aria-expanded", String(Boolean(pop)));
-  action.hidden = kind !== "error" && kind !== "conflict";
-  action.className = `sb-act ${kind === "error" ? "err" : "warn"}`;
-  const actionText = kind === "conflict" ? "查看冲突" : "重试保存";
-  if (action.textContent !== actionText) action.textContent = actionText;
-  action.disabled = Boolean(saveStatusAction) || (kind === "error" && fileUnavailable && !status.recoveryError && localSaveOutcome !== "failed");
-  const metadata = bar.querySelector("[data-kn-status-meta]");
-  if (metadata) {
-    metadata.hidden = !note || note.knowledgeNote?.isDeleted || Boolean(typeof knowledgeActiveResource === "function" && knowledgeActiveResource());
-    if (!metadata.hidden) {
-      const path = knowledgeRelativePath(note);
-      const copy = metadata.querySelector("button");
-      if (copy.textContent !== path) copy.textContent = path;
-      copy.title = "复制相对路径：" + path;
-      const info = metadata.querySelector("[data-note-metadata]");
-      const text = knowledgeMetadata(note);
-      if (info.textContent !== text) info.textContent = text;
-      metadata.title = text;
+  if (alert) {
+    const markup = renderWorkspaceSaveAlert(status);
+    if (alert.saveStatusMarkup !== markup) {
+      alert.innerHTML = markup;
+      alert.saveStatusMarkup = markup;
     }
   }
-  if (pop) drawSaveStatusPopover(pop, status, anchor);
+  if (!anchor) return;
+  anchor.className = `sb-btn ${kind}`;
+  const title = [label, time, "查看快照与备份"].filter(Boolean).join(" · ");
+  if (anchor.title !== title) {
+    anchor.title = title;
+    anchor.setAttribute("aria-label", title);
+  }
+  anchor.setAttribute("aria-expanded", String(Boolean(pop)));
+  if (pop && (state.navCollapsed || !anchor.getClientRects().length)) shellCloseOverlay({ restoreFocus: false });
+  else if (pop) drawSaveStatusPopover(pop, status, anchor);
 }
 
-function drawSaveStatusPopover(pop, { kind, note, time, knowledgeError, recoveryError, fileUnavailable }, anchor) {
+function drawSaveStatusPopover(pop, status, anchor) {
+  const { kind, note, time, labels, knowledgeError, recoveryError, fileUnavailable } = status;
   const metadata = note?.knowledgeNote;
   const fileName = metadata?.filePath?.split(/[\\\\/]/).at(-1);
   const writeError = localSaveError.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "");
@@ -871,7 +885,7 @@ function drawSaveStatusPopover(pop, { kind, note, time, knowledgeError, recovery
     saving: "正在将刚刚的修改安全落盘至本机存储目录…",
     error: [writeError, knowledgeError, recoveryError?.message, fileUnavailable ? `「${fileName}」无法写入，请在笔记中检查文件位置或权限。` : "", "退出应用前请先重试保存或导出备份。"].filter(Boolean).join(" "),
     conflict: `「${fileName || note?.title || "当前笔记"}」在外部编辑器被修改。你可以保留当前 Loop 版本覆盖，或重新载入磁盘版本。`,
-    pending: "草稿保留在本机工作区，笔记文件仍待同步。",
+    pending: labels[0],
     protected: dataProtectionMessage,
     transferring: "正在处理备份或恢复，请等待操作完成。",
   };
@@ -883,25 +897,17 @@ function drawSaveStatusPopover(pop, { kind, note, time, knowledgeError, recovery
     ? `${snapshotTime} · ${dataBackupOverview.snapshots?.length || 0} 份`
     : dataBackupOverviewPending ? "正在读取…" : "暂时无法读取";
   const blocked = Boolean(saveStatusAction || dataTransferInProgress);
-  const backupDisabled = blocked || dataBackupOperation.busy || !desktopDataBackup;
-  const button = (label, action, classes, disabled) =>
-    `<button class="${classes}" type="button" data-sb="${action}" ${disabled ? "disabled" : ""}>${label}</button>`;
-  const controls = kind === "error"
-    ? button("立即重试保存", "retry", "sb-pop-button primary", blocked || (fileUnavailable && !recoveryError && localSaveOutcome !== "failed"))
-      + button("导出备份", "backup", "sb-pop-button", backupDisabled)
-    : kind === "conflict"
-      ? button("保留本机版本", "keep-local", "sb-pop-button primary", blocked || !knowledgeExternalSnapshots.get(metadata.noteId)?.lastSavedHash)
-        + button("载入磁盘版本", "load-disk", "sb-pop-button", blocked)
-      : "";
-  const markup = `<div class="sb-pop-h"><span class="sb-pop-dot ${kind}"></span><b id="sb-pop-title">${SAVE_STATUS_LABELS[kind][1]}</b><span class="sb-time">${esc(time)}</span></div>
+  const backupDisabled = blocked || dataBackupOperation.busy || !desktopDataBackup || Boolean(dataProtectionMessage);
+  const controls = renderSaveStatusActions(status, "sb-pop-button", "sb-pop-button primary", true);
+  const markup = `<div class="sb-pop-h"><span class="sb-pop-dot ${kind}"></span><b id="sb-pop-title">${esc(labels[1])}</b><span class="sb-time">${esc(time)}</span></div>
     <p class="sb-pop-desc">${esc(explanations[kind])}</p>
     <div class="sb-pop-meta"><span>最近自动快照</span><span class="mono">${esc(overview)}</span></div>
     ${controls ? `<div class="sb-pop-options">${controls}</div>` : ""}
     ${saveStatusActionError ? `<p class="sb-pop-error" role="alert">${esc(saveStatusActionError)}</p>` : ""}
     <div class="sb-pop-acts">
-      ${button(shellIcon("clock") + "<span>立即创建保护快照</span>", "snap", "mi", backupDisabled || !desktopDataBackup?.createSnapshot || Boolean(dataProtectionMessage))}
-      ${button(shellIcon("lock") + "<span>导出加密备份…</span>", "backup", "mi", backupDisabled)}
-      ${button(shellIcon("settings") + "<span>打开数据与备份设置</span>", "data-set", "mi", blocked)}
+      ${saveStatusButton(shellIcon("clock") + "<span>立即创建保护快照</span>", "snap", "mi", backupDisabled || !desktopDataBackup?.createSnapshot)}
+      ${saveStatusButton(shellIcon("lock") + "<span>导出加密备份…</span>", "backup", "mi", backupDisabled)}
+      ${saveStatusButton(shellIcon("settings") + "<span>打开数据与备份设置</span>", "data-set", "mi", Boolean(saveStatusAction))}
     </div>`;
   if (pop.saveStatusMarkup !== markup) {
     const focus = pop.contains(document.activeElement) ? document.activeElement : null;
@@ -915,9 +921,11 @@ function drawSaveStatusPopover(pop, { kind, note, time, knowledgeError, recovery
       else pop.focus({ preventScroll: true });
     }
   }
-  const rect = anchor.getBoundingClientRect();
-  pop.style.left = `${Math.max(12, Math.min(window.innerWidth - pop.offsetWidth - 12, rect.left))}px`;
-  pop.style.bottom = Math.max(12, window.innerHeight - rect.top + 8) + "px";
+  if (!CSS.supports("left: anchor(--save-status-trigger left)")) {
+    const rect = anchor.getBoundingClientRect();
+    pop.style.left = `${Math.max(12, Math.min(window.innerWidth - pop.offsetWidth - 12, rect.left))}px`;
+    pop.style.bottom = Math.max(12, window.innerHeight - rect.top + 8) + "px";
+  }
 }
 
 function openSaveStatusPopover() {
@@ -934,14 +942,14 @@ function openSaveStatusPopover() {
   pop.setAttribute("role", "dialog");
   pop.setAttribute("aria-labelledby", "sb-pop-title");
   pop.dataset.lightDismiss = "";
-  pop.dataset.returnFocus = ".sb-btn, .sb-act";
+  pop.dataset.returnFocus = ".nav-bottom .sb-btn";
   pop.addEventListener("click", event => {
     event.stopPropagation();
     const button = event.target.closest("[data-sb]");
     if (button && !button.disabled) void runSaveStatusAction(button.dataset.sb, pop);
   });
   shellOverlay().append(pop);
-  updateSaveStatusbar();
+  updateWorkspaceSaveStatus();
   pop.focus({ preventScroll: true });
   void refreshDataBackupOverview(true);
 }
@@ -951,7 +959,7 @@ async function runSaveStatusAction(action, pop = null) {
   const { note, kind, knowledgeError } = workspaceSaveStatus();
   if (action === "backup" || action === "data-set") {
     shellCloseOverlay({ restoreFocus: false });
-    if (action === "backup") shellOpenEncryptedBackup();
+    if (action === "backup") shellOpenEncryptedBackup(pop ? ".nav-bottom .sb-btn" : '[data-workspace-save-alert] [data-sb="backup"]');
     else {
       state.settingsOpen = true;
       state.calendarOpen = state.reviewOpen = state.trashOpen = state.feedbackOpen = false;
@@ -966,7 +974,7 @@ async function runSaveStatusAction(action, pop = null) {
   saveStatusAction = action;
   saveStatusActionError = "";
   const feedbackBefore = workspaceFeedback;
-  updateSaveStatusbar();
+  updateWorkspaceSaveStatus();
   try {
     if (action === "retry") {
       if (!await flushSave()) throw new Error("本机保存仍未完成，请检查工作区和磁盘后重试。");
@@ -1000,16 +1008,16 @@ async function runSaveStatusAction(action, pop = null) {
     else showWorkspaceError(error.message);
   } finally {
     saveStatusAction = "";
-    updateSaveStatusbar();
+    updateWorkspaceSaveStatus();
   }
 }
 
 document.addEventListener("click", event => {
-  const button = event.target.closest?.(".statusbar :is(.sb-btn, .sb-act)");
+  const button = event.target.closest?.(".nav-bottom .sb-btn, [data-workspace-save-alert] [data-sb]");
   if (!button || button.disabled) return;
-  if (button.matches(".sb-act.err")) void runSaveStatusAction("retry", shellOverlay()?.querySelector(".sb-pop"));
+  if (button.dataset.sb) void runSaveStatusAction(button.dataset.sb);
   else openSaveStatusPopover();
 });
 window.addEventListener("resize", () => {
-  if (document.querySelector(".sb-pop")) updateSaveStatusbar();
+  if (document.querySelector(".sb-pop")) updateWorkspaceSaveStatus();
 });

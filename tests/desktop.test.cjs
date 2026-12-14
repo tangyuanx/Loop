@@ -338,6 +338,7 @@ function rendererHarness(personalTaskTrack = undefined) {
       revokeObjectURL() {},
     },
     window,
+    performance,
   });
   return Promise.all([
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "knowledge-document.js"), "utf8"),
@@ -1085,11 +1086,11 @@ test("the local save receipt stays pending while a node record is only an editor
     localSaveOutcome = "saved";
     updateNodeNoteDraft("draft-receipt", "draft-node", "尚未写入的新记录");
   `);
-  assert.equal(h.evaluate("localSaveReceipt().state"), "pending");
+  assert.equal(h.evaluate("workspaceSaveStatus().kind"), "pending");
   assert.equal(written.length, 0);
   await h.evaluate("flushAllDataForTransfer()");
   assert.equal(written.at(-1).tasks[0].nodes[0].note, "尚未写入的新记录");
-  assert.equal(h.evaluate("localSaveReceipt().state"), "saved");
+  assert.equal(h.evaluate("workspaceSaveStatus().kind"), "saved");
 });
 
 test("update installation preparation requires both task data and pending Recovery to persist", async () => {
@@ -1152,43 +1153,46 @@ test("renderer surfaces task-data persistence failures", async () => {
   assert.match(harness.evaluate("workspaceFeedback.message"), /本地任务数据保存失败/);
   harness.evaluate("clearWorkspaceFeedback()");
   assert.equal(harness.evaluate("pendingPayload !== null"), true);
-  assert.equal(harness.evaluate("localSaveReceipt().state"), "failed");
+  assert.equal(harness.evaluate("workspaceSaveStatus().kind"), "error");
 });
 
 test("workspace receipt follows acknowledged writes, newer queued edits and failed retries", async () => {
   const writes = [];
   const harness = await rendererHarness({ storage: { write: (payload) => new Promise((resolve, reject) => writes.push({ payload, resolve, reject })) } });
   harness.evaluate(`
-    globalThis.receipt = { dataset: {}, innerHTML: "" };
-    document.querySelector = (selector) => selector === "[data-local-save-status]" ? receipt : null;
+    globalThis.dot = { title: "", setAttribute(name, value) { this[name] = value; } };
+    globalThis.alertHost = { innerHTML: "" };
+    document.querySelector = selector => selector === ".nav-bottom .sb-btn" ? dot
+      : selector === "[data-workspace-save-alert]" ? alertHost : null;
     state.tasks = normalizeTasks([{ id: "receipt", title: "原任务", notes: "正文", nodes: [] }]);
     state.taskGroups = normalizeTaskGroups([], state.tasks);
     state.activeGroupId = state.taskGroups[0].id;
     state.activeTaskId = "receipt";
   `);
-  assert.equal(harness.evaluate("localSaveReceipt().state"), "ready");
+  assert.match(harness.evaluate("workspaceSaveStatus().labels[0]"), /本地工作区/);
   assert.doesNotMatch(harness.evaluate("renderShellWorkspace(activeTask())"), /预览中的修改已保留|文件状态仅为预览/);
   harness.evaluate("save(); window.clearTimeout(saveTimer)");
-  assert.equal(harness.evaluate("receipt.dataset.state"), "pending");
+  assert.equal(harness.evaluate("dot.className"), "sb-btn pending");
   const flushing = harness.evaluate("flushSave()");
-  assert.equal(harness.evaluate("receipt.dataset.state"), "saving");
+  assert.equal(harness.evaluate("dot.className"), "sb-btn saving");
   harness.evaluate('state.tasks[0].title = "较新的修改"; save(); window.clearTimeout(saveTimer)');
   writes[0].resolve();
   await waitForCondition(() => writes.length === 2);
-  assert.equal(harness.evaluate("receipt.dataset.state"), "saving", "first acknowledgement must not mark newer work saved");
+  assert.equal(harness.evaluate("dot.className"), "sb-btn saving", "first acknowledgement must not mark newer work saved");
   writes[1].reject(new Error("disk full"));
   assert.equal(await flushing, false);
-  assert.equal(harness.evaluate("receipt.dataset.state"), "failed");
-  assert.match(harness.evaluate("receipt.innerHTML"), /本地保存失败/);
+  assert.equal(harness.evaluate("dot.className"), "sb-btn error");
+  assert.match(harness.evaluate("alertHost.innerHTML"), /本机保存失败/);
   assert.equal(harness.evaluate("pendingPayload.tasks[0].title"), "较新的修改");
   const retrying = harness.evaluate("flushSave()");
-  assert.equal(harness.evaluate("receipt.dataset.state"), "saving");
+  assert.equal(harness.evaluate("dot.className"), "sb-btn error", "the error stays visible until the write is acknowledged");
   writes[2].resolve();
   assert.equal(await retrying, true);
-  assert.equal(harness.evaluate("receipt.dataset.state"), "saved");
-  assert.match(harness.evaluate("receipt.innerHTML"), /已保存到本机/);
+  assert.equal(harness.evaluate("dot.className"), "sb-btn saved");
+  assert.match(harness.evaluate("dot.title"), /已保存到本机 · \d{2}:\d{2}/);
+  assert.equal(harness.evaluate("alertHost.innerHTML"), "");
   harness.evaluate('dataProtectionMessage = "newer data"; save()');
-  assert.equal(harness.evaluate("receipt.dataset.state"), "protected");
+  assert.equal(harness.evaluate("dot.className"), "sb-btn protected");
 });
 
 test("opening, navigating and undoing an editor preserve the note source and discard abandoned drafts", async () => {
@@ -7961,10 +7965,11 @@ test('complete task journey keeps grouped tasks, widget lanes, notes, attachment
   assert.equal(reopened.tasks.find(task=>task.id===captureId).captureSource,'today-widget');
 });
 
-test('workspace feedback retains undo and errors, expires plain notices and preserves editors', async () => {
+test('workspace feedback preserves the remaining timeout and cleans up old actions once', async () => {
   const h = await rendererHarness();
   h.evaluate(`
-    globalThis.feedbackTimers = new Map(); globalThis.feedbackTimerId = 0;
+    globalThis.feedbackTimers = new Map(); globalThis.feedbackTimerId = 0; globalThis.feedbackTime = 0;
+    globalThis.performance = { now: () => feedbackTime };
     window.setTimeout = (callback, delay) => { const id = ++feedbackTimerId; feedbackTimers.set(id, {callback, delay}); return id; };
     window.clearTimeout = id => feedbackTimers.delete(id);
     globalThis.statusWrites = 0; globalThis.statusMarkup = '';
@@ -7975,23 +7980,39 @@ test('workspace feedback retains undo and errors, expires plain notices and pres
     showWorkspaceFeedback('已删除一项', '<button>撤销</button>', {source:'recovery', onDismiss:()=>dismissed.push('deleted')});
   `);
   assert.match(h.evaluate('statusMarkup'), /已删除一项/);
-  assert.equal(h.evaluate('feedbackTimers.size'), 0, 'undo never starts a dismissal timer');
-  h.evaluate(`showWorkspaceError('恢复失败，请重试');`);
-  assert.equal(h.evaluate('feedbackTimers.size'), 0, 'errors remain until dismissed');
-  h.evaluate(`showWorkspaceFeedback('已更新任务安排');`);
+  assert.equal(h.evaluate('feedbackTimers.get(workspaceFeedback.timer).delay'), 5500);
+  h.evaluate(`
+    globalThis.oldTimeout = feedbackTimers.get(workspaceFeedback.timer).callback;
+    feedbackTime = 2000;
+    workspaceFeedback.hover = workspaceFeedback.focus = true;
+    syncWorkspaceFeedbackTimer(workspaceFeedback);
+    workspaceFeedback.hover = false;
+    syncWorkspaceFeedbackTimer(workspaceFeedback);
+    oldTimeout();
+  `);
+  assert.equal(h.evaluate('feedbackTimers.size'), 0);
+  assert.match(h.evaluate('statusMarkup'), /已删除一项/);
+  h.evaluate(`
+    feedbackTime = 6000;
+    workspaceFeedback.focus = false;
+    syncWorkspaceFeedbackTimer(workspaceFeedback);
+  `);
+  assert.equal(h.evaluate('feedbackTimers.get(workspaceFeedback.timer).delay'), 3500);
+  h.evaluate(`showWorkspaceError('恢复失败，请重试'); oldTimeout();`);
   assert.deepEqual(h.json('dismissed'), ['deleted']);
-  assert.match(h.evaluate('statusMarkup'), /已更新任务安排/);
-  assert.equal(h.evaluate('feedbackTimers.size'), 1);
+  assert.equal(h.evaluate('feedbackTimers.size'), 0, 'errors remain until dismissed');
+  h.evaluate(`showWorkspaceFeedback('其他操作');`);
+  assert.match(h.evaluate('statusMarkup'), /恢复失败/);
+  h.evaluate(`clearWorkspaceFeedback(); showWorkspaceFeedback('已更新任务安排', '', {onDismiss:()=>dismissed.push('updated')});`);
+  assert.equal(h.evaluate('feedbackTimers.get(workspaceFeedback.timer).delay'), 3500);
   h.evaluate(`globalThis.writesBefore = statusWrites; saveInFlight = true; updateLocalSaveReceipt(); updateLocalSaveReceipt();`);
   assert.equal(h.evaluate('statusWrites'), h.evaluate('writesBefore'), 'autosave must preserve the active feedback actions');
   h.evaluate(`clearWorkspaceFeedback('bulk');`);
-  assert.match(h.evaluate('statusMarkup'), /已更新任务安排/, 'unrelated cleanup must not dismiss the current message');
-  h.evaluate(`feedbackTimers.get(workspaceFeedbackTimer).callback();`);
-  assert.match(h.evaluate('statusMarkup'), /正在保存到本机/);
-  assert.deepEqual(h.json('dismissed'), ['deleted']);
+  assert.match(h.evaluate('statusMarkup'), /已更新任务安排/);
+  h.evaluate(`feedbackTimers.get(workspaceFeedback.timer).callback(); updateLocalSaveReceipt();`);
+  assert.equal(h.evaluate('statusMarkup'), '');
+  assert.deepEqual(h.json('dismissed'), ['deleted', 'updated']);
   assert.equal(h.evaluate('feedbackTimers.size'), 0);
-  h.evaluate(`saveInFlight = false; localSaveOutcome = 'saved'; updateLocalSaveReceipt();`);
-  assert.match(h.evaluate('statusMarkup'), /已保存到本机/);
 });
 
 test('workspace save failures take priority over success feedback and completion prompts can replace one another', async () => {
@@ -8001,13 +8022,13 @@ test('workspace save failures take priority over success feedback and completion
     localSaveOutcome = 'saved'; showWorkspaceFeedback('已更新任务');
     localSaveOutcome = 'failed';
   `);
-  assert.match(h.evaluate('renderWorkspaceStatus()'), /本地保存失败/);
+  assert.match(h.evaluate('renderWorkspaceSaveAlert(workspaceSaveStatus())'), /本机保存失败/);
   assert.doesNotMatch(h.evaluate('renderWorkspaceStatus()'), /已更新任务/);
   h.evaluate(`showWorkspaceError('导出失败，请稍后重试。');`);
   assert.match(h.evaluate('renderWorkspaceStatus()'), /导出失败/);
   assert.match(h.evaluate('renderWorkspaceStatus()'), /role="alert"/);
   h.evaluate(`clearWorkspaceFeedback();`);
-  assert.match(h.evaluate('renderWorkspaceStatus()'), /本地保存失败/);
+  assert.match(h.evaluate('renderWorkspaceSaveAlert(workspaceSaveStatus())'), /本机保存失败/);
   h.evaluate(`localSaveOutcome='saved'; showCompletionNotice('same-task','CONCLUSION_REQUIRED'); showCompletionNotice('same-task','FLOW_INCOMPLETE');`);
   assert.equal(h.evaluate('state.flowPromptTaskId'), 'same-task');
   assert.equal(h.evaluate('state.conclusionPromptTaskId'), '');

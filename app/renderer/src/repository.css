@@ -572,7 +572,7 @@ body .surface-popover.grp-pop { display: grid; gap: 10px; padding: 12px; max-wid
 .del-grp-opts :is(strong, small) { display: block; }
 .del-grp-opts small { margin-top: 2px; color: var(--secondary); }
 
-/* Navigation Bottom — Unified 36px footer bar aligned across all 3 columns */
+/* Navigation controls and version. */
 body .navigation .nav-bottom {
   border-top: 0;
   height: var(--footer-height, 36px);
@@ -593,6 +593,18 @@ body .navigation .nav-bottom .nav-button {
 }
 body .nav-bottom-actions { display: flex; align-items: center; width: 100%; gap: 4px; }
 body .navigation .nav-bottom-actions .nav-button { width: auto; flex: 0 1 auto; min-width: 0; }
+body .nav-bottom .sb-btn {
+  anchor-name: --save-status-trigger;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 5px;
+}
+body .nav-bottom .sb-btn:is(:hover, [aria-expanded="true"]) { background: var(--surface-navigation-hover); }
+.app.sidebar-hidden .nav-bottom .sb-btn { visibility: hidden; }
 body .nav-bottom-actions .brand-update-slot { display: flex; flex: 0 0 auto; margin-left: auto; }
 body .nav-bottom-actions .brand-update-slot:empty { display: none; }
 body .nav-bottom-actions .brand-update {

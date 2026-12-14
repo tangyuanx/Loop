@@ -437,10 +437,10 @@ async function toolbarGeometry(pane) {
     assert.equal(await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows().every(win => !win.isVisible() && !win.isFocused())), true);
 
-    await page.evaluate(() => showWorkspaceFeedback('查验操作回执与保存状态栏的间距'));
+    await page.evaluate(() => showWorkspaceFeedback('查验操作回执的底部间距'));
     const toast = await page.locator('.workspace-toast .workspace-feedback').boundingBox();
-    const footer = await page.locator('[data-save-statusbar]').boundingBox();
-    assert.ok(footer.y - toast.y - toast.height >= 21);
+    assert.ok(Math.abs(await page.evaluate(() => innerHeight) - toast.y - toast.height - 18) < 1);
+    assert.equal(await page.locator('.workspace-foot').count(), 0);
     await shot('1440-dark-toast');
     await page.locator('[data-workspace-dismiss]').click();
     assert.equal(await visible('.workspace-toast .workspace-feedback'), false);

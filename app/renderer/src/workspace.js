@@ -1413,9 +1413,10 @@ function bindTaskActivityPane() {
     }
     if (!receipt?.restoredEventId) return;
     const message = field ? `已局部恢复「${label}」（其余内容保持不变）` : `已恢复 ${receipt.fields.length} 项变更`;
+    const undo = { taskId, eventId: receipt.restoredEventId };
+    shellTaskActivityUndo = undo;
     showWorkspaceFeedback(message, '<button type="button" data-action="undo-task-activity">撤销</button>',
-      { source: "task-activity-restore", onDismiss: () => { shellTaskActivityUndo = null; } });
-    shellTaskActivityUndo = { taskId, eventId: receipt.restoredEventId };
+      { source: "task-activity-restore", onDismiss: () => { if (shellTaskActivityUndo === undo) shellTaskActivityUndo = null; } });
     render();
     document.querySelector(`[data-task-activity="${CSS.escape(taskId)}"]`)?.reloadTaskActivity?.(receipt.restoredEventId);
   });
@@ -1552,13 +1553,13 @@ function renderShellQuickWorkspace(task) {
   return `<section class="note-ws" aria-label="速记编辑">
     <header class="note-ws-head">
       <span class="note-ws-tag">${shellIcon("bolt")}速记${stamp ? ` · ${shellTimeLabel(stamp)}` : ""}</span>
+      <span class="note-ws-count mono" data-quick-word-count>${text.length} 字</span>
       <button class="button" type="button" data-action="quick-merge" data-task-id="${taskId}" ${disabled}>${shellIcon("folderOutline")}归入已有任务…</button>
       <button class="button primary" type="button" data-action="quick-convert" data-task-id="${taskId}" ${disabled}>${shellIcon("plus")}升级为任务</button>
       <button class="button ghost danger" type="button" data-action="quick-delete" data-task-id="${taskId}">删除</button>
     </header>
     <div class="note-ws-field"><textarea id="quickBody" data-task-id="${taskId}" aria-label="速记内容" placeholder="随手记录，稍后整理">${esc(text)}</textarea></div>
-  </section>
-  ${renderStatusbar(`<span class="mono" data-quick-word-count>${text.length} 字</span><span>可升级为新任务，或归入已有任务</span>`)}`;
+  </section>`;
 }
 
 function shellBindQuickWorkspace() {
@@ -1603,28 +1604,7 @@ function renderShellWorkspace(task, visibleTaskCount) {
         </div>
       </div>
       ${renderShellTaskInfo(task)}
-    </section>
-    ${renderShellWorkspaceFooter(flow && !task.nodes.length ? "" : pane)}`;
-}
-
-function renderShellFlowShortcuts() {
-  if (shellConclusionDraft?.taskId === state.activeTaskId) {
-    return '<span><kbd>↵</kbd> 保存</span><span><kbd>⇧↵</kbd> 换行</span><span><kbd>Esc</kbd> 取消</span><span class="sb-md-tag">支持 Markdown</span>';
-  }
-  return `<span><kbd>↵</kbd> 同级</span><span><kbd>⇧↵</kbd> 下级</span><span><kbd>Space</kbd> 状态</span><span><kbd>N</kbd> 结论</span><span><kbd>${desktopPlatform === "darwin" ? "⌥↑↓" : "Alt ↑↓"}</kbd> 移动</span>`;
-}
-
-function shellSyncFlowShortcuts() {
-  const shortcuts = document.querySelector("[data-flow-shortcuts]");
-  if (shortcuts) shortcuts.innerHTML = renderShellFlowShortcuts();
-}
-
-function renderShellWorkspaceFooter(pane = "") {
-  const keys = pane === "flow" ? renderShellFlowShortcuts()
-    : pane === "history" ? "<span>恢复会保留当前版本</span>"
-    : pane === "empty" ? `<span><kbd>${desktopPlatform === "darwin" ? "⌘N" : "Ctrl+N"}</kbd> 新建</span><span><kbd>${desktopPlatform === "darwin" ? "⌘K" : "Ctrl+K"}</kbd> 命令面板</span>`
-    : "";
-  return renderStatusbar(keys, { flowShortcuts: pane === "flow", knowledge: pane === "notes" });
+    </section>`;
 }
 
 function renderShellEmptyPrompt(icon, kicker, title, description, actions = "", extra = "") {
@@ -1695,7 +1675,7 @@ function renderShellEmptyWorkspace(visibleTaskCount) {
   } else {
     prompt = renderShellEmptyPrompt("tasks", "WORKSPACE", "开始一项新任务", "新建任务后，可以拆分步骤、记录进展。", create);
   }
-  return `<div class="workspace-empty">${prompt}</div>${renderShellWorkspaceFooter("empty")}`;
+  return `<div class="workspace-empty">${prompt}</div>`;
 }
 
 // The knowledge pane still runs on the project's own renderer: the Demo's

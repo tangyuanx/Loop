@@ -168,10 +168,11 @@
 
   function manage24Receipt(text, action = "", label = "") {
     const undo = manage24Undo;
+    const orderUndo = manage24OrderUndo;
     const actions = action ? `<button type="button" data-manage24="${manage24Attr(action)}">${manage24Esc(label)}</button>` : "";
     showWorkspaceFeedback(text, actions, { source: "management", onDismiss: () => {
       if (action === "undo-group" && manage24Undo === undo) manage24Undo = null;
-      if (action === "undo-group-order") manage24OrderUndo = null;
+      if (action === "undo-group-order" && manage24OrderUndo === orderUndo) manage24OrderUndo = null;
     } });
   }
 

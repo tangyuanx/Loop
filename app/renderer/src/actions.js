@@ -515,8 +515,7 @@ async function shellSubmitCreateDialog(event) {
 //   1. .journey17-ready — the completion readiness panel. Completing a task
 //      that still misses a conclusion or has unfinished nodes now offers direct
 //      links to the exact record instead of only a transient notice.
-//   2. .journey17-receipt — an inline create/complete receipt with contextual
-//      actions and undo, rendered in the workspace footer for ten seconds.
+//   2. A timed workspace notification with contextual actions and undo.
 //
 // All data comes from the project's own model (taskCompletionBlocker,
 // flatten, toggleTaskDone, state.taskPane / selectedNodeId / recordDraft).
@@ -528,7 +527,7 @@ function shellJourneyReceipt() {
 
 function shellShowJourneyReceipt(receipt) {
   state.journeyReceipt = receipt;
-  showWorkspaceFeedback("", "", { source: "journey", onDismiss: () => {
+  showWorkspaceFeedback("", shellJourneyFeedback()?.actions, { source: "journey", onDismiss: () => {
     if (state.journeyReceipt === receipt) state.journeyReceipt = null;
   } });
   render();
@@ -641,22 +640,22 @@ function shellCompletionReadiness(taskId, trigger, readiness) {
   return dialog;
 }
 
-/** The inline receipt the workspace renders after a create or a completion. */
-function renderShellJourneyReceipt() {
+/** The workspace notification after a create or a completion. */
+function shellJourneyFeedback() {
   const receipt = shellJourneyReceipt();
-  if (!receipt) return "";
+  if (!receipt) return null;
   const task = state.tasks.find((item) => item.id === receipt.id);
-  if (!task) return "";
+  if (!task) return null;
   // Phase18 (frozen Demo loop-journey-phase17.js syncReceipt): a receipt belongs
   // to the day it was shown on, and a completion receipt stops applying once the
   // task is active again — a recurrence may have reopened it on a new day.
   if (receipt.date && receipt.date !== loopTodayKey()) {
     state.journeyReceipt = null;
-    return "";
+    return null;
   }
   if (receipt.kind === "done" && task.status !== "done") {
     state.journeyReceipt = null;
-    return "";
+    return null;
   }
   const quick = task.captureSource === "today-widget";
   const completed = receipt.kind === "done";
@@ -676,7 +675,7 @@ function renderShellJourneyReceipt() {
       ? "速记已保留"
       : `${shellGroupTitle(task.groupId)}${task.deadlineAt ? ` · ${shellDisplayDate(localDateKey(task.deadlineAt))} 截止` : ""}`;
   const message = `${completed ? taskCompletionMessage(completion) : "已创建"} · ${task.title || "未命名任务"}`;
-  return `<span class="workspace-feedback-message" title="${escAttr(`${message} · ${detail}`)}">${shellIcon(completed ? "check" : "plus")}<span>${esc(message)}</span></span><div class="workspace-feedback-actions">${actions}</div>`;
+  return { message, detail, icon: completed ? "done" : "plus", actions: actions.trim() };
 }
 
 /** Calendar agendas show a finished task's conclusion instead of its hypothesis. */
@@ -2436,19 +2435,19 @@ function shellDeferTodayTasks(taskId, bulk) {
   }
   if (!changes.length) return;
   save();
+  shellTodayDeadlineUndo = changes;
   showWorkspaceFeedback(bulk ? `已将 ${changes.length} 项逾期任务顺延到今天` : "已顺延到今天",
     '<button type="button" data-action="undo-defer-today">撤销</button>',
-    { source: "today-deadline", onDismiss: () => { shellTodayDeadlineUndo = []; } });
-  shellTodayDeadlineUndo = changes;
+    { source: "today-deadline", onDismiss: () => { if (shellTodayDeadlineUndo === changes) shellTodayDeadlineUndo = []; } });
 }
 
 let shellTemporalUndo = null;
 
 function shellTemporalFeedback(message, undo) {
   save();
-  showWorkspaceFeedback(message, '<button type="button" data-action="undo-temporal-change">撤销</button>',
-    { source: "temporal-change", onDismiss: () => { shellTemporalUndo = null; } });
   shellTemporalUndo = undo;
+  showWorkspaceFeedback(message, '<button type="button" data-action="undo-temporal-change">撤销</button>',
+    { source: "temporal-change", onDismiss: () => { if (shellTemporalUndo === undo) shellTemporalUndo = null; } });
 }
 
 function shellTemporalTask(id) {
@@ -3660,7 +3659,6 @@ function shellStartNodeConclusionEdit(taskId, nodeId) {
   if (node.status === "done") shellExpandedConclusions.add(shellConclusionKey(taskId, nodeId));
   shellConclusionDraft = { taskId, nodeId, original: node.conclusion || "", originalNote: node.note || "", value: shellNodeConclusionValue(node) };
   shellReplaceNodeConclusion(taskId, nodeId);
-  shellSyncFlowShortcuts();
   const editor = shellConclusionDraft.editor;
   editor?.focus({ preventScroll: true });
   editor?.setSelectionRange(editor.value.length, editor.value.length);
@@ -3682,7 +3680,6 @@ function shellFinishNodeConclusionEdit(commit, { restoreFocus = false } = {}) {
     }
   }
   shellReplaceNodeConclusion(draft.taskId, draft.nodeId);
-  shellSyncFlowShortcuts();
   if (restoreFocus && draft.taskId === state.activeTaskId) shellFocusFlowNode(draft.nodeId);
 
 }

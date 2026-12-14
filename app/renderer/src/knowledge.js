@@ -317,6 +317,7 @@ function renderKnowledgeDocument(task, primary = true) {
         <button class="button" type="button" data-note-save data-action="save-knowledge" data-task-id="${escAttr(task.id)}" title="保存笔记">${shellIcon("check")}保存</button>
       </div>
       </div>
+      <div class="kn-status-meta" data-kn-status-meta><button type="button" data-kn-action="copy-path"></button><span aria-hidden="true">·</span><span data-note-metadata></span></div>
     </section>`;
 }
 
