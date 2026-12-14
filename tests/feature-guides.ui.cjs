@@ -92,22 +92,23 @@ const seed = {
       assert.equal((await finish()).uiPreferences.lastSeenAppVersion, '0.2.116');
     });
 
-    await run('released', undefined, firstGuide, async ({ page, ring, prefs, quietAbsence, shot, finish }) => {
+    await run('released', undefined, firstGuide, async ({ page, ring, card, prefs, quietAbsence, finish }) => {
       const readiness = page.locator('.journey17-ready');
       await ring('quick').click();
-      await readiness.locator(linkSelector).waitFor();
-      await shot(readiness, 'context-light');
+      await readiness.waitFor();
+      assert.equal(await readiness.locator(linkSelector).count(), 0);
       await quietAbsence('the completion check wins the race with the quiet-time card');
       await page.keyboard.press('Escape');
-      await quietAbsence('the same session does not follow the contextual offer with another card');
+      await card.waitFor();
       assert.deepEqual((await finish()).uiPreferences.pendingFeatureGuides, [id]);
       assert.equal((await prefs()).seenFeatureGuides, undefined);
     });
 
-    await run('released', undefined, firstGuide, async ({ page, ring, prefs, finish, shot, quietAbsence }) => {
+    await run('released', undefined, firstGuide, async ({ page, prefs, finish, shot, quietAbsence }) => {
       const demo = page.getByRole('dialog', { name: '任务快捷与强制完成' });
-      await ring('flow').click();
-      const entry = page.locator(`.journey17-ready ${linkSelector}`);
+      await page.locator('.nav-bottom [data-action="toggle-settings"]').click();
+      await page.locator('[data-action="set-settings-page"][data-page="help"]').click();
+      const entry = page.locator('[data-feature-guide-help]');
       await entry.press('Enter');
       await demo.waitFor();
       assert.equal(await page.evaluate(() => document.activeElement.id), 'feature-guide-title');
@@ -128,7 +129,7 @@ const seed = {
       await shot(demo, 'shift-light');
       const keepNodes = await page.evaluate(() => JSON.stringify(state.tasks.find(task => task.id === 'flow').nodes));
       await demo.getByRole('button', { name: '知道了' }).press('Enter');
-      assert.equal(await ring('flow').evaluate(el => el === document.activeElement), true);
+      assert.equal(await entry.evaluate(el => el === document.activeElement), true);
       const data = await finish();
       assert.equal(data.uiPreferences.seenFeatureGuides[id].reason, 'acknowledged');
       assert.equal(data.uiPreferences.seenFeatureGuides[id].version, version);
@@ -139,9 +140,7 @@ const seed = {
 
       await page.evaluate(() => { state.theme = 'dark'; state.fontScale = 'largest'; render(); });
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      await page.locator('.nav-bottom [data-action="toggle-settings"]').click();
-      await page.locator('[data-action="set-settings-page"][data-page="help"]').click();
-      await page.locator('[data-feature-guide-help]').click();
+      await entry.click();
       await demo.waitFor();
       await demo.getByRole('button', { name: /Shift/ }).press('Enter');
       assert.equal(await demo.locator('.feature-scene-animated').isVisible(), false);
@@ -227,10 +226,11 @@ const seed = {
       await page.evaluate(() => { state.taskFilter = 'all'; render(); });
       await card.waitFor();
       await ring('quick').click();
-      await page.locator(`.journey17-ready ${linkSelector}`).waitFor();
-      assert.equal(await card.count(), 0, 'readiness supersedes the visible fallback');
+      await page.locator('.journey17-ready').waitFor();
+      await quietAbsence('readiness supersedes the visible fallback');
       await page.keyboard.press('Escape');
-      await quietAbsence('the fallback is still limited to one card in this session');
+      await card.waitFor();
+      assert.equal(await card.count(), 1, 'the same card resumes after readiness closes');
       assert.deepEqual((await prefs()).pendingFeatureGuides, [id]);
     });
 
@@ -260,7 +260,7 @@ const seed = {
       await quietAbsence('successful use prevents the automatic card');
     });
 
-    console.log('PASS real version fixtures, rollout and restart, contextual priority, DND recovery, saved-use gating, help replay, reduced motion');
+    console.log('PASS real version fixtures, rollout and restart, modal priority, DND recovery, saved-use gating, help replay, reduced motion');
   } finally {
     await fs.rm(fixture, { recursive: true, force: true });
   }

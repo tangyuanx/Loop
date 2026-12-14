@@ -1,16 +1,3 @@
-/* Phase17 reuses the accepted shell and Phase16 property-panel language. */
-.journey17-ready .dialog-head{margin-bottom:6px}
-.journey17-task-name{font-size:calc(12px * var(--font-scale));color:var(--secondary);overflow-wrap:anywhere;line-height:1.7;margin-bottom:18px}
-.journey17-checks{list-style:none;padding:0;margin:0}
-.journey17-checks li{display:flex;align-items:center;gap:10px;padding:13px 0;border-top:1px solid var(--line)}
-.journey17-checks li>svg{color:var(--secondary);width:17px;height:17px}
-.journey17-checks li.ready>svg{color:var(--green)}
-.journey17-checks li>span{flex:1;min-width:0}
-.journey17-checks strong{display:block;font-size:calc(12px * var(--font-scale));font-weight:500}
-.journey17-checks small{display:block;margin-top:3px;color:var(--secondary);font-size:calc(11px * var(--font-scale))}
-.journey17-checks button{font-size:calc(11px * var(--font-scale));color:var(--green);padding:5px 6px;flex-shrink:0;gap:4px}
-.journey17-checks button svg{width:12px;height:12px}
-.journey17-ready-hint{margin:8px 0 0;font-size:calc(11px * var(--font-scale));color:var(--secondary);line-height:1.7}
 .journey17-receipt{display:flex;align-items:center;gap:16px;padding:12px 24px;min-height:64px;border-bottom:1px solid var(--line);background:var(--list);flex-shrink:0}
 .journey17-message{display:flex;align-items:center;gap:10px;flex:1;min-width:0}
 .journey17-message>svg{color:var(--green);width:18px;height:18px}

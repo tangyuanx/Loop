@@ -81,8 +81,8 @@ const groups = [{ id: 'work', title: '工作', order: 1 }, { id: 'growth', title
     })));
     assert.match(await ring('missing').getAttribute('title'), /长按.*Shift\+点击/);
     await ring('missing').click();
-    await ready.getByRole('button', { name: '无需结论，直接完成' }).waitFor();
-    assert.match(await ready.innerText(), /长按完成圆环.*Shift 点击/);
+    await ready.getByRole('button', { name: '直接完成', exact: true }).waitFor();
+    assert.doesNotMatch(await ready.innerText(), /长按|Shift|看演示/);
     await shot(page, 'readiness-light-normal');
     await journey('force').press('Enter');
     await waitReceipt('已完成（未填结论）', 'missing');
@@ -94,12 +94,12 @@ const groups = [{ id: 'work', title: '工作', order: 1 }, { id: 'growth', title
     await journey('conclusion').click();
     await page.waitForFunction(() => document.activeElement?.dataset.brief21Key === 'missing:conclusion');
     await undo('missing');
-    console.log('PASS anchored check, keyboard release, neutral brief and saved receipt actions');
+    console.log('PASS completion check, keyboard release, neutral brief and saved receipt actions');
 
     const diskNodes = JSON.stringify((await diskTask('nodes')).nodes);
     const before = await flow('nodes');
     await ring('nodes').click();
-    assert.match(await ready.innerText(), /跳过未完成的节点，保留原有进度/);
+    assert.match(await ready.innerText(), /还有 2 个未完成节点/);
     await journey('force').click();
     await waitReceipt('已强制完成（含 2 个未完成节点）', 'nodes');
     assert.equal(await flow('nodes'), before);
@@ -171,7 +171,7 @@ const groups = [{ id: 'work', title: '工作', order: 1 }, { id: 'growth', title
     await hold.click();
     await ready.waitFor();
     await shot(page, 'readiness-dark-largest');
-    await ready.locator('[data-action="close-dialog"]').click();
+    await ready.getByRole('button', { name: '取消' }).click();
     await pointer(hold, 'pointerdown');
     assert.equal(await progress.count(), 0);
     await progress.waitFor();
@@ -213,7 +213,9 @@ const groups = [{ id: 'work', title: '工作', order: 1 }, { id: 'growth', title
     assert.equal((await diskTask('week')).status, 'active');
     await ring('agenda', 'agenda').click();
     await ready.waitFor();
-    assert.equal(await ready.getAttribute('data-return-focus'), '[data-complete-source="agenda"][data-task-id="agenda"]');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.activeElement?.matches('[data-complete-source="agenda"][data-task-id="agenda"]'));
+    await ring('agenda', 'agenda').click();
     await journey('force').click();
     await waitReceipt('已强制完成（未填结论 · 含 2 个未完成节点）', 'agenda');
     console.log('PASS week card and agenda completion with source-specific anchor');
@@ -229,7 +231,7 @@ const groups = [{ id: 'work', title: '工作', order: 1 }, { id: 'growth', title
     });
     await page.locator('.work15-pill').click();
     await page.locator('[data-work15="complete"]').click();
-    await ready.getByRole('button', { name: '无需结论，直接完成' }).waitFor();
+    await ready.getByRole('button', { name: '直接完成', exact: true }).waitFor();
     await journey('force').click();
     await waitReceipt('已完成（未填结论）', 'work');
     assert.equal(await page.evaluate(() => state.workNavigation.runtime.workAdvancePaused), true);
@@ -287,10 +289,10 @@ const groups = [{ id: 'work', title: '工作', order: 1 }, { id: 'growth', title
     assert.equal(await page.evaluate(() => taskCompletionBlocker(state.tasks.find(t => t.id === 'widget-quick'))), '');
     await widgetRing('widget-quick-nodes').click();
     await ready.waitFor();
-    assert.match(await ready.innerText(), /速记无需结论/);
-    assert.equal(await journey('conclusion').count(), 0);
+    assert.match(await ready.innerText(), /还有 2 个未完成节点/);
+    assert.equal(await ready.locator('[data-journey17="conclusion"]').count(), 0);
     assert.equal(await status('widget-quick-nodes'), 'active');
-    await ready.locator('[data-action="close-dialog"]').click();
+    await ready.getByRole('button', { name: '取消' }).click();
     await widgetRing('widget-quick-nodes').click({ modifiers: ['Shift'] });
     await toast.getByText('已强制完成（含 2 个未完成节点）「widget-quick-nodes」', { exact: true }).waitFor();
     await hidden();

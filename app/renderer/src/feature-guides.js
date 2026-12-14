@@ -8,7 +8,6 @@ const LoopFeatureGuides = (() => {
     priority: 10,
     title: "任务快捷与强制完成",
     summary: "长按完成圆环，或按住 Shift 点击。",
-    context: "completion-readiness",
     fallback: () => filteredTasks({ includeQuery: false }).some(task => task.status === "active" && !shellTaskIsNote(task)),
     successEvent: "forced-task-completion",
     replayInHelp: true,
@@ -38,6 +37,7 @@ const LoopFeatureGuides = (() => {
     "#updatePromptHost .upd-prompt", ".task-priority-popover", ".task-deadline-popover",
     ".task-recurrence-popover", ".task-group-select-content", ".repository-group-picker.is-open",
     ".node-record-window", "[data-global-search-panel]", "details[open] [role='menu']",
+    "[data-task-activity]",
   ].join(", ");
   let host, status, card, demo;
   let offeredId = "";
@@ -154,16 +154,6 @@ const LoopFeatureGuides = (() => {
     card = null;
   }
 
-  function contextEntry(context) {
-    const guide = pending().find(item => item.context === context && (!offeredId || offeredId === item.id));
-    if (!guide) return "";
-    offeredId = guide.id;
-    // The completion check takes precedence over an existing quiet-time offer.
-    removeCard();
-    sync();
-    return `<button type="button" class="button feature-guide-context" data-feature-guide-open="${guide.id}" aria-haspopup="dialog">看演示</button>`;
-  }
-
   function helpEntries() {
     return available().filter(guide => guide.replayInHelp).map(guide => shellSettingsAction(
       guide.title, guide.summary, "看演示",
@@ -214,8 +204,7 @@ const LoopFeatureGuides = (() => {
   function open(guide, trigger) {
     const overlay = shellOverlay();
     const fallbackOrigin = activeTaskControl();
-    const returnFocus = trigger.closest("[data-return-focus]")?.dataset.returnFocus
-      || (trigger.hasAttribute("data-feature-guide-help") && `[data-feature-guide-help][data-feature-guide-open="${guide.id}"]`)
+    const returnFocus = (trigger.hasAttribute("data-feature-guide-help") && `[data-feature-guide-help][data-feature-guide-open="${guide.id}"]`)
       || (fallbackOrigin && `.task-select[data-task-id="${CSS.escape(fallbackOrigin.dataset.taskId)}"]`)
       || "";
     shellCloseOverlay({ restoreFocus: false });
@@ -316,7 +305,7 @@ const LoopFeatureGuides = (() => {
 
   return {
     startSession: (preferences, hasWorkspace) => model.startSession(preferences, { version: APP_VERSION, hasWorkspace, guides }),
-    mount, sync, contextEntry, helpEntries, overlayClosing,
+    mount, sync, helpEntries, overlayClosing,
     used(event) {
       available().filter(guide => guide.successEvent === event).forEach(guide => record(guide, "used"));
     },

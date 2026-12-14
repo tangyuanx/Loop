@@ -16,7 +16,9 @@ const oldRows = Array.from({ length: 42 }, (_, index) => ({
 }));
 
 (async () => {
-  const h = await launchRepository({ tasks: [initial], taskActivity: oldRows }, "task-history");
+  const h = await launchRepository({
+    tasks: [initial], taskActivity: oldRows, uiPreferences: { lastSeenAppVersion: "0.2.116" },
+  }, "task-history");
   const { app, page, profile, errors } = h;
   const disk = async () => JSON.parse(await fs.readFile(path.join(profile, "task-data.json"), "utf8"));
   const switchPane = pane => page.locator(`button[data-action="switch-task-pane"][data-pane="${pane}"]`).click();
@@ -41,6 +43,8 @@ const oldRows = Array.from({ length: 42 }, (_, index) => ({
       await flushSave();
     }, newDeadline);
 
+    const learningCard = page.locator("[data-feature-guide-card]");
+    await learningCard.waitFor();
     await switchPane("history");
     await page.locator("[data-task-activity-more]").click();
     await page.locator('[data-activity-event="old-0"]').waitFor();
@@ -77,7 +81,15 @@ const oldRows = Array.from({ length: 42 }, (_, index) => ({
       if (output) await page.screenshot({ path: path.join(output, `history-${theme}.png`) });
     }
 
-    await diff("任务标记").getByRole("button", { name: "仅恢复此项" }).click();
+    await page.waitForTimeout(1900);
+    const fieldRestore = diff("任务标记").getByRole("button", { name: "仅恢复此项" });
+    await fieldRestore.click({ trial: true, timeout: 2500 }).catch(async error => {
+      const output = process.env.LOOP_REVIEW_OUTPUT;
+      if (output) await page.screenshot({ path: path.join(output, "history-restore-blocked.png") });
+      throw error;
+    });
+    assert.equal(await learningCard.isVisible(), false, "the upgrade guide must defer while history recovery is available");
+    await fieldRestore.click();
     await current().filter({ hasText: "恢复版本" }).waitFor();
     let saved = await disk();
     assert.equal(saved.tasks[0].tags.blocked, false);
@@ -110,6 +122,7 @@ const oldRows = Array.from({ length: 42 }, (_, index) => ({
     await page.waitForFunction(value => shellActiveTask().deadlineAt === value && shellActiveTask().tags.blocked, newDeadline);
 
     await switchPane("flow");
+    await learningCard.waitFor();
     await page.evaluate(async () => {
       markNodeStatus("history-test", "n", "done");
       save();

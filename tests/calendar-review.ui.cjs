@@ -88,7 +88,7 @@ const tasks = [
     await undo();
     assert.equal(await deadline('pending'), due);
     await day(24).locator('.cal-wcard').getByRole('button', { name: /^完成任务/ }).click();
-    await page.locator('.journey17-ready').getByRole('heading', { name: /^完成前还差/ }).waitFor();
+    await page.locator('.journey17-ready').getByRole('heading', { name: '还有 2 项未完成' }).waitFor();
     await page.keyboard.press('Escape');
     await day(26).locator('.cal-wcard').getByRole('button', { name: /^完成任务/ }).click();
     assert.equal(await page.evaluate(() => state.tasks.find(task => task.id === 'ready').status), 'done');

@@ -97,20 +97,20 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     // Navigation uses the same actionable check as the other completion controls.
     await page.locator('[data-work15="complete"]').click();
     const readiness = page.locator('.journey17-ready');
-    assert.match(await readiness.innerText(), /还未记录结论/);
-    await readiness.locator('[data-action="close-dialog"]').click();
+    assert.match(await readiness.innerText(), /尚未填写处理结论/);
+    await readiness.getByRole('button', { name: '关闭', exact: true }).click();
     await open();
     await page.evaluate(() => {
       const t = state.tasks.find(t => t.id === state.workNavigation.runtime.activeWorkTaskId);
       t.conclusion = '临时验证结论'; t.nodes = [makeNode(t.id, null, 1)];
     });
     await page.locator('[data-work15="complete"]').click();
-    assert.match(await readiness.innerText(), /1 个节点未完成/);
+    assert.match(await readiness.innerText(), /还有 1 个未完成节点/);
     await page.evaluate(() => {
       const t = state.tasks.find(t => t.id === state.workNavigation.runtime.activeWorkTaskId);
       t.conclusion = ''; t.nodes = [];
     });
-    await readiness.locator('[data-action="close-dialog"]').click(); await settle(page);
+    await readiness.getByRole('button', { name: '关闭', exact: true }).click(); await settle(page);
     assert.equal(await page.evaluate(() => document.activeElement.matches('.work15-pill')), true);
     await page.evaluate(() => {
       state.workNavigation.config.work.autoAdvance = false;

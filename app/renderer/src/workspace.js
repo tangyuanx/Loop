@@ -626,7 +626,7 @@ function shellAnimateBranches(previous, animate) {
   }
 }
 
-const SHELL_FOCUS_KEYS = ["data-node-id", "data-action", "data-bulk-action", "data-field", "data-flow-nav-id", "data-flow-nav-overflow", "data-flow-path-action", "data-activity-compare", "data-activity-event"];
+const SHELL_FOCUS_KEYS = ["data-node-id", "data-action", "data-complete-source", "data-bulk-action", "data-field", "data-flow-nav-id", "data-flow-nav-overflow", "data-flow-path-action", "data-activity-compare", "data-activity-event"];
 const SHELL_REPOSITORY_FOCUS_KEYS = [...SHELL_FOCUS_KEYS, "data-group-id", "data-task-id", "data-bulk-id", "data-value", "data-tag", "data-setting-button"];
 
 function shellBeforeRender() {
@@ -802,7 +802,7 @@ function shellAfterRender() {
     }
   }
   const changed = task?.id !== shellLastFlowTaskId || state.selectedNodeId !== shellLastFlowNodeId;
-  if (changed && task && state.selectedNodeId && state.taskPane === "flow" && typeof document.querySelector === "function") {
+  if (!shellLocatingFlowNode && changed && task && state.selectedNodeId && state.taskPane === "flow" && typeof document.querySelector === "function") {
     document.querySelector(`.node-title[data-node-id="${CSS.escape(state.selectedNodeId)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   shellLastFlowTaskId = task?.id || null;
@@ -840,13 +840,17 @@ function shellFocusFlowNode(nodeId, { reveal = false } = {}) {
   if (reveal) title?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-function shellRevealLocatedFlowNode(nodeId) {
+function shellRenderFlowLocation() {
   shellLocatingFlowNode = true;
   try {
     render();
   } finally {
     shellLocatingFlowNode = false;
   }
+}
+
+function shellRevealLocatedFlowNode(nodeId) {
+  shellRenderFlowLocation();
   shellFocusFlowNode(nodeId, { reveal: true });
 }
 

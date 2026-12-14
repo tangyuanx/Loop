@@ -98,7 +98,7 @@
     if (!click) bridge?.cancel(); // Background/later redraws cannot reuse a press.
     const oldGroup = click && one(click.selector);
     const interaction = intent && performance.now() - intent.time < 500 ? intent : null;
-    const anchorSelector = interaction?.action === 'toggle-node-collapse' && interaction.node ? `.collapse[data-node-id="${CSS.escape(interaction.node)}"]` : null;
+    const anchorSelector = !locatingFlowNode && interaction?.action === 'toggle-node-collapse' && interaction.node ? `.collapse[data-node-id="${CSS.escape(interaction.node)}"]` : null;
     const anchor = anchorSelector && rect(one(anchorSelector));
     // Locator results need the final branch geometry before scrolling.
     const animateBranches = !locatingFlowNode && preferences.continuous && !reduced.matches;

@@ -157,6 +157,7 @@ function shellBulkGroup(trigger) {
 
 function shellListCompactDialog({ title, icon, body, footer, returnFocus, formId, className = "" }) {
   const overlay = shellOverlay();
+  if (!overlay) return null;
   const tag = formId ? "form" : "section";
   overlay.innerHTML = `<div class="dialog-backdrop list-modal-backdrop" data-return-focus="${escAttr(returnFocus)}">
     <${tag} class="dialog compact-modal list-modal ${className}" ${formId ? `id="${formId}"` : ""} role="dialog" aria-modal="true" aria-label="${escAttr(title)}">

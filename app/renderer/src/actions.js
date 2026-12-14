@@ -587,44 +587,58 @@ function shellJourneyRevealTask(taskId) {
   render();
 }
 
-/** Demo phase 17: the readiness panel shown before a blocked completion. */
+/** Show only the requirements that still block task completion. */
 function shellCompletionReadiness(taskId, trigger, readiness) {
   const task = state.tasks.find((item) => item.id === taskId);
   if (!task) return;
-  const { missingConclusion, remaining, nodeCount } = readiness ?? taskCompletionState(task);
-  const hasConclusion = !missingConclusion;
-  const missing = Number(!hasConclusion) + Number(Boolean(remaining.length));
-  const surface = shellMountSurface(
-    `<section class="surface-popover entry16-panel journey17-ready" role="dialog" aria-modal="true" aria-labelledby="journey17-ready-title">
-      ${shellSurfaceHeader(`完成前还差 ${missing === 1 ? "1 步" : "两步"}`).replace("<h2>", '<h2 id="journey17-ready-title">')}
-      <p class="journey17-task-name">${esc(task.title || "未命名任务")}</p>
-      <ul class="journey17-checks">
-        <li class="${hasConclusion ? "ready" : ""}">${shellIcon(hasConclusion ? "check" : "info")}
-          <span><strong>处理结论</strong><small>${missingConclusion ? "还未记录结论" : task.captureSource === "today-widget" && !task.conclusion.trim() ? "速记无需结论" : "已记录"}</small></span>
-        </li>
-        <li class="${remaining.length ? "" : "ready"}">${shellIcon(remaining.length ? "info" : "check")}
-          <span><strong>处理流</strong><small>${remaining.length ? `${remaining.length} 个节点未完成` : nodeCount ? "所有节点已完成" : "暂无处理节点"}</small></span>
-        </li>
-      </ul>
-      ${remaining.length ? '<p class="journey17-ready-hint">强制完成将跳过未完成的节点，保留原有进度。</p>' : ""}
-      <footer>
-        ${!hasConclusion && remaining.length ? `<button type="button" class="button" data-journey17="node" data-record="${escAttr(task.id)}" data-next-node="${escAttr(remaining[0].id)}">查看未完成节点</button>` : ""}
-        <button type="button" class="button" data-journey17="force" data-record="${escAttr(task.id)}">${remaining.length ? "强制完成" : "无需结论，直接完成"}</button>
-        ${hasConclusion
-          ? `<button type="button" class="button primary" data-journey17="node" data-record="${escAttr(task.id)}" data-next-node="${escAttr(remaining[0]?.id || "")}">查看未完成节点</button>`
-          : `<button type="button" class="button primary" data-journey17="conclusion" data-record="${escAttr(task.id)}">去写结论</button>`}
-      </footer>
-      <div class="journey17-guide-row">
-        <p class="journey17-ready-hint">也可长按完成圆环，或按住 Shift 点击。</p>
-        ${LoopFeatureGuides.contextEntry("completion-readiness")}
-      </div>
-    </section>`, trigger, 344);
-  if (trigger?.dataset.completeSource && surface) {
-    surface.dataset.returnFocus = `[data-complete-source="${trigger.dataset.completeSource}"][data-task-id="${CSS.escape(task.id)}"]`;
-  } else if (trigger?.matches?.('[data-work15="complete"]') && surface) {
-    surface.dataset.returnFocus = ".work15-pill";
+  const { missingConclusion, remaining } = readiness ?? taskCompletionState(task);
+  const count = remaining.length;
+  const nodeLabel = `${count} 个未完成节点`;
+  const record = `data-record="${escAttr(task.id)}"`;
+  const conclusionAction = `data-journey17="conclusion" ${record}`;
+  const nodeAction = node => `data-journey17="node" ${record} data-next-node="${escAttr(node.id)}"`;
+  const number = node => shellNumberedNodePath(task, node.id).at(-1)?.number || "";
+  const name = node => node.title || "未命名节点";
+  const dot = review => `<span class="journey17-dot${review ? " review" : ""}" aria-hidden="true"></span>`;
+  const taskName = task.title || "未命名任务";
+  let body = `<p class="journey17-task-name">${shellIcon("note")}<span title="${escAttr(taskName)}">${esc(taskName)}</span></p>`;
+  if (count && missingConclusion) {
+    body += `<ul class="journey17-checks">
+      <li class="journey17-check">${dot(false)}
+        <div class="journey17-check-text"><strong>处理结论</strong><small>尚未填写</small></div>
+        <button class="button ghost" type="button" ${conclusionAction}>去填写</button>
+      </li>
+      <li class="journey17-check">${dot(true)}
+        <div class="journey17-check-text"><strong>${nodeLabel}</strong><small title="${escAttr(name(remaining[0]))}"><span class="journey17-number">${esc(number(remaining[0]))}</span> ${esc(name(remaining[0]))}</small></div>
+        <button class="button ghost" type="button" ${nodeAction(remaining[0])}>查看节点</button>
+      </li>
+    </ul>`;
+  } else if (count) {
+    body += `<ul class="journey17-checks">
+      ${remaining.slice(0, 3).map(node => `<li><button class="journey17-check journey17-node" type="button" ${nodeAction(node)}>
+        ${dot(node.status === "review")}<span class="journey17-number">${esc(number(node))}</span>
+        <span class="journey17-node-name" title="${escAttr(name(node))}">${esc(name(node))}</span>
+        ${node.status === "review" ? '<span class="journey17-node-tag">待确认</span>' : ""}
+        ${shellIcon("chevron", "journey17-arrow")}
+      </button></li>`).join("")}
+      ${count > 3 ? `<li class="journey17-more">另有 ${count - 3} 个未完成节点</li>` : ""}
+    </ul>`;
   }
-  surface?.querySelector(".primary")?.focus({ preventScroll: true });
+  const returnFocus = trigger?.dataset.completeSource
+    ? `[data-complete-source="${CSS.escape(trigger.dataset.completeSource)}"][data-task-id="${CSS.escape(task.id)}"]`
+    : trigger?.matches?.('[data-work15="complete"]') ? ".work15-pill"
+    : trigger?.dataset.action && trigger.dataset.taskId
+      ? `[data-action="${CSS.escape(trigger.dataset.action)}"][data-task-id="${CSS.escape(task.id)}"]`
+      : "";
+  const dialog = shellListCompactDialog({
+    title: count && missingConclusion ? "还有 2 项未完成" : missingConclusion ? "尚未填写处理结论" : `还有 ${nodeLabel}`,
+    icon: "info", className: "journey17-ready", returnFocus, body,
+    footer: `<button class="button ghost modal-start" type="button" data-journey17="force" ${record}>${count ? "强制完成" : "直接完成"}</button>
+      ${SHELL_LIST_MODAL_CANCEL}
+      <button class="button primary" type="button" ${missingConclusion ? conclusionAction : nodeAction(remaining[0])}>${missingConclusion ? "去写结论" : "查看未完成节点"}</button>`,
+  });
+  dialog?.querySelector(".primary")?.focus({ preventScroll: true });
+  return dialog;
 }
 
 /** The inline receipt the workspace renders after a create or a completion. */
@@ -691,27 +705,25 @@ function shellJourneyAction(action, trigger) {
     // Its explicit task ID also takes precedence over any older receipt.
     const target = state.tasks.find((item) => item.id === trigger?.dataset.record);
     if (!target) return true;
-    shellCloseOverlay({ restoreFocus: false });
-    if (state.calendarOpen) openTaskFromGlobalList(target.id);
-    else shellJourneyRevealTask(target.id);
-    if (action === "conclusion") {
-      state.taskPane = "flow";
-      state.recordDraft = "";
+    const nodeId = action === "node" ? trigger.dataset.nextNode : "";
+    if (action === "node" && !findNode(target.nodes, nodeId)) return true;
+    const changeWorkspace = state.activeTaskId !== target.id || state.calendarOpen || state.reviewOpen
+      || state.settingsOpen || state.trashOpen || state.quickInboxOpen;
+    if (changeWorkspace) {
+      shellFinishNodeConclusionEdit(true);
+      shellSelectFlowNode("");
+      openTaskFromGlobalList(target.id);
+    }
+    state.taskPane = "flow";
+    if (nodeId) {
+      shellNavigateFlowNode(target, nodeId);
+    } else {
+      shellCloseOverlay({ restoreFocus: false });
+      shellFinishNodeConclusionEdit(true);
+      shellSelectFlowNode("");
       render();
       if (!(document.body.hasAttribute("data-brief21-enabled") && brief21BeginEdit(`${state.activeTaskId}:conclusion`))) {
         document.querySelector("[data-action='shell-edit-brief'][data-field='conclusion']")?.click();
-      }
-    } else {
-      const nodeId = trigger?.dataset.nextNode;
-      const node = nodeId && findNode(target.nodes, nodeId);
-      if (node) {
-        // Reveal before selecting: render clears a selection excluded by the
-        // current flow view, even when navigation later scrolls to the node.
-        if (shellReviewOnly && !shellFlowHasReview(node)) shellReviewOnly = false;
-        state.nodeRecordPreview = "";
-        state.selectedNodeId = nodeId;
-        render();
-        shellFlowNavigationRuntime?.navigate(nodeId);
       }
     }
     return true;
@@ -1334,6 +1346,24 @@ function shellFlowLocator(trigger) {
 
 let shellFlowNavigationRuntime = null;
 
+function shellNavigateFlowNode(task, nodeId) {
+  if (shellOverlayDismissBlocked()) return;
+  const path = shellNodePath(task, nodeId);
+  if (!path.length) return;
+  shellCloseOverlay({ restoreFocus: false });
+  const node = path.at(-1);
+  if (state.flowFocusBranchNodeId && !path.some(ancestor => ancestor.id === state.flowFocusBranchNodeId)) {
+    state.flowFocusBranchNodeId = "";
+  }
+  if (node.status === "done" && !shellFlowNodeVisible(node)) shellHideCompletedNodes = false;
+  if (shellReviewOnly && !shellFlowHasReview(node)) shellReviewOnly = false;
+  path.slice(0, -1).forEach(ancestor => { ancestor.collapsed = false; });
+  shellFinishNodeConclusionEdit(true);
+  shellSelectFlowNode(nodeId);
+  shellRenderFlowLocation();
+  shellFlowNavigationRuntime?.reveal(nodeId);
+}
+
 function shellBindFlowNavigation() {
   const pane = document.querySelector(".flow-pane");
   if (pane && shellFlowNavigationRuntime?.pane === pane) {
@@ -1395,25 +1425,7 @@ function shellBindFlowNavigation() {
 
   const navigate = id => {
     const record = task();
-    if (!pane.isConnected || !record || shellOverlayDismissBlocked()) return;
-    const path = shellNodePath(record, id);
-    if (!path.length) return;
-    shellCloseOverlay({ restoreFocus: false });
-    const node = path.at(-1);
-    const outsideBranch = state.flowFocusBranchNodeId && !path.some(ancestor => ancestor.id === state.flowFocusBranchNodeId);
-    const hidden = !shellFlowNodeVisible(node);
-    const needsRender = outsideBranch || hidden || path.slice(0, -1).some(ancestor => ancestor.collapsed);
-    if (outsideBranch) state.flowFocusBranchNodeId = "";
-    if (node.status === "done" && hidden) shellHideCompletedNodes = false;
-    if (shellReviewOnly && !shellFlowHasReview(node)) shellReviewOnly = false;
-    path.slice(0, -1).forEach(ancestor => { ancestor.collapsed = false; });
-    shellFinishNodeConclusionEdit(true);
-    shellSelectFlowNode(id);
-    if (needsRender) render();
-    const runtime = shellFlowNavigationRuntime;
-    requestAnimationFrame(() => {
-      if (state.activeTaskId === taskId && state.selectedNodeId === id) runtime?.reveal(id);
-    });
+    if (pane.isConnected && record) shellNavigateFlowNode(record, id);
   };
 
   const openPath = trigger => {
@@ -4083,7 +4095,7 @@ function shellBindOverlayDismissal() {
     if (event.target.closest(SHELL_OVERLAY_TRIGGERS)) return;
     consumeOutsideClick = event.button === 0;
     if (shellOverlayDismissBlocked()) { event.preventDefault(); return; }
-    if (surface?.matches?.(".command-palette")) {
+    if (surface?.matches?.(".command-palette, .journey17-ready")) {
       event.preventDefault();
       shellCloseOverlay();
       return;

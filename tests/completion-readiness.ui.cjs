@@ -1,107 +1,248 @@
-// Exercise the real completion dialog and its destinations with an isolated profile.
+// Exercise all completion dialogs and their destinations in a real Electron window.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {launchRepository, task} = require('./electron-ui-helpers.cjs');
 
+const node = (id, title, order, status = 'done', children = []) => ({
+  id, title, order, status, children, collapsed: children.length > 0,
+});
+const nodes = [
+  node('more', '稍后补齐', 55, 'todo'),
+  node('third', '记录验证环境', 45, 'todo'),
+  node('parent', '请求行为回归', 33, 'done', [
+    node('inner', '请求先后顺序', 2, 'done', [
+      node('second', '复核超时后的缓存结果', 2, 'review'),
+      node('pending', '验证迟到的旧响应会覆盖当前结果列表', 1, 'todo'),
+    ]),
+    node('done-child', '复现并记录请求顺序', 1),
+  ]),
+  node('focused', '与请求顺序无关的分支', 1, 'done', [node('focused-child', '已有验证', 1)]),
+  ...Array.from({length: 64}, (_, index) => index + 1)
+    .filter(order => ![1, 33, 45, 55].includes(order))
+    .map(order => node(`done-${order}`, `已完成的检查项 ${order}`, order)),
+];
+
 (async () => {
   const h = await launchRepository({activeTaskId:'blocked', tasks:[
-    task('blocked', {title:'待补齐任务', nodes:[
-      {id:'parent', title:'已完成父节点', status:'done', collapsed:true, children:[
-        {id:'pending', title:'需要完成的子节点', status:'todo', children:[]},
-      ]},
-    ]}),
+    task('blocked', {title:'修复搜索结果偶发回退并验证请求顺序', nodes}),
     task('other', {title:'另一任务', conclusion:'另一任务的结论'}),
     task('empty', {title:'只缺结论'}),
   ]}, 'completion-readiness');
   const {app, page:p, errors, profile} = h;
   const output = process.env.LOOP_REVIEW_OUTPUT;
+  const dialog = p.locator('.journey17-ready');
+  const primary = dialog.locator('.modal-f .primary');
+  const ring = id => p.locator(`[data-complete-source="list"][data-task-id="${id}"]`);
   const complete = async id => {
-    // Repository completion replaces the sequence number only on row hover.
     await p.locator(`[data-task-row="${id}"]`).hover();
-    await p.locator(`[data-action="toggle-task-done"][data-task-id="${id}"]`).first().click();
+    await ring(id).click();
   };
-  const button = kind => p.locator(`.journey17-ready [data-journey17="${kind}"]`);
   const settle = () => p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const shot = async name => {
     if (output) { await fs.mkdir(output,{recursive:true}); await p.screenshot({path:path.join(output,name+'.png')}); }
   };
+  const assertFocus = async locator => {
+    await p.waitForFunction(() => document.activeElement?.matches('.journey17-ready .modal-f .primary'));
+    assert.equal(await locator.evaluate(el => el === document.activeElement), true);
+  };
+  const assertDialog = async (title, force, primaryLabel) => {
+    await dialog.getByRole('heading', {name:title, exact:true}).waitFor();
+    assert.deepEqual(await dialog.locator('.modal-f button').allTextContents(), [force, '取消', primaryLabel]);
+    assert.doesNotMatch(await dialog.innerText(), /Shift|长按|看演示|保留原有进度|已记录/);
+    await assertFocus(primary);
+    assert.equal(await dialog.evaluate(el => {
+      const {x,y,width,height} = el.getBoundingClientRect();
+      const footer = [...el.querySelectorAll('.modal-f button')].map(button => button.getBoundingClientRect().top);
+      return width === 420 && Math.abs(x + width / 2 - innerWidth / 2) <= 1 && Math.abs(y + height / 2 - innerHeight / 2) <= 1
+        && getComputedStyle(el).borderTopLeftRadius === '12px' && footer.every(top => top === footer[0]);
+    }), true, 'the centered compact dialog keeps the footer buttons in one row');
+    assert.equal(await p.locator('.workspace-feedback').filter({hasText:/在完成检查中/}).count(),0);
+    assert.equal(await dialog.locator('.journey17-task-name span').evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
+  };
+  const watchJump = () => p.evaluate(() => {
+    window.readinessObserver?.disconnect();
+    window.recordFlashed = false;
+    const record = '.node-record-window, [data-shell-node-record]';
+    window.readinessObserver = new MutationObserver(changes => {
+      if (changes.some(change => [...change.addedNodes].some(node =>
+        node.nodeType === Node.ELEMENT_NODE && (node.matches(record) || node.querySelector(record))))) window.recordFlashed = true;
+    });
+    window.readinessObserver.observe(document.querySelector('#root'), {childList:true, subtree:true});
+  });
+  const assertJump = async (id, screenshot) => {
+    await dialog.waitFor({state:'detached'});
+    await p.locator(`.flow-row[data-node-id="${id}"].jump-flash`).waitFor();
+    await p.waitForFunction(id => document.activeElement?.matches(`.node-title[data-node-id="${id}"]`),id);
+    const readView = id => {
+      const pane = document.querySelector('.flow-scroll');
+      const row = pane.querySelector(`.flow-row[data-node-id="${id}"]`);
+      const viewport = pane.getBoundingClientRect();
+      const line = row.getBoundingClientRect();
+      const pinned = pane.querySelector('#flowPathbar').offsetHeight;
+      return {
+        top:pane.scrollTop, visible:line.top >= viewport.top + pinned && line.bottom <= viewport.bottom,
+        centerError:Math.abs((line.top + line.bottom) / 2 - (viewport.top + viewport.bottom + pinned) / 2),
+      };
+    };
+    await p.waitForFunction(({id}) => {
+      const pane = document.querySelector('.flow-scroll');
+      const row = pane.querySelector(`.flow-row[data-node-id="${id}"]`).getBoundingClientRect();
+      const viewport = pane.getBoundingClientRect();
+      return Math.abs(row.top + row.bottom - viewport.top - viewport.bottom - pane.querySelector('#flowPathbar').offsetHeight) <= 4;
+    }, {id});
+    await p.waitForTimeout(230);
+    if (screenshot) await shot(screenshot);
+    const first = await p.evaluate(readView,id);
+    await p.waitForTimeout(230);
+    assert.deepEqual(await p.evaluate(readView,id), first,'the row stays centered after deferred restores and branch transitions');
+    assert.ok(first.top > 500 && first.visible && first.centerError <= 2,JSON.stringify(first));
+    assert.deepEqual(await p.evaluate(() => ({
+      task:state.activeTaskId, pane:state.taskPane, node:state.selectedNodeId,
+      closed:!state.calendarOpen && !state.reviewOpen && !state.settingsOpen && !state.trashOpen,
+      opened:!findNode(shellActiveTask().nodes,'parent').collapsed && !findNode(shellActiveTask().nodes,'inner').collapsed,
+      record:window.recordFlashed || Boolean(document.querySelector('.node-record-window')),
+    })), {task:'blocked',pane:'flow',node:id,closed:true,opened:true,record:false});
+    console.log('Centered node:',id,first);
+  };
   try {
-    assert.equal(await app.evaluate(({app}) => app.getAppPath()), path.resolve(__dirname,'..'));
-    await p.locator('.app > .task-list-pane [data-task-row="blocked"]').waitFor();
-    console.log('Real Electron profile:', profile);
+    const identity = await app.evaluate(({app}) => ({
+      appPath:app.getAppPath(), profile:app.getPath('userData'), version:app.getVersion(), pid:process.pid,
+    }));
+    assert.equal(identity.appPath, path.resolve(__dirname,'..'));
+    assert.equal(identity.profile, profile);
+    console.log('Real Electron', identity);
     for (const theme of ['light','dark']) {
       const usesThreePlaneLight = theme === 'light' && ['darwin', 'win32'].includes(process.platform);
       await p.evaluate(theme => {
         state.theme=theme; state.journeyReceipt=null; state.activeTaskId='blocked';
         state.selectedNodeId=''; state.taskPane='flow';
-        shellActiveTask().conclusion=''; findNode(shellActiveTask().nodes,'pending').status='todo';
-        findNode(shellActiveTask().nodes,'parent').collapsed=true;
-        shellReviewOnly=theme==='dark'; shellHideCompletedNodes=theme==='dark';
+        const task = shellActiveTask();
+        task.conclusion='';
+        for (const id of ['pending','third','more']) findNode(task.nodes,id).status='todo';
+        findNode(task.nodes,'second').status='review';
+        for (const id of ['parent','inner']) findNode(task.nodes,id).collapsed=true;
+        shellReviewOnly=false; shellHideCompletedNodes=false;
         BRIEF21_EXPANDED.set('blocked',false); render();
       },theme);
       await settle();
+      await p.locator('.flow-scroll').evaluate(view => { view.scrollTop=0; });
       if (usesThreePlaneLight) {
         for (const [selector, expected] of [
           ['.app > header.topbar', 'rgb(255, 255, 255)'],
           ['.app > .navigation', 'rgb(247, 247, 248)'],
           ['.app > .task-list-pane', 'rgb(251, 251, 252)'],
           ['.app > .workspace', 'rgb(255, 255, 255)'],
-        ]) {
-          assert.equal(await p.locator(selector).evaluate(el => getComputedStyle(el).backgroundColor),
-            expected, selector + ' matches the three-plane light hierarchy');
-        }
+        ]) assert.equal(await p.locator(selector).evaluate(el => getComputedStyle(el).backgroundColor), expected);
       }
+      assert.equal(await p.locator('.flow-row[data-node-id="parent"]').evaluate(el =>
+        el.getBoundingClientRect().top > el.closest('.flow-scroll').getBoundingClientRect().bottom),true);
+      assert.equal(await p.locator('.flow-row[data-node-id="pending"]').count(),0);
       await complete('blocked');
-      assert.equal(await button('conclusion').count(),1);
-      assert.equal(await button('node').count(),1);
-      await shot(theme+'-blocked');
-      await button('conclusion').click(); await settle();
-      assert.equal(await p.locator('.journey17-ready').count(),0,'navigation closes the readiness dialog');
+      await assertDialog('还有 2 项未完成','强制完成','去写结论');
+      assert.match(await dialog.innerText(), /处理结论\s*尚未填写\s*去填写/);
+      assert.match(await dialog.innerText(), /4 个未完成节点\s*33\.2\.1 验证迟到/);
+      await shot(theme+'-both');
+      await p.keyboard.press('Tab');
+      assert.equal(await dialog.getByRole('button',{name:'关闭',exact:true}).evaluate(el=>el===document.activeElement),true);
+      await p.keyboard.press('Escape'); await settle();
+      assert.equal(await ring('blocked').evaluate(el=>el===document.activeElement),true);
+      await complete('blocked');
+      await p.locator('.list-modal-backdrop').click({position:{x:10,y:50}});
+      await settle();
+      assert.equal(await dialog.count(),0);
+      assert.equal(await ring('blocked').evaluate(el=>el===document.activeElement),true);
+      await complete('blocked');
+      await primary.click(); await settle();
+      assert.equal(await dialog.count(),0);
       const conclusion=p.locator('[data-brief21-key="blocked:conclusion"]');
-      assert.equal(await conclusion.isVisible(),true,'a collapsed brief opens');
-      assert.equal(await conclusion.evaluate(el=>el===document.activeElement),true,'conclusion receives keyboard focus');
+      assert.equal(await conclusion.evaluate(el=>el===document.activeElement),true,'opens the collapsed brief and focuses the conclusion');
       await conclusion.fill('本任务的处理结论'); await conclusion.press('ControlOrMeta+Enter');
       await complete('blocked');
-      assert.equal(await button('conclusion').count(),0,'only unfinished requirements are actionable');
-      await button('node').focus(); await p.keyboard.press('Enter'); await settle();
-      assert.equal(await p.locator('.journey17-ready').count(),0);
-      assert.equal(await p.evaluate(()=>state.selectedNodeId),'pending');
-      const target=p.locator('.flow-row[data-node-id="pending"] .node-title');
-      await target.waitFor({state:'visible'});
-      await p.waitForFunction(()=>document.activeElement?.matches('.node-title[data-node-id="pending"]'));
-      assert.equal(await p.evaluate(()=>findNode(shellActiveTask().nodes,'parent').collapsed),false);
-      assert.equal(await p.evaluate(()=>shellReviewOnly),false,'explicit navigation reveals a node excluded by the current view');
-      await shot(theme+'-node-destination');
-      await p.locator('.flow-row[data-node-id="pending"] .node-status').click();
+      await assertDialog('还有 4 个未完成节点','强制完成','查看未完成节点');
+      assert.deepEqual(await dialog.locator('.journey17-node').evaluateAll(rows => rows.map(row => row.dataset.nextNode)), ['pending','second','third']);
+      assert.deepEqual(await dialog.locator('.journey17-node .journey17-number').allTextContents(), ['33.2.1','33.2.2','45']);
+      assert.equal(await dialog.getByText('待确认',{exact:true}).count(),1);
+      assert.equal(await dialog.getByText('另有 1 个未完成节点',{exact:true}).count(),1);
+      await shot(theme+'-nodes');
+      await watchJump();
+      await primary.press('Enter');
+      await assertJump('pending',theme+'-node-destination');
+
+      await p.evaluate(() => {
+        state.selectedNodeId='';
+        state.flowFocusBranchNodeId='focused';
+        findNode(shellActiveTask().nodes,'parent').collapsed=true;
+        findNode(shellActiveTask().nodes,'inner').collapsed=true;
+        render();
+      });
       await complete('blocked');
-      assert.equal(await p.evaluate(()=>state.tasks.find(t=>t.id==='blocked').status),'done');
+      await watchJump();
+      await dialog.locator('[data-next-node="second"]').click();
+      await assertJump('second');
+      assert.equal(await p.evaluate(()=>state.flowFocusBranchNodeId),'','a jump leaves an unrelated focused branch');
+
+      // Review filtering excludes the first todo node even when its review sibling is shown.
+      await p.evaluate(() => { shellReviewOnly=true; render(); });
+      await complete('blocked');
+      await watchJump();
+      await primary.click();
+      await assertJump('pending');
+      assert.equal(await p.evaluate(()=>shellReviewOnly),false);
+      await p.locator('.flow-row[data-node-id="pending"] .node-status').click();
+      await p.evaluate(() => {
+        for (const id of ['second','third','more']) markNodeStatus('blocked',id,'done');
+        render();
+      });
+      await complete('blocked');
+      await p.waitForFunction(()=>state.tasks.find(t=>t.id==='blocked').status==='done' && !pendingTaskCompletions.size);
       if (usesThreePlaneLight) {
-        const ring = p.locator('[data-task-row="blocked"].done .task-check-ring');
         const muted = 'rgb(100, 102, 111)';
-        assert.deepEqual(await ring.evaluate(el => {
+        assert.deepEqual(await p.locator('[data-task-row="blocked"].done .task-check-ring').evaluate(el => {
           const style = getComputedStyle(el);
           return [style.backgroundColor, style.borderTopColor, style.color];
-        }), ['rgba(0, 0, 0, 0)', muted, muted],
-        'The completed task keeps a neutral ring and check without a fill');
+        }), ['rgba(0, 0, 0, 0)', muted, muted]);
       }
       await p.locator('[data-journey17="undo"]').click(); await settle();
       assert.equal(await p.evaluate(()=>state.tasks.find(t=>t.id==='blocked').status),'active');
       assert.equal(await p.evaluate(()=>state.tasks.find(t=>t.id==='blocked').conclusion),'本任务的处理结论');
+
+      // A prior receipt must never redirect readiness navigation to its task.
+      await p.evaluate(()=>{
+        state.activeTaskId='other'; state.selectedNodeId='';
+        const empty = state.tasks.find(task=>task.id==='empty');
+        empty.status='active'; empty.conclusion='';
+        state.journeyReceipt={id:'other',kind:'created',date:loopTodayKey()}; render();
+      });
+      await complete('empty');
+      await assertDialog('尚未填写处理结论','直接完成','去写结论');
+      assert.equal(await dialog.locator('.modal-b').innerText(),'只缺结论');
+      await shot(theme+'-conclusion');
+      await primary.press('Space'); await settle();
+      assert.equal(await p.evaluate(()=>state.activeTaskId),'empty');
+      assert.equal(await p.locator('[data-brief21-key="empty:conclusion"]').evaluate(el=>el===document.activeElement),true);
+      assert.equal(await p.locator('[data-brief21-key="empty:conclusion"]').inputValue(),'');
+      assert.equal(await p.evaluate(()=>state.tasks.find(t=>t.id==='other').conclusion),'另一任务的结论');
     }
-    // A prior receipt must never redirect readiness navigation to its task.
-    await p.evaluate(()=>{
-      state.activeTaskId='other'; state.selectedNodeId='';
-      shellReviewOnly=false; shellHideCompletedNodes=false;
-      state.journeyReceipt={id:'other',kind:'created',date:loopTodayKey()}; render();
-    });
-    await complete('empty');
-    assert.equal(await button('node').count(),0);
-    await button('conclusion').focus(); await p.keyboard.press('Space'); await settle();
-    assert.equal(await p.evaluate(()=>state.activeTaskId),'empty');
-    assert.equal(await p.locator('[data-brief21-key="empty:conclusion"]').evaluate(el=>el===document.activeElement),true);
-    assert.equal(await p.locator('[data-brief21-key="empty:conclusion"]').inputValue(),'');
-    assert.equal(await p.evaluate(()=>state.tasks.find(t=>t.id==='other').conclusion),'另一任务的结论');
+
+    for (const route of ['trashOpen','calendarOpen','reviewOpen','settingsOpen']) {
+      await p.evaluate(route => {
+        state.activeTaskId='other';
+        state.taskPane='history';
+        state[route]=true;
+        const blocked = state.tasks.find(task=>task.id==='blocked');
+        findNode(blocked.nodes,'pending').status='todo';
+        findNode(blocked.nodes,'parent').collapsed=true;
+        findNode(blocked.nodes,'inner').collapsed=true;
+        render();
+        return runTaskCompletion('blocked',{calendar:route==='calendarOpen'});
+      },route);
+      await watchJump();
+      await primary.click();
+      await assertJump('pending');
+    }
+    await p.evaluate(()=>{ markNodeStatus('blocked','pending','done'); save(); render(); });
+    await p.locator('.task-select[data-task-id="empty"]').click();
     await p.locator('[data-brief21-key="empty:conclusion"]').fill('补齐后可完成');
     await complete('empty');
     await p.locator('[data-journey17="result"]').click(); await settle();
@@ -112,9 +253,11 @@ const {launchRepository, task} = require('./electron-ui-helpers.cjs');
     await p.evaluate(async()=>{save(); await flushSave();});
     const disk=JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8'));
     assert.equal(disk.tasks.find(t=>t.id==='empty').status,'done');
-    assert.equal(disk.tasks.find(t=>t.id==='blocked').nodes[0].children[0].status,'done');
+    assert.equal(disk.tasks.find(t=>t.id==='blocked').nodes[2].children[0].children[1].status,'done');
+    if (process.env.LOOP_UI_TEST_HIDDEN === '1') assert.equal(await app.evaluate(({BrowserWindow}) =>
+      BrowserWindow.getAllWindows().every(window=>!window.isVisible() && !window.isFocused())),true);
     assert.deepEqual(errors,[]);
-    console.log('PASS completion readiness: no receipt, wrong-task receipt, collapsed brief/ancestor, pointer/Enter/Space, light/dark, completion/result/review/undo and disk persistence.');
+    console.log('PASS all three readiness dialogs in light/dark, focus return, sorted cross-workspace jumps, stable scroll, no floating record, undo and persistence.');
   } catch(error) {
     console.error('Readiness diagnostic:',await p.evaluate(()=>({task:state.activeTaskId,selectedNode:state.selectedNodeId,
       active:document.activeElement?.outerHTML.slice(0,500),overlay:document.querySelector('#overlay')?.innerHTML.slice(0,1000)})));

@@ -2765,8 +2765,8 @@ function render() {
     const groupScroller = document.querySelector("[data-sheet-tabs]");
     if (groupScroller) groupScroller.scrollLeft = groupScrollLeft;
   };
-  // Restore the starting flow position during render. After a locator jump,
-  // deferred passes still stabilize the other viewports.
+  // Start at the current offset and let a locator jump own the flow
+  // viewport through deferred editor and layout work.
   const restoreRenderViewports = ({ restoreFlow = !locatingFlowNode } = {}) => {
     restoreScrollViewport(repositoryViewport, "[data-task-repository-scroll]");
     if (restoreFlow) restoreScrollViewport(flowViewport, "[data-processing-flow-scroll]");
@@ -10370,10 +10370,9 @@ function toggleTaskDone(taskId, { force = false, trigger = document.activeElemen
     readiness ??= taskCompletionState(task);
     const blocker = taskCompletionBlocker(task, readiness);
     if (blocker && !force) {
-      // keep the inline prompt state (the list still marks the task), then add
-      // the Demo phase 17 readiness panel that links to the exact record.
-      showCompletionNotice(taskId, blocker);
-      if (typeof shellCompletionReadiness === "function") shellCompletionReadiness(taskId, trigger, readiness);
+      const dialog = typeof shellCompletionReadiness === "function" && shellCompletionReadiness(taskId, trigger, readiness);
+      if (dialog) clearWorkspaceFeedback("completion");
+      else showCompletionNotice(taskId, blocker);
       return { success: false, code: blocker, taskId };
     }
   }
@@ -10395,11 +10394,10 @@ function toggleTaskDone(taskId, { force = false, trigger = document.activeElemen
 }
 
 function taskCompletionState(task) {
-  const nodes = flatten(task.nodes || []);
+  const nodes = flatten(task.nodes || [], sort);
   return {
     missingConclusion: task.captureSource !== "today-widget" && !task.conclusion?.trim(),
     remaining: nodes.filter((node) => node.status !== "done"),
-    nodeCount: nodes.length,
   };
 }
 
@@ -10820,10 +10818,11 @@ function moveFlowNode(taskId, sourceId, targetId = "", placement = "inside", { o
 /**
  * Flatten a nested node tree into a single array (pre-order traversal).
  * @param {Array} nodes - Nested node array
+ * @param {Function} [order] - Optional ordering of siblings at each level
  * @returns {Array} Flat node array
  */
-function flatten(nodes) {
-  return nodes.flatMap((node) => [node, ...flatten(node.children)]);
+function flatten(nodes, order) {
+  return (order ? order(nodes) : nodes).flatMap((node) => [node, ...flatten(node.children, order)]);
 }
 
 function sort(nodes) {
