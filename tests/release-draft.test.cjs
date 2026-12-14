@@ -5,8 +5,9 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
-const {requiredNames, createManifest, validateManifests, verifyPackagedCandidate, validateRemoteRelease, findRelease, resolveReleaseTag, ensureReleaseTag, shouldMakeLatest} = require('../tools/release-draft.cjs');
-const {maintainReleaseDrafts, statusMarker} = require('../tools/maintain-release-drafts.cjs');
+const {requiredNames, createManifest, validateManifests, verifyPackagedCandidate, validateRemoteRelease, findRelease, checkCandidate, verifyPayload, ensureReleaseTag, shouldMakeLatest} = require('../tools/release-draft.cjs');
+const {auditDraft, deleteSelectedDraft, statusMarker} = require('../tools/audit-release-drafts.cjs');
+const {inspectCandidate, promoteRelease, gateNames} = require('../tools/promote-release.cjs');
 const {verifiedPublication, publishVerified} = require('../tools/resume-release-publication.cjs');
 const version = '0.1.239', sha = 'a'.repeat(40), tag = 'v' + version;
 
@@ -70,7 +71,7 @@ test('packaged checks use the installer and archive verified for publication', t
   }
 });
 test('publication recovery reuses the original verified candidate and cleans its failure label',async t=>{
-  const f=publicationFixture(t),candidate=await verifiedPublication(f.api,f.repo,'codex/release-resume/'+tag);
+  const f=publicationFixture(t),candidate=await verifiedPublication(f.api,f.repo,tag);
   assert.deepEqual(candidate,{tag,sha,version,runId:13,releaseId:9});
   const result=await publishVerified(f.api,candidate,f.manifests,sha,version);
   assert.equal(result.draft,false);assert.equal(f.writes.length,1);
@@ -204,12 +205,15 @@ test('draft lookup distinguishes an absent release from access failures', async 
   await assert.rejects(findRelease(async () => {throw Object.assign(Error('denied'), {status:403});}, tag), /denied/);
 });
 
-test('only the exact version tag or release branch can enter the release pipeline', () => {
-  assert.equal(resolveReleaseTag(tag, 'tag', version), tag);
-  assert.equal(resolveReleaseTag('release/' + tag, 'branch', version), tag);
-  for (const [ref, type] of [['main','branch'], [tag,'branch'], ['release/v0.1.238','branch'], ['v0.1.238','tag'], ['release/' + tag,'tag']]) {
-    assert.throws(() => resolveReleaseTag(ref, type, version), /does not match/);
-  }
+test('candidate pins the requested SHA and stable versions and excludes tag pushes', () => {
+  const lock = {version, packages: {'': {version}}};
+  const candidate = {event:'push', ref:'refs/heads/codex/release-validation/test', sha, version, lock};
+  assert.doesNotThrow(() => checkCandidate(candidate));
+  assert.doesNotThrow(() => checkCandidate({...candidate, event:'workflow_dispatch', ref:'refs/heads/main', expectedSha:sha}));
+  for (const change of [
+    {ref:'refs/tags/' + tag}, {ref:'refs/heads/release/' + tag},
+    {event:'workflow_dispatch', expectedSha:'b'.repeat(40)}, {version:'0.1.0239'}, {lock:{version}},
+  ]) assert.throws(() => checkCandidate({...candidate, ...change}), /Expected|exact/);
 });
 
 test('release branches create and verify an absent tag exactly once', async () => {
@@ -242,109 +246,194 @@ test('retrying an older release cannot take Latest from a newer published versio
   assert.throws(()=>shouldMakeLatest('0.2.12','unknown'),/Invalid/);
 });
 
-function draftMaintenance({tag='v0.2.8',assets=[],draft=true,author='github-actions[bot]',runStatus='completed',runConclusion='failure',freshDraft=draft}={}) {
-  const release={id:1,tag_name:tag,name:tag,draft,assets,author:{login:author},target_commitish:sha,body:'Original release notes'};
-  const calls=[];
-  const api=async(route,method='GET',body)=>{
-    calls.push({route,method,body});
-    if(method==='DELETE')return null;
-    if(method==='PATCH'){Object.assign(release,body);return {...release};}
-    if(route==='releases/latest')return {tag_name:'v0.2.11',draft:false};
-    if(route.startsWith('releases?'))return [{...release}];
-    if(route==='releases/1')return {...release,draft:freshDraft};
-    if(route.startsWith('git/ref/tags/'))return {object:{type:'commit',sha}};
-    if(route.startsWith('actions/runs?'))return {workflow_runs:[{
-      name:'Release Desktop Apps',head_sha:sha,head_branch:tag,status:runStatus,
-      conclusion:runConclusion,updated_at:'2026-11-07T15:07:00Z',html_url:'https://github.com/owner/repo/actions/runs/1',
-    }]};
-    throw Error('Unexpected request '+route);
+function promoteFixture(t) {
+  const f = fixture(t);
+  const candidate = {repo:'owner/repo', tag, version, sha, runId:'13'};
+  for (const manifest of f.manifests) {
+    const directory = path.join(f.directory, 'release-payload-' + manifest.platform);
+    fs.mkdirSync(path.join(directory, 'release-manifests'), {recursive:true});
+    fs.renameSync(path.join(f.directory, manifest.platform), path.join(directory, 'release'));
+    fs.writeFileSync(path.join(directory, 'release-manifests', manifest.platform + '.json'), JSON.stringify(manifest));
+  }
+  const assets = verifyPayload(f.directory, version, sha);
+  const writes = [];
+  const state = {tagSha:null, release:null, failUpload:false, losePublishResponse:false, newer:false};
+  const missing = () => { throw Object.assign(Error('missing'), {status:404}); };
+  const api = async (route, method='GET', body) => {
+    if (method !== 'GET') writes.push({route, method, body});
+    if (route === 'git/ref/tags/' + tag) return state.tagSha ? {object:{type:'commit', sha:state.tagSha}} : missing();
+    if (route === 'git/refs' && method === 'POST') { state.tagSha = body.sha; return {}; }
+    if (route.startsWith('releases?')) return [
+      ...(state.release ? [structuredClone(state.release)] : []),
+      ...(state.newer ? [{tag_name:'v1.0.0', draft:false, prerelease:false}] : []),
+    ];
+    if (route === 'releases' && method === 'POST') {
+      state.release = {...body, id:1, author:{login:'github-actions[bot]'}, assets:[]};
+      return structuredClone(state.release);
+    }
+    if (route === 'releases/1' && method === 'PATCH') {
+      assert.equal(state.release.assets.length, 12);
+      Object.assign(state.release, body);
+      if (state.losePublishResponse) throw Error('response lost after publication');
+    }
+    if (route === 'releases/1' || route === 'releases/latest') return structuredClone(state.release);
+    if (route.startsWith('releases/assets/') && method === 'DELETE') {
+      state.release.assets = state.release.assets.filter(asset => route !== 'releases/assets/' + asset.id);
+      return null;
+    }
+    throw Error('Unexpected request ' + route);
   };
-  return {release,calls,api};
+  const upload = async (id, asset) => {
+    assert.equal(id, 1);
+    writes.push({method:'upload', name:asset.name});
+    const remote = {name:asset.name, id:writes.length, size:asset.size, state:'uploaded', digest:'sha256:' + asset.sha256};
+    if (state.failUpload && state.release.assets.length === 2) {
+      state.release.assets.push({...remote, size:0, state:'starter', digest:null});
+      throw Error('temporary upload failure');
+    }
+    state.release.assets.push(remote);
+  };
+  return {...f, assets, candidate, state, writes, client:{api,upload}};
 }
 
-test('maintenance only removes a superseded, empty, failed automation draft', async()=>{
-  const fixture=draftMaintenance();
-  const changes=await maintainReleaseDrafts(fixture.api);
-  assert.equal(changes[0].action,'removed empty failed draft');
-  assert.deepEqual(fixture.calls.filter(call=>call.method==='DELETE').map(call=>call.route),['releases/1']);
-  assert.equal(fixture.calls.filter(call=>call.route.startsWith('actions/runs?')).length,2);
-  assert.equal(fixture.calls.some(call=>call.route.startsWith('git/')),false);
+test('all 12 payload bytes, including untested sidecars, are required before promotion', t => {
+  const f = promoteFixture(t);
+  const file = [...f.assets.values()].find(asset => asset.name.endsWith('.blockmap')).file;
+  const bytes = fs.readFileSync(file);
+  bytes[0] ^= 1;
+  fs.writeFileSync(file, bytes);
+  assert.throws(() => verifyPayload(f.directory, version, sha), /Payload digest/);
+  assert.deepEqual(f.writes, []);
 });
 
-test('published, manually authored and active release drafts are preserved',async()=>{
-  for(const options of [{draft:false},{author:'maintainer'},{runStatus:'in_progress'},{freshDraft:false}]){
-    const fixture=draftMaintenance(options);
-    assert.deepEqual(await maintainReleaseDrafts(fixture.api),[]);
-    assert.equal(fixture.calls.some(call=>call.method!=='GET'),false);
-  }
+test('dry run and conflicts never create or replace a tag, draft or asset', async t => {
+  const f = promoteFixture(t);
+  assert.equal(await promoteRelease(f.client, f.candidate, f.assets, 'notes', true), null);
+  f.state.tagSha = 'b'.repeat(40);
+  await assert.rejects(promoteRelease(f.client, f.candidate, f.assets, 'notes', false), /already points/);
+  f.state.tagSha = null;
+  f.state.newer = true;
+  await assert.rejects(promoteRelease(f.client, f.candidate, f.assets, 'notes', false), /newer stable/);
+  f.state.newer = false;
+  f.state.release = {...f.remote, author:{login:'maintainer'}, id:1, prerelease:false};
+  await assert.rejects(promoteRelease(f.client, f.candidate, f.assets, 'notes', false), /Existing draft/);
+  assert.deepEqual(f.writes, []);
 });
 
-test('a successfully published retry clears only the managed failure status after checking its tag',async()=>{
-  const f=draftMaintenance({draft:false,runConclusion:'success'});
-  f.release.name=f.release.tag_name+'（发布失败，未公开）';
-  f.release.body+='\n\n'+statusMarker+'\n\nPrevious failure';
-  const changes=await maintainReleaseDrafts(f.api);
-  assert.equal(changes[0].action,'cleared successful retry status');
-  assert.equal(f.release.name,f.release.tag_name);assert.equal(f.release.body,'Original release notes');
-  const write=f.calls.find(x=>x.method==='PATCH');
-  assert.equal(write.body.draft,false);assert.equal(write.body.tag_name,f.release.tag_name);
-  assert.equal('target_commitish' in write.body,false);assert.equal('make_latest' in write.body,false);
-  assert.ok(f.calls.some(x=>x.route.startsWith('git/ref/tags/')));
-  assert.deepEqual(await maintainReleaseDrafts(f.api),[]);
+test('retry reuses the tag, draft and uploaded bytes after an interrupted upload', async t => {
+  const f = promoteFixture(t);
+  f.state.failUpload = true;
+  await assert.rejects(promoteRelease(f.client, f.candidate, f.assets, 'notes', false), /temporary upload/);
+  assert.equal(f.state.release.draft, true);
+  assert.equal(f.state.release.assets.length, 3);
+  f.state.failUpload = false;
+  f.state.losePublishResponse = true;
+  await assert.rejects(promoteRelease(f.client, f.candidate, f.assets, 'notes', false), /response lost/);
+  const published = await promoteRelease(f.client, f.candidate, f.assets, 'notes', false);
+  assert.equal(published.draft, false);
+  assert.equal(f.writes.filter(write => write.method === 'POST').length, 2);
+  assert.equal(f.writes.filter(write => write.method === 'DELETE').length, 1);
+  assert.equal(f.writes.filter(write => write.method === 'PATCH').length, 1);
+  assert.equal(f.writes.filter(write => write.method === 'upload').length, 13);
 });
 
-test('published retry status is preserved without a completed successful automation run',async()=>{
-  for(const options of [{runConclusion:'failure'},{runStatus:'in_progress',runConclusion:'success'},{author:'maintainer',runConclusion:'success'}]){
-    const f=draftMaintenance({draft:false,...options});
-    f.release.name=f.release.tag_name+'（发布失败，未公开）';f.release.body+='\n\n'+statusMarker;
-    assert.deepEqual(await maintainReleaseDrafts(f.api),[]);
-    assert.equal(f.calls.some(x=>x.method!=='GET'),false);
-  }
+test('a conflicting digest in a resumed draft is never replaced', async t => {
+  const f = promoteFixture(t);
+  f.state.failUpload = true;
+  await assert.rejects(promoteRelease(f.client, f.candidate, f.assets, 'notes', false), /temporary upload/);
+  f.state.release.assets[0].digest = 'sha256:' + '0'.repeat(64);
+  const previous = f.writes.length;
+  await assert.rejects(promoteRelease(f.client, f.candidate, f.assets, 'notes', false), /differs/);
+  assert.equal(f.writes.length, previous);
 });
 
-test('failed current drafts and partial uploads are labeled for retry with their notes intact',async()=>{
-  for(const options of [{tag:'v0.2.12'},{assets:[{name:'partial.zip'}]}]){
-    const fixture=draftMaintenance(options);
-    const changes=await maintainReleaseDrafts(fixture.api);
-    assert.equal(changes[0].action,'marked failed draft');
-    assert.match(fixture.release.name,/发布失败/);
-    const write=fixture.calls.find(call=>call.method==='PATCH');assert.equal(write.body.tag_name,options.tag||'v0.2.8');assert.equal('target_commitish' in write.body,false);assert.equal(write.body.draft,true);
-    assert.ok(fixture.release.body.startsWith('Original release notes'));
-    assert.ok(fixture.release.body.includes(statusMarker));
-    assert.equal(fixture.calls.some(call=>call.method==='DELETE'),false);
-    assert.deepEqual(await maintainReleaseDrafts(fixture.api),[]);
-  }
-});
-
-test('a retry starting during maintenance keeps its empty draft',async()=>{
-  const fixture=draftMaintenance();
-  let reads=0;
-  const api=async(route,...args)=>{
-    const result=await fixture.api(route,...args);
-    if(route.startsWith('actions/runs?')&&++reads===2)result.workflow_runs[0].status='in_progress';
-    return result;
+test('failed readback leaves the release private even after all uploads', async t => {
+  const f = promoteFixture(t);
+  const upload = async (id, asset) => {
+    await f.client.upload(id, asset);
+    if (f.state.release.assets.length === 12) f.state.release.assets[11].size = 1;
   };
-  assert.deepEqual(await maintainReleaseDrafts(api),[]);
-  assert.equal(fixture.calls.some(call=>call.method==='DELETE'),false);
+  await assert.rejects(promoteRelease({...f.client, upload}, f.candidate, f.assets, 'notes', false), /Remote asset/);
+  assert.equal(f.state.release.draft, true);
+  assert.equal(f.writes.some(write => write.method === 'PATCH'), false);
 });
 
-test('maintenance refuses to treat access failures as missing release state',async()=>{
-  await assert.rejects(maintainReleaseDrafts(async()=>{throw Object.assign(Error('denied'),{status:403});}),/denied/);
-});
-
-test('maintenance restores Latest after a historical workflow publishes an older version',async()=>{
-  const releases=[
-    {id:8,tag_name:'v0.2.8',draft:false,prerelease:false},
-    {id:11,tag_name:'v0.2.11',draft:false,prerelease:false,html_url:'https://github.com/owner/repo/releases/tag/v0.2.11'},
-    {id:12,tag_name:'v0.2.12-beta.1',draft:false,prerelease:true},
-  ];
-  const writes=[];
-  const changes=await maintainReleaseDrafts(async(route,method='GET',body)=>{
-    if(method==='PATCH'){writes.push({route,body});return {};}
-    if(route==='releases/latest')return releases[0];
-    if(route.startsWith('releases?'))return releases;
+test('promotion rejects forks, arbitrary workflows, failed gates and substituted artifacts', async () => {
+  const repo = 'owner/repo', runId = '13';
+  const run = {id:13, path:'.github/workflows/release.yml', workflow_id:8, event:'push',
+    repository:{full_name:repo}, head_repository:{full_name:repo}, head_sha:sha,
+    head_branch:'codex/release-validation/test', status:'completed', conclusion:'success'};
+  const jobs = gateNames.map(name => ({name, status:'completed', conclusion:'success'}));
+  const artifacts = ['macOS','Windows'].map((platform, index) => ({
+    name:'release-payload-' + platform, id:20+index, expired:false, size_in_bytes:1000, workflow_run:{id:13, head_sha:sha},
+  }));
+  const api = async route => {
+    if (route === 'actions/workflows/release.yml') return {id:8, path:run.path};
+    if (route === 'actions/runs/13') return run;
+    if (route.includes('/jobs?')) return {jobs, total_count:jobs.length};
+    if (route.includes('/artifacts?')) return {artifacts, total_count:artifacts.length};
     throw Error('Unexpected request');
-  });
-  assert.deepEqual(writes,[{route:'releases/11',body:{tag_name:'v0.2.11',make_latest:'true'}}]);
-  assert.equal(changes[0].tag,'v0.2.11');
+  };
+  const inspect = (change = {}) => inspectCandidate(api, {repo, runId, tag, verifySource:()=>{}, ...change});
+  assert.equal((await inspect()).artifactIds, '20,21');
+  for (const [key, value] of [['workflow_id', 9], ['head_repository', {full_name:'fork/repo'}],
+    ['event','pull_request'], ['head_branch','arbitrary'], ['conclusion','failure']]) {
+    const old = run[key];
+    run[key] = value;
+    await assert.rejects(inspect(), /same-repository release candidate/);
+    run[key] = old;
+  }
+  await assert.rejects(inspect({verifySource:()=>{throw Error('off main');}}), /off main/);
+  jobs[1].conclusion = 'failure';
+  await assert.rejects(inspect(), /Required candidate gate/);
+  jobs[1].conclusion = 'success';
+  artifacts[0].workflow_run.id = 14;
+  await assert.rejects(inspect(), /mismatched verified artifact/);
+});
+
+function auditFixture() {
+  const repo = 'owner/repo';
+  const release = {id:1, tag_name:tag, name:tag, draft:true, prerelease:false, published_at:null,
+    assets:[{id:9, name:'original.zip', size:100, digest:'sha256:' + 'a'.repeat(64)}],
+    author:{login:'github-actions[bot]'}, target_commitish:sha, body:statusMarker};
+  const publicRelease = {id:2, tag_name:'v1.0.0', draft:false, prerelease:false};
+  const run = {id:13, path:'.github/workflows/release.yml', head_sha:sha, head_branch:tag, event:'push',
+    head_repository:{full_name:repo}, status:'completed', conclusion:'failure'};
+  const releases = [release, publicRelease], runs = [run], writes = [];
+  const api = async (route, method='GET') => {
+    if (method !== 'GET') { writes.push({route, method}); return null; }
+    if (route.startsWith('releases?')) return structuredClone(releases);
+    if (route === 'releases/1') return structuredClone(release);
+    if (route.startsWith('git/ref/tags/')) return {object:{type:'commit', sha}};
+    if (route.startsWith('actions/workflows/release.yml/runs?')) return {workflow_runs:runs};
+    if (route.includes('/jobs?')) return {jobs:[]};
+    if (route.includes('/artifacts?')) return {artifacts:[]};
+    throw Error('Unexpected request ' + route);
+  };
+  return {repo, release, publicRelease, run, releases, runs, writes, api};
+}
+
+test('read-only audit protects public history, active runs and versions newer than Latest', async () => {
+  const f = auditFixture();
+  const inspect = () => auditDraft(f.api, f.release, f.releases, f.repo);
+  assert.equal((await inspect()).disposition, 'superseded terminal failure');
+  f.runs.push({...f.run, status:'in_progress'});
+  assert.match((await inspect()).disposition, /protected active/);
+  f.runs.pop();
+  f.publicRelease.tag_name = 'v0.1.238';
+  assert.match((await inspect()).disposition, /protected active/);
+  f.publicRelease.tag_name = tag;
+  assert.equal((await inspect()).disposition, 'protected public history');
+  assert.deepEqual(f.writes, []);
+});
+
+test('selected cleanup requires backup and a fresh obsolete draft and never deletes the tag', async () => {
+  const f = auditFixture();
+  const remove = backup => deleteSelectedDraft(f.api, f.repo, '1', 'backup', backup);
+  await assert.rejects(remove(async()=>{throw Error('backup missing');}), /backup missing/);
+  await assert.rejects(remove(async()=>{f.run.status = 'in_progress';}), /changed/);
+  assert.deepEqual(f.writes, []);
+  f.run.status = 'completed';
+  await remove(async audit => assert.equal(audit.release.assets.length, 1));
+  assert.deepEqual(f.writes, [{route:'releases/1', method:'DELETE'}]);
 });
