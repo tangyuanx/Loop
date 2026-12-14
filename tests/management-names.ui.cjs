@@ -159,6 +159,8 @@ const {launchRepository,task}=require('./electron-ui-helpers.cjs');
   }
   await done('light/dark title editing keeps typography and position with a neutral focus underline');
   await p.locator('[data-pane="notes"]').click();
+  // Focus mode needs an open document. Start one from the empty notebook.
+  await p.locator('.kn-empty-document [data-kn-action="new-note"]').click();
   await p.locator('[data-wb-action="focus"]').click();
   const focusHeading=p.locator('.topbar [data-action="edit-task-title"]');
   const focusAppearance=await titleAppearance(focusHeading);
