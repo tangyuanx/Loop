@@ -110,6 +110,25 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       }
     });
     await page.waitForFunction(() => typeof initializeTodayWidgetBridge === 'function');
+    // The renderer can be ready before the main window's startup show, which
+    // would take focus from the first auxiliary menu and dismiss it.
+    const mainShown = await app.evaluate(({ BrowserWindow }) => {
+      const main = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('/index.html'));
+      if (!main) return false;
+      if (main.isVisible()) return true;
+      return new Promise(resolve => {
+        const timeout = setTimeout(() => {
+          main.removeListener('show', onShow);
+          resolve(false);
+        }, 10000);
+        function onShow() {
+          clearTimeout(timeout);
+          resolve(true);
+        }
+        main.once('show', onShow);
+      });
+    });
+    assert.equal(mainShown, true, 'the main window finishes its startup show before widget interactions');
     widget = app.windows().find(p => p.url().endsWith('/today-widget.html')) || await app.waitForEvent('window');
     widget.setDefaultTimeout(10000); widget.on('pageerror', e => report.errors.push(e.message));
     await widget.locator('.today-widget').waitFor();
