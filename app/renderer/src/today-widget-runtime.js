@@ -45,7 +45,7 @@
   let toastTimer = 0;
   let fitFrame = 0;
   let draftSaveTimer = 0;
-  let lastPublishedDraft = "";
+  let lastSyncedDraft = "";
   let editingReleaseTimer = 0;
   let pointerHeld = false;
   let pendingBlurRender = false;
@@ -56,7 +56,6 @@
   let renaming = false;
   let composing = false;
   let pendingRenameDraft = null;
-  let restoringCapture = null;
   const DRAFT_KEY = "loop-widget-input-drafts";
   function readDrafts() {
     try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || "{}") || {}; } catch { return {}; }
@@ -188,23 +187,21 @@
   function applyCaptureDraft(value) {
     const next = String(value || "");
     const input = host.querySelector("#widget-capture");
-    if (!input) { snapshot.captureDraft = next; cacheDrafts({ capture: next }); return; }
-    const current = input.value;
-    if (next === current) { snapshot.captureDraft = next; return; }
-    // The main process echoes the last published draft on every state broadcast.
-    // Those echoes must never replace newer
-    // text the user is still typing.
-    if (next === lastPublishedDraft) { snapshot.captureDraft = current; return; }
-    if (current !== lastPublishedDraft) { snapshot.captureDraft = current; return; }
-    input.value = next;
+    // Startup recovery and explicit main-window changes can hydrate the editor.
+    // Leave local input alone while it has unpublished changes.
+    if (input && input.value !== lastSyncedDraft) return;
+    lastSyncedDraft = next;
     snapshot.captureDraft = next;
     cacheDrafts({ capture: next });
-    resizeCapture();
+    if (input && input.value !== next) {
+      input.value = next;
+      resizeCapture();
+    }
   }
   function publishCaptureDraft(value) {
-    lastPublishedDraft = String(value || "");
-    cacheDrafts({ capture: lastPublishedDraft });
-    void bridge.setPreferences({ quickCaptureDraft: lastPublishedDraft });
+    lastSyncedDraft = String(value || "");
+    cacheDrafts({ capture: lastSyncedDraft });
+    void bridge.setPreferences({ quickCaptureDraft: lastSyncedDraft });
   }
   function persistCaptureDraft() {
     window.clearTimeout(draftSaveTimer);
@@ -1024,7 +1021,7 @@
   // ---------- bridge wiring ----------
   function applySnapshot(value) {
     const next = value && typeof value === "object" ? value : {};
-    const draft = Object.prototype.hasOwnProperty.call(next, "captureDraft") ? next.captureDraft : snapshot.captureDraft;
+    const draft = captureDraft();
     snapshot = {
       date: String(next.date || ""),
       activeTaskId: String(next.activeTaskId || ""),
@@ -1037,7 +1034,6 @@
       captureDraft: String(draft == null ? "" : draft),
     };
     applyAppearance();
-    applyCaptureDraft(snapshot.captureDraft);
     // The widget can boot before the main renderer publishes its first rows.
     // Restore the name once its real record arrives, rather than discarding it
     // against the transient empty startup snapshot.
@@ -1069,16 +1065,10 @@
       pointer = null;
       screenPointer = null;
     }
-    if (value && Object.prototype.hasOwnProperty.call(value, "quickCaptureDraft")) {
-      const draft = String(value.quickCaptureDraft || "");
-      if (restoringCapture === null || draft === restoringCapture) {
-        restoringCapture = null;
-        applyCaptureDraft(draft);
-      }
-    }
-    // A state broadcast also carries echoes of what this window just published
-    // (draft, size, position). Only a real appearance change may rebuild the
-    // DOM: rebuilding while the user types would drop the caret and break IME.
+    // Ordinary state broadcasts may echo an older persisted draft.
+    if (typeof value?.captureDraftOverride === "string") applyCaptureDraft(value.captureDraftOverride);
+    // Only a real appearance change may rebuild the DOM: rebuilding while
+    // the user types would drop the caret and break IME.
     if (modeChanged || !host.querySelector(".today-widget")) render();
     else {
       applyAppearance();
@@ -1133,17 +1123,13 @@
   // ---------- boot ----------
   void bridge.getState().then((state) => {
     applyWindowState(state);
-    if (state && Object.prototype.hasOwnProperty.call(state, "quickCaptureDraft")) snapshot.captureDraft = String(state.quickCaptureDraft || "");
     const initial = state?.snapshot && typeof state.snapshot === "object" ? state.snapshot : {};
     lane = state?.snapshot?.lane === "quick" ? "quick" : "task";
     const drafts = readDrafts();
-    if (typeof drafts.capture === "string") {
-      snapshot.captureDraft = drafts.capture.slice(0, 4000);
-      if (snapshot.captureDraft !== String(state?.quickCaptureDraft || "")) {
-        restoringCapture = snapshot.captureDraft;
-        publishCaptureDraft(snapshot.captureDraft);
-      }
-    }
+    const storedDraft = String(state?.quickCaptureDraft || "");
+    const restoredDraft = typeof drafts.capture === "string" ? drafts.capture.slice(0, 4000) : storedDraft;
+    applyCaptureDraft(restoredDraft);
+    if (lastSyncedDraft === restoredDraft && restoredDraft !== storedDraft) publishCaptureDraft(restoredDraft);
     pendingRenameDraft = drafts.rename || null;
     applySnapshot(initial);
   });

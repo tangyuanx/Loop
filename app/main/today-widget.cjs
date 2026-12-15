@@ -231,8 +231,10 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     });
   }
 
-  function broadcastState() {
-    broadcast("today-widget:state", widgetState());
+  function broadcastState(captureDraftOverride) {
+    const state = widgetState();
+    if (typeof captureDraftOverride === "string") state.captureDraftOverride = captureDraftOverride;
+    broadcast("today-widget:state", state);
   }
 
   function persistPreferences() {
@@ -562,7 +564,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     return widgetState();
   }
 
-  async function updatePreferences(patch) {
+  async function updatePreferences(patch, fromMainWindow = false) {
     const raw = patch && typeof patch === "object" ? patch : {};
     const resetFrame = raw.resetFrame === true;
     const wasDocked = preferences.docked;
@@ -596,7 +598,10 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     }
     if (wasTopmost !== preferences.alwaysOnTop || wasThrough !== preferences.clickThrough) applyAlwaysOnTop();
     if (wasDocked !== preferences.docked || wasThrough !== preferences.clickThrough) applyClickThrough();
-    broadcastState();
+    const captureDraftOverride = fromMainWindow && Object.hasOwn(raw, "quickCaptureDraft")
+      ? preferences.quickCaptureDraft
+      : undefined;
+    broadcastState(captureDraftOverride);
     await persistPreferences();
     if (surfacePayload?.kind === "settings") {
       const next = surfacePayloadFor("settings", "");
@@ -1105,7 +1110,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
       ? hideWidget()
       : rejectUnknownSender("today-widget:hide")));
     ipcMain.handle("today-widget:set-preferences", (event, patch) => (isWidgetSender(event) || isMainWindowSender(event)
-      ? updatePreferences(patch)
+      ? updatePreferences(patch, isMainWindowSender(event))
       : rejectUnknownSender("today-widget:set-preferences")));
     ipcMain.handle("today-widget:set-editing", (event, enabled, composing) => {
       if (!isWidgetSender(event)) {
