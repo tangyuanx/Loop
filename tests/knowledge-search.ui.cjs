@@ -163,11 +163,11 @@ async function test(id,fn){try{await fn();results.push({id,status:'PASS'});}catc
     });
     assert.equal(inline,true);
     await input.evaluate(el=>el.blur());
-    const neutral=await page.locator('.kn-find-field').first().evaluate(el=>getComputedStyle(el).backgroundColor);
+    const neutral=await page.locator('.kn-find').first().evaluate(el=>({background:getComputedStyle(el).backgroundColor,shadow:getComputedStyle(el).boxShadow}));
     await input.focus();
-    const focused=await page.locator('.kn-find-field').first().evaluate(el=>{const s=getComputedStyle(el),i=getComputedStyle(el.querySelector('input'));return {background:s.backgroundColor,border:s.borderColor,shadow:s.boxShadow,inputBackground:i.backgroundColor,outline:i.outlineStyle};});
-    assert.equal(focused.background,neutral);assert.equal(focused.border,'rgba(0, 0, 0, 0)');assert.equal(focused.inputBackground,'rgba(0, 0, 0, 0)');assert.equal(focused.outline,'none');
-    assert.match(focused.shadow,/^rgb\((110, 110, 110|150, 150, 150|142, 143, 149|140, 141, 148|114, 115, 122)\) 0px -1px 0px 0px inset$/);
+    const focused=await page.locator('.kn-find').first().evaluate(el=>{const s=getComputedStyle(el),f=getComputedStyle(el.querySelector('.kn-find-field')),i=getComputedStyle(el.querySelector('input'));return {background:s.backgroundColor,shadow:s.boxShadow,fieldBorder:f.borderColor,fieldShadow:f.boxShadow,inputBackground:i.backgroundColor,outline:i.outlineStyle};});
+    assert.equal(focused.fieldBorder,'rgba(0, 0, 0, 0)');assert.equal(focused.fieldShadow,'none');assert.equal(focused.inputBackground,'rgba(0, 0, 0, 0)');assert.equal(focused.outline,'none');
+    assert.match(focused.shadow,/0px 0px 0px 1px inset/);assert.match(focused.shadow,/0px 0px 0px 3px/);assert.doesNotMatch(focused.shadow,/0px -1px 0px 0px inset/);assert.notEqual(focused.shadow,neutral.shadow);
     await input.fill('测试');assert.equal(await count.innerText(),'1/2');
     await page.locator('.kn-find [name=toggleReplace]').click();await frame();assert.deepEqual(await measure(),before);
     await page.screenshot({path:path.join(out,`floating-${theme}.png`)});

@@ -355,10 +355,18 @@ function shellOpenCommandPalette(trigger) {
     button.setAttribute("aria-selected", "true");
     input.setAttribute("aria-activedescendant", button.id);
     if (scroll) button.scrollIntoView({ block: "nearest" });
+    const goLabels = { task: "打开任务", node: "定位节点", note: "打开文档", quick: "查看速记", cmd: "执行命令" };
+    const goLabel = goLabels[entry.type] || "前往";
+    const subText = entry.description || entry.kind;
     preview.innerHTML = `<div class="pal-pv-kind">${esc(entry.kind)}</div>
       <div class="pal-pv-title">${mark(entry.title)}</div>
       ${entry.meta.length ? `<div class="pal-pv-meta">${entry.meta.map(value => `<span>${mark(value)}</span>`).join("")}</div>` : ""}
-      <div class="pal-pv-box${entry.mono ? " mono" : ""}">${mark(entry.body || "暂无内容")}</div>`;
+      <div class="pal-pv-box${entry.mono ? " mono" : ""}">${mark(entry.body || "暂无内容")}</div>
+      <div class="pal-pv-hint"><span>${esc(subText)}</span><button type="button" class="pal-pv-go" data-pal-go>${goLabel}${shellIcon("arrow")}</button></div>`;
+    preview.querySelector("[data-pal-go]")?.addEventListener("click", () => {
+      shellCloseOverlay();
+      shellCommandJump(entry, query);
+    });
     preview.scrollTop = 0;
   }
 

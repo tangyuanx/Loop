@@ -12,10 +12,11 @@ body :is(.today-widget, #surface-host) {
 
 body .today-widget {
   --widget-solid: var(--canvas);
-  --widget-solid-shadow: 0 10px 28px -10px rgba(0, 0, 0, .24);
+  --widget-solid-shadow: 0 0 0 1px rgba(24, 26, 32, .09), 0 14px 36px -12px rgba(24, 26, 32, .22), 0 2px 6px rgba(24, 26, 32, .06);
+  --widget-solid-shadow-hover: 0 0 0 1px rgba(24, 26, 32, .12), 0 18px 42px -12px rgba(24, 26, 32, .26), 0 3px 8px rgba(24, 26, 32, .07);
   --widget-mist: rgba(255, 255, 255, .58);
   --widget-ultra: rgba(255, 255, 255, .14);
-  --widget-mist-shadow: 0 6px 18px -9px rgba(0, 0, 0, .15);
+  --widget-mist-shadow: 0 0 0 1px rgba(24, 26, 32, .07), 0 6px 18px -9px rgba(0, 0, 0, .15);
   --widget-ultra-text-shadow: 0 0 2px rgba(255, 255, 255, .9), 0 1px 5px rgba(255, 255, 255, .55);
   --widget-hud-halo: rgba(255, 255, 255, .95);
   --widget-hud-edge: rgba(255, 255, 255, .9);
@@ -31,12 +32,17 @@ body .today-widget {
     transform 240ms cubic-bezier(.22, 1, .36, 1);
 }
 
+body .today-widget:not(.is-through, .fade-ultra):hover {
+  box-shadow: var(--widget-solid-shadow-hover);
+}
+
 [data-theme="dark"] body .today-widget {
   --widget-solid: #26272b;
-  --widget-solid-shadow: 0 10px 28px -10px rgba(0, 0, 0, .54);
+  --widget-solid-shadow: 0 0 0 1px rgba(255, 255, 255, .11), 0 18px 44px -12px rgba(0, 0, 0, .65);
+  --widget-solid-shadow-hover: 0 0 0 1px rgba(255, 255, 255, .14), 0 20px 48px -12px rgba(0, 0, 0, .72);
   --widget-mist: rgba(34, 35, 40, .58);
   --widget-ultra: rgba(24, 25, 28, .16);
-  --widget-mist-shadow: 0 6px 18px -9px rgba(0, 0, 0, .34);
+  --widget-mist-shadow: 0 0 0 1px rgba(255, 255, 255, .08), 0 6px 18px -9px rgba(0, 0, 0, .34);
   --widget-ultra-text-shadow: 0 0 2px rgba(0, 0, 0, .92), 0 1px 5px rgba(0, 0, 0, .65);
   --widget-hud-halo: rgba(13, 14, 16, .95);
   --widget-hud-edge: rgba(13, 14, 16, .9);
@@ -200,16 +206,18 @@ body .today-widget.fade-ultra:not(.is-through, :hover, .is-pinned-open, .is-dock
 .wg-row-title { display: block; padding: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wg-row.done .wg-row-title { color: var(--workspace-muted); text-decoration: line-through; }
 body .today-widget .wg-edit-in {
-  padding: 0;
+  padding: 1px 6px;
+  margin: -1px -6px;
   border: 0;
-  border-radius: 0;
+  border-radius: 6px;
   outline: none;
-  background: transparent;
+  background: var(--in-bg-focus);
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 body .today-widget .wg-edit-in:is(:focus, :focus-visible) {
-  background: transparent;
+  background: var(--in-bg-focus);
   outline: none;
-  box-shadow: inset 0 -1px 0 var(--focus-line);
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 
 .wg-row-tail { display: grid; align-items: center; justify-items: end; height: 18px; flex: none; }
@@ -267,14 +275,16 @@ body .today-widget .wg-edit-in:is(:focus, :focus-visible) {
   display: flex;
   align-items: flex-end;
   gap: 4px;
-  padding: 3px 4px 3px 7px;
-  border-radius: 6px;
+  padding: 4px 5px 4px 8px;
+  border-radius: 7px;
   background: transparent;
-  transition: background-color 120ms ease, box-shadow 120ms ease;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
 }
-.wg-capture:hover { background: var(--field); }
-.wg-capture:focus-within { background: var(--field-on); box-shadow: inset 0 -1px 0 var(--focus-line); }
-body .today-widget #widget-capture {
+.wg-capture:hover { background: var(--in-bg); box-shadow: inset 0 0 0 1px var(--in-border); }
+.wg-capture:focus-within { background: var(--in-bg-focus); box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring); }
+body .today-widget #widget-capture,
+body .today-widget #widget-capture:is(:hover, :focus, :focus-visible) {
   flex: 1;
   min-width: 0;
   min-height: 18px;
@@ -287,10 +297,11 @@ body .today-widget #widget-capture {
   resize: none;
   background: transparent;
   color: var(--text);
+  caret-color: var(--accent-position);
   font-size: calc(12px * var(--font-scale, 1));
   line-height: 18px;
 }
-body .today-widget #widget-capture::placeholder { color: var(--workspace-muted); opacity: 1; }
+body .today-widget #widget-capture::placeholder { color: var(--workspace-faint); opacity: .82; }
 .wg-send { display: grid; place-items: center; width: 20px; height: 18px; flex: none; padding: 0; border-radius: 4px; }
 .wg-capture:not([aria-busy="true"]) .wg-send:disabled { visibility: hidden; }
 .wg-capture[aria-busy="true"] .wg-send { opacity: .45; }

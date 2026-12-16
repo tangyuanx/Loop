@@ -48,11 +48,15 @@ const records = [
       const input = getComputedStyle(element);
       return [parent.backgroundColor, parent.boxShadow, parent.borderTopWidth, input.backgroundColor, input.outlineStyle, input.boxShadow, input.borderTopWidth];
     });
-    assert.deepEqual(style, [
-      theme === 'light' ? 'rgba(24, 26, 32, 0.067)' : 'rgba(255, 255, 255, 0.086)',
-      theme === 'light' ? 'rgb(142, 143, 149) 0px -1px 0px 0px inset' : 'rgb(140, 141, 148) 0px -1px 0px 0px inset',
-      '0px', 'rgba(0, 0, 0, 0)', 'none', 'none', '0px',
-    ]);
+    assert.equal(style[2], '0px');
+    assert.equal(style[3], 'rgba(0, 0, 0, 0)');
+    assert.equal(style[4], 'none');
+    assert.equal(style[5], 'none');
+    assert.equal(style[6], '0px');
+    assert.match(style[1], /0px 0px 0px 1px inset/);
+    assert.match(style[1], /0px 0px 0px 3px/);
+    assert.doesNotMatch(style[1], /0px -1px 0px 0px inset/);
+    assert.equal(style[0], theme === 'light' ? 'rgb(255, 255, 255)' : 'rgba(255, 255, 255, 0.07)');
   };
   try {
     await expectedOrder(['ready', 'review', 'missing', 'done']);

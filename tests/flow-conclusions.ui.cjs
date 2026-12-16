@@ -61,11 +61,13 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
     assert.equal(await editor.getAttribute('aria-describedby'), null);
     assert.equal(await page.locator('.node-conclusion-keys').count(), 0);
     await assertNoShortcuts();
-    const initial = await editor.evaluate(el => ({
-      rows: el.rows, height: el.clientHeight, lineHeight: parseFloat(getComputedStyle(el).lineHeight)
-    }));
+    const initial = await editor.evaluate(el => {
+      const style = getComputedStyle(el);
+      const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      return { rows: el.rows, height: el.clientHeight, contentHeight: el.clientHeight - padY, lineHeight: parseFloat(style.lineHeight) };
+    });
     assert.equal(initial.rows, 1);
-    assert.ok(initial.height <= Math.ceil(initial.lineHeight) + 2, 'an empty editor starts at one line');
+    assert.ok(initial.contentHeight <= Math.ceil(initial.lineHeight) + 2, 'an empty editor starts at one line');
     await shot('candidate-editor-light');
     await editor.fill('第一行');
     await editor.press('Shift+Enter');
@@ -260,18 +262,20 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
       await title('long').press('n');
       const keyboard = await sampleFocus();
       for (const sample of [hovered.focused, hovered.blurred, keyboard.focused, keyboard.blurred]) {
-        assert.equal(sample.background, 'rgba(0, 0, 0, 0)');
+        assert.notEqual(sample.background, 'rgba(0, 0, 0, 0)');
         assert.equal(sample.outline, 'none');
-        assert.match(sample.shadow, /0px -1px 0px 0px inset/);
+        assert.match(sample.shadow, /0px 0px 0px 1px inset/);
+        assert.doesNotMatch(sample.shadow, /0px -1px 0px 0px inset/);
         assert.equal(sample.rail, '2px');
         assert.equal(sample.visibleGreen, false);
       }
+      assert.match(keyboard.focused.shadow, /0px 0px 0px 3px/);
       assert.equal(hovered.focused.hovered, true);
       assert.equal(keyboard.blurred.hovered, false);
       assert.equal(keyboard.focused.focusVisible, true);
       assert.equal(keyboard.focused.focusWithin, true);
       assert.equal(keyboard.blurred.focusWithin, false);
-      assert.notEqual(keyboard.focused.shadow, keyboard.blurred.shadow, 'focus visibly changes the neutral underline');
+      assert.notEqual(keyboard.focused.shadow, keyboard.blurred.shadow, 'focus visibly changes the neutral ring');
       await editor.waitFor({ state: 'detached' });
     }
     await size(1024, 820);

@@ -92,9 +92,10 @@ body.wb-focus:has(.knowledge-pane) .task-work-main > .tabs-bar { display: none !
   background: transparent;
   transition: box-shadow .18s;
 }
-.knowledge-note-actions.raised {
+.knowledge-note-actions.raised,
+.knowledge-note-actions:has(.kn-find:not([hidden])) {
   background: var(--canvas);
-  box-shadow: 0 0 0 .5px var(--workspace-line-strong), 0 4px 14px -6px rgba(0, 0, 0, .12);
+  box-shadow: 0 0 0 .5px var(--workspace-line-strong), 0 6px 18px -6px rgba(0, 0, 0, .14);
 }
 .knowledge-note-actions > .icon-button {
   flex: none;
@@ -131,8 +132,8 @@ body.wb-focus:has(.knowledge-pane) .task-work-main > .tabs-bar { display: none !
 .knowledge-note-actions .kn-focus-button:hover { background: var(--hover); }
 .knowledge-note-actions .kn-focus-button svg { width: 14px; height: 14px; }
 .knowledge-note-actions > .kn-find-mount {
-  flex: 0 1 268px;
-  width: 268px;
+  flex: 0 1 min(268px, calc(100vw - 260px));
+  width: min(268px, calc(100vw - 260px));
   min-width: 0;
   margin: 0;
   animation: kn-expand-find .2s cubic-bezier(.3, .7, .2, 1);
@@ -140,9 +141,9 @@ body.wb-focus:has(.knowledge-pane) .task-work-main > .tabs-bar { display: none !
 @keyframes kn-expand-find { from { clip-path: inset(0 0 0 calc(100% - 26px)); } to { clip-path: inset(0); } }
 .knowledge-note-actions .kn-find {
   overflow: hidden;
-  padding: 0 4px 0 8px;
-  border-radius: 6px;
-  background: var(--input-surface);
+  padding: 0 4px 0 9px;
+  border-radius: 7px;
+  background: var(--in-bg);
 }
 .knowledge-note-actions .kn-find-row { min-height: 26px; }
 body .knowledge-note-actions .kn-find-field {
@@ -171,28 +172,45 @@ body .knowledge-note-actions .kn-find-field {
 .knowledge-pane .knowledge-body,
 .knowledge-pane .kn-side-panel,
 .kn-directory-list { mask-image: var(--scroll-end-mask); }
-.knowledge-pane .knowledge-page { padding: 18px 40px 100px; }
+.knowledge-pane .knowledge-page {
+  padding: 18px 40px 100px;
+  transition: padding-top 180ms cubic-bezier(.22, 1, .36, 1);
+}
+.knowledge-pane:has(.kn-find:not([hidden])) .knowledge-page {
+  padding-top: 56px;
+}
 .kn-split .knowledge-pane .knowledge-page { padding-inline: 28px; }
 .knowledge-pane .knowledge-page.width-default { max-width: min(740px, 100%); }
 .knowledge-pane .knowledge-page.width-narrow { max-width: min(548px, 100%); }
-/* The first title shares its horizontal space with the floating toolbar. */
+/* The first title shares its horizontal space with the floating toolbar, and
+ * clears the expanded find bar cleanly when in-page search is open. */
 .knowledge-pane :is(.kn-rendered, .kn-tiptap-content) > h1:first-child {
-  padding-inline-end: min(114px, 45%);
+  padding-inline-end: min(148px, 45%);
   overflow-wrap: anywhere;
+}
+.knowledge-pane:has(.kn-find:not([hidden])) :is(.kn-rendered, .kn-tiptap-content) > h1:first-child {
+  padding-inline-end: 0;
 }
 .knowledge-pane .kn-editor-host .kn-rendered :is(th, td) { height: 28px; }
 .knowledge-pane .kn-mermaid svg { max-width: 100%; height: auto; }
 .knowledge-pane :is(.kn-rendered, .kn-tiptap-content) { font-family: var(--sans); font-weight: var(--ui-body-weight); color: var(--text); }
 .knowledge-pane :is(.kn-rendered, .kn-tiptap-content) :is(h1, h2, h3, h4, h5, h6) {
-  font-weight: 600;
+  font-family: var(--sans);
+  font-weight: 620;
   letter-spacing: -0.015em;
   color: var(--text);
 }
 .knowledge-pane :is(.kn-rendered, .kn-tiptap-content) h1 {
-  font-family: var(--font-serif);
-  font-size: calc(24px * var(--font-scale, 1) / 1.08);
-  line-height: 1.35;
-  font-weight: 700;
+  font-family: var(--sans);
+  font-size: calc(22px * var(--font-scale, 1) / 1.08);
+  line-height: 1.32;
+  font-weight: 660;
+  letter-spacing: -0.02em;
+}
+.knowledge-pane :is(.kn-rendered, .kn-tiptap-content) h2 {
+  font-size: calc(15.5px * var(--font-scale, 1) / 1.08);
+  font-weight: 620;
+  letter-spacing: -0.01em;
 }
 .knowledge-pane .kn-rendered :is(pre, code) { font-family: var(--font-mono); }
 .knowledge-pane .kn-code-language { position: absolute; top: 7px; right: 8px; color: var(--workspace-muted); font: 10.5px var(--font-mono); pointer-events: none; }
@@ -204,7 +222,11 @@ body .knowledge-note-actions .kn-find-field {
 .knowledge-pane .kn-code-copy:is(:focus-visible, .copied) { opacity: 1; pointer-events: auto; }
 .knowledge-pane .kn-code:is(:hover, :has(.kn-code-copy:is(:focus-visible, .copied))) .kn-code-language { opacity: 0; }
 .knowledge-pane .kn-code-copy.copied { color: var(--status-done); }
-.knowledge-pane :is(.kn-rendered, .kn-tiptap-content) blockquote { color: var(--secondary); }
+.knowledge-pane :is(.kn-rendered, .kn-tiptap-content) blockquote {
+  font-family: var(--sans);
+  color: var(--workspace-muted);
+  padding: 4px 14px;
+}
 
 .knowledge-pane .kn-side-panel {
   padding: 18px 12px 20px 16px;

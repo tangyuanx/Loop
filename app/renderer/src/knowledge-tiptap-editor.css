@@ -1,6 +1,8 @@
 .kn-tiptap-host {
   position: relative;
   --kn-table-line: var(--workspace-line-strong);
+  --kn-table-row-line: var(--workspace-line);
+  --kn-table-col-line: var(--sub-line, rgba(24, 26, 32, 0.065));
   --kn-cell-selection: color-mix(in srgb, var(--text) 16%, transparent);
   --kn-toolbar-button-size: max(24px, calc(var(--type-12) * 1.4 + 6px));
 }
@@ -134,39 +136,74 @@
   /* Reserve the toolbar row without moving the table as the selection changes. */
   padding-block-start: calc(var(--kn-toolbar-button-size) + 22px);
 }
-.kn-tiptap-content table,
+.kn-tiptap-host .kn-tiptap-content table,
 .kn-tiptap-host .kn-reading.kn-rendered .kn-tiptap-reading-table > table {
   display: table;
+  box-sizing: border-box;
   margin: 0;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--kn-table-line);
+  border-radius: 8px;
+  background: var(--workspace-canvas, var(--canvas));
   table-layout: fixed;
   /* Automatic columns fill the editor. Fixed tables set an inline width. */
   width: 100%;
   max-width: none;
 }
 .kn-tiptap-host .kn-rendered .kn-tiptap-reading-table col { width: auto; }
-.kn-tiptap-content table { font-size: .94em; }
-.kn-tiptap-content table:not(:has(> colgroup > col[style*="width:"])),
+.kn-tiptap-host .kn-tiptap-content table { font-size: .94em; }
+.kn-tiptap-host .kn-tiptap-content table:not(:has(> colgroup > col[style*="width:"])),
 .kn-tiptap-host .kn-reading .kn-tiptap-reading-table > table:not(:has(> colgroup > col[style*="width:"])) {
   table-layout: auto;
 }
-:is(.kn-tiptap-content, .kn-tiptap-host .kn-reading.kn-rendered .kn-tiptap-reading-table) :is(th, td) {
+:is(.kn-tiptap-host .kn-tiptap-content, .kn-tiptap-host .kn-reading.kn-rendered .kn-tiptap-reading-table) :is(th, td) {
   position: relative;
   min-width: 56px;
   height: 32px;
   box-sizing: border-box;
-  padding: 4px 10px;
-  border: 1px solid var(--kn-table-line);
+  padding: 7px 13px;
+  border: 0;
+  border-bottom: 1px solid var(--kn-table-row-line);
+  border-right: 1px solid var(--kn-table-col-line);
   vertical-align: top;
+  transition: background-color 100ms ease;
+}
+:is(.kn-tiptap-host .kn-tiptap-content, .kn-tiptap-host .kn-reading.kn-rendered .kn-tiptap-reading-table) :is(th, td):last-child {
+  border-right: 0;
+}
+:is(.kn-tiptap-host .kn-tiptap-content, .kn-tiptap-host .kn-reading.kn-rendered .kn-tiptap-reading-table) tbody > tr:last-child > :is(th, td) {
+  border-bottom: 0;
+}
+:is(.kn-tiptap-host .kn-tiptap-content, .kn-tiptap-host .kn-reading.kn-rendered .kn-tiptap-reading-table) table > :is(thead, tbody):first-child > tr:first-child > :first-child {
+  border-top-left-radius: 7px;
+}
+:is(.kn-tiptap-host .kn-tiptap-content, .kn-tiptap-host .kn-reading.kn-rendered .kn-tiptap-reading-table) table > :is(thead, tbody):first-child > tr:first-child > :last-child {
+  border-top-right-radius: 7px;
+}
+:is(.kn-tiptap-host .kn-tiptap-content, .kn-tiptap-host .kn-reading.kn-rendered .kn-tiptap-reading-table) table > tbody:last-child > tr:last-child > :first-child {
+  border-bottom-left-radius: 7px;
+}
+:is(.kn-tiptap-host .kn-tiptap-content, .kn-tiptap-host .kn-reading.kn-rendered .kn-tiptap-reading-table) table > tbody:last-child > tr:last-child > :last-child {
+  border-bottom-right-radius: 7px;
 }
 /* Header labels keep their measure; the table wrapper takes the overflow. */
-:is(.kn-tiptap-content, .kn-tiptap-reading-table) th,
-:is(.kn-tiptap-content, .kn-tiptap-reading-table) th > p {
+:is(.kn-tiptap-host .kn-tiptap-content, .kn-tiptap-reading-table) th,
+:is(.kn-tiptap-host .kn-tiptap-content, .kn-tiptap-reading-table) th > p {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.kn-tiptap-content th { background: var(--surface-subtle); font-weight: 600; }
+:is(.kn-tiptap-host .kn-tiptap-content, .kn-tiptap-host .kn-reading.kn-rendered .kn-tiptap-reading-table) th {
+  background: var(--surface-navigation, var(--surface-subtle));
+  color: var(--workspace-secondary, var(--text));
+  font-weight: 560;
+  font-size: 12px;
+  border-bottom: 1px solid var(--kn-table-line);
+}
+:is(.kn-tiptap-host .kn-tiptap-content, .kn-tiptap-host .kn-reading.kn-rendered .kn-tiptap-reading-table) tbody tr:hover > td {
+  background: var(--workspace-hover, var(--hover));
+}
 .kn-tiptap-content tr:first-child > th,
 .knowledge-rich-host.kn-editor-host .kn-rendered .kn-tiptap-reading-table thead th {
   height: auto;
@@ -174,7 +211,7 @@
 :is(.kn-tiptap-content, .kn-tiptap-reading-table) [data-table-pinned] {
   position: relative;
   z-index: 2;
-  background: var(--surface-subtle);
+  background: var(--surface-navigation, var(--surface-subtle));
   box-shadow: 0 1px 0 var(--kn-table-line);
   overflow-anchor: none;
 }

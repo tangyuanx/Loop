@@ -90,18 +90,20 @@ process.env.LOOP_UI_TEST_HIDDEN = "1";
       await shot(theme + "-brief-missing", page.locator(".brief-h"));
       await warning.click();
       assert.equal(await conclusion.evaluate(el => document.activeElement === el), true);
+      await conclusion.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
       const focus = await conclusion.evaluate(el => {
         const style = getComputedStyle(el);
         const row = getComputedStyle(el.closest(".brief-row"));
         return { border: style.borderTopWidth, outline: style.outlineStyle, shadow: style.boxShadow,
           background: style.backgroundColor, parentShadow: row.boxShadow };
       });
-      assert.deepEqual(focus, {
-        border: "0px", outline: "none",
-        shadow: theme === "light" ? "rgb(142, 143, 149) 0px -1px 0px 0px inset" : "rgb(140, 141, 148) 0px -1px 0px 0px inset",
-        background: theme === "light" ? "rgba(24, 26, 32, 0.067)" : "rgba(255, 255, 255, 0.086)",
-        parentShadow: "none",
-      });
+      assert.equal(focus.border, "0px");
+      assert.equal(focus.outline, "none");
+      assert.equal(focus.parentShadow, "none");
+      assert.match(focus.shadow, /0px 0px 0px 1px inset/);
+      assert.match(focus.shadow, /0px 0px 0px 3px/);
+      assert.doesNotMatch(focus.shadow, /0px -1px 0px 0px inset/);
+      assert.equal(focus.background, theme === "light" ? "rgb(255, 255, 255)" : "rgba(255, 255, 255, 0.07)");
       await shot(theme + "-brief-focus", page.locator(".brief21-docked"));
       for (const key of ["Tab", "Enter", "Escape"]) {
         await conclusion.dispatchEvent("keydown", { key, shiftKey: key === "Tab", isComposing: true, keyCode: 229 });
@@ -144,10 +146,10 @@ process.env.LOOP_UI_TEST_HIDDEN = "1";
         const dock = el.nextElementSibling.getBoundingClientRect();
         return el.scrollWidth > el.clientWidth && el.getBoundingClientRect().right <= dock.left;
       }));
-      assert.deepEqual(await preview.evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el).textOverflow, getComputedStyle(el).maxWidth]), ["12.5px", "ellipsis", "420px"]);
-      await page.evaluate(() => { document.documentElement.setAttribute("data-brief-sans", ""); });
-      assert.equal(await preview.evaluate(el => getComputedStyle(el).fontSize), "12px");
+      assert.deepEqual(await preview.evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el).textOverflow, getComputedStyle(el).maxWidth]), ["12px", "ellipsis", "420px"]);
       await page.evaluate(() => { document.documentElement.removeAttribute("data-brief-sans"); });
+      assert.equal(await preview.evaluate(el => getComputedStyle(el).fontSize), "12.5px");
+      await page.evaluate(() => { document.documentElement.setAttribute("data-brief-sans", ""); });
       await shot(theme + "-brief-preview", page.locator(".brief-h"));
       await preview.click();
       assert.equal(await conclusion.evaluate(el => document.activeElement === el), true);

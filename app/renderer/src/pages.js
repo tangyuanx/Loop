@@ -228,27 +228,51 @@ function computeReviewData(range = reviewRange()) {
 
 function renderShellReviewSummary(data) {
   const cells = [];
+  let activeDays = 0;
+  let totalWindowNodes = 0;
+  const dailyCounts = [];
   for (let offset = 90; offset >= 0; offset--) {
     const d = new Date(data.today);
     d.setDate(d.getDate() - offset);
     const key = localDateKey(d);
     const count = data.countsByDay.get(key) || 0;
-    const level = count === 0 ? 0 : count === 1 ? 1 : count <= 3 ? 2 : 3;
+    dailyCounts.push(count);
+    if (count > 0) {
+      activeDays++;
+      totalWindowNodes += count;
+    }
+    const level = count === 0 ? 0 : count === 1 ? 1 : count === 2 ? 2 : count <= 4 ? 3 : 4;
     const label = `${key} · ${count} 个节点完成`;
     cells.push(`<button class="heat-cell l${level}" type="button" data-action="review-heat-date" data-date="${key}" tabindex="${offset === 0 ? "0" : "-1"}" title="${label}" aria-label="${label}，在日历查看"></button>`);
   }
+  let streak = 0;
+  for (let i = dailyCounts.length - 1; i >= 0; i--) {
+    if (dailyCounts[i] > 0) streak++;
+    else if (i === dailyCounts.length - 1) continue;
+    else break;
+  }
+  const avgNodes = activeDays ? (totalWindowNodes / activeDays).toFixed(1) : "0.0";
 
   return `<div class="review-v2-overview">
     <div class="review-kpis ledger">
       <div class="review-kpi"><b>${data.done.length}</b><span>个任务闭环</span></div>
       <div class="review-kpi"><b>${data.doneNodes}</b><span>个节点完成</span></div>
-      <div class="review-kpi"><b>${data.doneConclusions}</b><span>条结论写下 · ${data.coverage}% 有结论</span></div>
+      <div class="review-kpi"><b>${data.doneConclusions}</b><span>条结论写下<em>${data.coverage}% 有结论</em></span></div>
       <div class="review-kpi"><b>${data.stuckCount}</b><span>个卡住或逾期</span></div>
     </div>
     <div class="review-heat-block">
       <div class="review-heat-head"><b>节点活动</b><span>近 13 周 · 点击日期查看日历</span></div>
-      <div class="review-heat-grid" role="group" aria-label="近 13 周的节点活动，使用方向键切换日期">${cells.join("")}</div>
-      <p class="review-heat-legend">颜色越深，当天完成的节点越多</p>
+      <div class="heat-card">
+        <div class="heat-grid-wrap">
+          <div class="heat-days" aria-hidden="true"><span>一</span><span></span><span>三</span><span></span><span>五</span><span></span><span>日</span></div>
+          <div class="review-heat-grid" role="group" aria-label="近 13 周的节点活动，使用方向键切换日期">${cells.join("")}</div>
+        </div>
+        <div class="heat-aside">
+          <div class="heat-stat"><b>${activeDays}</b>天有节点推进</div>
+          <div class="heat-substats"><span><b>${streak}</b>天连续</span><span>日均 <b>${avgNodes}</b> 节点</span></div>
+          <div class="heat-legend"><span>少</span><span class="heat-scale" aria-hidden="true"><i style="background:var(--heat0)"></i><i style="background:rgba(var(--heat-ink),.24)"></i><i style="background:rgba(var(--heat-ink),.44)"></i><i style="background:rgba(var(--heat-ink),.66)"></i><i style="background:rgba(var(--heat-ink),.88)"></i></span><span>多</span></div>
+        </div>
+      </div>
     </div>
   </div>`;
 }

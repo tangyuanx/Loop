@@ -1074,7 +1074,7 @@ function normalizeUiPreferences(value) {
   return { ...LoopFeatureGuideModel.normalizePreferences(value),
     continuous: value?.continuous !== false, follow: value?.follow !== false,
     workNavigationEnabled: value?.workNavigationEnabled === true, nodeConclusionHintSeen: value?.nodeConclusionHintSeen === true,
-    knowledgeAutoSpacing: value?.knowledgeAutoSpacing === true, knowledgeShowFilename: value?.knowledgeShowFilename === true, briefSerif: value?.briefSerif !== false,
+    knowledgeAutoSpacing: value?.knowledgeAutoSpacing === true, knowledgeShowFilename: value?.knowledgeShowFilename === true, briefSerif: value?.briefSerif === true,
     deadlineReminders: value?.deadlineReminders !== false,
     deadlineReminderLead: [15, 30, 60].includes(value?.deadlineReminderLead) ? value.deadlineReminderLead : defaultDeadlineReminderMinutes,
     newTaskGroup: typeof value?.newTaskGroup === "string" ? value.newTaskGroup.slice(0, 128) : "",
@@ -2716,7 +2716,7 @@ function render() {
   flushNodeNoteDrafts({ persist: false });
   save();
   document.documentElement.dataset.theme = effectiveTheme();
-  document.documentElement.toggleAttribute?.("data-brief-sans", state.uiPreferences.briefSerif === false);
+  document.documentElement.toggleAttribute?.("data-brief-sans", state.uiPreferences.briefSerif !== true);
   document.documentElement.dataset.zhFont = state.zhFont;
   document.documentElement.dataset.enFont = state.enFont;
   document.documentElement.dataset.fontScale = state.fontScale;

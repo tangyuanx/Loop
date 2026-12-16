@@ -19,12 +19,13 @@ test('stage1 foundation is the last shared stylesheet in every renderer entry', 
 test('stage1 foundation covers the shared input categories and neutral feedback contract', () => {
   const css = read('src/foundation.css');
   for (const marker of [
+    '--in-bg', '--in-bg-focus', '--in-border', '--in-border-hover', '--in-border-focus', '--in-ring', '--in-shadow',
     '--input-line', '--input-hover', '--input-focus', '--focus-line', '--input-selection',
     '.list-search', '.widget-capture', '.brief21-input', '.manage24-title-input',
     '.record-editor', '#knowledge-source', '.kn-table-cell-editor', '.ProseMirror',
     '.cm-content', '.context-menu', '.control22-listbox', 'prefers-reduced-motion',
   ]) assert.ok(css.includes(marker), `foundation.css must own ${marker}`);
-  assert.match(css, /\.list-search:focus-within[\s\S]*box-shadow: inset 0 -1px 0 var\(--focus-line\)/);
+  assert.match(css, /\.list-search[\s\S]*box-shadow: inset 0 0 0 1px var\(--in-border-focus\), var\(--in-ring\)/);
   assert.doesNotMatch(css, /:focus(?:-within|-visible)?[^{}]*\{[^}]*var\(--green\)/);
   assert.doesNotMatch(css, /!important/);
 });

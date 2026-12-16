@@ -1083,10 +1083,13 @@ function recovery26DetailsMarkup(entry) {
     : kind === "node" ? `${r26Flatten([entry.record]).length} 个节点及处理记录`
       : kind === "note" ? `${String(entry.body || "").length} 字符 · 正文快照` : r26TaskSummary(entry.record);
   let config = "";
+  let footTarget = "";
   if (kind === "task" || kind === "quick") {
     const options = shellSettingsChoiceOptions("recovery-target");
-    config = `<div class="tr-restore-row"><span>恢复到分组</span>${shellSettingsChoiceControl("recovery-target", "恢复到分组", options[recovery26TargetValue(entry)])}</div>
-      ${entry.groupId && !r26Group(entry.groupId) ? recovery26Notice("原分组已不存在，默认恢复到「未分组」，也可改选其他分组。", "warn") : ""}`;
+    footTarget = `<span class="tr-foot-target"><span>恢复到</span>${shellSettingsChoiceControl("recovery-target", "恢复到分组", options[recovery26TargetValue(entry)])}</span>`;
+    if (entry.groupId && !r26Group(entry.groupId)) {
+      config = recovery26Notice("原分组已不存在，默认恢复到「未分组」，可在下方改选其他分组。", "warn");
+    }
   }
   if (kind === "group") {
     config = `<div class="tr-restore-row"><label for="trGrpNameIn">恢复后的分组名称</label><div class="field"><input id="trGrpNameIn" maxlength="${RECOVERY26_TITLE_MAX}" value="${escAttr(name)}" placeholder="输入分组名称" aria-invalid="${Boolean(nameError)}" aria-describedby="tr-group-notice"></div></div>
@@ -1110,17 +1113,18 @@ function recovery26DetailsMarkup(entry) {
   const cells = [["删除时间", r26Stamp(entry.deletedAt), true], ["保留状态", recovery26Remaining(entry), true],
     [entry.ownerTaskId ? "所属任务" : "原来源", recovery26Source(entry)], ["包含内容", summary]];
   const restore = kind !== "note" ? "恢复" : copy ? "恢复为新任务副本" : "恢复到原任务";
+  const hasRestoreBox = Boolean(config || problem || ownerEntry);
   return `<div class="tr-detail-scroll"><div class="tr-detail-doc">
     <div class="tr-d-kicker">${r26Icon(entry)}<span>${RECOVERY26_TYPES[kind]}</span></div>
     <h3>${esc(entry.title)}</h3>
     <div class="tr-meta">${cells.map(([label, value, mono]) => `<div class="tr-meta-cell"><div class="k">${label}</div><div class="v${mono ? " mono" : ""}">${esc(value)}</div></div>`).join("")}</div>
     ${excerpt ? `<div class="tr-excerpt-box"><div class="tr-sec-lbl">归档内容预览</div><div class="tr-excerpt">${esc(excerpt.slice(0, 8000))}</div></div>` : ""}
-    <div class="tr-restore-box">${config}${problem ? recovery26Notice(problem, "err") : ""}
+    ${hasRestoreBox ? `<div class="tr-restore-box">${config}${problem ? recovery26Notice(problem, "err") : ""}
       ${ownerEntry ? r26Button("owner", "先查看所属任务", "set-btn ghost", `data-id="${escAttr(ownerEntry.id)}"`) : ""}
       <p class="tr-notice err" id="recovery26-restore-error" role="alert" hidden></p>
-    </div>
+    </div>` : '<p class="tr-notice err" id="recovery26-restore-error" role="alert" hidden></p>'}
   </div></div>
-  <div class="tr-detail-foot">${r26Button("restore", shellIcon("restoreRecord", "i sm") + restore, "set-btn primary", problem || nameError ? "disabled" : "")}
+  <div class="tr-detail-foot">${footTarget}${r26Button("restore", shellIcon("restoreRecord", "i sm") + restore, "set-btn primary", problem || nameError ? "disabled" : "")}
     ${r26Button("purge", shellIcon("trash", "i sm") + "永久移除…", "set-btn ghost danger")}<span class="tr-safe-note">仅影响应用内归档</span>
   </div>`;
 }
