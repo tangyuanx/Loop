@@ -88,7 +88,10 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       if (state === 'focus') {
         await field.focus();
         if (selector === '#widget-capture') {
-          await p.waitForFunction(() => /0px 0px 0px 1px inset/.test(getComputedStyle(document.querySelector('.wg-capture')).boxShadow));
+          await p.waitForFunction(() => {
+            const s = getComputedStyle(document.querySelector('.wg-capture')).boxShadow;
+            return /0px 0px 0px 1px inset/.test(s) && /0px 0px 0px 3px/.test(s);
+          });
         }
       }
       const styles = await field.evaluate(el => [el, el.parentElement, el.parentElement.parentElement].map(n => { const s = getComputedStyle(n); return { tag: n.tagName, id: n.id, background: s.backgroundColor, border: s.borderColor, borderWidth: s.borderWidth, outline: s.outline, shadow: s.boxShadow }; }));

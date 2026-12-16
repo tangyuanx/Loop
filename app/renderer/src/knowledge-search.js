@@ -105,7 +105,7 @@ function revealRect(rect,element,body,tools) {
     const box=parent.getBoundingClientRect();
     if(x){
       const before=parent.scrollLeft;
-      parent.scrollLeft+=left<box.left?left-box.left:Math.max(0,right-box.left-parent.clientWidth);
+      parent.scrollLeft+=left<box.left?Math.floor(left-box.left):Math.ceil(Math.max(0,right-box.left-parent.clientWidth));
       const delta=parent.scrollLeft-before;left-=delta;right-=delta;moved||=delta!==0;
     }
     if(y){
