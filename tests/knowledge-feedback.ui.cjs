@@ -32,10 +32,19 @@ async function release(){await app.evaluate(()=>{global.__s3Release?.();global._
  }
  await writeTaskData(profile,{version:2,knowledgeSchemaVersion:1,taskFilter:'all',activeTaskId:'rename',tasks});
  const env={...process.env,LOOP_USER_DATA_DIR:profile};delete env.ELECTRON_RUN_AS_NODE;
- app=await _electron.launch({executablePath:process.env.LOOP_APP_EXECUTABLE||require('electron'),args:process.env.LOOP_APP_EXECUTABLE?[]:(process.env.LOOP_NO_SANDBOX?['--no-sandbox',source]:[source]),cwd:source,env});
+ const hidden = env.LOOP_UI_TEST_HIDDEN === '1';
+ const executable = env.LOOP_APP_EXECUTABLE;
+ assert.ok(!hidden || !executable, 'Hidden UI testing uses the development entry');
+ const args = executable ? [] : [...(env.LOOP_NO_SANDBOX ? ['--no-sandbox'] : []), source, ...(hidden ? ['--loop-ui-test-hidden'] : [])];
+ app=await _electron.launch({executablePath:executable||require('electron'),args,cwd:source,env});
  try{
   await until(()=>{page=app.windows().find(p=>p.url().endsWith('/app/renderer/index.html'));return page});page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));await page.waitForSelector('.navigation');
-  const runtime=await app.evaluate(({app})=>({version:app.getVersion(),appPath:app.getAppPath(),userData:app.getPath('userData'),platform:process.platform}));assert.equal(runtime.userData,profile);await fs.writeFile(path.join(out,'runtime.json'),JSON.stringify(runtime,null,2));
+  const runtime=await app.evaluate(({app})=>({version:app.getVersion(),appPath:app.getAppPath(),userData:app.getPath('userData'),platform:process.platform}));assert.equal(runtime.userData,profile);
+  if(hidden){
+   assert.equal(runtime.appPath,source);
+   assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(win=>!win.isVisible()&&!win.isFocused())));
+  }
+  await fs.writeFile(path.join(out,'runtime.json'),JSON.stringify(runtime,null,2));
   await app.evaluate(({dialog})=>{
    global.__s3Fault={};global.__s3Opens=0;global.__s3SavePath='';
    dialog.showSaveDialog=async()=>global.__s3SavePath?{canceled:false,filePath:global.__s3SavePath}:{canceled:true};
@@ -83,22 +92,22 @@ async function release(){await app.evaluate(()=>{global.__s3Release?.();global._
    assert.equal(await page.evaluate(()=>document.querySelector('#kn-rename-title')===globalThis.__feedbackField),true);assert.equal(await page.locator('#kn-rename-title').inputValue(),'B 尚未提交');await page.keyboard.press('Escape');
   });
   await test('F07-unbound-bind-autosave-unlink',async()=>{
-   await choose('destination');await page.evaluate(()=>saveKnowledgeTask('destination',{automatic:true}));let p=await presentation();assert.match(p.hint,/选择位置并保存/);assert.equal(p.receipt,'草稿已保留 · 尚未保存为文件');assert.equal(await menuLabel(),'保存…');
+   await choose('destination');await page.evaluate(()=>saveKnowledgeTask('destination',{automatic:true}));let p=await presentation();assert.equal(p.hint,'保存到文件');assert.equal(p.receipt,'草稿已保留 · 尚未保存为文件');assert.equal(await menuLabel(),'保存…');
    const bound=path.join(files,'保存目的地.md');await app.evaluate((_e,bound)=>{global.__s3SavePath=bound},bound);await page.locator('[data-action="knowledge-file-menu"]').click();await page.locator('[role="menu"] [data-action="save-knowledge"]').click();
    await page.waitForFunction(()=>state.tasks.find(t=>t.id==='destination').knowledgeNote.filePath&&!knowledgeFileWriteBusy.has('destination'));await page.keyboard.press('Escape');p=await presentation();assert.match(p.hint,/保存到文件/);assert.equal(p.receipt,'已保存到文件');assert.equal(await menuLabel(),'保存到文件');
    await edit('\n自动同步的中文内容');await until(async()=> (await fs.readFile(bound,'utf8')).includes('自动同步的中文内容'));await page.waitForFunction(()=>document.querySelector('[data-kn-receipt]').textContent==='已保存到文件');
    await shot('bound-save-destination');
    // The same production unlink transaction is used by the file menu.
    await page.evaluate(async()=>{await recovery26Transaction(()=>recovery26UnlinkNote('destination'));render()});
-   await page.evaluate(()=>saveKnowledgeTask('destination',{automatic:true}));p=await presentation();assert.match(p.hint,/选择位置并保存/);assert.equal(p.receipt,'草稿已保留 · 尚未保存为文件');assert.equal(await menuLabel(),'保存…');await shot('unbound-save-destination');return {bound,p};
+   await page.evaluate(()=>saveKnowledgeTask('destination',{automatic:true}));p=await presentation();assert.equal(p.hint,'保存到文件');assert.equal(p.receipt,'草稿已保留 · 尚未保存为文件');assert.equal(await menuLabel(),'保存…');await shot('unbound-save-destination');return {bound,p};
   });
   await test('F07-save-pending-failed-and-AB',async()=>{
    await choose('destination');await page.evaluate(async()=>{if(shellActiveTask().knowledgeNote.filePath){await recovery26Transaction(()=>recovery26UnlinkNote('destination'));render()}await saveKnowledgeTask('destination',{automatic:true});await flushSave()});await fault({prefix:path.join(profile,'task-data.json.tmp-'),delay:true});
-   await edit('\n保存中状态的实际变更');await page.evaluate(()=>{globalThis.__feedbackSave=saveKnowledgeTask('destination',{automatic:true})});await until(()=>app.evaluate(()=>global.__s3Blocked===true));assert.equal((await presentation()).state,'saving');assert.match((await presentation()).hint,/选择位置并保存/);
+   await edit('\n保存中状态的实际变更');await page.evaluate(()=>{globalThis.__feedbackSave=saveKnowledgeTask('destination',{automatic:true})});await until(()=>app.evaluate(()=>global.__s3Blocked===true));assert.equal((await presentation()).state,'saving');assert.equal((await presentation()).hint,'保存到文件');
    await choose('other');assert.equal((await presentation()).model.destination,'loop');assert.notEqual((await presentation()).state,'saving');await release();await page.evaluate(()=>globalThis.__feedbackSave);
-   await choose('destination');await fault({prefix:path.join(profile,'task-data.json.tmp-'),fail:true});await edit('\n保存失败状态的实际变更');await page.evaluate(()=>saveKnowledgeTask('destination',{automatic:true}));assert.equal((await presentation()).state,'failed');assert.match((await presentation()).hint,/选择位置并保存/);
+   await choose('destination');await fault({prefix:path.join(profile,'task-data.json.tmp-'),fail:true});await edit('\n保存失败状态的实际变更');await page.evaluate(()=>saveKnowledgeTask('destination',{automatic:true}));assert.equal((await presentation()).state,'failed');assert.equal((await presentation()).hint,'保存到文件');
    await fault({});await page.evaluate(()=>saveKnowledgeTask('destination',{automatic:true}));assert.equal((await presentation()).receipt,'草稿已保留 · 尚未保存为文件');
-   for(let i=0;i<4;i++){await choose(i%2?'missing':'destination');assert.equal((await presentation()).model.destination,i%2?'file':'loop');assert.match((await presentation()).hint,i%2?/保存到文件/:/选择位置并保存/)}
+   for(let i=0;i<4;i++){await choose(i%2?'missing':'destination');assert.equal((await presentation()).model.destination,i%2?'file':'loop');assert.equal((await presentation()).hint,'保存到文件')}
   });
   await test('F07-missing-readonly-conflict',async()=>{
    await choose('missing');await fs.rename(path.join(files,'missing.md'),path.join(files,'missing.moved'));
@@ -113,7 +122,7 @@ async function release(){await app.evaluate(()=>{global.__s3Release?.();global._
    await choose('conflict');await edit('\n当前冲突草稿');await fs.writeFile(path.join(files,'conflict.md'),'# 新外部版本\n');await page.waitForFunction(()=>state.tasks.find(t=>t.id==='conflict').knowledgeNote.documentState==='EXTERNAL_CHANGED');p=await presentation();assert.match(p.hint,/保存到文件/);assert.equal(p.state,'conflict');assert.match(p.receipt,/外部修改/);
    await shot('conflict-destination');
    await page.evaluate(async()=>{state.knowledgeFileIssues[shellActiveTask().knowledgeNote.noteId]={message:'旧文件读取错误'};knowledgeSaveResults.set('conflict',{error:'旧文件保存失败',filePath:shellActiveTask().knowledgeNote.filePath});await recovery26Transaction(()=>recovery26UnlinkNote('conflict'));render()});
-   const unlinked=await presentation();assert.match(unlinked.hint,/选择位置并保存/);assert.notEqual(unlinked.state,'conflict');assert.notEqual(unlinked.state,'failed');assert.ok(!(await menuLabel()).includes('同步'));
+   const unlinked=await presentation();assert.equal(unlinked.hint,'保存到文件');assert.notEqual(unlinked.state,'conflict');assert.notEqual(unlinked.state,'failed');assert.ok(!(await menuLabel()).includes('同步'));
    return {p,unlinked,readonlyAccessDenialInjected:true};
   });
  }finally{await release().catch(()=>{});await app.close()}

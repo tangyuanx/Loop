@@ -18,10 +18,11 @@
   --workspace-hover: rgba(24, 26, 32, 0.04);
   --workspace-text: #1b1c20;
   --workspace-secondary: #44454b;
-  --workspace-muted: #64666f;
-  --workspace-faint: #7e8089;
+  --workspace-muted: #5d606a;
+  --workspace-faint: #686b75;
   --workspace-line: #ececef;
   --workspace-line-strong: #dfe0e5;
+  --sub-line: rgba(24, 26, 32, 0.065);
   --surface-navigation: #f7f7f8;
   --surface-navigation-hover: rgba(24, 26, 32, 0.04);
   --surface-navigation-selected: #ffffff;
@@ -90,8 +91,17 @@
   --ui-medium-weight: 500;
   --ui-emphasis-weight: 600;
 
-  /* Neutral input & focus contract */
-  --input-surface: rgba(24, 26, 32, 0.04);
+  /* Neutral input & focus contract (two-tier unified system, zero green focus) */
+  --in-bg: #fafafb;
+  --in-bg-focus: #ffffff;
+  --in-border: rgba(24, 26, 32, 0.11);
+  --in-border-hover: rgba(24, 26, 32, 0.20);
+  --in-border-focus: rgba(24, 26, 32, 0.40);
+  --in-ring: 0 0 0 3px rgba(24, 26, 32, 0.06);
+  --in-shadow: inset 0 1px 1.5px rgba(24, 26, 32, 0.025);
+  --heat0: rgba(24, 26, 32, 0.045);
+  --heat-ink: 59, 122, 96;
+  --input-surface: var(--in-bg);
   --input-line: #dfe0e5;
   --input-hover: #b8bac2;
   --input-focus: #8e8f95;
@@ -112,10 +122,11 @@
   --workspace-hover: rgba(255, 255, 255, 0.045);
   --workspace-text: #e7e7ea;
   --workspace-secondary: #bebfc5;
-  --workspace-muted: #989aa3;
-  --workspace-faint: #7c7e88;
+  --workspace-muted: #9ca0ab;
+  --workspace-faint: #858894;
   --workspace-line: #2a2b30;
   --workspace-line-strong: #37383e;
+  --sub-line: rgba(255, 255, 255, 0.068);
   --surface-navigation: #141518;
   --surface-navigation-hover: rgba(255, 255, 255, 0.045);
   --surface-navigation-selected: rgba(255, 255, 255, 0.08);
@@ -158,7 +169,16 @@
   --ui-medium-weight: 500;
   --ui-emphasis-weight: 600;
 
-  --input-surface: rgba(255, 255, 255, 0.05);
+  --in-bg: rgba(255, 255, 255, 0.04);
+  --in-bg-focus: rgba(255, 255, 255, 0.072);
+  --in-border: rgba(255, 255, 255, 0.10);
+  --in-border-hover: rgba(255, 255, 255, 0.18);
+  --in-border-focus: rgba(231, 231, 234, 0.42);
+  --in-ring: 0 0 0 3px rgba(255, 255, 255, 0.065);
+  --in-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.22);
+  --heat0: rgba(255, 255, 255, 0.05);
+  --heat-ink: 111, 179, 147;
+  --input-surface: var(--in-bg);
   --input-line: #37383e;
   --input-hover: #52545d;
   --input-focus: #8c8d94;
@@ -260,17 +280,29 @@ html, body {
   min-height: min(680px, 100vh);
 }
 
-/* Ordinary fields keep a thin neutral boundary and a very quiet surface. */
+/* Unified two-tier neutral input system:
+ * Tier 1 (Boxed inputs): soft recessed slot + 1px neutral border + 3px focus halo.
+ * Tier 2 (In-place document edits): borderless at rest, hover tint, unified focus halo.
+ * Caret uses restrained cobalt accent; zero green/colored borders or halos anywhere. */
+body textarea {
+  resize: none;
+}
+
 body :is(
   input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"])),
   textarea,
   select,
   .control22-field
-) {
-  border-color: var(--input-line);
-  background-color: var(--input-surface);
+),
+body[data-foundation-enabled][data-controls22-enabled] .control22-field.control22-field {
+  border: 0;
+  border-color: transparent;
+  border-radius: 7px;
+  background-color: var(--in-bg);
+  box-shadow: inset 0 0 0 1px var(--in-border), var(--in-shadow);
   color: var(--text);
-  caret-color: var(--text);
+  caret-color: var(--accent-position);
+  transition: background-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
 }
 
 body :is(
@@ -278,8 +310,10 @@ body :is(
   textarea,
   select,
   .control22-field
-):hover:not(:disabled):not([readonly]):not([aria-invalid="true"]) {
-  border-color: var(--input-hover);
+):hover:where(:not(:disabled, [readonly], [aria-invalid="true"])),
+body[data-foundation-enabled][data-controls22-enabled] .control22-field.control22-field:hover:where(:not(:disabled, [readonly], [aria-invalid="true"], :focus)) {
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--in-border-hover), var(--in-shadow);
 }
 
 body :is(
@@ -287,11 +321,12 @@ body :is(
   textarea,
   select,
   .control22-field
-):is(:focus, :focus-visible) {
-  border-color: var(--input-focus);
-  background-color: var(--input-surface);
+):is(:focus, :focus-visible),
+body[data-foundation-enabled][data-controls22-enabled] .control22-field.control22-field:is(:focus, :focus-visible) {
+  border-color: transparent;
+  background-color: var(--in-bg-focus);
   outline: none;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 
 body :is(
@@ -299,8 +334,10 @@ body :is(
   textarea,
   select,
   .control22-field
-)[aria-invalid="true"] {
-  border-color: var(--orange);
+)[aria-invalid="true"],
+body[data-foundation-enabled][data-controls22-enabled] .control22-field.control22-field[aria-invalid="true"] {
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--status-danger), var(--in-shadow);
 }
 
 body :is(
@@ -308,172 +345,376 @@ body :is(
   textarea,
   select,
   .control22-field
-):disabled {
+)[aria-invalid="true"]:is(:focus, :focus-visible),
+body[data-foundation-enabled][data-controls22-enabled] .control22-field.control22-field[aria-invalid="true"]:is(:focus, :focus-visible) {
+  background-color: var(--in-bg-focus);
+  box-shadow: inset 0 0 0 1px var(--status-danger), 0 0 0 3px var(--status-danger-soft);
+}
+
+body :is(
+  input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"])),
+  textarea,
+  select,
+  .control22-field
+):disabled,
+body[data-foundation-enabled][data-controls22-enabled] .control22-field.control22-field:disabled {
   color: var(--secondary);
   background-color: var(--nav);
-  border-color: var(--input-line);
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--workspace-line);
   cursor: default;
 }
 
 body :is(input, textarea, select)::placeholder {
-  color: var(--workspace-muted);
-  opacity: 1;
+  color: var(--workspace-faint);
+  opacity: 0.82;
 }
 
-/* Search fields use an inset surface in popovers/notes; the task-list search
- * blends transparently into its column with a single bottom hairline. */
-body :is(.kn-find-field, .kn-switcher-search, .kn-tab-search, .recovery26-search, .note23-find, .manual27-search, .node-share-search-field) {
-  background: var(--input-surface);
-  outline: none;
-  box-shadow: none;
-}
-
-body .list-search {
+/* Composite search and field wrappers share the unified boxed input skin. */
+body :is(
+  .list-search,
+  .kn-switcher-search,
+  .kn-tab-search,
+  .recovery26-search,
+  .note23-find,
+  .manual27-search,
+  .node-share-search-field,
+  .task-share-note-search,
+  .rv-range-row .field,
+  .list-modal .list-modal-field,
+  .note-ws-field,
+  .set[data-current-settings] .field,
+  .tr-wrap .field,
+  .settings-backup-modal .field
+) {
   border: 0;
   border-color: transparent;
-  background: color-mix(in srgb, var(--workspace-text) 4.2%, transparent);
+  border-radius: 7px;
+  background-color: var(--in-bg);
   outline: none;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--in-border), var(--in-shadow);
+  transition: background-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
 }
 
-body .list-search:hover {
-  background: color-mix(in srgb, var(--workspace-text) 6%, transparent);
+body :is(
+  .list-search,
+  .kn-switcher-search,
+  .kn-tab-search,
+  .recovery26-search,
+  .note23-find,
+  .manual27-search,
+  .node-share-search-field,
+  .task-share-note-search,
+  .rv-range-row .field,
+  .list-modal .list-modal-field,
+  .note-ws-field,
+  .set[data-current-settings] .field,
+  .tr-wrap .field,
+  .settings-backup-modal .field
+):hover {
+  box-shadow: inset 0 0 0 1px var(--in-border-hover), var(--in-shadow);
 }
 
-body .list-search:focus-within {
+body :is(
+  .list-search,
+  .kn-switcher-search,
+  .kn-tab-search,
+  .recovery26-search,
+  .note23-find,
+  .manual27-search,
+  .node-share-search-field,
+  .task-share-note-search,
+  .rv-range-row .field,
+  .list-modal .list-modal-field,
+  .note-ws-field,
+  .set[data-current-settings] .field,
+  .tr-wrap .field,
+  .settings-backup-modal .field
+):focus-within {
   border-color: transparent;
-  background: color-mix(in srgb, var(--workspace-text) 5.5%, transparent);
+  background-color: var(--in-bg-focus);
   outline: none;
-  box-shadow: inset 0 -1px 0 var(--focus-line);
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 
-body[data-foundation-enabled] :is(.command-search, .list-search, .kn-find-field, .kn-switcher-search, .kn-tab-search, .recovery26-search, .note23-find, .manual27-search, .node-share-search-field) input,
-body[data-foundation-enabled] :is(.command-search, .list-search, .kn-find-field, .kn-switcher-search, .kn-tab-search, .recovery26-search, .note23-find, .manual27-search, .node-share-search-field) input:is(:hover, :focus, :focus-visible),
-body[data-foundation-enabled][data-controls22-enabled] :is(.command-search, .list-search, .kn-find-field, .kn-switcher-search, .kn-tab-search, .recovery26-search, .note23-find, .manual27-search, .node-share-search-field) input.control22-field,
-body[data-foundation-enabled][data-controls22-enabled] :is(.command-search, .list-search, .kn-find-field, .kn-switcher-search, .kn-tab-search, .recovery26-search, .note23-find, .manual27-search, .node-share-search-field) input.control22-field:is(:hover, :focus, :focus-visible) {
+body :is(
+  .list-search,
+  .kn-switcher-search,
+  .kn-tab-search,
+  .recovery26-search,
+  .note23-find,
+  .manual27-search,
+  .node-share-search-field,
+  .task-share-note-search,
+  .tr-search,
+  .command-search
+):focus-within > svg {
+  color: var(--workspace-secondary);
+}
+
+body[data-foundation-enabled] :is(
+  .command-search,
+  .list-search,
+  .kn-find-field,
+  .kn-switcher-search,
+  .kn-tab-search,
+  .recovery26-search,
+  .note23-find,
+  .manual27-search,
+  .node-share-search-field,
+  .task-share-note-search,
+  .rv-range-row .field,
+  .list-modal .list-modal-field,
+  .note-ws-field,
+  .wg-capture,
+  .set[data-current-settings] .field,
+  .tr-wrap .field,
+  .settings-backup-modal .field
+) :is(input, textarea),
+body[data-foundation-enabled] :is(
+  .command-search,
+  .list-search,
+  .kn-find-field,
+  .kn-switcher-search,
+  .kn-tab-search,
+  .recovery26-search,
+  .note23-find,
+  .manual27-search,
+  .node-share-search-field,
+  .task-share-note-search,
+  .rv-range-row .field,
+  .list-modal .list-modal-field,
+  .note-ws-field,
+  .wg-capture,
+  .set[data-current-settings] .field,
+  .tr-wrap .field,
+  .settings-backup-modal .field
+) :is(input, textarea):is(:hover, :focus, :focus-visible),
+body[data-foundation-enabled][data-controls22-enabled] :is(
+  .command-search,
+  .list-search,
+  .kn-find-field,
+  .kn-switcher-search,
+  .kn-tab-search,
+  .recovery26-search,
+  .note23-find,
+  .manual27-search,
+  .node-share-search-field,
+  .task-share-note-search,
+  .rv-range-row .field,
+  .list-modal .list-modal-field,
+  .note-ws-field,
+  .wg-capture,
+  .nav-group-editor,
+  .set[data-current-settings] .field,
+  .tr-wrap .field,
+  .settings-backup-modal .field
+) :is(input, textarea).control22-field.control22-field,
+body[data-foundation-enabled][data-controls22-enabled] :is(
+  .command-search,
+  .list-search,
+  .kn-find-field,
+  .kn-switcher-search,
+  .kn-tab-search,
+  .recovery26-search,
+  .note23-find,
+  .manual27-search,
+  .node-share-search-field,
+  .task-share-note-search,
+  .rv-range-row .field,
+  .list-modal .list-modal-field,
+  .note-ws-field,
+  .wg-capture,
+  .nav-group-editor,
+  .set[data-current-settings] .field,
+  .tr-wrap .field,
+  .settings-backup-modal .field
+) :is(input, textarea).control22-field.control22-field:is(:hover, :focus, :focus-visible) {
   border: 0;
   outline: none;
   box-shadow: none;
   background: transparent;
-  caret-color: var(--text);
+  caret-color: var(--accent-position);
+  transition: none;
 }
 
-body :is(.kn-find-field, .kn-switcher-search, .kn-tab-search, .recovery26-search, .note23-find, .manual27-search, .node-share-search-field):focus-within {
-  border-color: var(--input-focus);
-  background: var(--input-surface);
-  outline: none;
-  box-shadow: inset 0 -1px 0 var(--focus-line);
+/* Knowledge in-page find: unified outer search box, transparent inner input (zero inner underline). */
+body .knowledge-note-actions .kn-find {
+  border-radius: 7px;
+  background: var(--in-bg);
+  box-shadow: inset 0 0 0 1px var(--in-border), var(--in-shadow);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
 }
-
-/* The note's inline search uses the shared inset fill. Its keyboard focus is
- * a single bottom line; a dark frame around this small floating field would
- * compete with the document and the adjacent icon controls. */
+body .knowledge-note-actions .kn-find:hover {
+  box-shadow: inset 0 0 0 1px var(--in-border-hover), var(--in-shadow);
+}
+body .knowledge-note-actions .kn-find:focus-within {
+  background: var(--in-bg-focus);
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
+}
+body .knowledge-note-actions .kn-find:has([aria-invalid="true"]) {
+  box-shadow: inset 0 0 0 1px var(--status-danger), 0 0 0 3px var(--status-danger-soft);
+}
+body .knowledge-note-actions .kn-find:focus-within .kn-find-field > svg {
+  color: var(--workspace-secondary);
+}
 body .knowledge-note-actions .kn-find-field,
 body .knowledge-note-actions .kn-find-field:is(:hover, :focus-within) {
-  border-color: transparent;
-  background: var(--input-surface);
-  outline: none;
-  box-shadow: none;
-}
-body .knowledge-note-actions .kn-find-field:focus-within { box-shadow: inset 0 -1px 0 var(--focus-line); }
-body .knowledge-note-actions .kn-find-field:has([aria-invalid="true"]) { box-shadow: inset 0 -1px 0 var(--danger, #b3493f); }
-body[data-foundation-enabled] .kn-inline-rename > input:is(input, .control22-field) {
-  flex: 1; width: 0; min-width: 0; min-height: 0; height: 22px; padding: 1px 5px;
-  border: 0; outline: none; box-shadow: none; border-radius: 4px;
-  background: var(--input-surface); color: var(--text); font: inherit; font-size: var(--type-12);
-}
-body[data-foundation-enabled] .kn-inline-rename > input:focus {
-  box-shadow: inset 0 -1px 0 var(--focus-line);
-}
-body .knowledge-note-actions .kn-replace-row input,
-body .knowledge-note-actions .kn-replace-row input:is(:hover, :focus, :focus-visible) {
-  border-color: transparent;
-  background: var(--input-surface);
-  outline: none;
-  box-shadow: none;
-}
-body .knowledge-note-actions .kn-replace-row input:focus { box-shadow: inset 0 -1px 0 var(--focus-line); }
-
-/* The composer already owns its divider; capture stays on that content plane. */
-body[data-foundation-enabled] .widget-capture {
   border: 0;
+  border-color: transparent;
   background: transparent;
   outline: none;
   box-shadow: none;
+}
+body[data-foundation-enabled] .kn-inline-rename > input:is(input, .control22-field) {
+  flex: 1; width: 0; min-width: 0; min-height: 0; height: 24px; padding: 1px 6px;
+  border: 0; outline: none; border-radius: 6px;
+  background: var(--in-bg-focus); color: var(--text); font: inherit; font-size: var(--type-12);
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
+}
+body[data-foundation-enabled] .kn-inline-rename > input:focus {
+  background: var(--in-bg-focus);
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
+}
+body .knowledge-note-actions .kn-replace-row input {
+  border: 0;
+  border-radius: 6px;
+  background: var(--in-bg);
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--in-border), var(--in-shadow);
+}
+body .knowledge-note-actions .kn-replace-row input:hover {
+  box-shadow: inset 0 0 0 1px var(--in-border-hover), var(--in-shadow);
+}
+body .knowledge-note-actions .kn-replace-row input:is(:focus, :focus-visible) {
+  background: var(--in-bg-focus);
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
+}
+
+/* Sidebar inline group create / rename wrapper keeps inner input transparent while
+ * rendering the unified neutral recessed focus frame without touching the group dot. */
+body[data-foundation-enabled] .nav-group-editor {
+  background: var(--in-bg);
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 1px var(--in-border), var(--in-shadow);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+body[data-foundation-enabled] .nav-group-editor:hover {
+  box-shadow: inset 0 0 0 1px var(--in-border-hover), var(--in-shadow);
+}
+body[data-foundation-enabled] .nav-group-editor:focus-within {
+  background: var(--in-bg-focus);
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
+}
+
+/* Today widget capture slot: quiet at rest, unified recessed box on hover/focus. */
+body[data-foundation-enabled] .widget-capture {
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  outline: none;
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+body[data-foundation-enabled] .widget-capture:hover {
+  background: var(--in-bg);
+  box-shadow: inset 0 0 0 1px var(--in-border);
 }
 
 body[data-foundation-enabled] .widget-capture:focus-within {
-  border-top-color: var(--line);
+  background: var(--in-bg-focus);
   outline: none;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 
-body .widget-capture textarea {
+body .widget-capture textarea,
+body[data-foundation-enabled] .widget-capture textarea:is(:hover, :focus, :focus-visible) {
   border: 0;
   background: transparent;
-  caret-color: var(--text);
-}
-
-body[data-foundation-enabled] .widget-capture textarea:focus {
   outline: none;
-  box-shadow: inset 0 -1px 0 var(--focus-line);
+  box-shadow: none;
+  caret-color: var(--accent-position);
 }
 
-/* In-place names, briefs, records, rich text and table cells remain on their
- * content plane. A focused editor gets only an inset neutral underline. */
-body :is(
+/* Tier 2: In-place document edits stay borderless at rest, tint on hover, and
+ * adopt the unified rounded neutral border + soft halo on focus. */
+body[data-foundation-enabled] :is(
   .manage24-title-input,
   .manage24-row-title-input,
   .node-title-input,
   .node-title-rename,
   .flow-title-input,
-  .nav-group-editor input,
-  #group-title,
   .brief-value,
   .title-edit,
   .control22-inline,
   .note-heading-select,
   .widget-title-input,
   .record-editor,
-  .node-conclusion-editor,
-  #knowledge-source,
   .kn-table-cell-editor,
   .cm-content,
   .cm-editor,
   .ProseMirror,
   [contenteditable="true"]
-) {
+),
+body #knowledge-source {
   background-color: transparent;
   border-color: transparent;
   outline: none;
   box-shadow: var(--inline-field-shadow, none);
-  caret-color: var(--text);
+  caret-color: var(--accent-position);
 }
 
-body :is(
+body[data-foundation-enabled] :is(
   .manage24-title-input,
   .manage24-row-title-input,
   .node-title-input,
   .node-title-rename,
   .flow-title-input,
-  .nav-group-editor input,
-  #group-title,
   .brief-value,
   .title-edit,
   .control22-inline,
   .note-heading-select,
   .widget-title-input,
   .record-editor,
-  .node-conclusion-editor,
-  #knowledge-source,
-  .kn-table-cell-editor,
   .ProseMirror:not(.kn-tiptap-content),
   [contenteditable="true"]:not(.cm-content):not(.kn-tiptap-content)
-):is(:focus, :focus-visible) {
-  background-color: transparent;
+):is(:focus, :focus-visible),
+body #knowledge-source:is(:focus, :focus-visible) {
+  background-color: var(--in-bg-focus);
   border-color: transparent;
+  border-radius: 6px;
   outline: none;
-  box-shadow: inset 0 -1px 0 var(--focus-line);
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
+}
+
+/* Node conclusion inline Markdown editor: recessed 8px box + paper lift on focus. */
+body[data-foundation-enabled] .node-conclusion-editor {
+  border-color: transparent;
+  border-radius: 8px;
+  background-color: var(--in-bg);
+  box-shadow: inset 0 0 0 1px var(--in-border), var(--in-shadow);
+  caret-color: var(--accent-position);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+body[data-foundation-enabled] .node-conclusion-editor:hover {
+  box-shadow: inset 0 0 0 1px var(--in-border-hover), var(--in-shadow);
+}
+body[data-foundation-enabled] .node-conclusion-editor:is(:focus, :focus-visible) {
+  background-color: var(--in-bg-focus);
+  border-color: transparent;
+  border-radius: 8px;
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
+}
+
+/* Table cell inline editors keep a clean 1.5px inner neutral outline without bleeding outside cells. */
+body[data-foundation-enabled] :is(.kn-table-cell-editor, .flow-table-editor):is(:focus, :focus-visible) {
+  background-color: var(--in-bg-focus);
+  border-color: transparent;
+  border-radius: 3px;
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--in-border-focus);
 }
 
 body :is(.brief-row, .flow-row, .inspector, .knowledge-rich-host):focus-within {
@@ -489,14 +730,15 @@ body .brief-row:has(.brief21-input:focus-visible) label {
 }
 
 /* A document is not a single-line field: CodeMirror's focused caret identifies
- * the editing location instead of painting a bottom border across the editor. */
+ * the editing location instead of painting a frame across the editor. */
 body .knowledge-pane :is(.cm-editor.cm-focused, .cm-content:focus, .cm-content:focus-visible) {
   outline: none;
   box-shadow: none;
+  background-color: transparent;
 }
 
 body .knowledge-pane .cm-editor.cm-focused .cm-cursor {
-  border-left: 2px solid var(--text);
+  border-left: 2px solid var(--accent-position);
 }
 
 body .knowledge-pane .kn-reading:focus-visible {
@@ -507,8 +749,8 @@ body .knowledge-pane .kn-reading:focus-visible {
 body .knowledge-rich-host .milkdown :is(input, textarea, [contenteditable="true"]):focus-visible {
   outline: none;
   border-color: transparent;
-  box-shadow: inset 0 -1px 0 var(--focus-line);
-  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
+  background: var(--in-bg-focus);
 }
 
 /* Checkboxes/radios use a restrained graphite accent; keyboard cue stays neutral. */
@@ -543,17 +785,21 @@ body .flow-row:has(> .node-title:focus-visible, > .flow-node-main > .node-title:
 
 body .node-conclusion-text:focus-visible {
   outline: none;
-  box-shadow: inset 0 -1px 0 var(--focus-line);
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px var(--in-border-focus);
 }
 
 body .node-title-rename:focus,
-body .node-title-rename:focus-visible {
-  border-color: var(--input-focus);
-  box-shadow: inset 0 -1px 0 var(--focus-line);
+body .node-title-rename:focus-visible,
+body .flow-row .node-title-input:focus,
+body .flow-row .node-title-input:focus-visible {
+  border-color: transparent;
+  background-color: var(--in-bg-focus);
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 
 body :is(.knowledge-tool, .note-heading-select, .note-width-button, .note-width-option):focus-visible,
-body .help14-form :focus-visible,
 body .list-resizer:focus-visible {
   outline: 1px solid var(--focus-line-strong);
   outline-offset: -2px;
@@ -564,26 +810,40 @@ body .list-resizer:focus-visible::after {
   background: var(--focus-line-strong);
 }
 
-body[data-foundation-enabled] :is(.widget12 .widget-title-input, .nav-group-editor input) {
+body[data-foundation-enabled] .nav-group-editor input,
+body[data-foundation-enabled] .nav-group-editor input:is(:hover, :focus, :focus-visible),
+body[data-foundation-enabled][data-controls22-enabled] .nav-group-editor input.control22-field.control22-field,
+body[data-foundation-enabled][data-controls22-enabled] .nav-group-editor input.control22-field.control22-field:is(:hover, :focus, :focus-visible) {
+  border: 0;
   border-color: transparent;
   background: transparent;
   outline: none;
   box-shadow: none;
-  caret-color: var(--text);
+  caret-color: var(--accent-position);
+  transition: none;
 }
 
-body[data-foundation-enabled] :is(.widget12 .widget-title-input, .nav-group-editor input):is(:focus, :focus-visible) {
+body[data-foundation-enabled] .widget12 .widget-title-input {
   border-color: transparent;
   background: transparent;
   outline: none;
-  box-shadow: inset 0 -1px 0 var(--focus-line);
+  box-shadow: none;
+  caret-color: var(--accent-position);
+}
+
+body[data-foundation-enabled] .widget12 .widget-title-input:is(:focus, :focus-visible) {
+  border-color: transparent;
+  background: var(--in-bg-focus);
+  border-radius: 6px;
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 
 body[data-foundation-enabled][data-controls22-enabled] .list-search:focus-within {
   border-color: transparent;
-  background: color-mix(in srgb, var(--workspace-text) 5.5%, transparent);
+  background: var(--in-bg-focus);
   outline: none;
-  box-shadow: inset 0 -1px 0 var(--focus-line);
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 
 body[data-foundation-enabled][data-controls22-enabled] .widget-capture {
@@ -591,41 +851,56 @@ body[data-foundation-enabled][data-controls22-enabled] .widget-capture {
   background: transparent;
 }
 
+body[data-foundation-enabled][data-controls22-enabled] .widget-capture:hover {
+  background: var(--in-bg);
+  box-shadow: inset 0 0 0 1px var(--in-border);
+}
+
 body[data-foundation-enabled][data-controls22-enabled] .widget-capture:focus-within {
-  border-top-color: var(--line);
-  background: transparent;
+  background: var(--in-bg-focus);
   outline: none;
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
+}
+
+body[data-foundation-enabled] [data-widget-lane="quick"] .widget-capture:has(textarea:not(:placeholder-shown)):not(:focus-within) {
+  background: var(--in-bg);
+  box-shadow: inset 0 0 0 1px var(--in-border);
+}
+body[data-foundation-enabled] [data-widget-lane="quick"] .widget-capture textarea:focus {
   box-shadow: none;
 }
 
-body[data-foundation-enabled] [data-widget-lane="quick"] .widget-capture:focus-within,
-body[data-foundation-enabled] [data-widget-lane="quick"] .widget-capture:has(textarea:not(:placeholder-shown)) { background: var(--list); }
-body[data-foundation-enabled] [data-widget-lane="quick"] .widget-capture textarea:focus { box-shadow: none; }
-
 body[data-foundation-enabled][data-brief21-enabled] .brief21-input {
   background: transparent;
+  border-radius: 6px;
+  box-shadow: none;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
 }
 body[data-foundation-enabled][data-brief21-enabled] .brief21-input:hover {
   background: var(--hover);
+  box-shadow: none;
 }
 body[data-foundation-enabled][data-brief21-enabled] .brief21-input:is(:focus, :focus-visible) {
-  background: var(--field-on, var(--input-surface));
+  background: var(--in-bg-focus);
   border: 0;
   outline: none;
-  box-shadow: inset 0 -1px 0 var(--focus, var(--focus-line));
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
+}
+body[data-foundation-enabled][data-brief21-enabled] .brief21-input[aria-invalid="true"]:is(:focus, :focus-visible) {
+  box-shadow: inset 0 0 0 1px var(--status-danger), 0 0 0 3px var(--status-danger-soft);
 }
 
 body[data-foundation-enabled] .window25-caption button:focus-visible,
 body[data-foundation-enabled] .widget13 .widget-header:focus-visible,
 body[data-foundation-enabled] .widget13 .widget13-resize:focus-visible,
-body[data-foundation-enabled] .work15-dialog :focus-visible,
+body[data-foundation-enabled] .work15-dialog :is(button, a, summary, [tabindex]):focus-visible,
 body[data-foundation-enabled] .work15-weekdays input:focus-visible + span,
-body[data-foundation-enabled] .manual27-shell :focus-visible,
+body[data-foundation-enabled] .manual27-shell :is(button, a, summary, [tabindex]):focus-visible,
 body[data-foundation-enabled] .knowledge-tool:focus-visible,
 body[data-foundation-enabled] .note-heading-select:focus-visible,
 body[data-foundation-enabled] .note-width-button:focus-visible,
 body[data-foundation-enabled] .note-width-option:focus-visible,
-body[data-foundation-enabled] .help14-form :focus-visible {
+body[data-foundation-enabled] .help14-form :is(button, a, summary, [tabindex]):focus-visible {
   outline: 1px solid var(--focus-line-strong);
   outline-offset: -2px;
   box-shadow: none;
@@ -640,10 +915,9 @@ body[data-foundation-enabled] .knowledge-rich-host.kn-editor-host .kn-rendered a
 }
 
 body[data-foundation-enabled] .recovery26-search:focus-within {
-  outline: 1px solid var(--focus-line-strong);
-  outline-offset: -2px;
-  background: var(--input-surface);
-  box-shadow: inset 0 -1px 0 var(--focus-line);
+  outline: none;
+  background: var(--in-bg-focus);
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 
 /* Feedback keeps its semantic meaning. */
@@ -771,16 +1045,23 @@ html:is([data-os="windows"], [data-density="standard"]) body .flow-row.selected:
 }
 
 
-/* Fields inside the task and settings dialogs share a neutral inset focus line. */
-body[data-foundation-enabled] :is(.grp-pop, #encrypted-backup-fields, .node-state-add, .task-share-send, .prop-pop)
+/* Fields inside task, settings and property dialogs share the unified boxed input skin. */
+body[data-foundation-enabled] :is(#encrypted-backup-fields, .node-state-add, .task-share-send, .prop-pop)
 :is(input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="search"]), select) {
   border: 0;
-  background: var(--input-surface);
+  border-radius: 7px;
+  background-color: var(--in-bg);
+  box-shadow: inset 0 0 0 1px var(--in-border), var(--in-shadow);
   outline: none;
 }
-body[data-foundation-enabled] :is(.grp-pop, #encrypted-backup-fields, .node-state-add, .task-share-send, .prop-pop)
+body[data-foundation-enabled] :is(#encrypted-backup-fields, .node-state-add, .task-share-send, .prop-pop)
+:is(input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="search"]), select):hover {
+  box-shadow: inset 0 0 0 1px var(--in-border-hover), var(--in-shadow);
+}
+body[data-foundation-enabled] :is(#encrypted-backup-fields, .node-state-add, .task-share-send, .prop-pop)
 :is(input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="search"]), select):is(:focus, :focus-visible) {
-  box-shadow: inset 0 -1px 0 var(--focus-line);
+  background-color: var(--in-bg-focus);
+  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 
 /* The hold indicator sits over the existing completion ring without changing its hit area. */

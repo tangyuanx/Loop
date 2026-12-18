@@ -3,6 +3,93 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { _electron: electron } = require("../tools/guarded-electron.cjs");
+const { launchRepository } = require("./electron-ui-helpers.cjs");
+
+async function verifyDelayedDraftBroadcasts() {
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), "loop-widget-draft-order-"));
+  const preferences = path.join(profile, "today-widget-preferences.json");
+  const oldDraft = "单次点击后直接输入";
+  const newDraft = "尚未提交的草稿\n保留完整补充内容";
+  const diskDraft = async () => JSON.parse(await fs.readFile(preferences, "utf8")).quickCaptureDraft;
+  let run;
+  try {
+    await fs.writeFile(preferences, JSON.stringify({ quickCaptureDraft: oldDraft }));
+    run = await launchRepository(null, "widget-draft-order", "", [], { profile });
+    const { app, page } = run;
+    const widget = app.windows().find(window => window.url().endsWith("/today-widget.html")) || await app.waitForEvent("window");
+    const input = widget.locator("#widget-capture");
+    const waitForDraft = draft => widget.waitForFunction(value => document.querySelector("#widget-capture")?.value === value, draft);
+    const setPreferences = patch => page.evaluate(value => personalTaskTrack.todayWidget.setPreferences(value), patch);
+    const flushOnBlur = () => widget.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await waitForDraft(oldDraft);
+
+    // Delay real state messages at the IPC boundary without changing their
+    // contents or order. All other production IPC continues to run.
+    await app.evaluate(({ BrowserWindow }) => {
+      const contents = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith("/today-widget.html")).webContents;
+      const send = contents.send;
+      const queue = [];
+      contents.send = function (channel, ...args) {
+        if (channel === "today-widget:state") queue.push(args[0]);
+        else send.call(this, channel, ...args);
+      };
+      globalThis.draftBroadcasts = {
+        pending: () => queue.map(state => state.quickCaptureDraft),
+        releaseOne: () => send.call(contents, "today-widget:state", queue.shift()),
+        releaseAll() {
+          contents.send = send;
+          for (const state of queue.splice(0)) send.call(contents, "today-widget:state", state);
+        },
+      };
+    });
+    await setPreferences({ fadeMode: "ultra" });
+    await input.fill(newDraft);
+    await input.evaluate(el => {
+      globalThis.draftComposer = el;
+      el.setSelectionRange(2, 6);
+    });
+    await page.evaluate(() => personalTaskTrack.todayWidget.hide());
+    // Run the production blur handler at a fixed point even in hidden mode.
+    await flushOnBlur();
+    await widget.waitForFunction(async draft => (await personalTaskTrack.todayWidget.getState()).quickCaptureDraft === draft, newDraft);
+    await page.evaluate(() => personalTaskTrack.todayWidget.show());
+    const queuedDrafts = await app.evaluate(() => draftBroadcasts.pending());
+    assert.equal(queuedDrafts[0], oldDraft);
+    assert.ok(queuedDrafts.includes(newDraft), "the new draft echo is queued behind the old state");
+    assert.equal(await diskDraft(), newDraft, "the new draft is on disk before the old state arrives");
+
+    await widget.evaluate(() => {
+      globalThis.receivedDrafts = [];
+      personalTaskTrack.todayWidget.onState(state => receivedDrafts.push(state.quickCaptureDraft));
+    });
+    await app.evaluate(() => draftBroadcasts.releaseOne());
+    await widget.waitForFunction(() => receivedDrafts.length > 0);
+    assert.deepEqual(await widget.evaluate(() => receivedDrafts), [oldDraft]);
+    assert.equal(await input.inputValue(), newDraft, "delayed old state must not replace the new draft before its echo arrives");
+    assert.equal(await widget.evaluate(() => JSON.parse(localStorage.getItem("loop-widget-input-drafts")).capture), newDraft);
+
+    await app.evaluate(() => draftBroadcasts.releaseAll());
+    await widget.waitForFunction(draft => receivedDrafts.includes(draft), newDraft);
+    assert.equal(await input.inputValue(), newDraft);
+    assert.deepEqual(await input.evaluate(el => [el === draftComposer, el.selectionStart, el.selectionEnd]), [true, 2, 6]);
+    await flushOnBlur();
+    await setPreferences({ fadeMode: "soft" });
+    assert.equal(await diskDraft(), newDraft, "a later blur must not write back the old draft");
+
+    await widget.reload();
+    await waitForDraft(newDraft);
+    for (const draft of ["主窗显式替换", ""]) {
+      await setPreferences({ quickCaptureDraft: draft });
+      await waitForDraft(draft);
+      assert.equal(await diskDraft(), draft);
+    }
+    assert.deepEqual(run.errors, []);
+    console.log("PASS delayed FIFO draft broadcasts preserve text, disk, editor and selection through reopen and reload; explicit changes still apply");
+  } finally {
+    await run?.close();
+    await fs.rm(profile, { recursive: true, force: true });
+  }
+}
 
 /**
  * Regression for the today-widget quick-capture draft.
@@ -116,7 +203,7 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
     await app?.close();
     await fs.rm(profile, { recursive: true, force: true });
   }
-})().catch((error) => {
+})().then(verifyDelayedDraftBroadcasts).catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

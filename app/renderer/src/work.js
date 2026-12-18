@@ -217,7 +217,7 @@
     const tabs = [["current", "当前阶段"], ["schedule", "全天安排"], ["queue", "任务队列"]];
     const body = ui.tab === "current" ? currentBody(view) : ui.tab === "schedule" ? scheduleBody(view, data.navigation) : queueBody(view);
     const footer = ui.tab === "current" && view.canAct && view.task
-      ? `${view.list.length > 1 ? `${btn("skip", "跳过一次")}${btn("defer", "移至末尾")}` : ""}${btn("block", "卡住")}${btn("complete", "完成并继续", true, taskCompletionKind(view.task) ? 'title="点击检查完成条件 · Shift+点击直接完成"' : "")}`
+      ? `${view.list.length > 1 ? `${btn("skip", "跳过一次")}${btn("defer", "移至末尾")}` : ""}${btn("block", "卡住")}${btn("complete", "完成并继续", true, taskCompletionKind(view.task) ? 'title="点击检查完成条件"' : "")}`
       : `${btn("import", "批量添加任务")}${btn("close", "完成")}`;
     dialog("工作与成长", `<div class="work15-tabbar">${tabs.map(([value, label]) => `<button type="button" data-work15="tab" data-tab="${value}" class="${ui.tab === value ? "active" : ""}" aria-pressed="${ui.tab === value}">${label}</button>`).join("")}<button class="text-button" type="button" data-work15="settings">导航设置</button></div><main class="work15-body">${body}${ui.actionError ? `<p class="work15-error" role="alert">${esc(ui.actionError)}</p>` : ""}</main>`, footer);
     syncPill(data, view);

@@ -78,9 +78,9 @@ const seed = {
     await run('fresh', undefined, firstGuide, async ({ prefs, finish, quietAbsence }) => {
       assert.equal((await prefs()).lastSeenAppVersion, version);
       assert.equal((await prefs()).pendingFeatureGuides, undefined);
-      await quietAbsence('the built-in example does not turn first launch into an upgrade');
+      await quietAbsence('a fresh empty workspace does not turn first launch into an upgrade');
       const data = await finish();
-      assert.equal(data.onboardingSeeded, true);
+      assert.deepEqual(data.tasks, []);
       assert.equal(data.uiPreferences.lastSeenAppVersion, version);
       assert.equal(data.uiPreferences.seenFeatureGuides, undefined);
     });

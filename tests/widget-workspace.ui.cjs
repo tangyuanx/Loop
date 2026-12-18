@@ -88,14 +88,17 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       if (state === 'focus') {
         await field.focus();
         if (selector === '#widget-capture') {
-          await p.waitForFunction(() => /0px -1px 0px 0px inset/.test(getComputedStyle(document.querySelector('.wg-capture')).boxShadow));
+          await p.waitForFunction(() => {
+            const s = getComputedStyle(document.querySelector('.wg-capture')).boxShadow;
+            return /0px 0px 0px 1px inset/.test(s) && /0px 0px 0px 3px/.test(s);
+          });
         }
       }
       const styles = await field.evaluate(el => [el, el.parentElement, el.parentElement.parentElement].map(n => { const s = getComputedStyle(n); return { tag: n.tagName, id: n.id, background: s.backgroundColor, border: s.borderColor, borderWidth: s.borderWidth, outline: s.outline, shadow: s.boxShadow }; }));
       for (const s of styles) {
-        assert.ok(s.shadow === 'none' || s.shadow.includes('inset'), JSON.stringify(s));
-        for (const v of [s.borderWidth === '0px' ? '' : s.border, s.outline.includes('none') ? '' : s.outline]) {
-          for (const c of v.matchAll(/rgb\((\d+), (\d+), (\d+)\)/g)) assert.ok(!(+c[2] > +c[1] + 12 && +c[2] > +c[3] + 8), JSON.stringify(s));
+        assert.ok(s.shadow === 'none' || s.shadow.includes('inset') || /rgba?\(\d+, \d+, \d+/.test(s.shadow), JSON.stringify(s));
+        for (const v of [s.borderWidth === '0px' ? '' : s.border, s.outline.includes('none') ? '' : s.outline, s.shadow === 'none' ? '' : s.shadow]) {
+          for (const c of v.matchAll(/rgba?\((\d+), (\d+), (\d+)(?:, ([\d.]+))?\)/g)) assert.ok(c[4] === '0' || !(+c[2] > +c[1] + 12 && +c[2] > +c[3] + 8), JSON.stringify(s));
         }
       }
       report.inputs.push({ label, state, styles });
@@ -110,6 +113,25 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       }
     });
     await page.waitForFunction(() => typeof initializeTodayWidgetBridge === 'function');
+    // The renderer can be ready before the main window's startup show, which
+    // would take focus from the first auxiliary menu and dismiss it.
+    const mainShown = await app.evaluate(({ BrowserWindow }) => {
+      const main = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('/index.html'));
+      if (!main) return false;
+      if (main.isVisible()) return true;
+      return new Promise(resolve => {
+        const timeout = setTimeout(() => {
+          main.removeListener('show', onShow);
+          resolve(false);
+        }, 10000);
+        function onShow() {
+          clearTimeout(timeout);
+          resolve(true);
+        }
+        main.once('show', onShow);
+      });
+    });
+    assert.equal(mainShown, true, 'the main window finishes its startup show before widget interactions');
     widget = app.windows().find(p => p.url().endsWith('/today-widget.html')) || await app.waitForEvent('window');
     widget.setDefaultTimeout(10000); widget.on('pageerror', e => report.errors.push(e.message));
     await widget.locator('.today-widget').waitFor();
@@ -407,7 +429,9 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       const focused = report.inputs.at(-1).styles;
       assert.equal(focused[0].borderWidth, '0px');
       assert.match(focused[0].outline, /none/);
-      assert.match(focused[1].shadow, /0px -1px 0px 0px inset/);
+      assert.match(focused[1].shadow, /0px 0px 0px 1px inset/);
+      assert.match(focused[1].shadow, /0px 0px 0px 3px/);
+      assert.doesNotMatch(focused[1].shadow, /0px -1px 0px 0px inset/);
       await shot(widget, `widget-${theme}-${scale}`);
       await open('settings');
       for (const [mode, label] of [['off', '实体'], ['ultra', '极淡'], ['soft', '轻雾']]) {
@@ -453,7 +477,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       await widget.waitForFunction(() => document.hasFocus());
       await widget.locator('[data-widget-id="quick-b"].wg-row-title').focus(); await widget.keyboard.press('Enter');
       await audit(widget, '#widget-title-input', `${theme}-${scale}-rename`);
-      assert.equal(await widget.locator('#widget-title-input').evaluate(n => getComputedStyle(n).backgroundColor), 'rgba(0, 0, 0, 0)');
+      assert.match(await widget.locator('#widget-title-input').evaluate(n => getComputedStyle(n).boxShadow), /0px 0px 0px 1px inset/);
       await widget.keyboard.press('Escape');
       await open('row-menu', 'quick-b'); await shot(surface, `menu-${theme}-${scale}`); await close();
       await open('promote', 'quick-b'); await shot(surface, `promote-${theme}-${scale}`); await close();

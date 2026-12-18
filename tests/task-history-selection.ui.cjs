@@ -119,7 +119,7 @@ records.push({ id: "beta-created", taskId: beta.id, targetId: beta.id, targetKin
     await page.getByText("此事件没有字段变更", { exact: true }).waitFor();
     await release("event-35");
     assert.equal(await selected(), "beta-created");
-    assert.equal(await page.locator(".hist-head h3").textContent(), "创建 · 任务「另一任务」");
+    assert.equal(await page.locator(".hist-head h3").textContent(), "任务已创建");
     await click('.task-select[data-task-id="alpha"]');
     await version("记录正文 44");
     await click(row("event-35"));

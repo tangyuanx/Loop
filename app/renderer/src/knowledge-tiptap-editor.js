@@ -652,7 +652,7 @@ export class TiptapKnowledgeEditor {
     this.imageResizer.type = 'button';
     this.imageResizer.hidden = true;
     this.imageResizer.setAttribute('aria-label', '调整图片大小');
-    this.imageResizer.title = '拖动调整大小，方向键微调';
+    this.imageResizer.title = '拖动调整大小';
     this.status = this.surface('div', 'kn-tiptap-upload-status');
     this.status.setAttribute('role', 'status');
     this.tableSaveStatus = this.surface('div', 'kn-tiptap-upload-status');

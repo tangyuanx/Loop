@@ -45,7 +45,7 @@
   let toastTimer = 0;
   let fitFrame = 0;
   let draftSaveTimer = 0;
-  let lastPublishedDraft = "";
+  let lastSyncedDraft = "";
   let editingReleaseTimer = 0;
   let pointerHeld = false;
   let pendingBlurRender = false;
@@ -56,7 +56,6 @@
   let renaming = false;
   let composing = false;
   let pendingRenameDraft = null;
-  let restoringCapture = null;
   const DRAFT_KEY = "loop-widget-input-drafts";
   function readDrafts() {
     try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || "{}") || {}; } catch { return {}; }
@@ -110,10 +109,10 @@
     }
     const label = done ? "标为未完成" : quick ? "完成速记" : "完成任务";
     const completionKind = done ? "" : item.completionKind || "";
-    const completionTip = completionKind ? "点击检查完成条件 · 长按或 Shift+点击完成" : label;
+    const completionTip = completionKind ? "点击检查完成条件" : label;
     const open = `<button class="wg-icon" data-widget-open="${id}" aria-label="在主窗口打开：${title}" title="在主窗口打开">${icon("arrow")}</button>`;
     return `<li class="wg-row ${overdue ? "is-over" : ""} ${done ? "done" : ""} ${active ? "current" : ""} ${editing ? "is-editing" : ""}" ${done || through ? "" : `data-widget-row="${id}"`}>
-      ${!done && !through ? `<button class="wg-grip" data-widget-drag="${id}" aria-label="调整顺序：${title}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="拖动排序 · Alt+↑ / ↓">${gripIcon}</button>` : ""}
+      ${!done && !through ? `<button class="wg-grip" data-widget-drag="${id}" aria-label="调整顺序：${title}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="拖动排序">${gripIcon}</button>` : ""}
       ${through ? '<span class="tcheck"></span>' : `<button class="${quick ? "wg-qicon" : "tcheck"}" data-complete-task="${id}" ${done ? 'data-reopen="true"' : ""} aria-label="${label}：${title}" title="${completionTip}" data-complete-source="widget" data-complete-kind="${esc(completionKind)}" draggable="false"${completionKind ? ` aria-description="${completionTip}"` : ""}>${quick ? `<span class="note-icon">${icon("note")}</span><span class="completion-icon">${icon("check")}</span>` : icon("check")}</button>`}
       ${editing
         ? `<input class="wg-edit-in" id="widget-title-input" data-widget-id="${id}" aria-label="修改记录标题" maxlength="240" value="${esc(editDraft)}">`
@@ -144,14 +143,14 @@
     const list = items.length ? `<ol class="wg-rows">${items.map((item) => row(item, { quick, through })).join("")}</ol>` : quick
       ? '<p class="wg-empty">暂无速记，在下方随手记录</p>'
       : completed ? `<p class="wg-clear">${icon("check")}今日已全部完成</p>` : '<p class="wg-empty">今日暂无安排</p>';
-    const resize = (edge) => `<div class="wg-resize ${edge}" data-widget-resize="${edge}" role="separator" tabindex="0" aria-orientation="horizontal" aria-valuemin="150" aria-valuemax="720" aria-label="从${edge === "top" ? "顶部" : "底部"}调整浮窗高度" title="拖动调整高度 · ↑ / ↓ 微调"></div>`;
+    const resize = (edge) => `<div class="wg-resize ${edge}" data-widget-resize="${edge}" role="separator" tabindex="0" aria-orientation="horizontal" aria-valuemin="150" aria-valuemax="720" aria-label="从${edge === "top" ? "顶部" : "底部"}调整浮窗高度" title="拖动调整高度"></div>`;
     return `<aside class="today-widget" data-widget-lane="${quick ? "quick" : "task"}" data-position="${esc(prefs.position)}" aria-label="今日任务浮窗">
       ${prefs.docked ? `<button type="button" class="wg-dock-tab" data-action="dock-widget" aria-label="今日剩余 ${tasks.length} 项，取消贴边" title="划过展开 · 点击固定">
         <span class="wg-dock-prog"><i style="height:${progress}%"></i></span>
         ${overdue ? '<span class="wg-dock-dot" title="有逾期任务"></span>' : ""}
         <span class="wg-dock-num">${tasks.length}</span><span class="wg-dock-lbl">今日</span>
       </button>` : ""}
-      <header class="wg-bar" ${through ? "" : 'tabindex="0" aria-label="移动浮窗" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight" title="拖动移动 · 聚焦后方向键微调"'}>
+      <header class="wg-bar" ${through ? "" : 'tabindex="0" aria-label="移动浮窗" aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight" title="拖动移动"'}>
         <div class="wg-bar-left" ${through ? "inert" : ""}>
           <button class="wg-lane-btn" data-widget-type="task" aria-label="今日待办" aria-pressed="${!quick}">今日
             ${overdue ? '<span class="over-dot" title="有逾期任务"></span>' : ""}
@@ -159,8 +158,8 @@
           </button>
           ${!through && (captures.length || quick) ? `<button class="wg-qswitch" data-widget-type="quick" aria-label="${quick ? "返回今日任务" : "查看速记"}" aria-pressed="${quick}">${icon("bolt")}<span>${captures.length}</span></button>` : ""}
         </div>
-        ${through ? '<button class="wg-unlock" data-action="widget-through" title="点击或按 ⌘ / Ctrl + Shift + T 退出穿透">恢复</button>' : `<div class="wg-acts">
-          <button class="wg-act-txt" data-action="widget-through" title="光标靠近自动避让 · ⌘ / Ctrl + Shift + T">穿透</button>
+        ${through ? '<button class="wg-unlock" data-action="widget-through" title="退出穿透">恢复</button>' : `<div class="wg-acts">
+          <button class="wg-act-txt" data-action="widget-through" title="光标靠近自动避让">穿透</button>
           <button class="wg-act-txt" data-action="dock-widget" aria-pressed="${prefs.docked}" title="${prefs.docked ? "退出贴边" : "吸附右边缘，划过自动展开"}">${prefs.docked ? "固定" : "贴边"}</button>
           <button type="button" class="wg-icon" data-action="widget-preferences" aria-label="浮窗设置" title="浮窗设置" aria-haspopup="dialog" aria-expanded="${surfaceKind === "settings"}">${settingsIcon}</button>
           <button class="wg-icon" data-action="toggle-widget" aria-label="隐藏今日浮窗" title="隐藏浮窗">${icon("close")}</button>
@@ -174,8 +173,8 @@
       </div>
       <section class="wg-compose" aria-label="添加速记">
         <div class="wg-capture">
-          <textarea id="widget-capture" rows="1" maxlength="4000" aria-label="快速记录内容" aria-describedby="widget-feedback" placeholder="+ 速记…">${esc(captureDraft())}</textarea>
-          <button class="wg-send" data-widget12="submit" aria-label="保存速记" title="保存速记 (Enter)">${icon("arrow")}</button>
+          <textarea id="widget-capture" rows="1" maxlength="4000" aria-label="快速记录内容" aria-describedby="widget-feedback" placeholder="记下想法或待办…">${esc(captureDraft())}</textarea>
+          <button class="wg-send" data-widget12="submit" aria-label="保存速记" title="保存速记">${icon("arrow")}</button>
         </div>
         <div class="widget-compose-foot" hidden><span id="widget-feedback" role="status" aria-live="polite"></span></div>
       </section>
@@ -188,23 +187,21 @@
   function applyCaptureDraft(value) {
     const next = String(value || "");
     const input = host.querySelector("#widget-capture");
-    if (!input) { snapshot.captureDraft = next; cacheDrafts({ capture: next }); return; }
-    const current = input.value;
-    if (next === current) { snapshot.captureDraft = next; return; }
-    // The main process echoes the last published draft on every state broadcast.
-    // Those echoes must never replace newer
-    // text the user is still typing.
-    if (next === lastPublishedDraft) { snapshot.captureDraft = current; return; }
-    if (current !== lastPublishedDraft) { snapshot.captureDraft = current; return; }
-    input.value = next;
+    // Startup recovery and explicit main-window changes can hydrate the editor.
+    // Leave local input alone while it has unpublished changes.
+    if (input && input.value !== lastSyncedDraft) return;
+    lastSyncedDraft = next;
     snapshot.captureDraft = next;
     cacheDrafts({ capture: next });
-    resizeCapture();
+    if (input && input.value !== next) {
+      input.value = next;
+      resizeCapture();
+    }
   }
   function publishCaptureDraft(value) {
-    lastPublishedDraft = String(value || "");
-    cacheDrafts({ capture: lastPublishedDraft });
-    void bridge.setPreferences({ quickCaptureDraft: lastPublishedDraft });
+    lastSyncedDraft = String(value || "");
+    cacheDrafts({ capture: lastSyncedDraft });
+    void bridge.setPreferences({ quickCaptureDraft: lastSyncedDraft });
   }
   function persistCaptureDraft() {
     window.clearTimeout(draftSaveTimer);
@@ -1024,7 +1021,7 @@
   // ---------- bridge wiring ----------
   function applySnapshot(value) {
     const next = value && typeof value === "object" ? value : {};
-    const draft = Object.prototype.hasOwnProperty.call(next, "captureDraft") ? next.captureDraft : snapshot.captureDraft;
+    const draft = captureDraft();
     snapshot = {
       date: String(next.date || ""),
       activeTaskId: String(next.activeTaskId || ""),
@@ -1037,7 +1034,6 @@
       captureDraft: String(draft == null ? "" : draft),
     };
     applyAppearance();
-    applyCaptureDraft(snapshot.captureDraft);
     // The widget can boot before the main renderer publishes its first rows.
     // Restore the name once its real record arrives, rather than discarding it
     // against the transient empty startup snapshot.
@@ -1069,16 +1065,10 @@
       pointer = null;
       screenPointer = null;
     }
-    if (value && Object.prototype.hasOwnProperty.call(value, "quickCaptureDraft")) {
-      const draft = String(value.quickCaptureDraft || "");
-      if (restoringCapture === null || draft === restoringCapture) {
-        restoringCapture = null;
-        applyCaptureDraft(draft);
-      }
-    }
-    // A state broadcast also carries echoes of what this window just published
-    // (draft, size, position). Only a real appearance change may rebuild the
-    // DOM: rebuilding while the user types would drop the caret and break IME.
+    // Ordinary state broadcasts may echo an older persisted draft.
+    if (typeof value?.captureDraftOverride === "string") applyCaptureDraft(value.captureDraftOverride);
+    // Only a real appearance change may rebuild the DOM: rebuilding while
+    // the user types would drop the caret and break IME.
     if (modeChanged || !host.querySelector(".today-widget")) render();
     else {
       applyAppearance();
@@ -1133,17 +1123,13 @@
   // ---------- boot ----------
   void bridge.getState().then((state) => {
     applyWindowState(state);
-    if (state && Object.prototype.hasOwnProperty.call(state, "quickCaptureDraft")) snapshot.captureDraft = String(state.quickCaptureDraft || "");
     const initial = state?.snapshot && typeof state.snapshot === "object" ? state.snapshot : {};
     lane = state?.snapshot?.lane === "quick" ? "quick" : "task";
     const drafts = readDrafts();
-    if (typeof drafts.capture === "string") {
-      snapshot.captureDraft = drafts.capture.slice(0, 4000);
-      if (snapshot.captureDraft !== String(state?.quickCaptureDraft || "")) {
-        restoringCapture = snapshot.captureDraft;
-        publishCaptureDraft(snapshot.captureDraft);
-      }
-    }
+    const storedDraft = String(state?.quickCaptureDraft || "");
+    const restoredDraft = typeof drafts.capture === "string" ? drafts.capture.slice(0, 4000) : storedDraft;
+    applyCaptureDraft(restoredDraft);
+    if (lastSyncedDraft === restoredDraft && restoredDraft !== storedDraft) publishCaptureDraft(restoredDraft);
     pendingRenameDraft = drafts.rename || null;
     applySnapshot(initial);
   });

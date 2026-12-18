@@ -47,7 +47,13 @@ function brief21ResizeAll() {
 }
 
 function brief21Open(taskId) {
-  if (state.taskPane === "flow") return BRIEF21_EXPANDED.get(taskId) ?? true;
+  if (state.taskPane === "flow") {
+    if (!BRIEF21_EXPANDED.has(taskId)) {
+      const task = state.tasks.find(item => item.id === taskId);
+      if (task) BRIEF21_EXPANDED.set(taskId, brief21HasContent(task));
+    }
+    return BRIEF21_EXPANDED.get(taskId) ?? true;
+  }
   return brief21OtherPane?.taskId === taskId && brief21OtherPane?.pane === state.taskPane && brief21OtherPane.open;
 }
 
@@ -56,7 +62,14 @@ function brief21SetOpen(taskId, open) {
   else brief21OtherPane = { taskId, pane: state.taskPane, open };
 }
 
-function brief21FoldedPreview(task) {
+function brief21HasContent(task, filled = shellBriefFields(task).some(({ value }) => value.trim())) {
+  return Boolean(filled || task.status === "done"
+    || task.nodes?.some(node => node.id !== state.focusNodeTitleId)
+    || knowledgeDocument.taskNoteIds(task, state.knowledgeDocuments).length);
+}
+
+function brief21FoldedPreview(task, hasContent = brief21HasContent(task)) {
+  if (!hasContent) return "";
   const conclusion = String(task.conclusion || "").trim();
   return conclusion
     ? `<button class="brief-preview" type="button" data-act="focus-concl" title="点击展开并编辑结论"><b>结论</b>${esc(conclusion.split(/\r?\n/)[0])}</button>`
@@ -75,12 +88,14 @@ renderShellBrief = function brief21Brief(task, { dock = false } = {}) {
     </div>`).join("");
   if (!dock) return `<section class="brief" aria-label="任务简报">${rows}</section>`;
   const open = brief21Open(task.id);
+  const filled = fields.filter(({ value }) => value.trim()).length;
+  const hasContent = brief21HasContent(task, filled);
   const rowsId = `brief21-task-${escAttr(task.id)}`;
   return `<section class="brief brief21-docked ${open ? "" : "is-folded"}" aria-label="任务简报">
     <div class="brief-h">
       <button id="brief21-flow-toggle" class="brief21-toggle" type="button" data-brief21-toggle aria-expanded="${Boolean(open)}" aria-controls="${rowsId}">${shellIcon("down")}<span>任务简报</span></button>
-      <span class="brief21-meter" title="背景、进展、结论的填写情况">${fields.filter(({ value }) => value.trim()).length}/3</span>
-      ${open ? "" : brief21FoldedPreview(task)}
+      ${open || hasContent ? `<span class="brief21-meter" title="背景、进展、结论的填写情况">${filled}/3</span>` : ""}
+      ${open ? "" : brief21FoldedPreview(task, hasContent)}
       ${renderTaskPropertyDock(task)}
     </div>
     <div class="brief-rows" id="${rowsId}" ${open ? "" : "hidden"}>${rows}</div>

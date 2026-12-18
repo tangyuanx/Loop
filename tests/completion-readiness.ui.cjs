@@ -197,7 +197,7 @@ const nodes = [
       await complete('blocked');
       await p.waitForFunction(()=>state.tasks.find(t=>t.id==='blocked').status==='done' && !pendingTaskCompletions.size);
       if (usesThreePlaneLight) {
-        const muted = 'rgb(100, 102, 111)';
+        const muted = 'rgb(93, 96, 106)';
         assert.deepEqual(await p.locator('[data-task-row="blocked"].done .task-check-ring').evaluate(el => {
           const style = getComputedStyle(el);
           return [style.backgroundColor, style.borderTopColor, style.color];

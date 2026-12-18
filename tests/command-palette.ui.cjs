@@ -80,8 +80,9 @@ const { launchRepository, resizeRepositoryWindow, task } = require("./electron-u
       assert.equal(focused.outer.background, idle.outer.background);
       assert.equal(focused.outer.outline, "none");
       assert.equal(idle.outer.shadow, "none");
-      assert.match(focused.outer.shadow, /rgb\((\d+), (\d+), (\d+)\) 0px -1px 0px 0px inset/);
-      for (const value of [focused.outer.border, focused.outer.shadow]) {
+      assert.equal(focused.outer.shadow, "none");
+      assert.notEqual(focused.outer.border, idle.outer.border);
+      for (const value of [focused.outer.border]) {
         const [, r, g, b] = value.match(/rgba?\((\d+), (\d+), (\d+)/).map(Number);
         assert.ok(g <= r + 5 && g <= b + 5);
       }

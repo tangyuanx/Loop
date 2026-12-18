@@ -354,7 +354,7 @@ function renderShellFlowNode(task, node, depth = 0, path = "") {
       ${hasChildren && !shellReviewOnly
         ? `<button class="collapse${displayCollapsed ? " is-folded" : ""}" type="button" data-action="toggle-node-collapse" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" aria-label="${displayCollapsed ? "展开" : "收起"} ${escAttr(node.title)}" aria-expanded="${!displayCollapsed}">${shellIcon("down")}</button>`
         : '<span class="collapse empty" aria-hidden="true"></span>'}
-      <span class="node-status-slot"><button class="node-status ${statusClass}"${statusStyle} type="button" data-action="cycle-node-status" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" title="${escAttr(shellNodeStatusLabel(node.status))} · 点击切换为${escAttr(shellNodeStatusLabel(nextNodeStatus(node.status)))} · Shift+点击选择状态" aria-label="${escAttr(shellNodeStatusButtonLabel(node))}"><span class="st-dot" aria-hidden="true">${node.status === "done" ? shellIcon("check") : ""}</span></button></span>
+      <span class="node-status-slot"><button class="node-status ${statusClass}"${statusStyle} type="button" data-action="cycle-node-status" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" title="${escAttr(shellNodeStatusLabel(node.status))} · 点击切换为${escAttr(shellNodeStatusLabel(nextNodeStatus(node.status)))}" aria-label="${escAttr(shellNodeStatusButtonLabel(node))}"><span class="st-dot" aria-hidden="true">${node.status === "done" ? shellIcon("check") : ""}</span></button></span>
       ${renderShellNodeTitle(task, node, selected)}
       ${collapsedSummary}${statusTag}
       <div class="flow-row-actions">
@@ -439,19 +439,19 @@ function renderShellFlow(task) {
   const branch = shellNumberedNodePath(task, state.flowFocusBranchNodeId).at(-1);
   const roots = branch ? [branch.node] : sort(task.nodes || []);
   const scoped = branch ? flatten(roots) : list;
-  const addButton = `<button class="add-node" type="button" data-action="add-root-node" data-task-id="${escAttr(task.id)}"${empty ? ' aria-describedby="flow-start-hint"' : ""}>${shellIcon("plus")}${empty ? "添加第一个节点" : "添加节点"}</button>`;
+  const addButton = `<button class="add-node" type="button" data-action="add-root-node" data-task-id="${escAttr(task.id)}">${shellIcon("plus")}添加节点</button>`;
   const maxDepth = shellFlowDepth(roots);
   const branches = scoped.filter(node => shellFlowNodeVisible(node) && node.children?.some(shellFlowBranchVisible) && node.id !== state.focusNodeTitleId);
   const countVisible = nodes => nodes.reduce((count, node) => {
     const visible = shellFlowNodeVisible(node);
     return count + Number(visible) + (!visible || !node.collapsed || shellReviewOnly ? countVisible(node.children || []) : 0);
   }, 0);
-  const filterBar = filters.length ? `<div class="flow-filterbar">
+  const filterBar = !empty && filters.length ? `<div class="flow-filterbar">
     <span class="flow-filter-tags">${filters.map(label => `<span class="flow-filter-tag${label === "仅待确认" ? " review" : ""}">${label === "隐藏已完成" ? "已隐藏完成" : label}</span>`).join("")}</span>
     <span class="flow-filter-count">显示 ${countVisible(roots)}/${scoped.length}</span>
     <button type="button" data-action="reset-flow-filters">清除筛选</button>
   </div>` : "";
-  const toolbar = `<div class="flow-toolbar">
+  const toolbar = empty ? "" : `<div class="flow-toolbar">
       <div class="flow-tools">
         <button class="icon-button" type="button" data-action="open-flow-locator" aria-label="定位处理流节点" title="定位节点" aria-haspopup="dialog">${shellIcon("search")}</button>
         <button class="icon-button flow-options-trigger" type="button" data-action="open-flow-options" aria-haspopup="dialog" aria-expanded="false" aria-label="${escAttr(optionsLabel)}" title="${escAttr(optionsLabel)}" ${filters.length ? 'data-filter-active' : ''}>${shellIcon("filter")}</button>
@@ -469,13 +469,7 @@ function renderShellFlow(task) {
         ${roots.map((node, idx) => renderShellFlowNode(task, node, 0, branch?.number || String(idx + 1))).join("")}
       </ol>
       ${!empty && shellReviewOnly && !scoped.some(node => node.status === "review") ? '<p class="flow-filter-empty" role="status">没有待确认的节点</p>' : ""}
-      ${empty ? `<div class="flow-start">${addButton}
-        <p id="flow-start-hint">用层级节点把任务拆成具体步骤，每一步都可以附带判断与证据。</p>
-        <div class="flow-start-keys">
-          <span><kbd>↵</kbd> 同级节点</span><span><kbd>⇧↵</kbd> 子节点</span>
-          <span><kbd>Space</kbd> 切换状态</span><span><kbd>N</kbd> 记录结论</span>
-        </div>
-      </div>` : ""}
+      ${empty ? `<div class="flow-start">${addButton}</div>` : ""}
       ${!shellReviewOnly && shellHideCompletedNodes && scoped.length && scoped.every((node) => !shellFlowNodeVisible(node)) ? '<p class="flow-filter-empty" role="status">所有节点均已完成，已隐藏</p>' : ""}
       ${empty ? "" : addButton}
       </div>
@@ -528,7 +522,7 @@ function renderShellNodeRecord(task, node) {
       <span data-record-count>${Array.from(record).length} 字</span>
     </footer>
     ${["n", "e", "s", "w", "ne", "nw", "sw"].map(edge => `<span class="node-record-window-resize" data-record-window-resize="${edge}" aria-hidden="true"></span>`).join("")}
-    <button class="node-record-window-resize" data-record-window-resize="se" type="button" aria-label="调整浮窗大小" title="拖动调整大小，或使用方向键"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 12l6-6M10 12l2-2"/></svg></button>
+    <button class="node-record-window-resize" data-record-window-resize="se" type="button" aria-label="调整浮窗大小" title="拖动调整大小"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 12l6-6M10 12l2-2"/></svg></button>
   </section>`;
 }
 
@@ -991,6 +985,7 @@ function taskActivityValue(field, value, targetKind) {
 function taskActivityHeading(event) {
   if (event.legacy) return event.title;
   const { targetKind, changes = [] } = event;
+  if (targetKind === "task" && event.kind === "created") return "任务已创建";
   const targetLabel = { task: "任务", node: "节点", note: "笔记" }[targetKind] || "内容";
   let action = { created: "创建", imported: "导入", deleted: "删除", restored: "恢复", "restored-version": "恢复版本" }[event.kind];
   if (!action) {
@@ -1061,7 +1056,7 @@ function taskActivityChunkLabel(event, task, field) {
 }
 
 function renderTaskActivityDetail(event, task, isCurrent) {
-  if (!event) return '<p class="task-activity-empty">选择一条记录查看变更</p>';
+  if (!event) return '<p class="task-activity-empty">暂无记录</p>';
   const compareCurrent = state.taskActivityCompareMode === "current";
   const target = taskActivityTarget(event, task);
   const canRestore = Boolean(target && window.personalTaskTrack?.taskHistory?.restore);
@@ -1607,33 +1602,15 @@ function renderShellWorkspace(task, visibleTaskCount) {
     </section>`;
 }
 
-function renderShellEmptyPrompt(icon, kicker, title, description, actions = "", extra = "") {
+function renderShellEmptyPrompt(icon, kicker, title, description, actions = "") {
   return `<div class="workspace-empty-prompt">
-    <div class="workspace-empty-head">
+    ${kicker ? `<div class="workspace-empty-head">
       <span class="workspace-empty-icon">${shellIcon(icon)}</span>
       <span class="workspace-empty-kicker">${kicker}</span>
-    </div>
+    </div>` : ""}
     <h2>${esc(title)}</h2>
-    <p class="workspace-empty-description">${esc(description)}</p>
+    ${description ? `<p class="workspace-empty-description">${esc(description)}</p>` : ""}
     ${actions ? `<div class="workspace-empty-actions">${actions}</div>` : ""}
-    ${extra}
-  </div>`;
-}
-
-function renderShellFirstTaskHints() {
-  const modifier = desktopPlatform === "darwin" ? "⌘" : "Ctrl+";
-  const preview = window.personalTaskTrack?.taskShare?.importDefaultExample
-    ? `<button class="workspace-empty-preview" type="button" data-action="import-default-example">
-      <span class="example-preview-path" aria-hidden="true">1 → 2.3</span>
-      <span class="example-preview-copy">
-        <strong>示例：排查搜索结果为什么跳回旧查询</strong>
-        <small>前端异步排障 · <span>20 节点 · 4 篇笔记</span> · 可随时删除</small>
-      </span>
-      <span class="example-preview-action">载入示例 ${shellIcon("arrow")}</span>
-    </button>` : "";
-  return preview + `<div class="workspace-empty-hints">
-    <span><kbd>${modifier}N</kbd> 新建任务</span>
-    <span><kbd>${modifier}K</kbd> 全局搜索与命令</span>
   </div>`;
 }
 
@@ -1641,6 +1618,8 @@ function renderShellEmptyWorkspace(visibleTaskCount) {
   const filtered = shellActiveFilterLabels().length || state.taskDateFilter;
   const today = shellRoute() === "today";
   const firstTask = !state.tasks.length;
+  const loadExample = window.personalTaskTrack?.taskShare?.importDefaultExample
+    ? '<button class="text-button" type="button" data-action="import-default-example">载入示例任务</button>' : "";
   const noun = state.captureSourceFilter === "quick" ? "速记" : "任务";
   const create = `<button class="button primary" type="button" data-action="add-task">${shellIcon("plus")}新建${today ? "今日任务" : "任务"}</button>`;
   const allTasks = label => `<button class="text-button" type="button" data-action="select-nav-group" data-group-id="${ALL_TASKS_GROUP_ID}" data-task-scope="all">${label}${shellIcon("arrow")}</button>`;
@@ -1659,16 +1638,12 @@ function renderShellEmptyWorkspace(visibleTaskCount) {
       ? renderShellEmptyPrompt("check", "TODAY", "今日任务已完成", `今天已完成 ${completed} 项任务。`,
         '<button class="button" type="button" data-action="show-today-completed">查看完成任务</button>')
       : firstTask
-        ? renderShellEmptyPrompt("sun", "TODAY", "今天暂无待办", "新建一项今日任务开始推进，或先载入经典示例熟悉处理流与笔记。", create, renderShellFirstTaskHints())
+        ? renderShellEmptyPrompt("", "", "今天暂无待办", "", create + loadExample)
         : renderShellEmptyPrompt("sun", "TODAY", "今天暂无待办", "从任务列表将正在推进的项加入今日，或直接新建一项今日安排。", create + allTasks("前往任务列表"));
-  } else if (firstTask) {
-    const recover = state.recentlyDeleted.length
-      ? '<button class="text-button" type="button" data-recovery26="open">从最近删除恢复</button>' : "";
-    prompt = renderShellEmptyPrompt("loop", "LOOP · 本地思考本", "从第一项任务开始",
-      "把复杂问题拆成处理流节点，在同一处沉淀判断、证据与知识笔记。", create + recover, renderShellFirstTaskHints());
   } else if (state.activeGroupId !== ALL_TASKS_GROUP_ID && !tasksInActiveGroup().length) {
-    prompt = renderShellEmptyPrompt("folder", "GROUP", `「${shellGroupTitle(state.activeGroupId)}」还没有任务`,
-      "可以直接在此分组新建任务，或返回全部任务将已有条目移入。", create + allTasks("查看全部任务"));
+    prompt = renderShellEmptyPrompt("", "", `「${shellGroupTitle(state.activeGroupId)}」还没有任务`, "", create);
+  } else if (firstTask) {
+    prompt = renderShellEmptyPrompt("", "", "从第一项任务开始", "", create + loadExample);
   } else if (state.taskFilter === "done") {
     prompt = renderShellEmptyPrompt("check", "WORKSPACE", "暂无已完成任务", "完成任务并补齐结论后，可以在回顾中查看。",
       '<button class="button" type="button" data-setting-button="task-filter" data-value="active">查看进行中</button>');

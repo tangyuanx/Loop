@@ -72,8 +72,9 @@ const {minimizeTaskInfo}=require('./workbench-helpers.cjs');
    await p.evaluate(({theme,size})=>{state.theme=theme;state.fontScale=size;render();},{theme,size});
    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/index.html')).setSize(1024,720));
    await add('add-root-node');await editor.hover();await editor.focus();await settle();
-   const style=await editor.evaluate(el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect(),badge=el.previousElementSibling.getBoundingClientRect();return{background:s.backgroundColor,border:s.borderBottomColor,outline:s.outlineStyle,shadow:s.boxShadow,fits:r.right<=innerWidth&&r.left>badge.right-1,sameLine:Math.abs(r.top-badge.top)<12};});
-   assert.equal(style.background,'rgba(0, 0, 0, 0)');assert.equal(style.outline,'none');assert.ok(style.fits&&style.sameLine,JSON.stringify(style));
+   await editor.evaluate(el=>Promise.allSettled(el.getAnimations().map(a=>a.finished)));
+   const style=await editor.evaluate(el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect(),badge=el.previousElementSibling.getBoundingClientRect();return{background:s.backgroundColor,border:s.borderBottomColor,outline:s.outlineStyle,shadow:s.boxShadow,fits:r.right<=innerWidth&&r.left>=badge.right+2,sameLine:Math.abs(r.top-badge.top)<12};});
+   assert.equal(style.outline,'none');assert.match(style.shadow,/0px 0px 0px 1px inset/);assert.match(style.shadow,/0px 0px 0px 3px/);assert.doesNotMatch(style.shadow,/0px -1px 0px 0px inset/);assert.ok(style.fits&&style.sameLine,JSON.stringify(style));
    const colors=(style.border+' '+style.shadow).match(/rgba?\([^)]*\)/g)||[];
    for(const color of colors){const [r,g,b]=color.match(/[\d.]+/g).map(Number);assert.ok(!(g>r+10&&g>b+10),'no green focus: '+color);}
    await shot(`node-draft-${theme}-${size}`);

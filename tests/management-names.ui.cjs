@@ -143,7 +143,8 @@ const {launchRepository,task}=require('./electron-ui-helpers.cjs');
    const before=await titleAppearance(heading);
    await heading.click();await p.locator('#manage24-title').focus();
    await assertTitleAppearance(p.locator('#manage24-title'),before);
-   const sample=await p.locator('#manage24-title').evaluate(el=>{
+   const sample=await p.locator('#manage24-title').evaluate(async el=>{
+    await Promise.all(el.getAnimations().map(a=>a.finished.catch(()=>{})));
     const visibleGreen=style=>{
      const green=color=>{const m=color.match(/rgba?\((\d+)[, ]+(\d+)[, ]+(\d+)(?:[, /]+([\d.]+))?/);return m&&Number(m[4]??1)>.05&&+m[2]>+m[1]*1.12&&+m[2]>+m[3]*1.08;};
      return ['Top','Right','Bottom','Left'].some(side=>parseFloat(style['border'+side+'Width'])>0&&style['border'+side+'Style']!=='none'&&green(style['border'+side+'Color']))
@@ -153,12 +154,16 @@ const {launchRepository,task}=require('./electron-ui-helpers.cjs');
     const nodes=[el,el.parentElement,el.parentElement.parentElement];
     return {green:nodes.some(node=>visibleGreen(getComputedStyle(node))),focus:getComputedStyle(el).boxShadow,bg:getComputedStyle(el).backgroundColor};
    });
-   assert.equal(sample.green,false);assert.equal(sample.bg,'rgba(0, 0, 0, 0)');
-   assert.match(sample.focus,/inset/);
+   assert.equal(sample.green,false);
+   assert.match(sample.focus,/0px 0px 0px 1px inset/);
+   assert.match(sample.focus,/0px 0px 0px 3px/);
+   assert.doesNotMatch(sample.focus,/0px -1px 0px 0px inset/);
    await shot(theme+'-name-focus');await p.locator('#manage24-title').press('Escape');
   }
   await done('light/dark title editing keeps typography and position with a neutral focus underline');
   await p.locator('[data-pane="notes"]').click();
+  // Focus mode needs an open document. Start one from the empty notebook.
+  await p.locator('.kn-empty-document [data-kn-action="new-note"]').click();
   await p.locator('[data-wb-action="focus"]').click();
   const focusHeading=p.locator('.topbar [data-action="edit-task-title"]');
   const focusAppearance=await titleAppearance(focusHeading);

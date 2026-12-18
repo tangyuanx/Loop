@@ -29,14 +29,20 @@ async function launchRepository(data, name = 'repository', executablePath = '', 
     assert.ok(page, 'the real production main window opens');
     page.setDefaultTimeout(10000);
     await page.locator('.app').waitFor();
-    if (data) await page.waitForFunction(() => typeof workspaceLoaded === 'undefined' || workspaceLoaded);
-    assert.equal(await app.evaluate(({ app }) => app.getPath('userData')), profile);
+    await page.waitForFunction(() => typeof workspaceLoaded === 'undefined' || workspaceLoaded || Boolean(protectedWorkspaceAtStartup));
+    const runtime = await app.evaluate(({ app }) => ({
+      profile: app.getPath('userData'), appPath: app.getAppPath(), version: app.getVersion(), pid: process.pid,
+    }));
+    assert.equal(runtime.profile, profile);
+    if (executablePath) assert.match(runtime.appPath, /app\.asar$/);
+    else assert.equal(runtime.appPath, root);
     if (hidden) assert.equal(await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows().every(window => !window.isVisible() && !window.isFocused())), true,
     'background mode keeps the Electron windows hidden and unfocused');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
-    return { app, page, profile, errors, async close() { await app.close(); await cleanProfile(); } };
+    if (hidden) console.log('Hidden Loop Electron', JSON.stringify(runtime));
+    return { app, page, profile, errors, runtime, async close() { await app.close(); await cleanProfile(); } };
   } catch (error) { await app?.close(); await cleanProfile(); throw error; }
 }
 

@@ -61,7 +61,6 @@
       </div>
       ${toggle("widgetPinned", "始终置顶", settings.alwaysOnTop !== false)}
       ${toggle("widgetLaunch", "随应用启动", settings.launchWithApp !== false)}
-      <p class="wg-pop-hint">穿透与贴边可直接点顶栏按钮切换，或按 ⌘ / Ctrl + Shift + T 开关穿透。</p>
       <div class="wg-pop-foot">
         ${settings.customFrame ? '<button type="button" data-widget12="reset-frame">恢复默认右上角位置</button>' : ""}
         <button type="button" class="danger" data-widget12="hide">隐藏今日浮窗</button>
@@ -71,7 +70,7 @@
 
   function rowMenuMarkup() {
     const task = payload.task || {};
-    const menu = (action, text, glyph, disabled, hint) => '<button role="menuitem" data-widget12="' + action + '" data-widget-id="' + esc(task.id) + '" ' + (disabled ? "disabled" : "") + ">" + icon(glyph) + "<span>" + text + "</span>" + (hint ? "<small>" + hint + "</small>" : "") + "</button>";
+    const menu = (action, text, glyph, disabled) => '<button role="menuitem" data-widget12="' + action + '" data-widget-id="' + esc(task.id) + '" ' + (disabled ? "disabled" : "") + ">" + icon(glyph) + "<span>" + text + "</span>" + "</button>";
     const rule = '<div class="widget13-menu-rule" role="separator"></div>';
     return '<div class="surface-popover widget13-menu" role="menu" aria-label="' + (task.isQuick ? "速记操作" : "今日任务操作") + '">'
       + menu("open-record", "在主窗口打开", "arrow")
@@ -79,8 +78,8 @@
       + rule
       + (task.overdue ? menu("defer", "顺延到今天", "clock") : "")
       + (task.canUnpin ? menu("unpin-today", "移出今日安排", "close") : "")
-      + menu("move-up", "上移", "up", Number(task.index) <= 0, "Alt ↑")
-      + menu("move-down", "下移", "down", Number(task.index) >= Number(task.count) - 1, "Alt ↓")
+      + menu("move-up", "上移", "up", Number(task.index) <= 0)
+      + menu("move-down", "下移", "down", Number(task.index) >= Number(task.count) - 1)
       + rule
       + (task.isQuick
         ? menu("to-today", "加入今日任务", "today") + menu("promote", "升级为任务…", "folder") + rule + menu("delete-quick", "删除速记…", "close")

@@ -24,9 +24,12 @@
 .kn-rendered :not(pre)>code {background:color-mix(in srgb,currentColor 6%,transparent);padding:2px 5px;border-radius:4px;font-size:.88em;}
 .kn-code {position:relative;}.kn-code-copy {position:absolute;right:8px;top:8px;border:1px solid var(--border-subtle);background:var(--surface-raised);color:var(--secondary);padding:2px 8px;border-radius:5px;font-size:11px;cursor:pointer;}
 .kn-code-copy:hover {color:var(--text);background:var(--hover);}
-.kn-rendered table {border-collapse:collapse;margin:16px 0;max-width:100%;font-size:.94em;display:block;overflow-x:auto;width:max-content;}
-.kn-rendered th,.kn-rendered td {border:1px solid var(--line);padding:8px 14px;min-width:80px;}
-.kn-rendered th {font-weight:600;background:var(--surface-subtle);}
+.kn-rendered table {border-collapse:separate;border-spacing:0;margin:14px 0;max-width:100%;font-size:.94em;display:block;overflow-x:auto;width:max-content;border:1px solid var(--workspace-line-strong,var(--line));border-radius:8px;background:var(--workspace-canvas,var(--canvas));}
+.kn-rendered th,.kn-rendered td {border:0;border-bottom:1px solid var(--workspace-line,var(--line));border-right:1px solid var(--sub-line,rgba(24,26,32,.065));padding:7px 13px;min-width:80px;text-align:left;transition:background-color 100ms ease;}
+.kn-rendered th:last-child,.kn-rendered td:last-child {border-right:0;}
+.kn-rendered tbody tr:last-child td {border-bottom:0;}
+.kn-rendered tbody tr:hover td {background:var(--workspace-hover,var(--hover));}
+.kn-rendered th {font-weight:560;font-size:12px;color:var(--workspace-secondary,var(--text));background:var(--surface-navigation,var(--surface-subtle));border-bottom:1px solid var(--workspace-line-strong,var(--line));}
 .kn-rendered thead {overflow-anchor:none;}
 /* Preserve the grid for rows and columns covered by merged cells. */
 .kn-rendered table[data-loop-table] tr {height:42px;}
@@ -179,7 +182,8 @@ body[data-notebook23-enabled] .knowledge-footer-meta {display:flex;margin-left:a
 }
 
 /* Draft choices belong above the workspace and stay usable at minimum size. */
-.knowledge-draft-backdrop {position:fixed;inset:0;z-index:240;display:grid;place-items:center;padding:24px;background:#0006;}
+.knowledge-draft-backdrop {position:fixed;inset:0;z-index:240;display:grid;place-items:center;padding:24px;background:rgba(15,17,22,.16);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);}
+:root[data-theme=dark] .knowledge-draft-backdrop {background:rgba(0,0,0,.48);}
 .knowledge-draft-dialog {width:min(500px,100%);max-height:calc(100dvh - 48px);overflow:auto;padding:24px;background:var(--canvas);color:var(--text);border-radius:12px;box-shadow:0 16px 48px #0003;outline:none;}
 .knowledge-draft-heading h2 {margin:0 0 12px;font-size:18px;line-height:1.5;font-weight:600;}
 .knowledge-draft-heading p {margin:0;color:var(--secondary);font-size:13px;line-height:1.8;}

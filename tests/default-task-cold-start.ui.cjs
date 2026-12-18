@@ -14,13 +14,16 @@ async function launch(profile) {
   const executable = process.env.LOOP_APP_EXECUTABLE;
   const env = { ...process.env, LOOP_USER_DATA_DIR: profile };
   delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ executablePath: executable || require('electron'), args: executable ? [] : [root], cwd: root, env });
+  const app = await _electron.launch({ executablePath: executable || require('electron'), args: executable ? [] : [root, "--loop-ui-test-hidden"], cwd: root, env });
   try {
     const isMain = window => window.url().endsWith('/app/renderer/index.html');
     const page = app.windows().find(isMain) || await app.waitForEvent('window', { predicate: isMain, timeout: 20000 });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.locator('.app').waitFor();
+    await page.waitForFunction(() => workspaceLoaded);
+    if (!executable) assert.ok(await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().every(window => !window.isVisible() && !window.isFocused())));
     page.setDefaultTimeout(12000);
     const runtime = await app.evaluate(({ app }) => ({ profile: app.getPath('userData'), source: app.getAppPath(), version: app.getVersion() }));
     assert.equal(runtime.profile, profile);
@@ -64,15 +67,15 @@ async function assertEmptyTaskWorkspace(page) {
   await page.getByRole('heading', { name: '从第一项任务开始' }).waitFor();
   assert.equal(await page.locator('.workspace-empty [data-action="add-task"]').count(), 1);
   assert.equal(await page.locator('.workspace-empty [data-action="import-default-example"]').count(), 1);
-  assert.equal(await page.locator('#task-results [data-action="import-default-example"]').count(), 1);
+  assert.equal(await page.locator('#task-results [data-action="import-default-example"]').count(), 0);
+  assert.equal((await page.locator('.workspace-empty-prompt').innerText()).replace(/\s+/g, ' ').trim(),
+    '从第一项任务开始 新建任务 载入示例任务');
 }
 
-async function assertPreviewFocus(page) {
+async function assertExampleFocus(page) {
   const create = page.locator('.workspace-empty [data-action="add-task"]');
-  const preview = page.locator('.workspace-empty-preview');
+  const preview = page.locator('.workspace-empty [data-action="import-default-example"]');
   await create.focus();
-  // The intervening recovery button is visible after deleting the example.
-  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   assert.equal(await preview.evaluate(element => document.activeElement === element), true);
   const style = await preview.evaluate(element => {
@@ -93,20 +96,29 @@ async function main() {
   try {
     run = await launch(profile);
     let { page } = run;
+    await assertEmptyTaskWorkspace(page);
+    assert.deepEqual(await page.evaluate(() => state.tasks), []);
+    assert.equal(await page.evaluate(() => state.onboardingSeeded), false);
+    assert.equal(await page.evaluate(() => flushSave()), true);
+    assert.deepEqual((await readTaskData(profile)).tasks, []);
+    await resizeRepositoryWindow(run.app, page, 1280, 820);
+    await assertExampleFocus(page);
+    await capture(page, 'cold-start');
+    await page.keyboard.press('Enter');
     await assertImported(page, 1);
-    assert.equal(await page.evaluate(() => state.taskFilter), 'active');
-    assert.equal(await page.evaluate(() => state.activeGroupId), 'group_all');
+    assert.equal(await page.evaluate(() => state.taskFilter), 'all');
+    assert.equal(await page.evaluate(() => state.activeGroupId), 'group_inbox');
     const [original] = (await readTaskData(profile)).tasks;
     assert.equal(original.sharedAssets.length, 3);
     await resizeRepositoryWindow(run.app, page, 1280, 820);
-    await capture(page, 'seeded-example');
+    await capture(page, 'imported-example');
     await assertGuide(page);
     await capture(page, 'example-guide');
     await page.getByRole('button', { name: '隐藏提示' }).click();
     await page.locator('.navigation [data-value="today"]').click();
     await page.getByRole('heading', { name: '今天暂无待办' }).waitFor();
     assert.deepEqual(await page.evaluate(() => filteredTasks().map(task => task.id)), []);
-    assert.equal(await page.locator('.workspace-empty-preview').count(), 0);
+    assert.equal(await page.locator('.workspace-empty [data-action="import-default-example"]').count(), 0);
 
     await page.locator('.navigation [data-recovery26="open"]').click();
     await page.getByRole('heading', { name: '最近没有删除的内容' }).waitFor();
@@ -118,14 +130,14 @@ async function main() {
     await page.getByRole('menuitem', { name: '删除任务…', exact: true }).click();
     await page.getByRole('button', { name: '移到最近删除', exact: true }).click();
     await assertEmptyTaskWorkspace(page);
-    await assertPreviewFocus(page);
+    await assertExampleFocus(page);
     await capture(page, 'empty-light');
     await page.locator('[data-action="toggle-theme"]').click();
-    await assertPreviewFocus(page);
+    await assertExampleFocus(page);
     await capture(page, 'empty-dark');
     await page.locator('.navigation [data-value="today"]').click();
     await page.getByRole('heading', { name: '今天暂无待办' }).waitFor();
-    await page.locator('.workspace-empty-preview').waitFor();
+    await page.locator('.workspace-empty [data-action="import-default-example"]').waitFor();
     await page.locator('.navigation [data-value="active"]').click();
     assert.equal(await page.evaluate(() => flushSave()), true);
     assert.deepEqual(run.errors, []);
@@ -139,7 +151,7 @@ async function main() {
     assert.equal(restarted.onboardingSeeded, true);
     assert.deepEqual(restarted.tasks, []);
     assert.ok(restarted.uiPreferences.dismissedExampleBanners.includes(original.id));
-    await page.locator('.workspace-empty-preview').click();
+    await page.locator('.workspace-empty [data-action="import-default-example"]').click();
     await assertImported(page, 1);
     await assertGuide(page);
 
@@ -149,7 +161,7 @@ async function main() {
     await assertImported(page, 2);
 
     await page.locator('[data-action="open-combined-filter"]').click();
-    await page.getByRole('button', { name: '载入经典示例任务', exact: true }).click();
+    await page.getByRole('menuitem', { name: '载入经典示例任务', exact: true }).click();
     await assertImported(page, 3);
 
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
@@ -159,8 +171,8 @@ async function main() {
     await assertImported(page, 4);
     await page.locator('.navigation').getByRole('button', { name: '未分组', exact: true }).click();
     await page.getByRole('heading', { name: '「未分组」还没有任务' }).waitFor();
-    await page.getByRole('button', { name: '查看全部任务', exact: true }).click();
-    await page.getByRole('heading', { name: '选择一项任务开始' }).waitFor();
+    await page.locator('.navigation [data-action="select-nav-group"][data-group-id="group_inbox"]').click();
+    await page.waitForFunction(() => state.activeGroupId === 'group_inbox' && filteredTasks().length === 4);
     assert.equal(await page.evaluate(() => flushSave()), true);
     const final = await readTaskData(profile);
     const ids = final.tasks.map(task => task.id);
@@ -171,7 +183,7 @@ async function main() {
     }
     assert.ok(final.knowledgeDocuments.some(note => note.id === original.id), 'recently deleted keeps the original guide draft');
     assert.deepEqual(run.errors, []);
-    console.log('Verified example seeding, deletion, restart and four manual entry points.', run.runtime);
+    console.log('Verified empty first launch, example import, deletion, restart and four manual entry points.', run.runtime);
   } finally {
     await run?.app.close();
     await fs.rm(profile, { recursive: true, force: true });

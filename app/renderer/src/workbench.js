@@ -30,15 +30,15 @@ function workbenchRestore(context=Workbench.context) {
   else if(context.entry.mode!=='preview')context.entry.restoreSelection(context.selection);
   return context.entry;
 }
-function workbenchRow(label,attributes='',shortcut='') {
+function workbenchRow(label,attributes='') {
   return `<button type="button" role="menuitem" ${attributes}><span>${esc(label)}</span></button>`;
 }
 function workbenchBranch(label,group) {
   return `<button type="button" role="menuitem" data-wb-sub="${group}" aria-haspopup="menu" aria-expanded="false"><span>${esc(label)}</span>${shellIcon('chevron')}</button>`;
 }
 const WB_DIVIDER='<div class="menu-divider" role="separator"></div>';
-function workbenchFormatRow(label,format,value,shortcut='') {
-  return workbenchRow(label,`data-wb-format="${format}" ${value===undefined?'':`data-wb-value="${value}"`}`,shortcut);
+function workbenchFormatRow(label,format,value) {
+  return workbenchRow(label,`data-wb-format="${format}" ${value===undefined?'':`data-wb-value="${value}"`}`);
 }
 function workbenchGroup(group) {
   const row=workbenchRow,fmt=workbenchFormatRow;
@@ -46,7 +46,7 @@ function workbenchGroup(group) {
     if(group==='paragraph')return fmt('无序列表','bullet')+fmt('有序列表','ordered')+fmt('取消列表格式','heading',0)+WB_DIVIDER+fmt('增加列表缩进','indent')+fmt('减少列表缩进','outdent');
     if(group==='insert')return row('内部链接…','data-wb-action="wiki"')+row('外部链接…','data-wb-action="link"')+row('图片…','data-kn-action="upload"')+WB_DIVIDER+fmt('代码块','code');
   }
-  if(group==='text')return fmt('加粗','bold',undefined,'⌘ B')+fmt('倾斜','italic',undefined,'⌘ I')+fmt('删除线','strike')+fmt('高亮','highlight')+WB_DIVIDER+fmt('行内代码','inline')+row('清除格式','data-wb-action="clear-format"');
+  if(group==='text')return fmt('加粗','bold')+fmt('倾斜','italic')+fmt('删除线','strike')+fmt('高亮','highlight')+WB_DIVIDER+fmt('行内代码','inline')+row('清除格式','data-wb-action="clear-format"');
   if(group==='paragraph')return fmt('正文','heading',0)+workbenchBranch('标题','headings')+WB_DIVIDER+fmt('无序列表','bullet')+fmt('有序列表','ordered')+fmt('任务列表','task')+WB_DIVIDER+fmt('引用','quote');
   if(group==='headings')return [1,2,3,4,5,6].map(n=>fmt(`标题 ${n}`,'heading',n)).join('');
   if(group==='insert')return row('内部链接…','data-wb-action="wiki"')+row('外部链接…','data-wb-action="link"')+row('图片…','data-kn-action="upload"')+row('表格','data-wb-format="table"')+row('编辑表格行列…','data-kn-action="table-tools"')+WB_DIVIDER+fmt('代码块','code')+row('数学公式','data-wb-action="math"')+row('Mermaid 图表','data-wb-action="diagram"')+fmt('分隔线','rule');
@@ -74,10 +74,10 @@ function workbenchFormatMenu(trigger,point) {
     ...(snapshot.entry.canLinkSelection()?[workbenchFormatRow('行内代码','inline'),snapshot.entry.selectedLink()?workbenchFormatRow('移除链接','unlink'):row('添加链接…','data-wb-action="link"')]:[]),
     WB_DIVIDER,
   ].join('') : '';
-  const content=selectionActions+(edit?workbenchFormatRow('撤销','undo',undefined,'⌘ Z')+workbenchFormatRow('重做','redo',undefined,'⇧ ⌘ Z')+WB_DIVIDER:'')+(selected?row(`查找“${short}”`,'data-wb-action="find-selection"'):'')+
+  const content=selectionActions+(edit?workbenchFormatRow('撤销','undo')+workbenchFormatRow('重做','redo')+WB_DIVIDER:'')+(selected?row(`查找“${short}”`,'data-wb-action="find-selection"'):'')+
     (edit?workbenchBranch('文本格式','text')+workbenchBranch('段落设置','paragraph')+workbenchBranch('插入','insert'):row('进入编辑模式','data-wb-mode="edit"'))+WB_DIVIDER+
-    (edit?row('剪切','data-wb-action="cut"','⌘ X'):'')+row('复制','data-wb-action="copy"','⌘ C')+
-    (edit?row('粘贴','data-wb-action="paste"','⌘ V')+row('以纯文本形式粘贴','data-wb-action="paste-text"','⇧ ⌘ V'):'')+row('全选','data-wb-action="select-all"','⌘ A');
+    (edit?row('剪切','data-wb-action="cut"'):'')+row('复制','data-wb-action="copy"')+
+    (edit?row('粘贴','data-wb-action="paste"')+row('以纯文本形式粘贴','data-wb-action="paste-text"'):'')+row('全选','data-wb-action="select-all"');
   const menu=shellMountSurface(`<div class="surface-popover wb-menu wb-context-menu" role="menu" aria-label="正文右键菜单" data-wb-depth="0"><div class="wb-menu-list">${content}</div></div>`,trigger,224);
   Workbench.context=snapshot;
   if(snapshot.cell){menu.setAttribute('aria-label','单元格格式菜单');menu.dataset.returnFocus='.kn-cell-editing .kn-table-cell-editor';}
@@ -231,7 +231,7 @@ document.addEventListener('click',event=>{
   if(action==='math'||action==='diagram'){workbenchClose(false);entry.insertText(action==='math'?'\n\n$$\nx^2 + y^2 = z^2\n$$\n\n':'\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n');return;}
   const text=context.reading||context.text;
   if(action==='copy'||action==='cut'){
-    navigator.clipboard.writeText(text).then(()=>{if(action==='cut'){const current=workbenchRestore(context);if(current)current.insertText('');}workbenchClose();}).catch(()=>{workbenchClose();shellToast('请使用系统复制或剪切快捷键');});return;
+    navigator.clipboard.writeText(text).then(()=>{if(action==='cut'){const current=workbenchRestore(context);if(current)current.insertText('');}workbenchClose();}).catch(()=>{workbenchClose();shellToast('未能访问剪贴板，请使用系统复制或剪切');});return;
   }
   if(action==='paste'||action==='paste-text'){
     // Reuse the production image staging/upload transaction. Plain text paste
@@ -240,7 +240,7 @@ document.addEventListener('click',event=>{
       const image=action==='paste'?await window.personalTaskTrack?.clipboard?.readImageDataUrl?.():'';
       if(image){const [header,payload]=image.split(','),type=/^data:([^;]+)/.exec(header)?.[1]||'image/png',bytes=Uint8Array.from(atob(payload),char=>char.charCodeAt(0));const current=workbenchRestore(context);if(current){workbenchClose(false);void current.upload(new File([bytes],'粘贴图片.png',{type}));}return;}
       const value=await navigator.clipboard.readText(),current=workbenchRestore(context);if(current){workbenchClose(false);current.insertText(value);}
-    })().catch(()=>{workbenchClose();shellToast('请使用 Ctrl/Cmd+V 或 Ctrl/Cmd+Shift+V 粘贴');});
+    })().catch(()=>{workbenchClose();shellToast('未能读取剪贴板，请使用系统粘贴');});
   }
 },true);
 window.addEventListener('keydown',event=>{
