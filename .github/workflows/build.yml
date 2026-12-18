@@ -20,7 +20,7 @@ concurrency:
   group: check-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Tags run native builds, installer and packaged UI gates in release.yml.
+# Release candidates run native builds, installer and packaged UI gates in release.yml.
 jobs:
   check:
     runs-on: ubuntu-latest

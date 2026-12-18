@@ -3727,32 +3727,21 @@ test("the active workflows declare an explicit permission scope", async () => {
     .filter((name) => name.endsWith(".yml") && !name.startsWith("._"));
   assert.ok(names.length > 0);
 
-  // publish-vX.yml files are historical one-shot records: their trigger is a
-  // change to their own path, so giving them a workflow-level default would
-  // replay thirty obsolete publications on the next push.
-  const legacy = names.filter((name) => /^publish-v\d/.test(name));
-  const active = names.filter((name) => !legacy.includes(name));
-  assert.ok(active.length >= 2, "the build and release workflows must be present");
-  for (const name of active) {
-    const source = await fs.readFile(path.join(workflowDirectory, name), "utf8");
+  assert.ok(names.every((name) => !/^publish-v\d/.test(name)), "retired version-specific publishers stay out of Actions");
+  const workflows = new Map(await Promise.all(names.map(async (name) =>
+    [name, await fs.readFile(path.join(workflowDirectory, name), "utf8")])));
+  for (const [name, source] of workflows) {
     assert.match(source, /^permissions:/m, `${name} must declare an explicit permission scope`);
+    assert.doesNotMatch(source, /pull_request_target|workflow_run/);
+    if (!/release-(?:promote|resume)\.yml/.test(name)) assert.doesNotMatch(source, /contents: write/);
   }
-
-  const [build, release] = await Promise.all([
-    fs.readFile(path.join(workflowDirectory, "build.yml"), "utf8"),
-    fs.readFile(path.join(workflowDirectory, "release.yml"), "utf8"),
-  ]);
-  assert.match(build, /^permissions:\r?\n  contents: read$/m, "the build workflow only needs read access");
-  assert.match(release, /^permissions:\r?\n  contents: read$/m, "the release workflow defaults to read");
-  assert.match(release, /^ {4}permissions:\r?\n {6}contents: write$/m, "draft upload and publication need explicit write scope");
-  assert.ok(
-    !/pull_request_target|workflow_run/.test(build),
-    "the untrusted pull_request trigger must not gain a privileged companion workflow",
-  );
-  for (const name of legacy) {
-    const source = await fs.readFile(path.join(workflowDirectory, name), "utf8");
-    assert.match(source, /^\s+permissions:$/m, `${name} must still scope its own publish job`);
-  }
+  assert.match(workflows.get("build.yml"), /^permissions:\r?\n  contents: read$/m);
+  assert.match(workflows.get("release.yml"), /^permissions:\r?\n  contents: read$/m);
+  const promotion = workflows.get("release-promote.yml").split(/^  publish:\r?$/m)[1];
+  assert.match(promotion, /if: github.ref == 'refs\/heads\/main' && !inputs.dry_run/);
+  assert.match(promotion, /contents: write/);
+  assert.match(promotion, /group: release-publication/);
+  assert.match(workflows.get("release-resume.yml"), /if: github.ref == 'refs\/heads\/main'/);
 });
 
 test("release configuration uses deterministic updater artifacts and excludes debug metadata", async () => {
@@ -3776,21 +3765,22 @@ test("release configuration uses deterministic updater artifacts and excludes de
   assert.deepEqual(packageJson.build.publish, [{ provider: "github", owner: "tangyuanx", repo: "Loop" }]);
   assert.match(buildScript, /new Set\(\["latest\.yml", "latest-mac\.yml"\]\)/);
   assert.doesNotMatch(branchWorkflow, /tags:|npm run dist:/, "branch checks must not duplicate release packaging");
-  assert.match(workflow, /tags: \["v\*"\]/);
-  const publishJob = workflow.split(/^  publish:\r?$/m)[1];
-  const publishDependencies = publishJob?.match(/^    needs: \[([^\]]+)\]/m)?.[1].split(/,\s*/);
-  assert.deepEqual(new Set(publishDependencies), new Set([
+  assert.doesNotMatch(workflow, /tags:/);
+  assert.match(workflow, /workflow_dispatch:/);
+  assert.match(workflow, /codex\/release-validation\/\*\*/);
+  const verifyJob = workflow.split(/^  verify:\r?$/m)[1];
+  const dependencies = verifyJob?.match(/^    needs: \[([^\]]+)\]/m)?.[1].split(/,\s*/);
+  assert.deepEqual(new Set(dependencies), new Set([
     "prepare", "native", "build", "packaged-knowledge", "windows-upgrade", "cross-platform-task-share",
-  ]), "publication must require every parallel verification job");
+  ]), "candidate payload must require every parallel verification job");
   assert.match(workflow, /task-share-packaged\.ui\.cjs produce/);
   assert.match(workflow, /task-share-packaged\.ui\.cjs consume/);
   assert.match(workflow, /actions\/upload-artifact@v4/);
   assert.match(workflow, /actions\/download-artifact@v4/);
   assert.match(workflow, /node tools\/verify-update-artifacts\.cjs release/);
-  assert.match(workflow, /node tools\/release-draft\.cjs upload/);
-  assert.match(workflow, /node tools\/release-draft\.cjs publish/);
-  assert.match(workflow, /pattern: release-manifest-\*/);
-  assert.doesNotMatch(workflow, /path: release\r?\n/, "the final job must not download all installer bytes again");
+  assert.doesNotMatch(workflow, /release-draft\.cjs (?:upload|publish|prepare)/);
+  assert.match(workflow, /pattern: release-payload-\*/);
+  assert.match(verifyJob, /node tools\/release-draft\.cjs verify candidate-payloads/);
   assert.match(verifier, /references missing artifact/);
   assert.match(verifier, /Combined release is missing required update metadata/);
 });

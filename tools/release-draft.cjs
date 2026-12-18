@@ -1,10 +1,8 @@
-// Installers go straight from native runners to a draft. The final job only
-// exchanges small manifests and checks GitHub's server-computed SHA-256 values.
+// Shared release manifests, payload inspection and tag verification.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
-const semver = require('semver');
 const {parseUpdateMetadata} = require('./verify-update-artifacts.cjs');
 
 function requiredNames(platform, version) {
@@ -37,9 +35,33 @@ function writeManifest(manifest) {
   fs.writeFileSync(path.join('release-manifests', manifest.platform + '.json'), JSON.stringify(manifest, null, 2));
 }
 
-function readManifests() {
-  return ['macOS', 'Windows'].map(platform =>
-    JSON.parse(fs.readFileSync(path.join('release-manifests', platform + '.json'), 'utf8')));
+const platforms = ['macOS', 'Windows'];
+const stableTag = /^v(?:0|[1-9]\d{0,14})\.(?:0|[1-9]\d{0,14})\.(?:0|[1-9]\d{0,14})$/;
+const commitSha = /^[a-f0-9]{40}$/;
+const candidateBranch = /^codex\/release-validation\/.+$/;
+
+function verifyPayload(root, version, sha) {
+  const directories = platforms.map(platform => path.join(root, 'release-payload-' + platform));
+  const manifests = directories.map((directory, index) =>
+    JSON.parse(fs.readFileSync(path.join(directory, 'release-manifests', platforms[index] + '.json'), 'utf8')));
+  const assets = validateManifests(manifests, version, sha);
+  for (const [index, manifest] of manifests.entries()) {
+    const directory = path.join(directories[index], 'release');
+    const entries = fs.readdirSync(directory, {withFileTypes: true});
+    if (entries.length !== manifest.assets.length || entries.some(entry => !entry.isFile())) {
+      throw Error('Unexpected files in ' + manifest.platform + ' payload');
+    }
+    for (const {name} of manifest.assets) {
+      const file = path.join(directory, name);
+      if (!entries.some(entry => entry.name === name)) throw Error('Missing payload asset: ' + name);
+      const actual = describeFile(directory, name), expected = assets.get(name);
+      if (actual.size !== expected.size || actual.sha256 !== expected.sha256 || actual.sha512 !== expected.sha512) {
+        throw Error('Payload digest or size mismatch: ' + name);
+      }
+      expected.file = file;
+    }
+  }
+  return assets;
 }
 
 function verifyPackagedCandidate(file, manifest, platform, version, sha) {
@@ -86,8 +108,10 @@ function validateManifests(manifests, version, sha, platforms = ['macOS', 'Windo
   return assets;
 }
 
-function validateRemoteRelease(release, assets, tag) {
-  if (release.tag_name !== tag || release.draft !== true) throw Error('Refusing to modify a published or mismatched release');
+function validateRemoteRelease(release, assets, tag, draft = true) {
+  if (release.tag_name !== tag || release.draft !== draft || release.prerelease === true) {
+    throw Error('Refusing a published or mismatched release');
+  }
   if (release.assets.length !== assets.size) throw Error('Remote release asset set is incomplete or contains unexpected files');
   const seen = new Set();
   for (const remote of release.assets) {
@@ -111,44 +135,58 @@ async function findRelease(api, tag) {
   throw Error('Draft lookup pagination limit reached; refusing to create a duplicate');
 }
 
-function resolveReleaseTag(ref, refType, version) {
-  const tag = 'v' + version;
-  if (refType === 'tag' && ref === tag) return tag;
-  if (refType === 'branch' && ref === 'release/' + tag) return tag;
-  throw Error('Release ref does not match the package version');
-}
-
 function shouldMakeLatest(version, latestTag) {
+  const semver = require('semver');
   if (!semver.valid(version) || (latestTag && !semver.valid(latestTag))) throw Error('Invalid release version');
   return !semver.prerelease(version) && (!latestTag || semver.gte(version, latestTag));
 }
 
-async function assertReleaseTag(api, tag, sha) {
-  let target=(await api('git/ref/tags/'+encodeURIComponent(tag))).object;
-  for(let depth=0;target?.type==='tag'&&depth<8;depth++)target=(await api('git/tags/'+target.sha)).object;
-  if(target?.type!=='commit'||target.sha!==sha)throw Error('Existing release tag does not match the verified candidate');
-}
-
-async function ensureReleaseTag(api, tag, sha) {
-  let ref;
-  try { ref = await api('git/ref/tags/' + encodeURIComponent(tag)); }
-  catch (error) { if (error.status !== 404) throw error; }
-  if (!ref) {
-    await api('git/refs', 'POST', {ref: 'refs/tags/' + tag, sha});
-    ref = await api('git/ref/tags/' + encodeURIComponent(tag));
-  }
-  let target = ref.object;
+async function readReleaseTag(api, tag) {
+  let target;
+  try { target = (await api('git/ref/tags/' + encodeURIComponent(tag))).object; }
+  catch (error) { if (error.status === 404) return null; throw error; }
   for (let depth = 0; target?.type === 'tag' && depth < 8; depth++) {
     target = (await api('git/tags/' + target.sha)).object;
   }
-  if (target?.type !== 'commit' || target.sha !== sha) throw Error('Release tag points to a different commit; refusing to replace it');
+  if (target?.type !== 'commit' || !commitSha.test(target.sha)) throw Error('Invalid release tag target');
+  return target.sha;
+}
+
+async function assertReleaseTag(api, tag, sha) {
+  if (await readReleaseTag(api, tag) !== sha) throw Error('Existing release tag does not match the verified candidate');
+}
+
+async function ensureReleaseTag(api, tag, sha) {
+  const existing = await readReleaseTag(api, tag);
+  if (existing === sha) return;
+  if (existing) throw Error('Release tag points to a different commit; refusing to replace it');
+  await api('git/refs', 'POST', {ref: 'refs/tags/' + tag, sha});
+  await assertReleaseTag(api, tag, sha);
+}
+
+function checkCandidate({event, ref, sha, expectedSha, version, lock}) {
+  if (!stableTag.test('v' + version) || lock.version !== version || lock.packages?.['']?.version !== version) {
+    throw Error('Expected matching stable package and lockfile versions');
+  }
+  if (!commitSha.test(sha) || !ref.startsWith('refs/heads/')) throw Error('Expected a branch and a fixed commit');
+  if (event === 'push' && candidateBranch.test(ref.slice('refs/heads/'.length))) return;
+  if (event === 'workflow_dispatch' && expectedSha === sha) return;
+  throw Error('Use a release-validation branch or dispatch with the exact selected branch SHA');
 }
 
 async function run(command) {
   if (process.env.GITHUB_ACTIONS !== 'true') throw Error('Release commands are restricted to GitHub Actions');
-  const repo = process.env.GITHUB_REPOSITORY, sha = process.env.GITHUB_SHA, version = require('../package.json').version;
+  const sha = process.env.GITHUB_SHA, version = require('../package.json').version;
   if (!/^[a-f0-9]{40}$/.test(sha || '') || execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim() !== sha) {
     throw Error('Checkout does not match the release commit');
+  }
+  if (command === 'check-candidate') {
+    checkCandidate({
+      event: process.env.GITHUB_EVENT_NAME, ref: process.env.GITHUB_REF, sha,
+      expectedSha: process.env.EXPECTED_SHA, version, lock: require('../package-lock.json'),
+    });
+    console.log(`Checking candidate v${version} at ${sha}.`);
+    return;
   }
   if (command === 'manifest') {
     writeManifest(createManifest(path.resolve('release'), process.env.RELEASE_PLATFORM, version, sha));
@@ -161,72 +199,16 @@ async function run(command) {
     return;
   }
   if (command === 'verify') {
-    const assets = validateManifests(readManifests(), version, sha);
-    console.log(`Validated ${assets.size} assets and both update feeds for ${sha}.`);
+    const assets = verifyPayload(process.argv[3], version, sha);
+    console.log(`Validated the complete ${assets.size}-asset payload and both update feeds for ${sha}.`);
     return;
   }
-
-  const tag = resolveReleaseTag(process.env.GITHUB_REF_NAME, process.env.GITHUB_REF_TYPE, version);
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '') || !process.env.GH_TOKEN) throw Error('Invalid release identity or missing workflow token');
-  const api = async (route, method = 'GET', body) => {
-    const response = await fetch(`https://api.github.com/repos/${repo}/${route}`, {
-      method, headers: {Authorization: `Bearer ${process.env.GH_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json', 'Cache-Control': 'no-cache'},
-      body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30000),
-    });
-    if (!response.ok) { const error = Error(`GitHub ${method} ${route}: HTTP ${response.status}`); error.status = response.status; throw error; }
-    return response.json();
-  };
-  const getRelease = async () => {
-    if (/^[1-9]\d*$/.test(process.env.RELEASE_ID || '')) return api('releases/' + process.env.RELEASE_ID);
-    const release = await findRelease(api, tag);
-    if (!release) throw Error('Release draft is missing');
-    return release;
-  };
-  if (command === 'prepare') {
-    let release = await findRelease(api, tag);
-    if (release && !release.draft) throw Error('Release is already published; use a new version');
-    // GITHUB_TOKEN-created tags do not trigger a second workflow run. The
-    // current release-branch run continues through the same native gates.
-    if (process.env.GITHUB_REF_TYPE === 'branch') await ensureReleaseTag(api, tag, sha);
-    if (!release) {
-      const notes = path.join('docs', 'release-notes', tag + '.md');
-      release = await api('releases', 'POST', {tag_name: tag, target_commitish: sha, name: tag, draft: true, prerelease: version.includes('-'),
-        ...(fs.existsSync(notes) ? {body: fs.readFileSync(notes, 'utf8')} : {generate_release_notes: true})});
-    }
-    if (release.tag_name !== tag || !release.draft) throw Error('Release is already published; use a new version');
-    const marker='<!-- loop-release-status -->';
-    if (String(release.body || '').includes(marker)) {
-      await assertReleaseTag(api,tag,sha);
-      release=await api('releases/' + release.id, 'PATCH', {
-        tag_name:tag, draft:true, name:tag, body:String(release.body).split(marker)[0].trimEnd(),
-      });
-    }
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${release.id}\n`);
-    console.log(`Prepared draft ${tag}; it stays unpublished until all platform gates succeed.`);
-  } else if (command === 'upload') {
-    const platform = process.env.RELEASE_PLATFORM, directory = path.resolve('release');
-    const manifest = createManifest(directory, platform, version, sha), release = await getRelease();
-    if (!release.draft || release.tag_name !== tag) throw Error('Refusing to upload to a published release');
-    execFileSync('gh', ['release', 'upload', tag, ...manifest.assets.map(a => path.join(directory, a.name)), '--repo', repo, '--clobber'], {stdio: 'inherit'});
-    const uploaded = await getRelease();
-    for (const asset of manifest.assets) {
-      const remote = uploaded.assets.find(a => a.name === asset.name);
-      if (!remote || remote.state !== 'uploaded' || remote.size !== asset.size || remote.digest !== 'sha256:' + asset.sha256) throw Error('Uploaded asset failed server digest verification: ' + asset.name);
-    }
-    writeManifest(manifest);
-    console.log(`Verified ${manifest.assets.length} ${platform} assets in draft ${tag}.`);
-  } else if (command === 'publish') {
-    const assets = validateManifests(readManifests(), version, sha), release = await getRelease();
-    validateRemoteRelease(release, assets, tag);
-    let latest;
-    try { latest=await api('releases/latest'); }
-    catch (error) { if(error.status!==404)throw error; }
-    await assertReleaseTag(api,tag,sha);
-    const published = await api('releases/' + release.id, 'PATCH', {tag_name:tag, draft: false, make_latest: shouldMakeLatest(version,latest?.tag_name) ? 'true' : 'false'});
-    if (published.draft) throw Error('Release is still a draft');
-    console.log(`Published ${tag}: ${assets.size} verified assets; ${published.html_url}`);
-  } else throw Error('Expected prepare, upload, publish, manifest, verify or verify-candidate');
+  throw Error('Expected check-candidate, manifest, verify or verify-candidate');
 }
 
-module.exports = {requiredNames, createManifest, validateManifests, verifyPackagedCandidate, validateRemoteRelease, findRelease, resolveReleaseTag, ensureReleaseTag, assertReleaseTag, shouldMakeLatest};
+module.exports = {
+  platforms, stableTag, commitSha, candidateBranch, checkCandidate,
+  requiredNames, createManifest, validateManifests, verifyPackagedCandidate, verifyPayload,
+  validateRemoteRelease, findRelease, readReleaseTag, ensureReleaseTag, assertReleaseTag, shouldMakeLatest,
+};
 if (require.main === module) run(process.argv[2]).catch(error => {console.error(error.message); process.exitCode = 1;});

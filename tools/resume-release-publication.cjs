@@ -3,8 +3,15 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {execFileSync} = require('node:child_process');
-const {findRelease, requiredNames, validateManifests, validateRemoteRelease, shouldMakeLatest, assertReleaseTag} = require('./release-draft.cjs');
-const {managedDraft, statusMarker} = require('./maintain-release-drafts.cjs');
+const {findRelease, requiredNames, validateManifests, validateRemoteRelease, shouldMakeLatest, assertReleaseTag, stableTag} = require('./release-draft.cjs');
+const {statusMarker} = require('./audit-release-drafts.cjs');
+const {githubReleaseApi} = require('./github-release-api.cjs');
+
+function managedDraft(release) {
+  return release.draft === true && release.author?.login === 'github-actions[bot]' &&
+    stableTag.test(release.tag_name) && /^[a-f0-9]{40}$/.test(release.target_commitish) &&
+    Array.isArray(release.assets);
+}
 
 const legacyPreparation = 'Check source and prepare unpublished release';
 const parallelPreparation = 'Check source and prepare draft (parallel gates)';
@@ -27,8 +34,8 @@ function orphanedCandidate(release, tag, sha) {
 }
 
 async function verifiedPublication(api, repo, request) {
-  const tag = String(request || '').replace(/^codex\/release-resume\//, '');
-  if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw Error('Expected an existing stable release tag');
+  const tag = String(request || '');
+  if (!stableTag.test(tag)) throw Error('Expected an existing stable release tag');
   let target = (await api('git/ref/tags/' + tag)).object;
   for (let depth = 0; target?.type === 'tag' && depth < 8; depth++) target = (await api('git/tags/' + target.sha)).object;
   if (target?.type !== 'commit' || !/^[a-f0-9]{40}$/.test(target.sha)) throw Error('Invalid candidate tag target');
@@ -98,35 +105,29 @@ async function publishVerified(api, candidate, manifests, checkoutSha, checkoutV
   return result;
 }
 
-async function main(command) {
-  if (process.env.GITHUB_ACTIONS !== 'true') throw Error('Publication recovery is restricted to GitHub Actions');
+async function main(command, manifestDirectory) {
+  const git = (...args) => execFileSync('git', args, {encoding: 'utf8'}).trim();
+  if (process.env.GITHUB_ACTIONS !== 'true' || process.env.GITHUB_REF !== 'refs/heads/main' ||
+      process.env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || git('rev-parse', 'HEAD') !== process.env.GITHUB_SHA) {
+    throw Error('Legacy recovery requires a workflow dispatch on trusted main');
+  }
   const repo = process.env.GITHUB_REPOSITORY;
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo || '') || !process.env.GH_TOKEN) throw Error('Missing repository or workflow token');
-  const api = async (route, method = 'GET', body) => {
-    const response = await fetch('https://api.github.com/repos/' + repo + '/' + route, {
-      method, headers: {Authorization: 'Bearer ' + process.env.GH_TOKEN, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json', 'Cache-Control': 'no-cache'},
-      body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(30000),
-    });
-    if (!response.ok) {
-      const detail=await response.json().catch(()=>({}));
-      const error = Error('GitHub ' + method + ' ' + route + ': HTTP ' + response.status + (detail.message?' · '+detail.message:''));
-      error.status = response.status; throw error;
-    }
-    return response.json();
-  };
+  const {api} = githubReleaseApi(repo, process.env.GH_TOKEN);
   const candidate = await verifiedPublication(api, repo, process.env.RELEASE_REQUEST);
+  execFileSync('git', ['merge-base', '--is-ancestor', candidate.sha, 'HEAD']);
+  const version = JSON.parse(git('show', candidate.sha + ':package.json')).version;
+  if (version !== candidate.version) throw Error('Historical tag does not match its package version');
   if (command === 'inspect') {
     fs.appendFileSync(process.env.GITHUB_OUTPUT, `tag=${candidate.tag}\nsha=${candidate.sha}\nrun_id=${candidate.runId}\n`);
     console.log('Verified original source and both native gates for ' + candidate.tag);
   } else if (command === 'publish') {
-    const directory = path.resolve('release-candidate');
-    const sha = execFileSync('git', ['-C', directory, 'rev-parse', 'HEAD'], {encoding:'utf8'}).trim();
-    const version = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8')).version;
-    const manifests = ['macOS', 'Windows'].map(platform => JSON.parse(fs.readFileSync(path.join('release-manifests', platform + '.json'), 'utf8')));
-    const published = await publishVerified(api, candidate, manifests, sha, version);
+    if (String(candidate.runId) !== process.env.VERIFIED_LEGACY_RUN_ID) throw Error('Historical recovery run changed');
+    const manifests = ['macOS', 'Windows'].map(platform =>
+      JSON.parse(fs.readFileSync(path.join(manifestDirectory, platform + '.json'), 'utf8')));
+    const published = await publishVerified(api, candidate, manifests, candidate.sha, version);
     console.log('Published original ' + candidate.tag + ': 12 verified assets; ' + published.html_url);
   } else throw Error('Expected inspect or publish');
 }
 
 module.exports = {verifiedPublication, publishVerified};
-if (require.main === module) main(process.argv[2]).catch(error => {console.error(error.message);process.exitCode=1;});
+if (require.main === module) main(...process.argv.slice(2)).catch(error => {console.error(error.message);process.exitCode=1;});
