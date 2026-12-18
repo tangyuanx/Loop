@@ -612,6 +612,10 @@ body .nav-group-context-menu button:disabled {
 .del-grp-opts small { margin-top: 2px; color: var(--secondary); }
 
 /* Navigation controls and version. */
+body .navigation .notion-nav { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+body .navigation .notion-nav .nav-button { flex: 1; min-width: 0; margin: 0; }
+.notion-nav .nav-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.notion-nav .icon-button { flex: 0 0 26px; }
 body .navigation .nav-bottom {
   border-top: 0;
   height: var(--footer-height, 36px);

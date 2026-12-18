@@ -954,6 +954,17 @@ function recovery26RestoreEntry(entry, { target, name, restoreMoved = false } = 
         ? "分组已恢复，未再次变更的内容已放回"
         : "分组已恢复，保留的内容仍在当前分组";
   } else if (entry.kind === "note") {
+    if (entry.id.startsWith("notion-") && entry.record?.id === entry.objectId && !knowledgeFindDocument(entry.objectId)) {
+      const restored = knowledgeDocument.normalizeDocuments([{
+        ...entry.record, knowledgeNote: { ...entry.knowledgeNote, isDeleted: false, filePath: null, documentState: "DRAFT" },
+      }], state.tasks)[0];
+      if (restored) {
+        state.knowledgeDocuments.push(restored);
+        destination = { taskId: restored.creatorTaskId || restored.id, noteId: restored.id };
+        recovery26RemoveArchive(entry);
+        return { ok: true, title: entry.title, message: "笔记已恢复为草稿", destination };
+      }
+    }
     const task = knowledgeFindDocument(entry.ownerTaskId);
     if (!task || String(task.notes || "").trim()) {
       const created = recovery26NewNoteTask(entry);

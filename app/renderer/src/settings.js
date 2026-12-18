@@ -300,6 +300,7 @@ function shellSettingsData() {
   const retention = recentlyDeletedRetentionDays;
   return `${shellSettingsHead("数据与备份", "所有任务、处理历史、知识笔记与附件都保存在本机。加密备份使用你设置的密码加密，Loop 不会保存该密码。")}
   <div class="set-stack">
+    ${typeof renderNotionSettings === "function" ? renderNotionSettings() : ""}
     ${shellSettingsGroup("data-summary", "数据概况", `
       <div class="data-usage-grid">
         <div class="data-stat"><div class="k">任务总数</div><div class="v">${state.tasks.length}</div><div class="sub">${state.tasks.filter(task => task.status === "active").length} 项进行中</div></div>

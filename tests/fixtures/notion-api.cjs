@@ -1,0 +1,116 @@
+const http = require("node:http");
+const { randomUUID } = require("node:crypto");
+
+function notionFixture({ pageSize = 2 } = {}) {
+  const parentId = randomUUID();
+  const databaseId = randomUUID();
+  const sourceId = randomUUID();
+  const pages = new Map();
+  const blocks = new Map();
+  const calls = [];
+  const timestamp = new Date(Date.UTC(2026, 0, 1));
+  let database;
+  let hook;
+  let step = 0;
+  const now = () => new Date(timestamp.getTime() + step++ * 1000).toISOString();
+  const property = (type, value) => ({ type, [type]: value });
+  const freshPage = properties => ({ object: "page", id: randomUUID(), parent: { data_source_id: sourceId }, properties,
+    created_time: now(), last_edited_time: now(), in_trash: false });
+  function paginated(results, cursor) {
+    const offset = Number(cursor || "0");
+    const next = offset + pageSize;
+    return { results: results.slice(offset, next), has_more: next < results.length,
+      next_cursor: next < results.length ? String(next) : null };
+  }
+  const fixtures = {
+    parentId, pages, blocks, calls, sourceId, databaseId,
+    setHook(value) { hook = value; },
+    update(id, properties) {
+      const row = pages.get(id);
+      Object.assign(row.properties, properties);
+      row.last_edited_time = now();
+    },
+    trash(id, value) {
+      const row = pages.get(id);
+      row.in_trash = value;
+      row.last_edited_time = now();
+    },
+    addPage(name, properties = {}) {
+      const row = freshPage({ Name: property("title", [{ plain_text: name }]), ...properties });
+      pages.set(row.id, row);
+      return row;
+    },
+  };
+  fixtures.start = async () => {
+    const server = http.createServer(async (req, res) => {
+      try {
+        const url = new URL(req.url, "http://localhost");
+        const route = url.pathname.replace(/^\/v1/, "");
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+        const method = req.method;
+        calls.push({ method, route, ...(body.start_cursor ? { cursor: body.start_cursor } : {}) });
+        const send = (status, value, headers = {}) => res.writeHead(status, { "Content-Type": "application/json", ...headers }).end(JSON.stringify(value));
+        const handle = () => {
+          if (!/^Bearer (fixture-token|fixture-refresh)$/.test(req.headers.authorization || "")) return [401, {}];
+          if (req.headers["notion-version"] !== "2025-09-03") return [400, {}];
+          if (route === "/users/me") return [200, { id: "fixture-bot", name: "Fixture", bot: { workspace_name: "Sandbox", workspace_id: "fixture-workspace" } }];
+          if (route === "/search") return [200, paginated([], body.start_cursor)];
+          if (route === "/pages/" + parentId) return [200, { object: "page", id: parentId, properties: { Name: property("title", [{ plain_text: "Sandbox parent" }]) } }];
+          if (route === "/databases/" + databaseId && database) return [200, database];
+          if (route === "/data_sources/" + sourceId && database) return [200, { id: sourceId, properties: database.properties }];
+          if (route === "/databases" && method === "POST") {
+            database = { id: databaseId, url: "https://www.notion.so/" + databaseId, data_sources: [{ id: sourceId }],
+              properties: Object.fromEntries(Object.entries(body.initial_data_source.properties).map(([name, v]) => [name, { type: Object.keys(v)[0] }])) };
+            return [200, database];
+          }
+          if (route === "/data_sources/" + sourceId + "/query") {
+            const key = body.filter?.rich_text?.equals;
+            return [200, paginated([...pages.values()].filter(page => !page.in_trash
+              && (!key || page.properties["Loop Key"]?.rich_text[0]?.text?.content === key)), body.start_cursor)];
+          }
+          if (route === "/pages" && method === "POST") {
+            const row = freshPage(body.properties);
+            pages.set(row.id, row);
+            return [200, row];
+          }
+          const block = /^\/blocks\/([^/]+)\/children$/.exec(route);
+          if (block) {
+            const id = block[1];
+            if (id === parentId) return [200, paginated(database ? [{ type: "child_database", id: databaseId, child_database: { title: "Loop 同步" } }] : [], url.searchParams.get("start_cursor"))];
+            if (!pages.has(id)) return [404, {}];
+            const children = blocks.get(id) || [];
+            if (method === "PATCH") {
+              if (pages.get(id).in_trash) return [400, {}];
+              children.push(...body.children.map(item => ({ ...item, id: randomUUID() })));
+              blocks.set(id, children);
+              return [200, { results: children }];
+            }
+            return [200, paginated(children, url.searchParams.get("start_cursor"))];
+          }
+          const id = route.split("/").at(-1);
+          if (route.startsWith("/pages/") && pages.has(id)) {
+            if (method === "PATCH") {
+              if (body.in_trash !== undefined) fixtures.trash(id, body.in_trash);
+              if (body.properties) fixtures.update(id, body.properties);
+            }
+            return [200, pages.get(id)];
+          }
+          return [404, {}];
+        };
+        const result = await (hook?.({ route, method, body, handle }) ?? handle());
+        if (result === "drop") return res.destroy();
+        send(...result);
+      } catch {
+        res.writeHead(500).end();
+      }
+    });
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    return { base: "http://127.0.0.1:" + server.address().port + "/v1",
+      close: () => new Promise(resolve => server.close(resolve)) };
+  };
+  return fixtures;
+}
+
+module.exports = { notionFixture };

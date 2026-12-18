@@ -109,6 +109,7 @@ function shellCloseOverlay({ restoreFocus = true } = {}) {
   const commandOrigin = overlay.querySelector(".command-backdrop") ? shellCommandOrigin : null;
   if (commandOrigin) shellCommandOrigin = null;
   LoopFeatureGuides.overlayClosing();
+  if (overlay.querySelector("[data-notion-dialog]") && typeof closeNotionAuthorization === "function") closeNotionAuthorization();
   overlay.innerHTML = "";
   document.querySelector(".sb-btn")?.setAttribute("aria-expanded", "false");
   if (typeof knowledgeQueueConflictPrompt === "function") knowledgeQueueConflictPrompt();
@@ -133,7 +134,7 @@ function shellCloseOverlay({ restoreFocus = true } = {}) {
 }
 
 function shellOverlayDismissBlocked() {
-  return Boolean(document.querySelector("#overlay :is([data-knowledge-conflict], [data-knowledge-close], .review-export, .quick-merge-modal)[aria-busy='true']")
+  return Boolean(document.querySelector("#overlay :is([data-knowledge-conflict], [data-knowledge-close], [data-notion-dialog], .review-export, .quick-merge-modal)[aria-busy='true']")
     || (shellCreateSaving && document.querySelector("#create-form"))
     || (state.feedbackSubmitting && document.querySelector("#help14-form"))
     || (typeof taskShareCommitBusy !== "undefined" && taskShareCommitBusy && document.querySelector("#task-share-import-confirm"))
