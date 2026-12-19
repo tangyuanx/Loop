@@ -66,10 +66,11 @@ function tombstone(record) {
   return { kind: record.kind, id: record.id, value: null };
 }
 
-function conflictRecord(previous, local, remote) {
+function conflictRecord(previous, local, remote, remoteRevision) {
   const variants = [local, remote].sort((a, b) => digest(a).localeCompare(digest(b)));
   const id = digest({ previous, variants });
-  return { kind: "conflict", id, value: { id, previous, variants } };
+  return { kind: "conflict", id, value: { id, previous, variants,
+    ...(remoteRevision ? { observed: { remote: digest(remote), revision: remoteRevision } } : {}) } };
 }
 
 function preserveLocalNote(local, incoming) {

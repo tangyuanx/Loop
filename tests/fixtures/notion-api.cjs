@@ -8,6 +8,7 @@ function notionFixture({ pageSize = 2 } = {}) {
   const sourceId = randomUUID();
   const pages = new Map();
   const blocks = new Map();
+  const views = new Map();
   const calls = [];
   const authorizations = new Map();
   const timestamp = new Date(Date.UTC(2026, 0, 1));
@@ -28,7 +29,7 @@ function notionFixture({ pageSize = 2 } = {}) {
       next_cursor: next < results.length ? String(next) : null };
   }
   const fixtures = {
-    parentId, otherParentId, pages, blocks, calls, sourceId, databaseId,
+    parentId, otherParentId, pages, blocks, views, calls, sourceId, databaseId,
     setHook(value) { hook = value; },
     update(id, properties) {
       const row = pages.get(id);
@@ -55,7 +56,9 @@ function notionFixture({ pageSize = 2 } = {}) {
         for await (const chunk of req) chunks.push(chunk);
         const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
         const method = req.method;
-        calls.push({ method, route, ...(body.start_cursor ? { cursor: body.start_cursor } : {}) });
+        const cursor = body.start_cursor || url.searchParams.get("start_cursor");
+        const version = req.headers["notion-version"];
+        calls.push({ method, route, ...(cursor ? { cursor } : {}), version });
         const send = (status, value, headers = {}) => res.writeHead(status, { "Content-Type": "application/json", ...headers }).end(JSON.stringify(value));
         const handle = () => {
           if (route === "/oauth/notion/start") {
@@ -73,16 +76,37 @@ function notionFixture({ pageSize = 2 } = {}) {
               workspaceId: "fixture-workspace", workspace: "Sandbox", botId: "fixture-bot", account: "Fixture" }];
           }
           if (!/^Bearer (fixture-token|fixture-refresh)$/.test(req.headers.authorization || "")) return [401, {}];
-          if (req.headers["notion-version"] !== "2025-09-03") return [400, {}];
+          if (route.startsWith("/views")) {
+            if (version !== "2026-12-01") return [400, {}];
+            if (method === "GET" && route === "/views" && url.searchParams.get("database_id") === databaseId) {
+              return [200, paginated([...views.keys()].map(id => ({ object: "view", id })), cursor)];
+            }
+            if (method === "GET" && route.startsWith("/views/")) return [200, views.get(route.slice(7))];
+            if (method === "POST" && route === "/views" && body.database_id === databaseId && body.data_source_id === sourceId) {
+              const view = { ...body, id: randomUUID() };
+              views.set(view.id, view);
+              return [200, view];
+            }
+            return [400, {}];
+          }
+          if (version !== "2025-09-03" && !(version === "2026-12-01" && method === "PATCH" && route === "/data_sources/" + sourceId)) return [400, {}];
           if (route === "/users/me") return [200, { id: "fixture-bot", name: "Fixture", bot: { workspace_name: "Sandbox", workspace_id: "fixture-workspace" } }];
           if (route === "/search") return [200, paginated([...parents].map(([id, name]) => parentPage(id, name)), body.start_cursor)];
           const parent = route.startsWith("/pages/") ? route.slice(7) : "";
           if (method === "GET" && parents.has(parent)) return [200, parentPage(parent, parents.get(parent))];
           if (route === "/databases/" + databaseId && database) return [200, database];
-          if (route === "/data_sources/" + sourceId && database) return [200, { id: sourceId, properties: database.properties }];
+          if (route === "/data_sources/" + sourceId && database) {
+            if (method === "PATCH") {
+              for (const [name, property] of Object.entries(body.properties)) {
+                database.properties[name] = { id: name, type: "rich_text", description: property.description };
+              }
+            }
+            return [200, { id: sourceId, properties: database.properties }];
+          }
           if (route === "/databases" && method === "POST") {
             database = { id: databaseId, parent: body.parent, url: "https://www.notion.so/" + databaseId, data_sources: [{ id: sourceId }],
-              properties: Object.fromEntries(Object.entries(body.initial_data_source.properties).map(([name, v]) => [name, { type: Object.keys(v)[0] }])) };
+              properties: Object.fromEntries(Object.entries(body.initial_data_source.properties)
+                .map(([name, v], index) => [name, { id: "p" + index, type: Object.keys(v)[0] }])) };
             return [200, database];
           }
           if (route === "/data_sources/" + sourceId + "/query") {

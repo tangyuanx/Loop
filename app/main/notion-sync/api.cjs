@@ -38,9 +38,9 @@ function rich(text) {
   return parts;
 }
 
-function createNotionApi(token, { fetch = globalThis.fetch, base = "https://api.notion.com/v1", wait = sleep, spacing = 350, signal } = {}) {
+function createNotionApi(token, { fetch = globalThis.fetch, base = "https://api.notion.com/v1", wait = sleep, spacing = 350, signal, onWait } = {}) {
   let nextRequest = 0;
-  async function request(route, { method = "GET", body, retry = method === "GET" } = {}) {
+  async function request(route, { method = "GET", body, retry = method === "GET", version = VERSION } = {}) {
     for (let attempt = 0; ; attempt++) {
       const delay = nextRequest - Date.now();
       if (delay > 0) await wait(delay, undefined, { signal });
@@ -50,7 +50,7 @@ function createNotionApi(token, { fetch = globalThis.fetch, base = "https://api.
         response = await fetch(base + route, {
           method, redirect: "error", signal: signal
             ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
-          headers: { Authorization: "Bearer " + token, "Notion-Version": VERSION, "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer " + token, "Notion-Version": version, "Content-Type": "application/json" },
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         });
       } catch {
@@ -68,9 +68,14 @@ function createNotionApi(token, { fetch = globalThis.fetch, base = "https://api.
         }
       }
       await response.body?.cancel().catch(() => {});
-      if (response.status === 429 && attempt < 4) {
-        const retryAfter = Number(response.headers.get("Retry-After"));
-        await wait((retryAfter > 0 ? retryAfter * 1000 : 1000 * 2 ** attempt), undefined, { signal });
+      if (response.status === 429) {
+        const header = response.headers.get("Retry-After");
+        const seconds = Number(header);
+        const delay = (seconds > 0 ? seconds * 1000 : Date.parse(header) - Date.now()) || 0;
+        const retryAfterMs = Math.max(delay, 1000 * 2 ** attempt);
+        if (attempt >= 4 || retryAfterMs > 60_000) throw Object.assign(syncError("NOTION_RATE_LIMITED"), { retryAfterMs });
+        onWait?.(Date.now() + retryAfterMs);
+        try { await wait(retryAfterMs, undefined, { signal }); } finally { onWait?.(null); }
         continue;
       }
       if (response.status >= 500 && retry && attempt < 3) {
@@ -85,15 +90,15 @@ function createNotionApi(token, { fetch = globalThis.fetch, base = "https://api.
     }
   }
 
-  async function list(route, body) {
+  async function list(route, body, options) {
     const results = [];
     const cursors = new Set();
     let cursor;
     do {
       const separator = route.includes("?") ? "&" : "?";
       const response = body
-        ? await request(route, { method: "POST", body: { ...body, page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }, retry: true })
-        : await request(route + separator + "page_size=100" + (cursor ? "&start_cursor=" + encodeURIComponent(cursor) : ""));
+        ? await request(route, { ...options, method: "POST", body: { ...body, page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) }, retry: true })
+        : await request(route + separator + "page_size=100" + (cursor ? "&start_cursor=" + encodeURIComponent(cursor) : ""), options);
       if (!Array.isArray(response.results)) throw syncError("NOTION_INVALID_RESPONSE");
       if (response.request_status?.type === "incomplete") throw syncError("NOTION_QUERY_LIMIT");
       results.push(...response.results);

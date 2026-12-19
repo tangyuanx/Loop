@@ -1,5 +1,5 @@
 const desktopNotionSync = window.personalTaskTrack?.notionSync;
-const notionLabels = { disconnected: "未连接", pending: "待同步", syncing: "同步中…", synced: "已同步", error: "同步失败", expired: "授权过期" };
+const notionLabels = { disconnected: "未连接", pending: "待同步", syncing: "同步中", synced: "已同步", error: "同步失败", expired: "需重连" };
 const notionErrors = {
   NOTION_NETWORK: "网络连接失败。待同步更改已保留，可重试。",
   NOTION_UNAUTHORIZED: "请恢复原工作区与目标页面的授权。待同步更改已保留。",
@@ -26,12 +26,21 @@ const notionErrors = {
   NOTION_WORKSPACE_PROTECTED: "工作区处于保护状态。恢复本机写入后可连接 Notion。",
   NOTION_RESTORE_UNAVAILABLE: "Notion 中的恢复记录缺少可读取的原始版本。",
   NOTION_BUSY: "正在处理 Notion 操作，请稍后重试。",
+  NOTION_CONFLICT_STALE: "此记录已有更新。请先同步，再比较最新冲突。",
+  NOTION_RESOLUTION_PENDING: "上一次处理尚未完成。请重试同一版本。",
+  NOTION_VIEW_UNAVAILABLE: "无法自动准备视图。请在 Notion 同步数据库中选择或添加视图。",
+  NOTION_VIEW_NAME_TAKEN: "数据库中已有同名视图。请在 Notion 中检查原视图。",
+  NOTION_VIEW_WAIT: "Notion 尚未确认视图是否创建。请先检查数据库，稍后可重试。",
+  NOTION_VIEW_GROUP_UNAVAILABLE: "已打开任务看板。分组名称列暂不可用，分组 ID 已保留。",
 };
 let notionStatus = { status: "disconnected", preferences: { hours: 12, startup: true, quit: true } };
 let notionActionError = "";
 let notionWorkspacePending = false;
 let notionWorkspaceApplying = false;
 let notionAuthMode = "oauth";
+let notionAnnounced;
+let notionLastResult;
+let notionConflictEntries = [];
 
 function notionMessage(code) {
   return code ? notionErrors[code] || "Notion 操作未完成。更改已保留，请重试。" : "";
@@ -42,7 +51,7 @@ function notionButton(action, label, style = "", disabled = false) {
 }
 
 function notionLabel() {
-  if (notionStatus.status === "pending" && notionStatus.receipt?.pending > 0) return `待同步 ${notionStatus.receipt.pending} 项`;
+  if (notionStatus.status === "pending" && notionStatus.pendingCount > 0) return `待同步 ${notionStatus.pendingCount} 项`;
   return notionLabels[notionStatus.status] || notionLabels.disconnected;
 }
 
@@ -50,15 +59,24 @@ function notionPrimary() {
   const { connection, status, busy, protected: locked } = notionStatus;
   if (!connection) return notionButton("connect", "连接 Notion", "primary", busy || locked);
   if (status === "expired") return notionButton("reconnect", "重新连接", "primary", busy || locked);
+  if (["NOTION_FORBIDDEN", "NOTION_NOT_FOUND"].includes(notionStatus.problem)) return notionButton("open", "打开原页面检查权限", "primary") + notionButton("sync", "重试同步", "", busy || locked);
   return notionButton("sync", status === "error" ? "重试同步" : status === "syncing" ? "同步中…" : "立即同步", "primary", busy || locked);
 }
 
+const notionStamp = value => new Date(value).toLocaleString("zh-CN", { hour12: false });
+
 function notionReceipt() {
-  const { receipt, due } = notionStatus;
-  const stamp = value => new Date(value).toLocaleString("zh-CN", { hour12: false });
-  return `<div class="notion-receipt"><b>上次成功</b><span>${receipt?.at ? esc(stamp(receipt.at)) : "暂无"}</span>
-    ${receipt?.at ? `<span>推送 ${receipt.pushed} 项 · 拉取 ${receipt.pulled} 项</span>` : ""}
-    ${due ? `<span>下次同步 ${esc(stamp(due))}</span>` : ""}</div>`;
+  const { receipt, due, retryAt, waitingUntil, latestAttempt } = notionStatus;
+  const local = dataProtectionMessage || localSaveOutcome === "failed" ? "需要处理"
+    : saveInFlight || pendingPayload ? "保存中" : localSaveOutcome === "saved" ? "已保存" : "就绪";
+  const rows = [["本地保存", local], ["上次成功", receipt?.at
+    ? `${notionStamp(receipt.at)} · 推送 ${receipt.pushed} 项 · 拉取 ${receipt.pulled} 项` : "暂无"]];
+  if (["error", "expired"].includes(latestAttempt?.outcome)) rows.push(["最近失败", notionStamp(latestAttempt.finishedAt)]);
+  if (waitingUntil) rows.push(["限流等待至", notionStamp(waitingUntil)]);
+  else if (retryAt && retryAt > Date.now()) rows.push([due ? "自动重试" : "建议重试时间", notionStamp(retryAt)]);
+  else if (due) rows.push(["下次自动同步", notionStamp(due)]);
+  if (notionWorkspacePending) rows.push(["云端更新", "待应用"]);
+  return `<dl class="notion-receipt">${rows.map(([name, value]) => `<dt>${name}</dt><dd>${esc(value)}</dd>`).join("")}</dl>`;
 }
 
 function notionAccount() {
@@ -79,7 +97,7 @@ function notionAccount() {
   ${connection ? `<div class="srow notion-run-row">${notionReceipt()}${notionPrimary()}</div>` : ""}
   ${!connection && status === "error" && notionStatus.problem === "NOTION_CREDENTIAL_UNREADABLE"
     ? '<div class="srow">' + notionButton("disconnect", "清除旧授权") + '</div>' : ""}
-  ${warning ? `<p class="set-inline-status err" role="status">${esc(warning)}</p>` : ""}`;
+  ${warning ? `<p class="set-inline-status err">${esc(warning)}</p>` : ""}`;
 }
 
 function renderNotionSettings() {
@@ -104,15 +122,19 @@ function renderNotionSettings() {
 function notionFollowup() {
   const actions = [];
   if (notionWorkspacePending) actions.push(notionButton("load", "载入云端更新", "", notionWorkspaceApplying));
-  if (notionStatus.conflictCount > 0) actions.push(notionButton("conflicts", `查看同步冲突（${notionStatus.conflictCount}）`));
+  if (notionStatus.connection) {
+    actions.push(notionButton("history", "同步记录"));
+    actions.push(notionButton("views", "Notion 查看"));
+  }
+  if (notionStatus.hasConflicts) actions.push(notionButton("conflicts", notionStatus.conflictCount ? `同步冲突（${notionStatus.conflictCount}）` : "冲突记录"));
   return actions.length ? `<div class="srow notion-actions">${actions.join("")}</div>` : "";
 }
 
 function renderNotionNavigation() {
   if (!desktopNotionSync) return "";
   return `<div class="notion-nav">
-    <button class="nav-button" type="button" id="notion-side" data-notion-action="side" aria-haspopup="dialog" aria-expanded="false">
-      ${shellIcon("notionCloud")}<span data-notion-side-label>Notion · ${esc(notionLabel())}</span>
+    <button class="nav-button" type="button" id="notion-side" data-notion-action="side" aria-haspopup="dialog" aria-expanded="false" aria-label="Notion 同步 · ${escAttr(notionLabel())}">
+      ${shellIcon("notionCloud")}<span class="notion-brand">Notion</span><span data-notion-side-label>${esc(notionLabels[notionStatus.status])}</span>
     </button>
     <button class="icon-button" type="button" data-notion-action="settings" title="Notion 同步设置" aria-label="Notion 同步设置">${shellIcon("more")}</button>
   </div>`;
@@ -120,7 +142,10 @@ function renderNotionNavigation() {
 
 function refreshNotionSurfaces() {
   const label = document.querySelector("[data-notion-side-label]");
-  if (label) label.textContent = `Notion · ${notionLabel()}`;
+  if (label) {
+    label.textContent = notionLabels[notionStatus.status] || notionLabels.disconnected;
+    label.parentElement.setAttribute("aria-label", `Notion 同步 · ${notionLabel()}`);
+  }
   const account = document.querySelector("[data-notion-account]");
   if (account) updateNotionMarkup(account, notionAccount());
   const followup = document.querySelector("[data-notion-followup]");
@@ -138,6 +163,18 @@ function refreshNotionSurfaces() {
   }
   const popup = document.querySelector("#notion-popover");
   if (popup?.matches(":popover-open")) updateNotionMarkup(popup, notionPopoverContent());
+  const announcement = document.querySelector("#notion-announcement");
+  const result = notionStatus.latestAttempt?.outcome;
+  const event = notionStatus.latestAttempt?.finishedAt;
+  if (announcement && (event || "") !== notionAnnounced) {
+    const manual = notionStatus.latestAttempt?.trigger === "manual";
+    if (notionAnnounced !== undefined && (["error", "expired"].includes(result) && (manual || result !== notionLastResult)
+        || manual && ["synced", "pending"].includes(result))) {
+      announcement.textContent = `Notion 同步${{ expired: "需重连", error: "失败", synced: "完成", pending: "完成，仍有待同步项" }[result]}`;
+    }
+    notionAnnounced = event || "";
+    notionLastResult = result;
+  }
   refreshNotionAuthorization();
 }
 
@@ -152,7 +189,7 @@ function updateNotionMarkup(host, html) {
 function notionPopoverContent() {
   const issue = notionMessage(notionActionError || notionStatus.problem);
   return `<b>Notion 同步</b><span>${esc(notionLabel())}</span>${notionReceipt()}
-    ${issue ? `<p class="set-inline-status err" role="status">${esc(issue)}</p>` : ""}
+    ${issue ? `<p class="set-inline-status err">${esc(issue)}</p>` : ""}
     <div class="notion-actions">${notionPrimary()}${notionButton("settings", "同步设置")}</div>${notionFollowup()}`;
 }
 
@@ -250,8 +287,9 @@ function refreshNotionAuthorization() {
     <section class="notion-preview" aria-labelledby="notion-preview-title" data-notion-preview="${escAttr(preview.id)}">
       <h3 id="notion-preview-title" tabindex="-1">首次同步预览</h3>
       <dl><dt>工作区</dt><dd>${esc(preview.workspace || "Notion")}</dd>
-        <dt>目标父页面</dt><dd>${esc(preview.parent.title)}</dd>
-        <dt>预计上传</dt><dd>${preview.uploads} 项</dd></dl>
+        <dt>目标父页面</dt><dd>${esc(preview.parent.title)} <small>· ${esc(preview.parent.id.slice(-8))}</small>
+          ${preview.parent.ancestorId ? `<small>上级页面 · ${esc(preview.parent.ancestorTitle || preview.parent.ancestorId.slice(-8))}</small>` : ""}</dd>
+        <dt>预计上传</dt><dd>${preview.uploads} 项 <small>任务 ${preview.breakdown.tasks} · 笔记 ${preview.breakdown.notes} · 其他 ${preview.breakdown.other}</small></dd></dl>
       <p>同步任务与处理树、分组、节点状态、历史、回收站、知识笔记及原始 Markdown。</p>
       <p>本机附件文件和绑定路径留在本机。Markdown 中的链接会随正文同步，其他设备可能无法打开本机链接。</p>
     </section>` : content;
@@ -311,18 +349,118 @@ async function applyNotionWorkspace() {
   }
 }
 
-function openNotionConflicts(entries) {
+const notionAttemptLabels = { manual: "手动同步", timer: "定时同步", startup: "启动同步", quit: "退出同步",
+  retry: "自动重试", binding: "首次同步", reconnect: "重连同步", resolution: "处理冲突" };
+const notionAttemptResults = { synced: "成功", pending: "完成，仍有待同步项", error: "失败", expired: "需重连", interrupted: "已中断" };
+
+function notionDialogFocus(action) {
+  const available = document.querySelector(`[data-notion-followup] [data-notion-action="${action}"]`);
+  return available ? `[data-notion-followup] [data-notion-action="${action}"]` : "#notion-side";
+}
+
+function openNotionHistory(entries) {
+  document.querySelector("#notion-popover")?.hidePopover();
+  const rows = entries.map(entry => {
+    const counts = ["pushed", "pulled", "pending"].some(field => entry[field] !== null)
+      ? `<span>推送 ${entry.pushed ?? "—"} · 拉取 ${entry.pulled ?? "—"} · 待同步 ${entry.pending ?? "—"}</span>` : "";
+    const locate = entry.record?.kind === "task" && /^[a-f0-9]{64}$/.test(entry.record.key)
+      ? `<button class="set-btn" type="button" data-notion-action="locate" data-notion-key="${entry.record.key}">定位任务</button>` : "";
+    return `<li><div><b>${esc(notionAttemptLabels[entry.trigger] || "同步")}</b><span>${esc(notionAttemptResults[entry.outcome] || "")}</span></div>
+      <time datetime="${escAttr(entry.finishedAt)}">${esc(notionStamp(entry.finishedAt))}</time>${counts}
+      ${entry.code ? `<span>${esc(notionMessage(entry.code))}</span>` : ""}${locate}</li>`;
+  });
+  shellKnowledgeDialog("Notion 同步记录", `<div class="notion-dialog-content">
+    ${rows.length ? `<ol class="notion-attempts">${rows.join("")}</ol>` : "<p>暂无同步记录。</p>"}
+    <p class="set-inline-status err" data-notion-dialog-status role="status"></p></div>`,
+  '<button class="button" type="button" data-action="close-dialog">关闭</button>', 530, notionDialogFocus("history"));
+}
+
+function openNotionViews() {
+  document.querySelector("#notion-popover")?.hidePopover();
+  shellKnowledgeDialog("在 Notion 中查看", `<div class="notion-dialog-content">
+    <div class="notion-actions">${notionButton("view-tasks", "任务看板")}${notionButton("view-notes", "知识笔记")}${notionButton("open-database", "打开同步数据库")}</div>
+    <p>也可在数据库中新建看板，筛选 Type 为 task 并按 Status 分组。知识笔记使用表格视图，筛选 Type 为 note。两个视图均可排除 Deleted。</p>
+    <p class="set-inline-status" data-notion-dialog-status role="status"></p></div>`,
+  '<button class="button" type="button" data-action="close-dialog">关闭</button>', 490, notionDialogFocus("views"));
+}
+
+const notionConflictFields = [
+  ["title", "标题"], ["status", "状态"], ["priority", "优先级"], ["groupId", "分组 ID"], ["deadlineAt", "截止时间"],
+  ["description", "描述"], ["hypothesis", "假设"], ["conclusion", "结论"], ["notes", "正文"], ["knowledgeNoteIds", "知识笔记关联"],
+];
+
+function notionFieldText(value, field) {
+  if (Array.isArray(value)) return value.map(id => field === "knowledgeNoteIds" ? knowledgeFindDocument(id)?.title || id : id).join(" · ") || "空";
+  if (value === undefined || value === null || value === "") return "空";
+  const labels = { active: "进行中", done: "已完成", high: "高", medium: "中", low: "低" };
+  return ["status", "priority"].includes(field) ? labels[value] || String(value) : String(value);
+}
+
+function openNotionConflicts(entries, expanded = "") {
+  document.querySelector("#notion-popover")?.hidePopover();
+  notionConflictEntries = entries;
   const lines = entries.map(conflict => {
     const variants = conflict.value?.variants || [];
-    const caption = variants.find(item => item.value?.title)?.value.title || variants[0]?.kind || "记录";
-    return `<details class="notion-conflict"><summary>${esc(caption)}</summary><pre>${esc(JSON.stringify(conflict.value, null, 2))}</pre></details>`;
+    if (variants.length !== 2) return "";
+    const caption = variants.find(item => item.value?.title)?.value.title || variants[0].kind;
+    const resolved = conflict.value.resolution;
+    const comparison = ["task", "note"].includes(variants[0].kind) ? notionConflictFields.filter(([field]) =>
+      JSON.stringify(variants[0].value?.[field]) !== JSON.stringify(variants[1].value?.[field])) : [];
+    const fields = comparison.map(([field, label]) => `<tr><th scope="row">${label}</th>${variants.map(item =>
+      `<td><pre>${item.value ? esc(notionFieldText(item.value[field], field)) : "记录已删除"}</pre></td>`).join("")}</tr>`).join("");
+    const options = variants.map((item, index) =>
+      `<label><input type="radio" name="notion-choice-${escAttr(conflict.id)}" value="${index}"> 版本${index === 0 ? "一" : "二"}${item.value ? "" : "（删除记录）"}</label>`).join("");
+    return `<details class="notion-conflict" data-notion-conflict="${escAttr(conflict.id)}" ${expanded === conflict.id ? "open" : ""}>
+      <summary>${esc(caption)} · ${resolved ? "已处理" : "待处理"}</summary>
+      ${resolved ? `<p>${[0, 1].includes(resolved.choice) ? `已保留版本${resolved.choice === 0 ? "一" : "二"} · ` : ""}已处理于 ${esc(notionStamp(resolved.at))}，两份版本仍可查看。</p>` : ""}
+      ${fields ? `<table class="notion-conflict-fields"><thead><tr><th>字段</th><th>版本一</th><th>版本二</th></tr></thead><tbody>${fields}</tbody></table>`
+        : "<p>该记录按完整版本比较。可打开原始记录查看差异。</p>"}
+      <details data-notion-raw><summary>查看两个原始版本与基线</summary><pre></pre></details>
+      ${!resolved ? `<fieldset><legend>选择要同步的版本</legend>${options}</fieldset>
+        ${notionButton("resolve", "保留并同步所选版本", "primary", true)}` : ""}
+    </details>`;
   });
-  shellKnowledgeDialog("Notion 同步冲突", `<div class="notion-conflicts"><p>每条冲突保留两个完整版本和共同的基线。</p>${lines.join("")}</div>`,
-    '<button class="set-btn" type="button" data-action="close-dialog">关闭</button>', 640, '[data-notion-action="conflicts"]');
+  shellKnowledgeDialog("Notion 同步冲突",
+    `<div class="notion-dialog-content">${lines.join("") || "<p>暂无冲突。</p>"}
+      <p class="set-inline-status err" data-notion-dialog-status role="status"></p></div>`,
+    notionButton("refresh-conflicts", "同步并刷新") + '<button class="button" type="button" data-action="close-dialog">关闭</button>',
+    650, notionDialogFocus("conflicts"));
+  if (expanded) document.querySelector(`[data-notion-conflict="${CSS.escape(expanded)}"] > summary`)?.focus({ preventScroll: true });
+}
+
+async function runNotionDialogAction(button, action, payload, requiresSave = false) {
+  const dialog = button.closest("[role='dialog']");
+  if (!dialog || dialog.getAttribute("aria-busy") === "true") return null;
+  dialog.setAttribute("aria-busy", "true");
+  button.disabled = true;
+  try {
+    const status = dialog.querySelector("[data-notion-dialog-status]");
+    if (requiresSave && !await flushSave()) {
+      if (status) status.textContent = "本地更改尚未保存。请重试保存后继续。";
+      return null;
+    }
+    const result = await notionCommand(action, payload);
+    if (status) status.textContent = notionMessage(result.actionError || (result.status === "error" ? result.problem : ""));
+    return result;
+  } finally {
+    dialog.removeAttribute("aria-busy");
+    button.disabled = false;
+  }
 }
 
 function bindNotionUI() {
   if (!desktopNotionSync) return;
+  const announcement = document.createElement("div");
+  announcement.id = "notion-announcement";
+  announcement.setAttribute("role", "status");
+  announcement.setAttribute("aria-live", "polite");
+  document.body.append(announcement);
+  document.addEventListener("toggle", event => {
+    const details = event.target;
+    if (!details.matches?.("[data-notion-raw][open]")) return;
+    const record = notionConflictEntries.find(item => item.id === details.closest("[data-notion-conflict]")?.dataset.notionConflict);
+    if (record) details.querySelector("pre").textContent = JSON.stringify(record.value, null, 2);
+  }, true);
   document.addEventListener("click", async event => {
     const button = event.target.closest?.("[data-notion-action]");
     if (!button || button.disabled) return;
@@ -352,6 +490,36 @@ function bindNotionUI() {
     } else if (action === "conflicts") {
       const result = await notionCommand("conflicts");
       if (result.conflicts) openNotionConflicts(result.conflicts);
+    } else if (action === "history") {
+      const result = await notionCommand("history");
+      if (result.attempts) openNotionHistory(result.attempts);
+    } else if (action === "views") openNotionViews();
+    else if (action === "view-tasks" || action === "view-notes") await runNotionDialogAction(button, "view", { mode: action.slice(5) });
+    else if (action === "open-database") await runNotionDialogAction(button, "openDatabase");
+    else if (action === "locate") {
+      const result = await runNotionDialogAction(button, "locate", { key: button.dataset.notionKey });
+      if (result?.taskId) {
+        shellCloseOverlay();
+        openTaskFromGlobalList(result.taskId);
+      } else if (result) button.closest("[role='dialog']").querySelector("[data-notion-dialog-status]").textContent = "本机没有可定位的这项任务。";
+    } else if (action === "resolve") {
+      const surface = button.closest("[data-notion-conflict]");
+      const conflict = notionConflictEntries.find(record => record.id === surface.dataset.notionConflict);
+      const selection = surface.querySelector("input:checked");
+      if (!conflict || !selection) return;
+      const result = await runNotionDialogAction(button, "resolve", { id: conflict.id, version: conflict.version, choice: Number(selection.value) }, true);
+      if (result?.resolution) {
+        await applyNotionWorkspace();
+        const refreshed = await notionCommand("conflicts");
+        if (refreshed.conflicts) openNotionConflicts(refreshed.conflicts, conflict.id);
+      }
+    } else if (action === "refresh-conflicts") {
+      const result = await runNotionDialogAction(button, "sync", undefined, true);
+      if (result && !result.actionError && ["synced", "pending"].includes(result.status)) {
+        await applyNotionWorkspace();
+        const refreshed = await notionCommand("conflicts");
+        if (refreshed.conflicts) openNotionConflicts(refreshed.conflicts);
+      }
     } else if (action === "sync") {
       if (await flushSave()) {
         await notionCommand("sync");
@@ -363,6 +531,8 @@ function bindNotionUI() {
   document.addEventListener("change", event => {
     if (event.target.id === "notion-sync-hours") void notionCommand("preferences", { hours: Number(event.target.value) });
     if (event.target.id === "notion-parent-picker") document.querySelector("#notion-parent").value = event.target.value;
+    const conflict = event.target.closest?.("[data-notion-conflict]");
+    if (conflict && event.target.matches("input[type='radio']")) conflict.querySelector("[data-notion-action='resolve']").disabled = false;
   });
   document.addEventListener("submit", async event => {
     const form = event.target.closest?.("[data-notion-dialog]");

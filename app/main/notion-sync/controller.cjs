@@ -8,6 +8,9 @@ const { createRemote, keyFor } = require("./remote.cjs");
 const { collect, digest } = require("./model.cjs");
 const { synchronize } = require("./engine.cjs");
 const { createVault, readJson, writeJson, syncError } = require("./persistence.cjs");
+const { createAttemptLog } = require("./attempts.cjs");
+const { resolveConflict } = require("./resolution.cjs");
+const { openNotionView } = require("./views.cjs");
 
 const intervals = [0, 1, 6, 12, 24];
 const defaults = { hours: 12, startup: true, quit: true };
@@ -20,7 +23,20 @@ function normalizePreferences(value) {
 
 function pageSummary(result) {
   const name = Object.values(result.properties || {}).find(property => property.type === "title");
-  return { id: result.id, title: title(name?.title) || "未命名页面" };
+  return { id: result.id, title: title(name?.title) || "未命名页面",
+    ancestorId: pageId(result.parent?.page_id || result.parent?.database_id) || undefined };
+}
+
+function countPending(data, ledger) {
+  const keys = new Set();
+  const pending = new Set(Object.values(ledger?.resolutions || {}).map(resolution => resolution.key));
+  for (const record of collect(data).values()) {
+    const key = keyFor(record);
+    keys.add(key);
+    if (ledger?.entries?.[key]?.localHash !== digest(record)) pending.add(key);
+  }
+  for (const [key, item] of Object.entries(ledger?.entries || {})) if (item.localHash && !keys.has(key)) pending.add(key);
+  return pending.size;
 }
 
 function createNotionController({
@@ -30,6 +46,7 @@ function createNotionController({
   const vault = createVault(directory, safeStorage);
   const oauth = createOAuth(oauthOrigin, { fetch: apiOptions.fetch, openExternal });
   const preferencesPath = path.join(directory, "preferences.json");
+  const attempts = createAttemptLog(directory);
   let preferences = defaults;
   let connection = null;
   let credentialNeedsPersist = false;
@@ -41,20 +58,29 @@ function createNotionController({
   let running = null;
   let timer;
   let due = null;
+  let retryAt = null;
+  let waitingUntil = null;
+  let pendingCount = null;
+  let stageLedger;
+  let countTimer;
+  let countGeneration = 0;
+  let latestAttempt = null;
   let retry = 0;
   let status = "disconnected";
   let problem = "";
   let receipt = null;
   let conflictCount = 0;
+  let hasConflicts = false;
   let started = false;
   let quitting = false;
   let changing = false;
 
   function ledgerPath(parent = connection.parent.id) { return path.join(directory, parent, "ledger.json"); }
   function conflictsPath(parent = connection?.parent.id) { return path.join(directory, parent || "local", "conflicts"); }
-  function api(credential, signal) { return createNotionApi(credential.accessToken, { ...apiOptions, signal }); }
+  function api(credential, signal, onWait) { return createNotionApi(credential.accessToken, { ...apiOptions, signal, onWait }); }
   function snapshot() {
-    return { preferences, status, problem, receipt, due, conflictCount, busy: changing || Boolean(running),
+    return { preferences, status, problem, receipt, due, retryAt, waitingUntil, pendingCount, latestAttempt, conflictCount, hasConflicts,
+      busy: changing || Boolean(running),
       encryption: vault.available(), oauth: Boolean(oauthOrigin), protected: !canWrite(),
       authorization: draft ? { method: draft.method, workspace: draft.workspace, pages: draft.pages } : null,
       preview: proposal?.public || null,
@@ -75,15 +101,18 @@ function createNotionController({
     offTimer(timer);
     timer = undefined;
     if (!started || quitting || !preferences.hours || !connection || !canWrite() || status === "expired") due = null;
-    else if (status === "error" && transient.has(problem) && retry > 0) {
-      due = now() + Math.min(60_000 * 2 ** (retry - 1), 30 * 60_000);
+    else if (status === "error" && transient.has(problem) && retryAt !== null) {
+      due = retryAt;
     } else {
       const steady = preferences.hours * 60 * 60_000;
       due = Math.max(now() + 1000, (Date.parse(receipt?.at) || now()) + steady);
       if (status === "error" || status === "syncing") due = Math.max(due, now() + steady);
     }
     if (due !== null) {
-      timer = onTimer(() => void run("timer"), Math.max(0, due - now()));
+      timer = onTimer(() => {
+        if (due > now()) schedule();
+        else void run(retryAt === due ? "retry" : "timer");
+      }, Math.max(0, Math.min(2 ** 31 - 1, due - now())));
       timer?.unref?.();
     }
     emit();
@@ -106,9 +135,14 @@ function createNotionController({
   }
 
   async function preserveConflict(record) {
+    if (!/^[a-f0-9]{64}$/.test(record?.id || "") || record.kind !== "conflict" || !record.value) return;
     const file = path.join(conflictsPath(), record.id + ".json");
+    const previous = await readJson(file, null);
+    if (previous && (!record.value.resolution || digest(previous) === digest(record))) return;
     await writeJson(file, record);
-    conflictCount = (await listConflicts()).length;
+    hasConflicts = true;
+    if (!previous && !record.value.resolution) conflictCount++;
+    if (previous && !previous.value?.resolution && record.value.resolution) conflictCount = Math.max(0, conflictCount - 1);
   }
 
   async function init() {
@@ -118,14 +152,22 @@ function createNotionController({
       if (connection && !pageId(connection.parent?.id)) throw syncError("NOTION_CREDENTIAL_UNREADABLE");
       if (connection) {
         const ledger = await readJson(ledgerPath(), {});
+        stageLedger = ledger;
         receipt = ledger.receipt || null;
-        const data = collect(await store.read());
-        const pending = [...data.values()].filter(record => ledger.entries?.[keyFor(record)]?.localHash !== digest(record)).length
-          + Object.values(ledger.entries || {}).filter(entry => entry.localHash && entry.base && !data.has(entry.base.kind + ":" + entry.base.id)).length;
-        status = receipt && !pending ? "synced" : "pending";
-        if (receipt) receipt = { ...receipt, pending };
+        pendingCount = countPending(await store.read(), ledger);
+        status = receipt && !pendingCount ? "synced" : "pending";
+        if (receipt) receipt = { ...receipt, pending: pendingCount };
+        latestAttempt = (await attempts.read(connection.parent.id).catch(() => []))[0] || null;
+        if (["error", "expired"].includes(latestAttempt?.outcome)) {
+          status = latestAttempt.outcome;
+          problem = latestAttempt.code;
+          retryAt = latestAttempt.retryAt;
+          retry = retryAt ? 1 : 0;
+        }
       }
-      conflictCount = (await listConflicts()).length;
+      const conflicts = await listConflicts();
+      hasConflicts = conflicts.length > 0;
+      conflictCount = conflicts.filter(record => !record.value.resolution).length;
     } catch (error) {
       connection = null;
       connectionReadError = commandError(error);
@@ -138,7 +180,9 @@ function createNotionController({
     if (!id) throw syncError("NOTION_PAGE_INVALID");
     const target = await api(credential, signal).request("/pages/" + id);
     if (target.object !== "page" || target.in_trash || target.archived || target.id !== id) throw syncError("NOTION_PAGE_INVALID");
-    return pageSummary(target);
+    const summary = pageSummary(target);
+    const ancestorTitle = credential.pages?.find(page => page.id === summary.ancestorId)?.title;
+    return ancestorTitle ? { ...summary, ancestorTitle } : summary;
   }
 
   async function refresh(current, signal) {
@@ -155,12 +199,16 @@ function createNotionController({
 
   async function run(source = "manual") {
     if (running) return running.promise;
-    if (!connection || !canWrite() || changing || (source !== "manual" && !preferences.hours)
+    if (!connection || !canWrite() || changing || (!["manual", "binding", "reconnect"].includes(source) && !preferences.hours)
         || status === "expired" || (quitting && source !== "quit")) return snapshot();
+    if (retryAt > now() && (problem === "NOTION_RATE_LIMITED" || source !== "manual")) { schedule(); return snapshot(); }
     offTimer(timer);
     due = null;
+    retryAt = null;
     const abort = new AbortController();
     const job = { abort, source };
+    const attempt = { trigger: source, startedAt: new Date(now()).toISOString() };
+    const parent = connection.parent.id;
     running = job;
     setStatus("syncing");
     job.promise = (async () => {
@@ -171,6 +219,7 @@ function createNotionController({
         }
         const file = ledgerPath();
         const ledger = await readJson(file, { version: 1 });
+        stageLedger = ledger;
         if (ledger.version !== 1) throw syncError("NOTION_STORAGE_INVALID");
         const execute = () => synchronize({
           read: store.read,
@@ -179,8 +228,9 @@ function createNotionController({
             if (next) abort.signal.throwIfAborted();
             return next;
           }, onPull),
-          normalize, remote: createRemote(api(connection, abort.signal)), parent: connection.parent.id,
+          normalize, remote: createRemote(api(connection, abort.signal, until => { waitingUntil = until; emit(); })), parent,
           ledger, persist: () => writeJson(file, ledger), preserveConflict, listConflicts, signal: abort.signal, canWrite,
+          progress: (current, record) => Object.assign(attempt, current, { record }),
         });
         try {
           receipt = await execute();
@@ -190,13 +240,24 @@ function createNotionController({
           receipt = await execute();
         }
         retry = 0;
+        pendingCount = receipt.pending;
         setStatus(receipt.pending ? "pending" : "synced");
       } catch (error) {
         const code = abort.signal.aborted ? "NOTION_INTERRUPTED" : commandError(error);
+        attempt.code = code;
         retry = transient.has(code) ? retry + 1 : 0;
-        setStatus(["NOTION_UNAUTHORIZED", "NOTION_FORBIDDEN"].includes(code) ? "expired" : code === "NOTION_INTERRUPTED" ? "pending" : "error",
+        retryAt = retry ? now() + Math.max(error.retryAfterMs || 0, Math.min(60_000 * 2 ** (retry - 1), 30 * 60_000)) : null;
+        const current = await store.read().catch(() => null);
+        pendingCount = current ? countPending(current, stageLedger) : null;
+        setStatus(code === "NOTION_UNAUTHORIZED" ? "expired" : code === "NOTION_INTERRUPTED" ? "pending" : "error",
           code === "NOTION_INTERRUPTED" ? "" : code);
       } finally {
+        waitingUntil = null;
+        attempt.outcome = attempt.code === "NOTION_INTERRUPTED" ? "interrupted" : status;
+        attempt.finishedAt = new Date(now()).toISOString();
+        attempt.pending = pendingCount;
+        attempt.retryAt = retryAt;
+        latestAttempt = await attempts.append(parent, attempt).catch(() => attempt);
         running = null;
         schedule();
       }
@@ -215,16 +276,17 @@ function createNotionController({
     emit();
     try {
       await fn();
-      problem = "";
     } finally {
       changing = false;
-      emit();
+      if (!running && due !== null && due <= now()) schedule();
+      else emit();
     }
   }
 
   async function beginOAuth() {
     return transaction(async () => {
       await vault.requireEncryption();
+      if (!connection) problem = "";
       cancelAuthorization();
       const abort = new AbortController();
       authorizing = abort;
@@ -280,9 +342,14 @@ function createNotionController({
     const recordKeys = new Set(records.map(keyFor));
     const pendingDeletes = Object.entries(ledger.entries || {}).filter(([key, entry]) => entry.localHash && !recordKeys.has(key));
     const pendingConflicts = conflicts.filter(record => !ledger.entries?.[keyFor(record)]?.base?.value);
+    const taskCount = pendingEntries.filter(record => record.kind === "task").length
+      + pendingDeletes.filter(([, entry]) => entry.base?.kind === "task").length;
+    const noteCount = pendingEntries.filter(record => record.kind === "note").length
+      + pendingDeletes.filter(([, entry]) => entry.base?.kind === "note").length;
+    const uploads = pendingEntries.length + pendingDeletes.length + pendingConflicts.length;
     return {
       public: { id: randomUUID(), method: credential.method, workspace: credential.workspace, parent: target,
-        uploads: pendingEntries.length + pendingDeletes.length + pendingConflicts.length },
+        uploads, breakdown: { tasks: taskCount, notes: noteCount, other: uploads - taskCount - noteCount } },
       fingerprint: digest({ pendingEntries, pendingDeletes, pendingConflicts }),
       expires: now() + 10 * 60_000, credential,
     };
@@ -295,10 +362,14 @@ function createNotionController({
     const next = { ...authorized, parent: target };
     await vault.write(next);
     connection = next;
+    stageLedger = ledger;
     credentialNeedsPersist = false;
     connectionReadError = "";
     receipt = ledger.receipt || null;
-    conflictCount = conflicts.length;
+    latestAttempt = (await attempts.read(target.id).catch(() => []))[0] || null;
+    pendingCount = null;
+    hasConflicts = conflicts.length > 0;
+    conflictCount = conflicts.filter(record => !record.value.resolution).length;
     cancelAuthorization();
     setStatus("pending");
   }
@@ -335,12 +406,12 @@ function createNotionController({
         proposal = next;
       }
     });
-    if (reconnect) startBindingSync();
+    if (reconnect) startBindingSync("reconnect");
   }
 
-  function startBindingSync() {
+  function startBindingSync(source = "binding") {
     schedule();
-    void run("manual");
+    void run(source);
   }
 
   async function confirmBinding(id) {
@@ -353,7 +424,7 @@ function createNotionController({
       const target = await verifyParent(confirmed.credential, confirmed.public.parent.id);
       const fresh = await bindingPreview(confirmed.credential, target);
       if (proposal !== confirmed) throw syncError("NOTION_PREVIEW_EXPIRED");
-      if (confirmed.fingerprint !== fresh.fingerprint || target.title !== confirmed.public.parent.title) {
+      if (confirmed.fingerprint !== fresh.fingerprint || digest(target) !== digest(confirmed.public.parent)) {
         proposal = fresh;
         changed = true;
         return;
@@ -364,6 +435,24 @@ function createNotionController({
     startBindingSync();
   }
 
+  async function currentCloudAction(operation) {
+    let result;
+    await transaction(async () => {
+      if (!connection) throw syncError("NOTION_REQUEST_INVALID");
+      const file = ledgerPath();
+      const ledger = await readJson(file, { version: 1 });
+      // Cloud actions use the synced database, never create one from a preview.
+      if (!pageId(ledger.databaseId)) throw syncError("NOTION_VIEW_UNAVAILABLE");
+      const client = api(connection);
+      const remote = createRemote(client);
+      const persist = () => writeJson(file, ledger);
+      const source = await remote.database(connection.parent.id, ledger, persist);
+      stageLedger = ledger;
+      result = await operation({ api: client, remote, ledger, source, persist });
+    });
+    return result;
+  }
+
   return {
     init, snapshot, run,
     start: () => {
@@ -372,14 +461,30 @@ function createNotionController({
       schedule();
       if (preferences.startup) void run("startup");
     },
-    markDirty: (before, after) => {
-      if (!connection || status !== "synced") return;
-      if (digest([...collect(before)]) !== digest([...collect(after)])) setStatus("pending");
+    markDirty: () => {
+      if (!connection) return;
+      const generation = ++countGeneration;
+      const wasKnown = pendingCount !== null;
+      pendingCount = null;
+      if (status === "synced") setStatus("pending");
+      else if (wasKnown) emit();
+      clearTimeout(countTimer);
+      countTimer = setTimeout(async () => {
+        if (generation !== countGeneration || !connection || running) return;
+        const data = await store.read().catch(() => undefined);
+        if (generation !== countGeneration || !data || !connection || running) return;
+        pendingCount = countPending(data, stageLedger);
+        if (status === "pending" && !pendingCount && receipt) setStatus("synced");
+        else if (status === "synced" && pendingCount) setStatus("pending");
+        else emit();
+      }, 900);
+      countTimer.unref?.();
     },
     preserveConflict,
     async beforeQuit() {
       quitting = true;
       offTimer(timer);
+      clearTimeout(countTimer);
       authorizing?.abort();
       if (!preferences.hours || !preferences.quit || !canWrite()) {
         running?.abort.abort();
@@ -420,6 +525,13 @@ function createNotionController({
             connectionReadError = "";
             cancelAuthorization();
             receipt = null;
+            stageLedger = undefined;
+            latestAttempt = null;
+            pendingCount = null;
+            conflictCount = 0;
+            hasConflicts = false;
+            retryAt = null;
+            countGeneration++;
             retry = 0;
             setStatus("disconnected");
           });
@@ -429,7 +541,29 @@ function createNotionController({
             const id = pageId(connection.parent.id);
             if (id) await openExternal("https://www.notion.so/" + id.replaceAll("-", ""));
           }
-        } else if (action === "conflicts") return { conflicts: await listConflicts() };
+        } else if (action === "view") {
+          const result = await currentCloudAction(options => openNotionView({ mode: payload?.mode, ...options, openExternal }));
+          return { ...snapshot(), actionError: result.warning };
+        } else if (action === "openDatabase") {
+          const ledger = connection ? await readJson(ledgerPath(), {}) : {};
+          const id = pageId(ledger.databaseId);
+          if (id) await openExternal("https://www.notion.so/" + id.replaceAll("-", ""));
+          else throw syncError("NOTION_VIEW_UNAVAILABLE");
+        } else if (action === "resolve") {
+          if (!/^[a-f0-9]{64}$/.test(payload?.id || "") || ![0, 1].includes(payload?.choice)) throw syncError("NOTION_REQUEST_INVALID");
+          const result = await currentCloudAction(async options => {
+            const conflict = await readJson(path.join(conflictsPath(), payload.id + ".json"), null);
+            return resolveConflict({ ...options, conflict, choice: payload.choice, version: payload.version,
+              store, normalize, preserveConflict, onPull, now });
+          });
+          pendingCount = countPending(await store.read(), stageLedger);
+          emit();
+          return { ...snapshot(), resolution: result };
+        } else if (action === "history") return { attempts: connection ? await attempts.read(connection.parent.id) : [] };
+        else if (action === "locate") {
+          const found = [...collect(await store.read()).values()].find(record => record.kind === "task" && keyFor(record) === payload?.key);
+          return { taskId: found?.id || null };
+        } else if (action === "conflicts") return { conflicts: (await listConflicts()).map(record => ({ ...record, version: digest(record.value) })) };
         else throw syncError("NOTION_REQUEST_INVALID");
         return snapshot();
       } catch (error) {

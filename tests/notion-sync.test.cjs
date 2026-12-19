@@ -11,6 +11,9 @@ const { synchronize } = require("../app/main/notion-sync/engine.cjs");
 const { createVault, writeJson } = require("../app/main/notion-sync/persistence.cjs");
 const { collect, digest, portableRecord } = require("../app/main/notion-sync/model.cjs");
 const { createNotionController } = require("../app/main/notion-sync/controller.cjs");
+const { createAttemptLog } = require("../app/main/notion-sync/attempts.cjs");
+const { resolveConflict } = require("../app/main/notion-sync/resolution.cjs");
+const { openNotionView } = require("../app/main/notion-sync/views.cjs");
 const { normalizeTaskData } = require("../app/main/storage.cjs");
 const { taskShareStore } = require("../app/main/task-share-store.cjs");
 const { createServer } = require("../services/notion-oauth/server.cjs");
@@ -41,18 +44,25 @@ function session(initial, remote, parent) {
   const conflicts = new Map();
   let beforeApply;
   let postApplyError;
+  const persist = async () => { durable = structuredClone(ledger); };
+  const preserveConflict = async conflict => { conflicts.set(conflict.id, conflict); };
+  const apply = async fn => {
+    await beforeApply?.();
+    const next = await fn(data);
+    if (next) data = next;
+    if (postApplyError && next) throw postApplyError;
+  };
   const sync = () => synchronize({
-    read: async () => data, normalize: normalizeTaskData,
-    apply: async fn => {
-      await beforeApply?.();
-      const next = await fn(data);
-      if (next) data = next;
-      if (postApplyError && next) throw postApplyError;
-    }, remote, parent, ledger, persist: async () => { durable = structuredClone(ledger); },
-    preserveConflict: async conflict => { conflicts.set(conflict.id, conflict); },
+    read: async () => data, normalize: normalizeTaskData, apply, remote, parent, ledger, persist, preserveConflict,
     listConflicts: async () => [...conflicts.values()],
   });
   return { get data() { return data; }, get ledger() { return ledger; }, conflicts, sync,
+    async resolve(conflict, choice) {
+      const source = await remote.database(parent, ledger, persist);
+      return resolveConflict({ conflict, choice, version: digest(conflict.value), ledger, remote, source,
+        store: { read: async () => data, applyCloud: apply }, normalize: normalizeTaskData,
+        persist, preserveConflict, now: Date.now });
+    },
     edit: fn => { data = normalizeTaskData(fn(data)); },
     beforeApply: fn => { beforeApply = fn; },
     postApplyError: error => { postApplyError = error; },
@@ -243,6 +253,127 @@ test("retains Notion edits made inside the final write window and detects diverg
     conflict.value.variants.map(item => item.value.title).sort().join() === "A edits concurrently,B edits concurrently"));
 });
 
+test("conflict resolution survives an interrupted audit, keeps both versions and imports the audit on a second client", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("a", { notes: "base" })] }, remote, fixture.parentId);
+  const b = session({}, remote, fixture.parentId);
+  await a.sync();
+  await b.sync();
+  const row = rowFor(fixture, a.data, "task:a");
+  a.edit(data => ({ ...data, tasks: [task("a", { notes: "A keeps this body" })] }));
+  fixture.update(row.id, { Markdown: rich("Notion alternative") });
+  await a.sync();
+  const [conflict] = a.conflicts.values();
+  const choice = conflict.value.variants.findIndex(item => item.value.notes === "A keeps this body");
+  const audit = [...fixture.pages.values()].find(page => page.properties.Type?.select?.name === "conflict");
+  fixture.setHook(({ route, method, handle }) => {
+    if (method === "PATCH" && route === "/pages/" + audit.id) {
+      fixture.setHook(null);
+      handle();
+      return "drop";
+    }
+    return handle();
+  });
+  await assert.rejects(() => a.resolve(conflict, choice), { code: "NOTION_NETWORK" });
+  assert.equal(a.conflicts.get(conflict.id).value.resolution, undefined);
+  a.restart();
+  const receipt = await a.resolve(conflict, choice);
+  assert.equal(receipt.selected, digest(conflict.value.variants[choice]));
+  assert.deepEqual(a.ledger.resolutions, {});
+  await b.sync();
+  assert.equal(b.data.tasks[0].notes, "A keeps this body");
+  assert.deepEqual(b.conflicts.get(conflict.id).value.variants, conflict.value.variants);
+  assert.deepEqual(b.conflicts.get(conflict.id).value.resolution, receipt);
+  assert.deepEqual(await a.resolve(a.conflicts.get(conflict.id), choice), receipt);
+  assert.equal([...fixture.pages.values()].filter(page => page.properties.Type?.select?.name === "conflict").length, 1);
+});
+
+test("conflict resolution refuses a stale record and a subsequent sync preserves both newer edits", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const local = session({ tasks: [task("a", { notes: "base" })] }, remote, fixture.parentId);
+  await local.sync();
+  const row = rowFor(fixture, local.data, "task:a");
+  local.edit(data => ({ ...data, tasks: [task("a", { notes: "local first" })] }));
+  fixture.update(row.id, { Markdown: rich("remote first") });
+  await local.sync();
+  const [conflict] = local.conflicts.values();
+  local.edit(data => ({ ...data, tasks: [task("a", { notes: "new local" })] }));
+  fixture.update(row.id, { Markdown: rich("new remote") });
+  const writes = () => fixture.calls.filter(call => call.method === "PATCH").length;
+  const before = writes();
+  await assert.rejects(() => local.resolve(conflict, 0), { code: "NOTION_CONFLICT_STALE" });
+  assert.equal(writes(), before);
+  assert.equal(local.conflicts.get(conflict.id).value.resolution, undefined);
+  await local.sync();
+  assert.ok([...local.conflicts.values()].some(item =>
+    item.value.variants.map(variant => variant.value.notes).sort().join() === "new local,new remote"));
+});
+
+test("a confirmed deletion conflict archives the live task and retains its previous version", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const local = session({ tasks: [task("a", { notes: "base" })] }, remote, fixture.parentId);
+  await local.sync();
+  const row = rowFor(fixture, local.data, "task:a");
+  local.edit(data => ({ ...data, tasks: [task("a", { notes: "locally edited before deletion" })] }));
+  fixture.trash(row.id, true);
+  await local.sync();
+  const [conflict] = local.conflicts.values();
+  assert.equal(local.data.tasks[0].notes, "locally edited before deletion");
+  const choice = conflict.value.variants.findIndex(item => item.value === null);
+  const resolution = await local.resolve(conflict, choice);
+  assert.equal(resolution.choice, choice);
+  assert.equal(local.data.tasks.length, 0);
+  assert.equal(local.data.recentlyDeleted.find(item => item.objectId === "a").record.notes, "locally edited before deletion");
+  assert.equal(local.conflicts.get(conflict.id).value.variants.find(item => item.value)?.value.notes,
+    "locally edited before deletion");
+  assert.equal(fixture.pages.get(row.id).in_trash, true);
+});
+
+test("views reuse a lost-create receipt, preserve existing views and keep native group IDs", async t => {
+  const { fixture, remote, server } = await remoteFixture(t);
+  const local = session({ tasks: [task("a", { groupId: "stable-group" })],
+    taskGroups: [{ id: "stable-group", title: "Readable group" }] }, remote, fixture.parentId);
+  await local.sync();
+  const api = createNotionApi(auth, { base: server.base, spacing: 0 });
+  const ledger = local.ledger;
+  const opened = [];
+  const open = async mode => openNotionView({ mode, remote, api, ledger, persist: async () => {},
+    source: await remote.database(fixture.parentId, ledger, async () => {}), openExternal: async url => opened.push(url) });
+  for (const name of ["Existing", "Already customized"]) {
+    const id = randomUUID();
+    fixture.views.set(id, { id, name, type: "table", data_source_id: fixture.sourceId });
+  }
+  const existing = structuredClone(fixture.views);
+  fixture.setHook(({ route, method, handle }) => {
+    if (route === "/views" && method === "POST") {
+      fixture.setHook(null);
+      handle();
+      return "drop";
+    }
+    return handle();
+  });
+  assert.equal((await open("tasks")).warning, "NOTION_VIEW_UNAVAILABLE");
+  assert.doesNotMatch(opened.at(-1), /\?v=/);
+  assert.equal((await open("tasks")).warning, "");
+  assert.match(opened.at(-1), /\?v=/);
+  assert.equal((await open("notes")).warning, "");
+  assert.equal((await open("notes")).warning, "");
+  assert.ok(fixture.calls.some(call => call.route === "/views" && call.cursor));
+  assert.equal(fixture.calls.filter(call => call.route === "/views" && call.method === "POST").length, 2);
+  for (const [id, view] of existing) assert.deepEqual(fixture.views.get(id), view);
+  const board = fixture.views.get(ledger.views.tasks.id);
+  assert.equal(board.type, "board");
+  assert.equal(board.filter.and[0].select.equals, "task");
+  assert.equal(fixture.views.get(ledger.views.notes.id).filter.and[0].select.equals, "note");
+  const row = rowFor(fixture, local.data, "task:a");
+  assert.equal(row.properties.Group.rich_text[0].text.content, "stable-group");
+  assert.equal(row.properties["Loop Group Name"].rich_text[0].text.content, "Readable group");
+  const before = structuredClone(board);
+  board.type = "table";
+  assert.equal((await open("tasks")).warning, "NOTION_VIEW_NAME_TAKEN");
+  assert.deepEqual(board, { ...before, type: "table" });
+});
+
 test("uses explicit tombstones for deletes, handles native trash and restore, and keeps prior archive data", async t => {
   const { fixture, remote } = await remoteFixture(t);
   const local = session({ tasks: [task("a", { notes: "Keep raw data" })] }, remote, fixture.parentId);
@@ -402,16 +533,86 @@ test("first binding rejects old confirmations and refreshes changed upload estim
   const selected = (await controller.dispatch("token", { parent: fixture.parentId })).preview;
   assert.notEqual(first.id, selected.id);
   assert.equal((await controller.dispatch("confirmBinding", { id: first.id })).actionError, "NOTION_PREVIEW_EXPIRED");
-  data = normalizeTaskData({ tasks: [task("a"), task("b")] });
+  data = normalizeTaskData({ tasks: [task("a"), task("b")],
+    knowledgeDocuments: [{ id: "note", title: "Synthetic note", notes: "# fixture", createdAt: asIso }],
+    taskGroups: [{ id: "g", title: "Synthetic group" }] });
   const changed = await controller.dispatch("confirmBinding", { id: selected.id });
   assert.equal(changed.actionError, "NOTION_PREVIEW_CHANGED");
-  assert.equal(changed.preview.uploads, 2);
+  assert.equal(changed.preview.uploads, 4);
+  assert.deepEqual(changed.preview.breakdown, { tasks: 2, notes: 1, other: 1 });
   assert.equal(changed.connection, null);
   await controller.dispatch("cancelAuthorization");
   assert.equal((await controller.dispatch("confirmBinding", { id: changed.preview.id })).actionError, "NOTION_PREVIEW_EXPIRED");
   assert.equal(controller.snapshot().due, null);
   assert.equal(fixture.calls.some(({ method }) => method !== "GET"), false);
   await assert.rejects(fs.access(path.join(directory, "connection.json")), { code: "ENOENT" });
+});
+
+test("persistent failure history retains the prior success and honors long Retry-After without losing the queue", async t => {
+  const directory = await makeDirectory(t);
+  const { fixture, server } = await remoteFixture(t);
+  await writeJson(path.join(directory, "preferences.json"), { hours: 12, startup: false, quit: false });
+  let data = normalizeTaskData({ tasks: [task("a")] });
+  let now = Date.now();
+  const create = () => createNotionController({ directory, notify() {}, now: () => now,
+    apiOptions: { base: server.base, spacing: 0, wait: async () => {} },
+    safeStorage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "gnome_libsecret",
+      encryptString: value => Buffer.from(value), decryptString: value => value.toString() },
+    store: { read: async () => data },
+  });
+  const controller = create();
+  t.after(() => controller.beforeQuit());
+  await controller.init();
+  controller.start();
+  const { preview } = await controller.dispatch("token", { token: auth, parent: fixture.parentId });
+  await controller.dispatch("confirmBinding", { id: preview.id });
+  const initial = await controller.run();
+  assert.equal(initial.status, "synced");
+  data = normalizeTaskData({ tasks: [task("a", { title: "Synthetic new title" })] });
+  controller.markDirty();
+  assert.equal(controller.snapshot().status, "pending");
+  assert.equal(controller.snapshot().pendingCount, null);
+  fixture.setHook(({ route, handle }) => route.endsWith("/query") ? [429, {}, { "Retry-After": "120" }] : handle());
+  now += 1000;
+  const failed = await controller.run();
+  assert.equal(failed.problem, "NOTION_RATE_LIMITED");
+  assert.equal(failed.pendingCount, 1);
+  assert.equal(failed.retryAt, now + 120_000);
+  assert.equal(failed.due, failed.retryAt);
+  assert.equal(failed.receipt.at, initial.receipt.at);
+  const restarted = create();
+  t.after(() => restarted.beforeQuit());
+  const persisted = await restarted.init();
+  assert.equal(persisted.status, "error");
+  assert.equal(persisted.retryAt, failed.retryAt);
+  const requests = fixture.calls.length;
+  await restarted.run();
+  assert.equal(fixture.calls.length, requests);
+  fixture.setHook(null);
+  now = failed.retryAt + 1;
+  const recovered = await restarted.run();
+  assert.equal(recovered.status, "synced");
+  assert.equal(recovered.pendingCount, 0);
+  const entries = (await restarted.dispatch("history")).attempts;
+  assert.deepEqual(entries.map(entry => entry.outcome), ["synced", "error", "synced"]);
+  assert.doesNotMatch(JSON.stringify(entries), /Synthetic new title|fixture-token/);
+});
+
+test("local attempt history is capped and excludes unknown values, bodies, credentials and paths", async t => {
+  const directory = await makeDirectory(t);
+  const log = createAttemptLog(directory);
+  const parent = randomUUID();
+  for (let index = 0; index < 42; index++) {
+    await log.append(parent, { trigger: "manual", outcome: "error", startedAt: asIso, finishedAt: asIso,
+      code: "NOTION_FORBIDDEN", record: { kind: "task", key: "d".repeat(64), body: "body-secret" },
+      pushed: index, credentials: "credential-secret", privatePath: "path-secret" });
+  }
+  const entries = await log.read(parent);
+  assert.equal(entries.length, 40);
+  assert.equal(entries[0].pushed, 41);
+  assert.equal(entries.at(-1).pushed, 2);
+  assert.deepEqual(entries[0].record, { kind: "task", key: "d".repeat(64) });
+  assert.doesNotMatch(await fs.readFile(path.join(directory, parent, "attempts.json"), "utf8"), /secret/);
 });
 
 test("OAuth callback consumes state once, requires verifier and returns tokens only over the desktop channel", async t => {

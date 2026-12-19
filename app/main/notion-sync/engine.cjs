@@ -16,13 +16,15 @@ function bookkeeping(remote, base, local, remembered) {
   };
 }
 
-async function synchronize({ read, apply, normalize, remote, parent, ledger, persist, preserveConflict, listConflicts, signal, canWrite = () => true }) {
+async function synchronize({ read, apply, normalize, remote, parent, ledger, persist, preserveConflict, listConflicts,
+  signal, canWrite = () => true, progress = () => {} }) {
   const ensureRunning = () => {
     if (signal?.aborted) throw syncError("NOTION_INTERRUPTED");
     if (!canWrite()) throw syncError("NOTION_WORKSPACE_PROTECTED");
   };
   ensureRunning();
   const receipt = { pushed: 0, pulled: 0, pending: 0 };
+  progress(receipt, null);
   const initial = collect(await read());
   const currentByKey = new Map([...initial.values()].map(record => [keyFor(record), record]));
   ledger.entries ??= {};
@@ -35,11 +37,14 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
     await persist();
   }
   const source = await remote.database(parent, ledger, persist);
-  const cloud = await remote.scan(source, ledger.entries, ledger.operations);
+  const cloud = await remote.scan(source, ledger.entries, ledger.operations, record => progress(receipt, record));
+  const blocked = new Set(Object.values(ledger.resolutions || {}).map(resolution => resolution.key));
+  const pending = new Set(blocked);
   const pulls = [];
 
   async function push(key, record, theirs, operation, { local = localHash(record), count = true } = {}) {
     ensureRunning();
+    progress(receipt, { key, kind: record.kind });
     ledger.operations[key] = operation;
     await persist();
     const written = await remote.write(source, record, theirs, operation, persist);
@@ -47,8 +52,14 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
     delete ledger.operations[key];
     await persist();
     if (count) receipt.pushed++;
+    progress(receipt, null);
   }
 
+  for (const [key, remoteRecord] of cloud) {
+    if (remoteRecord.record?.kind !== "conflict" || !remoteRecord.record.value) continue;
+    await preserveConflict(remoteRecord.record);
+    ledger.entries[key] = bookkeeping(remoteRecord, remoteRecord.record, null, ledger.entries[key]);
+  }
   for (const conflict of await listConflicts()) {
     const key = keyFor(conflict);
     const theirs = cloud.get(key);
@@ -63,6 +74,7 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
     const ours = currentByKey.get(key);
     const theirs = cloud.get(key);
     const remoteValue = theirs?.record;
+    if (blocked.has(key)) continue;
     if ([remoteValue?.kind, remembered?.base?.kind].includes("conflict")) continue;
     if (!ours && !remembered && !remoteValue) continue;
     const desired = ours || tombstone(remembered?.base || remoteValue);
@@ -92,7 +104,7 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
       && (!storedLegacy || remembered.localHash !== legacyHash(ours)) : Boolean(ours);
     const remoteMoved = remoteValue && (remembered ? digest(remembered.base) !== digest(remoteValue) : true);
     if ((localMoved || theirs?.divergent) && remoteMoved) {
-      const conflict = conflictRecord(remembered?.base || null, desired, remoteValue);
+      const conflict = conflictRecord(remembered?.base || null, desired, remoteValue, theirs.revision);
       await preserveConflict(conflict);
       const resolutionKey = keyFor(conflict);
       if (!cloud.get(resolutionKey)?.record?.value && !ledger.entries[resolutionKey]?.base?.value) {
@@ -122,12 +134,12 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
     const live = collect(current);
     const accepted = [];
     for (const plan of pulls) {
-      const { ours, theirs } = plan;
+      const { key, ours, theirs } = plan;
       const remote = theirs.record;
       if (localHash(live.get(syncKey(remote.kind, remote.id))) !== localHash(ours)) {
         // A local save landed while the remote scan was running. Compare it
         // with the same base on the next pass, where both versions can be kept.
-        receipt.pending++;
+        pending.add(key);
         continue;
       }
       accepted.push(plan);
@@ -147,6 +159,7 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
     ensureRunning();
     await persist();
     receipt.pulled += accepted.length;
+    progress(receipt, null);
     return data;
   });
   if (ledger.pendingApply) {
@@ -155,14 +168,15 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
   }
   const final = collect(await read());
   for (const record of final.values()) {
-    if (ledger.entries[keyFor(record)]?.localHash !== digest(record)) receipt.pending++;
+    if (ledger.entries[keyFor(record)]?.localHash !== digest(record)) pending.add(keyFor(record));
   }
-  for (const entry of Object.values(ledger.entries)) {
-    if (entry.localHash && entry.base && !final.has(syncKey(entry.base.kind, entry.base.id))) receipt.pending++;
+  for (const [key, entry] of Object.entries(ledger.entries)) {
+    if (entry.localHash && entry.base && !final.has(syncKey(entry.base.kind, entry.base.id))) pending.add(key);
   }
+  receipt.pending = pending.size;
   ledger.receipt = { ...receipt, at: new Date().toISOString(), url: source.url };
   await persist();
   return ledger.receipt;
 }
 
-module.exports = { synchronize, localHash };
+module.exports = { synchronize, localHash, bookkeeping };

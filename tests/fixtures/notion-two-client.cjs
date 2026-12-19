@@ -152,10 +152,33 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     await sync(a);
     await sync(b);
     const { conflicts } = await b.page.evaluate(() => window.personalTaskTrack.notionSync.invoke("conflicts"));
-    const variants = conflicts.find(entry => entry.value.variants.some(version => version.id === anchor))?.value.variants;
+    const conflict = conflicts.find(entry => entry.value.variants.some(version => version.id === anchor));
+    const variants = conflict?.value.variants;
     assert.ok(variants);
     assert.deepEqual(variants.find(version => version.value.title === original + " A").value.knowledgeNoteIds, [second]);
     assert.deepEqual(variants.find(version => version.value.title === original + " B").value.knowledgeNoteIds, [first]);
+
+    onPhase("resolve one version and propagate the audit without losing either version");
+    await b.page.locator("#notion-side").click();
+    await b.page.locator('#notion-popover [data-notion-action="conflicts"]').click();
+    const comparison = b.page.locator(`[data-notion-conflict="${conflict.id}"]`);
+    await comparison.locator("summary").first().click();
+    assert.match(await comparison.locator("table").innerText(), /知识笔记关联/);
+    const chooseA = variants.findIndex(version => version.value.title === original + " A");
+    const resolve = comparison.locator('[data-notion-action="resolve"]');
+    assert.equal(await resolve.isDisabled(), true);
+    await comparison.locator(`input[value="${chooseA}"]`).check();
+    await resolve.click();
+    await wait(b, id => document.querySelector(`[data-notion-conflict="${id}"] > summary`)?.textContent.includes("已处理"), conflict.id);
+    assert.match(await comparison.innerText(), new RegExp(`已保留版本${chooseA === 0 ? "一" : "二"}`));
+    await b.page.keyboard.press("Escape");
+    await sync(a);
+    assert.equal((await readTask(b, anchor)).title, original + " A");
+    assert.deepEqual((await readTask(b, anchor)).knowledgeNoteIds, [second]);
+    const aAudit = await a.page.evaluate(async id =>
+      (await window.personalTaskTrack.notionSync.invoke("conflicts")).conflicts.find(record => record.id === id), conflict.id);
+    assert.ok(aAudit.value.resolution);
+    assert.deepEqual(aAudit.value.variants, variants);
 
     onPhase("offline edit, restart, credentials and pending upload");
     await a.app.evaluate(async ({ session }) => {
@@ -175,11 +198,11 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
       await session.defaultSession.setProxy({ mode: "system" });
       await session.defaultSession.closeAllConnections();
     });
-    await wait(a, () => notionStatus.connection && notionStatus.status === "pending");
+    await wait(a, () => notionStatus.connection && notionStatus.status === "error");
     const restoredBinding = await connection(a);
     assert.equal(restoredBinding.connection.parent.id, parent);
     assert.equal(restoredBinding.connection.method, mode);
-    assert.ok(restoredBinding.receipt.pending > 0);
+    assert.ok(restoredBinding.pendingCount > 0);
     assert.equal((await readTask(a, peer)).title, queued);
     await sync(a);
     await sync(b);

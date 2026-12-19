@@ -171,7 +171,7 @@ function createRemote(api) {
     for (const [name, definition] of Object.entries(schema)) {
       if (source.properties?.[name]?.type !== Object.keys(definition)[0]) throw syncError("NOTION_SCHEMA_CHANGED");
     }
-    return { id: source.id, url: database.url };
+    return { id: source.id, url: database.url, properties: source.properties };
   }
 
   async function database(parent, ledger, persist) {
@@ -220,7 +220,7 @@ function createRemote(api) {
     return readNative(row, record, record, edits);
   }
 
-  async function scan(source, bookmarks, journal) {
+  async function scan(source, bookmarks, journal, onRecord = () => {}) {
     let rows;
     try {
       rows = await query(source.id);
@@ -245,17 +245,21 @@ function createRemote(api) {
     const byId = new Map(rows.map(row => [row.id, row]));
     // Trash is absent from database queries. A permission/404 failure must
     // propagate without changing the local workspace.
-    for (const known of Object.values(bookmarks)) {
+    for (const [key, known] of Object.entries(bookmarks)) {
       if (known.page && !byId.has(known.page)) {
+        if (known.base?.kind) onRecord({ key, kind: known.base.kind });
         const row = await page(known.page);
         if (row.parent?.data_source_id !== source.id) throw syncError("NOTION_ROW_MOVED");
         byId.set(row.id, row);
+        onRecord(null);
       }
     }
     for (const row of byId.values()) {
       const key = keyOf(row);
       if (key && !hash.test(key)) throw syncError("NOTION_RECORD_DAMAGED");
       const cached = key ? bookmarks[key] : undefined;
+      const knownKind = cached?.base?.kind || journal[key]?.record?.kind;
+      if (key && knownKind) onRecord({ key, kind: knownKind });
       const relationship = { seen: cached?.revision };
       if (key && index.has(key)) throw syncError("NOTION_DUPLICATE_ROW");
       const before = cached?.observed;
@@ -272,8 +276,20 @@ function createRemote(api) {
         if (cached?.base || !journal[key] && revisionOf(row)) throw syncError("NOTION_RECORD_DAMAGED");
         index.set(key, { row, record: null, fingerprint });
       }
+      onRecord(null);
     }
     return index;
+  }
+
+  async function lookup(source, key, remembered) {
+    const rows = await query(source.id, { property: "Loop Key", rich_text: { equals: key } });
+    if (rows.length > 1) throw syncError("NOTION_DUPLICATE_ROW");
+    const row = rows[0] || (remembered?.page ? await page(remembered.page) : null);
+    if (!row) return null;
+    if (row.parent?.data_source_id !== source.id || keyOf(row) !== key) throw syncError("NOTION_ROW_MOVED");
+    const prior = remembered?.lastLive || remembered?.base;
+    const record = isTrashed(row) && prior ? tombstone(prior) : await readRow(row, prior);
+    return { row, record, revision: revisionOf(row) };
   }
 
   async function write(source, record, known, operation, persist) {
@@ -335,7 +351,7 @@ function createRemote(api) {
     return { row: committed, record, revision };
   }
 
-  return { page, database, scan, write };
+  return { page, database, scan, lookup, write };
 }
 
 module.exports = { createRemote, keyFor, properties, encode, decode };
