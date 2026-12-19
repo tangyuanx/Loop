@@ -89,21 +89,22 @@ const nodes = [
       const pane = document.querySelector('.flow-scroll');
       const row = pane.querySelector(`.flow-row[data-node-id="${id}"]`).getBoundingClientRect();
       const viewport = pane.getBoundingClientRect();
-      return Math.abs(row.top + row.bottom - viewport.top - viewport.bottom - pane.querySelector('#flowPathbar').offsetHeight) <= 4;
+      return row.top >= viewport.top + pane.querySelector('#flowPathbar').offsetHeight - 1 && row.bottom <= viewport.bottom + 1;
     }, {id});
     await p.waitForTimeout(230);
     if (screenshot) await shot(screenshot);
     const first = await p.evaluate(readView,id);
     await p.waitForTimeout(230);
     assert.deepEqual(await p.evaluate(readView,id), first,'the row stays centered after deferred restores and branch transitions');
-    assert.ok(first.top > 500 && first.visible && first.centerError <= 2,JSON.stringify(first));
+    assert.ok(first.visible, JSON.stringify(first));
+    assert.match(await p.locator('.flow-context [role="status"]').innerText(), /待处理/);
     assert.deepEqual(await p.evaluate(() => ({
       task:state.activeTaskId, pane:state.taskPane, node:state.selectedNodeId,
       closed:!state.calendarOpen && !state.reviewOpen && !state.settingsOpen && !state.trashOpen,
-      opened:!findNode(shellActiveTask().nodes,'parent').collapsed && !findNode(shellActiveTask().nodes,'inner').collapsed,
+      collapsed:findNode(shellActiveTask().nodes,'parent').collapsed && findNode(shellActiveTask().nodes,'inner').collapsed,
       record:window.recordFlashed || Boolean(document.querySelector('.node-record-window')),
-    })), {task:'blocked',pane:'flow',node:id,closed:true,opened:true,record:false});
-    console.log('Centered node:',id,first);
+    })), {task:'blocked',pane:'flow',node:id,closed:true,collapsed:true,record:false});
+    console.log('Visible pending node:',id,first);
   };
   try {
     const identity = await app.evaluate(({app}) => ({
@@ -180,7 +181,7 @@ const nodes = [
       await watchJump();
       await dialog.locator('[data-next-node="second"]').click();
       await assertJump('second');
-      assert.equal(await p.evaluate(()=>state.flowFocusBranchNodeId),'','a jump leaves an unrelated focused branch');
+      assert.equal(await p.evaluate(()=>state.flowFocusBranchNodeId),'focused','pending temporarily browses outside the focused branch');
 
       // Review filtering excludes the first todo node even when its review sibling is shown.
       await p.evaluate(() => { shellReviewOnly=true; render(); });
@@ -188,13 +189,13 @@ const nodes = [
       await watchJump();
       await primary.click();
       await assertJump('pending');
-      assert.equal(await p.evaluate(()=>shellReviewOnly),false);
-      await p.locator('.flow-row[data-node-id="pending"] .node-status').click();
-      await p.evaluate(() => {
-        for (const id of ['second','third','more']) markNodeStatus('blocked',id,'done');
-        render();
-      });
-      await complete('blocked');
+      assert.equal(await p.evaluate(()=>shellReviewOnly),true);
+      for (const id of ['pending', 'second', 'third', 'more']) {
+        const button = p.locator(`.flow-row[data-node-id="${id}"] .node-status`);
+        await button.click();
+        await p.waitForFunction(id => !shellStatusSaving && findNode(shellActiveTask().nodes, id).status === 'done', id);
+      }
+      await dialog.getByRole('button', { name: '完成任务' }).click();
       await p.waitForFunction(()=>state.tasks.find(t=>t.id==='blocked').status==='done' && !pendingTaskCompletions.size);
       if (usesThreePlaneLight) {
         const muted = 'rgb(93, 96, 106)';

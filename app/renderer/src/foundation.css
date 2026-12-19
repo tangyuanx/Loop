@@ -688,24 +688,18 @@ body #knowledge-source:is(:focus, :focus-visible) {
   box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 
-/* Node conclusion inline Markdown editor: recessed 8px box + paper lift on focus. */
-body[data-foundation-enabled] .node-conclusion-editor {
-  border-color: transparent;
-  border-radius: 8px;
-  background-color: var(--in-bg);
-  box-shadow: inset 0 0 0 1px var(--in-border), var(--in-shadow);
+/* Inline conclusions use the shared neutral underline. */
+body[data-foundation-enabled] .node-conclusion-editor,
+body[data-foundation-enabled] .node-conclusion-editor:is(:hover, :focus, :focus-visible) {
+  background-color: transparent;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  box-shadow: inset 0 -1px var(--workspace-line);
   caret-color: var(--accent-position);
-  transition: background-color 140ms ease, box-shadow 140ms ease;
-}
-body[data-foundation-enabled] .node-conclusion-editor:hover {
-  box-shadow: inset 0 0 0 1px var(--in-border-hover), var(--in-shadow);
 }
 body[data-foundation-enabled] .node-conclusion-editor:is(:focus, :focus-visible) {
-  background-color: var(--in-bg-focus);
-  border-color: transparent;
-  border-radius: 8px;
-  outline: none;
-  box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
+  box-shadow: inset 0 -1px var(--workspace-line-strong);
 }
 
 /* Table cell inline editors keep a clean 1.5px inner neutral outline without bleeding outside cells. */

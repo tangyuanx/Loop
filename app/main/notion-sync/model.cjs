@@ -1,4 +1,5 @@
 const { createHash } = require("node:crypto");
+const { preserveMissingFields } = require("../../renderer/src/task-closure-model.js");
 
 const collections = Object.freeze({
   task: "tasks", group: "taskGroups", state: "nodeStates",
@@ -40,9 +41,10 @@ function portableRecord(kind, value, { legacy = false } = {}) {
   return value;
 }
 
-function withLocalMembership(local, incoming) {
-  return !Array.isArray(incoming.knowledgeNoteIds) && Array.isArray(local?.knowledgeNoteIds)
-    ? { ...incoming, knowledgeNoteIds: local.knowledgeNoteIds } : incoming;
+function withLocalTaskFields(local, incoming) {
+  const task = preserveMissingFields(local, incoming);
+  return !Array.isArray(task.knowledgeNoteIds) && Array.isArray(local?.knowledgeNoteIds)
+    ? { ...task, knowledgeNoteIds: local.knowledgeNoteIds } : task;
 }
 
 function collect(data) {
@@ -92,14 +94,14 @@ function preserveArchive(local, incoming) {
   if (!local) return incoming;
   const result = { ...incoming };
   if (incoming.record && ["task", "quick", "note"].includes(incoming.kind)) {
-    const record = incoming.kind === "note" ? incoming.record : withLocalMembership(local.record, incoming.record);
+    const record = incoming.kind === "note" ? incoming.record : withLocalTaskFields(local.record, incoming.record);
     result.record = preserveLocalNote(local.record, record);
   }
   if (Array.isArray(incoming.members)) {
     const members = new Map((local.members || []).map(member => [member.record?.id, member.record]));
     result.members = incoming.members.map(member => {
       const prior = members.get(member.record?.id);
-      return { ...member, record: preserveLocalNote(prior, withLocalMembership(prior, member.record)) };
+      return { ...member, record: preserveLocalNote(prior, withLocalTaskFields(prior, member.record)) };
     });
   }
   if (local.sourcePath && incoming.kind === "note") result.sourcePath = local.sourcePath;
@@ -151,7 +153,7 @@ function applyRecords(data, changes, { archive = false, archiveTimes = new Map()
         if (archive && !local) restored.add(syncKey(kind, id));
         if (kind === "task") {
           const prior = local || archivedTasks.get(id);
-          values.set(id, preserveLocalNote(prior, withLocalMembership(prior, value)));
+          values.set(id, preserveLocalNote(prior, withLocalTaskFields(prior, value)));
         } else if (kind === "note") values.set(id, preserveLocalNote(local, value));
         else if (kind === "archive") values.set(id, preserveArchive(local, value));
         else values.set(id, value);

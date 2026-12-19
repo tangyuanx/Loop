@@ -1,0 +1,211 @@
+// Local view state is independent of the task store and its sync/backup format.
+const workspaceSessionKey = "loop-workspace-session";
+const workspaceNavigation = LoopWorkspaceSession.createHistory();
+const workspaceScrollSelectors = {
+  flow: "[data-processing-flow-scroll]",
+  note: "[data-knowledge-scroll]",
+  workspace: ".workspace",
+  repository: "[data-task-repository-scroll]",
+  agenda: ".agenda-scroll",
+  review: ".review-content",
+};
+let workspaceSessionPosition;
+let workspaceSessionRestoring = false;
+let workspaceSessionScrollFrame = 0;
+
+function workspaceReadLocal(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+
+function workspaceWriteLocal(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Local storage is optional. */ }
+}
+
+function workspaceLocation() {
+  const route = shellRoute();
+  if (desktopReminderScope) return null;
+  const task = state.tasks.find(item => item.id === state.activeTaskId);
+  const pane = state.taskPane === "notes" && !shellTaskIsNote(task) ? "notes" : "flow";
+  return LoopWorkspaceSession.normalizePosition({
+    route,
+    groupId: state.activeGroupId,
+    taskFilter: state.taskFilter,
+    taskId: task?.id,
+    pane,
+    nodeId: state.selectedNodeId,
+    noteId: pane === "notes" ? state.knowledgeWorkspace.activeId : "",
+    month: route === "calendar" ? state.calendarMonth : "",
+    date: route === "calendar" ? state.calendarSelectedDate : "",
+  });
+}
+
+function workspaceScrollElement(key, position) {
+  if (key === "note" && position.noteId) {
+    return document.querySelector(`.knowledge-pane[data-task-id="${CSS.escape(position.noteId)}"] [data-knowledge-scroll]`);
+  }
+  return document.querySelector(workspaceScrollSelectors[key]);
+}
+
+function workspaceRememberScroll() {
+  if (!workspaceSessionPosition || workspaceSessionRestoring) return;
+  for (const key of Object.keys(workspaceScrollSelectors)) {
+    workspaceSessionPosition.scroll[key] = workspaceScrollElement(key, workspaceSessionPosition)?.scrollTop || 0;
+  }
+  workspaceWriteLocal(workspaceSessionKey, workspaceSessionPosition);
+}
+
+function workspaceObserveLocation() {
+  if (!workspaceLoaded || workspaceSessionRestoring) return;
+  const next = workspaceLocation();
+  if (!next) return;
+  if (workspaceSessionPosition && LoopWorkspaceSession.positionKey(next) === LoopWorkspaceSession.positionKey(workspaceSessionPosition)) return;
+  workspaceSessionPosition = next;
+  workspaceNavigation.record(next);
+  workspaceRememberScroll();
+  workspaceUpdateNavigationButtons();
+}
+
+function workspacePositionAvailable(position) {
+  if (!position.taskId || ["calendar", "review"].includes(position.route)) return true;
+  const task = state.tasks.find(item => item.id === position.taskId);
+  if (!task || (position.nodeId && !findNode(task.nodes, position.nodeId))) return false;
+  const note = position.noteId && knowledgeFindDocument(position.noteId);
+  return !position.noteId || Boolean(note && !note.knowledgeNote?.isDeleted);
+}
+
+function workspaceApplyPosition(position) {
+  if (!position) return;
+  const { route, groupId, taskFilter, taskId, pane, noteId, nodeId } = position;
+  const task = state.tasks.find(item => item.id === taskId);
+  state.calendarOpen = route === "calendar";
+  state.reviewOpen = route === "review";
+  state.settingsOpen = route === "settings";
+  state.trashOpen = route === "trash";
+  state.globalListReturn = null;
+  state.taskFilter = route === "today" ? "today" : taskFilter === "today" ? "all" : taskFilter;
+  state.activeGroupId = groupId === UNGROUPED_TASKS_GROUP_ID || state.taskGroups.some(group => group.id === groupId) ? groupId : ALL_TASKS_GROUP_ID;
+  if (/^\d{4}-\d{2}$/.test(position.month)) state.calendarMonth = position.month;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(position.date)) state.calendarSelectedDate = position.date;
+  state.activeTaskId = task?.id || (taskId ? tasksInActiveGroup()[0]?.id : "") || "";
+  state.quickInboxOpen = Boolean(task && shellTaskIsNote(task));
+  state.selectedNodeId = task && findNode(task.nodes, nodeId) ? nodeId : "";
+  shellFlowSelectionOnly = Boolean(state.selectedNodeId);
+  shellFlowReveal = null;
+  shellPendingFlow = null;
+  state.flowFocusBranchNodeId = "";
+  state.taskPane = task && !shellTaskIsNote(task) ? pane : "flow";
+  if (task && state.selectedNodeId && state.taskPane === "flow") {
+    shellPrepareFlowReveal(task, state.selectedNodeId);
+  }
+  if (task && state.taskPane === "notes") {
+    const note = knowledgeFindDocument(noteId);
+    const session = state.knowledgeWorkspace;
+    // Honor existing ownership and open-tab links when restoring a document.
+    if (note && !note.knowledgeNote?.isDeleted && (knowledgeTaskNotes(task).includes(note)
+      || (session.tabsByTask[task.id] || []).includes(note.id) || session.taskId === task.id && session.openIds.includes(note.id))) {
+      knowledgeActiveDocument(task);
+      session.openIds = knowledgeDocument.normalizeNoteLinks([...session.openIds, note.id]);
+      session.lastByTask[task.id] = session.activeId = note.id;
+      session.tabsByTask[task.id] = session.openIds.slice();
+      const split = knowledgeSplitLayout(task);
+      const side = split?.leftTabs.includes(note.id) ? "left" : split?.rightTabs.includes(note.id) ? "right" : "";
+      if (side) {
+        split.active = side;
+        split[side + "Id"] = note.id;
+      }
+    }
+  }
+}
+
+function workspaceRestoreScroll(position) {
+  const revision = renderViewportEpoch;
+  const offsets = { ...position.scroll };
+  let attempts = 0;
+  const restore = () => {
+    if (workspaceSessionPosition !== position || revision !== renderViewportEpoch) return;
+    for (const [key, top] of Object.entries(offsets)) {
+      const element = workspaceScrollElement(key, position);
+      if (element) element.scrollTop = top;
+    }
+    if (position.noteId && offsets.note && !knowledgeCurrentEntry(position.noteId)?.root?.isConnected && attempts++ < 45) {
+      requestAnimationFrame(restore);
+    }
+  };
+  restore();
+  requestAnimationFrame(() => requestAnimationFrame(restore));
+}
+
+function workspaceUpdateNavigationButtons() {
+  for (const [action, direction] of [["workspace-back", -1], ["workspace-forward", 1]]) {
+    const button = document.querySelector(`[data-action="${action}"]`);
+    if (button) button.disabled = !workspaceNavigation.canMove(direction, workspacePositionAvailable);
+  }
+}
+
+function workspaceMove(direction) {
+  if (shellOverlayIsOpen() || dataTransferInProgress || recovery26Busy || desktopReminderScope) return;
+  workspaceRememberScroll();
+  const position = workspaceNavigation.move(direction, workspacePositionAvailable);
+  if (!position) return;
+  shellFinishNodeConclusionEdit(true);
+  captureMountedMilkdownDrafts();
+  flushNodeNoteDrafts();
+  state.query = state.taskDateFilter = state.taskListTag = state.taskListState = "";
+  state.priorityFilter = state.taskDeadlineFilter = state.captureSourceFilter = "all";
+  workspaceSessionRestoring = true;
+  try {
+    workspaceApplyPosition(position);
+    render();
+    workspaceSessionPosition = position;
+    workspaceRestoreScroll(position);
+    workspaceWriteLocal(workspaceSessionKey, position);
+    workspaceUpdateNavigationButtons();
+  } finally {
+    workspaceSessionRestoring = false;
+  }
+}
+
+function workspaceStartSession() {
+  const position = LoopWorkspaceSession.normalizePosition(workspaceReadLocal(workspaceSessionKey));
+  if (!position) {
+    render();
+    return;
+  }
+  workspaceSessionRestoring = true;
+  try {
+    workspaceApplyPosition(position);
+    render();
+    workspaceSessionPosition = workspaceLocation() || position;
+    if (workspaceSessionPosition.taskId === position.taskId && workspaceSessionPosition.noteId === position.noteId) {
+      workspaceSessionPosition.scroll = position.scroll;
+    }
+    workspaceNavigation.record(workspaceSessionPosition);
+    workspaceRestoreScroll(workspaceSessionPosition);
+    workspaceWriteLocal(workspaceSessionKey, workspaceSessionPosition);
+  } finally {
+    workspaceSessionRestoring = false;
+  }
+}
+
+document.addEventListener("loop-work-navigation:rendered", workspaceObserveLocation);
+const workspaceScrollSelector = Object.values(workspaceScrollSelectors).join(",");
+document.addEventListener("scroll", event => {
+  if (workspaceSessionScrollFrame || !event.target.matches?.(workspaceScrollSelector)) return;
+  const position = workspaceSessionPosition;
+  workspaceSessionScrollFrame = requestAnimationFrame(() => {
+    workspaceSessionScrollFrame = 0;
+    if (position === workspaceSessionPosition) workspaceRememberScroll();
+  });
+}, true);
+window.addEventListener("pagehide", workspaceRememberScroll);
+window.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.shiftKey || event.ctrlKey) return;
+  const mac = event.metaKey && !event.altKey;
+  const alt = event.altKey && !event.metaKey;
+  const direction = mac && event.key === "[" || alt && event.key === "ArrowLeft" ? -1
+    : mac && event.key === "]" || alt && event.key === "ArrowRight" ? 1 : 0;
+  if (!direction || event.target?.closest?.("input, textarea, select, [contenteditable]")) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (!event.repeat) workspaceMove(direction);
+}, true);

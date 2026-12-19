@@ -2,24 +2,52 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const crypto=require('node:crypto');
 const {fileURLToPath,pathToFileURL}=require('node:url');
-const core=require('../renderer/src/knowledge-core.js');
+const markdown=require('../renderer/src/task-share-markdown.js');
+const {managedAsset}=require('./task-share-assets.cjs');
+const {imageDataUrl,mimeForExtension}=require('./image-store.cjs');
 const {readKnowledgeDocument}=require('./knowledge-file.cjs');
 
-function destinations(content){
-  const text=String(content||''),excluded=core.excludedRanges(text),result=[];
-  const start=/(?<!!)\[[^\]\n]*\]\(\s*/g;let match;
-  while((match=start.exec(text))){
-    if(excluded.some(([a,b])=>match.index>=a&&match.index<b))continue;
-    let at=start.lastIndex,href='';
-    if(text[at]==='<'){const end=text.indexOf('>',++at);if(end<0)continue;href=text.slice(at,end);}
-    else{let depth=0;for(;at<text.length;at++){
-      const c=text[at];if(c==='\\'&&/[()\\ ]/.test(text[at+1]||'')){href+=text[++at];continue;}
-      if(c==='(')depth++;if(c===')'){if(!depth)break;depth--;}
-      if(/\s/.test(c)&&!depth)break;href+=c;
-    }}
-    if(href)result.push(href);
+function destinations(content) {
+  return markdown.scan(content).filter(ref => ref.kind === 'link' && !ref.image && !ref.definition && ref.destination)
+    .map(ref => ref.destination);
+}
+
+function localReferences(content) {
+  const refs = markdown.scan(content).filter(ref => ref.kind === 'link' && !ref.definition && ref.destination
+    && !ref.destination.startsWith('#') && !/^(?:https?:|mailto:|data:)/i.test(ref.destination));
+  return [...new Map(refs.map(ref => [JSON.stringify([ref.destination, ref.image]), {
+    href: ref.destination, image: ref.image, label: ref.label,
+  }])).values()];
+}
+
+async function missingReferences(origin, data, userData, { stat = fs.stat, findAsset = managedAsset } = {}) {
+  const source = origin.knowledgeNote?.filePath || '';
+  const refs = localReferences(origin.notes);
+  async function missing(ref) {
+    const { href, image } = ref;
+    try {
+      if (image && href.startsWith('task-image:')) {
+        return !Object.hasOwn(data.attachments?.images || {}, href.slice(11));
+      }
+      if (href.startsWith('loop-asset:')) {
+        const assetId = href.slice('loop-asset:'.length).split('#')[0];
+        return !await findAsset(userData, data, assetId, origin.id);
+      }
+      if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !/^file:|^[a-z]:[\\/]/i.test(href)) return false;
+      if (!source && !/^(?:file:|[a-z]:[\\/]|[/\\])/i.test(href)) return true;
+      const target = resolveResource(href, source);
+      return !target.filePath || !(await stat(target.filePath)).isFile();
+    } catch (error) {
+      return error instanceof URIError || ['ENOENT', 'ENOTDIR', 'EINVAL', 'ERR_INVALID_FILE_URL_PATH'].includes(error.code);
+    }
   }
-  return result;
+  const unavailable = [];
+  for (let i = 0; i < refs.length; i += 12) {
+    const batch = refs.slice(i, i + 12);
+    const results = await Promise.all(batch.map(missing));
+    unavailable.push(...batch.filter((_, index) => results[index]));
+  }
+  return unavailable;
 }
 function resolveResource(href,sourcePath='',platform=process.platform){
   const raw=String(href||'').trim();if(!raw||/[\u0000-\u001f\u007f]/.test(raw))throw new Error('链接地址无效');
@@ -43,10 +71,10 @@ function resolveResource(href,sourcePath='',platform=process.platform){
   return {kind,filePath,anchor,key:platform==='win32'?filePath.toLowerCase():filePath,title:pathApi.basename(filePath),canExternal:externalTypes.has(ext)};
 }
 
-function registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell,getWindow,readData,gate}){
+function registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell,dialog,getWindow,readData,gate,userData}){
   const entries=new Map(),sessions=new WeakSet(),backWindows=new WeakSet();
   const bindWindow=win=>{if(!win||backWindows.has(win))return;backWindows.add(win);win.on('app-command',(event,command)=>{if(command==='browser-backward'){event.preventDefault();win.webContents.send('knowledge-resource:navigate-back');}});};
-  const owner=event=>{const win=getWindow();if(!win||win.isDestroyed()||event.sender!==win.webContents)throw new Error('资源请求来源无效');
+  const owner=event=>{const win=getWindow();if(!win||win.isDestroyed()||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame)throw new Error('资源请求来源无效');
     bindWindow(win);
     return win;};
   const notify=item=>{const win=getWindow();if(win&&!win.isDestroyed())win.webContents.send('knowledge-resource:changed',{id:item.id,title:item.title,url:item.url,status:item.status,message:item.message});};
@@ -56,6 +84,42 @@ function registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell
     if(!item.canExternal)throw new Error('此类文件仅支持只读预览，不能作为程序或脚本运行');
     const error=await shell.openPath(item.filePath);if(error)throw new Error(error);return {success:true,external:true};
   };
+  async function originFor(event, noteId) {
+    const win = owner(event);
+    const data = await readData();
+    const origin = [...(data?.tasks || []), ...(data?.knowledgeDocuments || [])]
+      .find(note => note.id === noteId && !note.knowledgeNote?.isDeleted);
+    return { win, data, origin };
+  }
+  ipcMain.handle('knowledge-resource:check', async (event, { noteId } = {}) => {
+    const { data, origin } = await originFor(event, noteId);
+    if (!origin) return { success: false };
+    return { success: true, missing: await missingReferences(origin, data, userData) };
+  });
+  ipcMain.handle('knowledge-resource:choose-replacement', async (event, { noteId, href, image } = {}) => {
+    const { win, data, origin } = await originFor(event, noteId);
+    if (!origin || !(await missingReferences(origin, data, userData)).some(ref => ref.href === href && ref.image === image)) {
+      return { success: false, message: '引用已变更，请重新检查。' };
+    }
+    const result = await dialog.showOpenDialog(win, {
+      title: '为笔记引用选择文件', properties: ['openFile'],
+      ...(image ? { filters: [{ name: '图片', extensions: ['png','jpg','jpeg','gif','webp','avif','bmp'] }] } : {}),
+    });
+    if (result.canceled || !result.filePaths?.[0]) return { canceled: true };
+    const file = result.filePaths[0];
+    try {
+      const stats = await fs.stat(file);
+      if (!stats.isFile()) throw new Error('Invalid file');
+      if (!image) return { success: true, href: pathToFileURL(file).href };
+      const type = mimeForExtension(path.extname(file).slice(1).toLowerCase());
+      if (!type.startsWith('image/') || stats.size > 16 * 1024 * 1024) throw new Error('Invalid image');
+      const imageData = imageDataUrl(`data:${type};base64,${(await fs.readFile(file)).toString('base64')}`);
+      if (!imageData) throw new Error('Invalid image');
+      return { success: true, dataUrl: imageData.dataUrl, name: path.basename(file) };
+    } catch {
+      return { success: false, message: '无法读取所选文件，请重新选择。' };
+    }
+  });
   ipcMain.handle('knowledge-resource:open',async(event,payload)=>{
     try{
       const win=owner(event),href=String(payload?.href||'');let item=resolveResource(href);
@@ -121,4 +185,4 @@ function registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell
   ipcMain.handle('knowledge-resource:close',(event,payload)=>{owner(event);close(entries.get(payload?.id));return {success:true};});
   return {bindWindow,closeAll(){for(const item of [...entries.values()])close(item);}};
 }
-module.exports={destinations,resolveResource,registerKnowledgeResources};
+module.exports={destinations,resolveResource,missingReferences,registerKnowledgeResources};

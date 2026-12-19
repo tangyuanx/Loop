@@ -46,7 +46,7 @@ const { openFlowOptions } = require('./workbench-helpers.cjs');
     assert.equal(await progress.textContent(), stats);
     assert.deepEqual(await page.evaluate(() => shellActiveTask().nodes), original, 'filtering never changes hierarchy, records or collapse state');
     await page.locator('[data-action="open-flow-locator"]').click();
-    assert.equal(await page.locator('.flow-locator [data-node-id="done-parent"]').count(), 0);
+    assert.equal(await page.locator('.flow-locator [data-node-id="done-parent"]').count(), 1);
     await page.keyboard.press('Escape');
 
     // Completing a selected node saves its pending record and removes its inspector.

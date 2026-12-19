@@ -353,5 +353,26 @@ function updateDestinations(content, destinations) {
   });
 }
 
-return { scan, rewrite, updateDestinations };
+function repairLocalReference(content, entry, destination) {
+  const references = scan(content);
+  const matches = ref => ref.kind === "link" && !ref.definition &&
+    ref.destination === entry.href && ref.image === entry.image;
+  const usage = new Map();
+  for (const ref of references) {
+    if (!ref.reference || ref.definition) continue;
+    const previous = usage.get(ref.reference);
+    usage.set(ref.reference, previous !== false && matches(ref));
+  }
+  return rewrite(content, references, ref => {
+    if (ref.definition) {
+      if (usage.get(ref.reference) && ref.destination === entry.href) return destination ? { destination } : "";
+      return;
+    }
+    if (!matches(ref)) return;
+    if (destination) return usage.get(ref.reference) ? undefined : { destination };
+    return ref.label || "";
+  });
+}
+
+return { scan, rewrite, updateDestinations, repairLocalReference };
 });

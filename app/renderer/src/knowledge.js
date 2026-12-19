@@ -316,7 +316,7 @@ function renderKnowledgeDocument(task, primary = true) {
         <button class="button" type="button" data-note-save data-action="save-knowledge" data-task-id="${escAttr(task.id)}" title="保存到文件">${shellIcon("check")}保存到文件</button>
       </div>
       </div>
-      <div class="kn-status-meta" data-kn-status-meta><button type="button" data-kn-action="copy-path"></button><span aria-hidden="true">·</span><span data-note-metadata></span></div>
+      <div class="kn-status-meta" data-kn-status-meta><button type="button" data-kn-action="missing-resources" hidden></button><button type="button" data-kn-action="copy-path"></button><span aria-hidden="true">·</span><span data-note-metadata></span></div>
     </section>`;
 }
 
@@ -334,7 +334,7 @@ function renderShellKnowledgeNotice(task, noteState) {
     actions = button("knowledge-conflict", "查看并处理");
   } else if (noteState.key === "FILE_MISSING") {
     text = "找不到关联文件，当前笔记内容仍保留。";
-    actions = button("relocate-knowledge", "重新定位") + button("save-knowledge-as", "另存为");
+    actions = button("relocate-knowledge", "重新选择路径") + button("remove-knowledge-binding", "移除失效引用") + button("save-knowledge-as", "另存为");
   } else if (noteState.key === "READ_ONLY") {
     text = "当前文件不可写，可重试或另存为。";
     actions = button("retry-knowledge", "重试") + button("save-knowledge-as", "另存为");
@@ -412,6 +412,7 @@ function shellKnowledgeFileMenu(trigger) {
       <div class="note23-menu-label">笔记</div>
       ${renderKnowledgeDocumentActions()}
       ${membership}
+      <button class="button" type="button" role="menuitem" data-kn-action="task-links" data-note-id="${escAttr(task.id)}">关联任务…</button>
       ${typeof renderKnowledgeSplitActions === 'function' ? renderKnowledgeSplitActions() : ''}
       <div class="menu-divider"></div>
       <button class="button" type="button" role="menuitem" data-wb-action="format">格式与插入…</button>

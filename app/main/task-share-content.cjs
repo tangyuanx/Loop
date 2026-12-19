@@ -249,6 +249,17 @@ async function prepareContent(data, source, { directory, signal, userData, appro
   const task = { title: source.task.title, status: source.task.status, priority: source.task.priority, deadlineAt: source.task.deadlineAt };
   for (const field of fields) if (source.task[field] !== undefined) task[field] = await body(source.task[field], source.taskId, sourceTitle);
   task.nodes = await nodes(source.task.nodes);
+  if (source.task.nextActionNodeId && nodeMap.has(source.task.nextActionNodeId)) {
+    task.nextActionNodeId = nodeMap.get(source.task.nextActionNodeId);
+  }
+  if (typeof source.task.blockedReason === 'string') {
+    const reason = source.task.blockedReason;
+    const containsPath = possibleLocalPath.test(reason);
+    possibleLocalPath.lastIndex = 0;
+    if (containsPath) localPaths.add(sourceTitle);
+    task.blockedReason = source.redactPaths ? reason.replace(possibleLocalPath, '〔已隐藏本机路径〕') : reason;
+  }
+  if (source.task.blockedFollowUpAt !== undefined) task.blockedFollowUpAt = source.task.blockedFollowUpAt;
   const documents = [];
   for (const note of notes) {
     const id = noteMap.get(note.id);
@@ -299,6 +310,9 @@ function markdownDocuments(pack, { statusMarkers = true } = {}) {
   if (statusMarkers) lines.push(`- 状态：${task.status === 'done' ? '已完成' : '处理中'}`);
   if (task.priority) lines.push(`- 优先级：${({ high: '高', medium: '中', low: '低' })[task.priority]}`);
   if (task.deadlineAt) lines.push(`- 截止时间：${task.deadlineAt}`);
+  if (task.nextActionNodeId) lines.push(`- 下一步行动：${escapeMarkdown(index.get(task.nextActionNodeId))}`);
+  if (task.blockedReason) lines.push(`- 卡住原因：${escapeMarkdown(task.blockedReason)}`);
+  if (task.blockedFollowUpAt) lines.push(`- 下次跟进：${task.blockedFollowUpAt}`);
   for (const [field, title] of [['description', '背景'], ['hypothesis', '进展'], ['conclusion', '结论']]) {
     if (task[field] !== undefined) lines.push('', `## ${title}`, '', portableBody(task[field], pack, '', standalone));
   }

@@ -154,7 +154,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await draft.press('Backspace'); await draft.waitFor({ state: 'detached' });
     assert.equal(await p.evaluate(() => document.activeElement.dataset.nodeId), created);
     await p.keyboard.press('Space');
-    assert.equal(await p.evaluate(id => findNode(shellActiveTask().nodes, id).status, created), 'review');
+    await p.waitForFunction(id => findNode(shellActiveTask().nodes, id).status === 'done' && !shellStatusSaving, created);
     await p.keyboard.press('ArrowLeft');
     assert.equal(await p.evaluate(() => state.selectedNodeId), 'branch-b');
     await p.keyboard.press('ArrowRight');

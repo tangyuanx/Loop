@@ -881,7 +881,7 @@ export class TiptapKnowledgeEditor {
     return this.core.serializeSource(this.source.state.doc.toString(), this.sourceFormat);
   }
 
-  syncSource(markdown) {
+  syncSource(markdown, addToHistory = false) {
     const format = this.core.sourceFormat(markdown);
     const doc = this.source.state.doc.toString();
     if (doc !== format.text) {
@@ -891,9 +891,23 @@ export class TiptapKnowledgeEditor {
       while (from < doc.length && doc[from] === format.text[from]) from++;
       let to = doc.length, end = format.text.length;
       while (to > from && end > from && doc[to - 1] === format.text[end - 1]) { to--; end--; }
-      this.source.dispatch({ changes: { from, to, insert: format.text.slice(from, end) }, annotations: Transaction.addToHistory.of(false) });
+      this.source.dispatch({ changes: { from, to, insert: format.text.slice(from, end) }, annotations: Transaction.addToHistory.of(addToHistory) });
     }
     this.sourceFormat = format;
+  }
+
+  replaceMarkdown(markdown) {
+    if (this.destroyed || this.composing) return false;
+    this.loading = true;
+    try {
+      if (this.mode === 'edit') this.loadEdit(markdown);
+      else this.syncSource(markdown, true);
+      if (this.mode === 'preview') this.renderReading();
+    } finally {
+      this.loading = false;
+    }
+    this.reportChange();
+    return true;
   }
 
   setMode(mode = 'edit') {

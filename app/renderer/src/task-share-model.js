@@ -1,10 +1,10 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./node-share-model.js'), require('./knowledge-document.js'));
+    module.exports = factory(require('./node-share-model.js'), require('./knowledge-document.js'), require('./task-closure-model.js'));
   } else {
-    root.LoopTaskShare = factory(root.LoopNodeShare, root.KnowledgeDocument);
+    root.LoopTaskShare = factory(root.LoopNodeShare, root.KnowledgeDocument, root.LoopTaskClosure);
   }
-})(typeof globalThis === 'object' ? globalThis : this, function (nodeShare, knowledgeDocument) {
+})(typeof globalThis === 'object' ? globalThis : this, function (nodeShare, knowledgeDocument, taskClosure) {
   const presets = new Set(['full', 'brief', 'flow', 'node', 'notes', 'custom']);
   const standardNodeStates = new Set(['todo', 'done', 'review']);
   const priorities = new Set(['low', 'medium', 'high']);
@@ -129,6 +129,13 @@
     else if (notes.length) fallbackTitle = notes[0].title;
     else fallbackTitle = flow ? '处理流' : '分享任务';
 
+    const closure = taskClosure.normalizeFields({ ...task, nodes });
+    if (!brief) {
+      delete closure.blockedReason;
+      delete closure.blockedFollowUpAt;
+    }
+    if (!closure.nextActionNodeId) delete closure.nextActionNodeId;
+
     return {
       scope,
       records,
@@ -138,6 +145,7 @@
         ...(enabled(selection.priority, full) && priorities.has(task.priority) ? { priority: task.priority } : {}),
         ...(enabled(selection.deadline, full) && text(task.deadlineAt) ? { deadlineAt: task.deadlineAt } : {}),
         ...(brief ? { description: text(task.description), hypothesis: text(task.hypothesis), conclusion: text(task.conclusion) } : {}),
+        ...closure,
         nodes,
       },
       notes: notes.map(({ id, noteId, title, content, main }) => ({ id, noteId, title, content, main })),

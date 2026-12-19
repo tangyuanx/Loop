@@ -28,7 +28,7 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
       await page.waitForSelector('.node-context-menu');
       assert.deepEqual(await page.locator('.node-context-menu button').evaluateAll(buttons => buttons.map(button => button.dataset.action)), [
         'add-sibling-node', 'add-child-node', 'rename-context-node', 'open-node-status', 'edit-node-conclusion',
-        'share-node', 'copy-node-markdown', 'delete-node',
+        'share-node', 'copy-node-markdown', 'toggle-next-action', 'collect-node-knowledge', 'delete-node',
       ]);
     };
     const nameDraft = async text => {
@@ -226,7 +226,7 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
       const box = await page.locator('.node-context-menu').boundingBox();
       assert.ok(box.x >= 12 && box.y >= 12 && box.x + box.width <= 1268 && box.y + box.height <= 770);
       assert.equal(await page.locator('.node-context-menu').evaluate(el => getComputedStyle(el).backgroundColor),
-        theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(38, 39, 43)');
+        theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(33, 34, 39)');
       if (process.env.LOOP_TEST_SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.LOOP_TEST_SCREENSHOT_DIR, `node-menu-${theme}.png`) });
       await page.keyboard.press('Escape');
     }

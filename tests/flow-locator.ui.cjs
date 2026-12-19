@@ -32,6 +32,7 @@ for (const width of [1280, 1024]) {
   test(`flow locator reveals its target at ${width}×820 and keeps ordinary viewport continuity`, async () => {
     const run = await launchRepository(fixture(), 'flow-locator');
     const { app, page } = run;
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     const open = page.locator('[data-action="open-flow-locator"]');
     const query = page.locator('#flow-locator-query');
     const scroll = page.locator('.flow-scroll');
@@ -142,8 +143,12 @@ for (const width of [1280, 1024]) {
       await settle();
       await open.click();
       await query.fill('已完成的筛除项');
-      assert.equal(await page.locator('.flow-locator .flow-result').count(), 0);
-      await query.press('Escape');
+      assert.equal(await page.locator('.flow-locator .flow-result').count(), 1);
+      await query.press('Enter');
+      await page.locator('.flow-locator').waitFor({ state: 'detached' });
+      assertLocated(await measure('done'), 'done');
+      await page.locator('[data-action="exit-flow-reveal"]').click();
+      assert.equal(await page.locator('.flow-row[data-node-id="done"]').count(), 0);
 
       const collapsed = await measure('branch-target');
       assert.equal(collapsed.targetTop, null);
@@ -153,6 +158,7 @@ for (const width of [1280, 1024]) {
       assert.equal(await page.locator('.flow-row[data-node-id="done"]').count(), 0, 'locating keeps the filter active');
       assert.equal(await page.locator('.flow-branch[data-expanded="true"][data-branch-node="nested"]').count(), 1);
 
+      assert.equal(await page.evaluate(() => findNode(shellActiveTask().nodes, 'nested').collapsed), true);
       await page.evaluate(() => action({ action: 'toggle-node-collapse', taskId: 'flow', nodeId: 'branch' }));
       await page.locator('.node-title[data-node-id="branch-target"]').waitFor({ state: 'detached' });
       const folded = await measure('branch-target');

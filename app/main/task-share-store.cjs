@@ -1,6 +1,17 @@
 const { assertShare } = require('./task-share-archive.cjs');
 const { readTaskActivitySummaries, findTaskActivity, recordTaskActivity, restoreTaskActivityValue } = require('./task-history.cjs');
 const { rebaseRenderer } = require('./notion-sync/model.cjs');
+const { preserveMissingFields } = require('../renderer/src/task-closure-model.js');
+
+function preserveWorkspaceFields(previous, submitted) {
+  if (!Array.isArray(previous?.tasks) || !Array.isArray(submitted?.tasks)) return submitted;
+  const byId = new Map(previous.tasks.filter(task => task?.id).map(task => [task.id, task]));
+  return {
+    ...submitted,
+    ...(!Object.hasOwn(submitted, "taskTemplates") && Array.isArray(previous.taskTemplates) ? { taskTemplates: previous.taskTemplates } : {}),
+    tasks: submitted.tasks.map(task => preserveMissingFields(byId.get(task?.id), task)),
+  };
+}
 
 function taskShareStore({ read, write, assertWritable, now = () => new Date(), cloud }) {
   let queue = Promise.resolve();
@@ -45,8 +56,8 @@ function taskShareStore({ read, write, assertWritable, now = () => new Date(), c
       if (cleanedArchiveIds.size && Array.isArray(data?.recentlyDeleted)) {
         data = { ...data, recentlyDeleted: data.recentlyDeleted.filter(keepArchiveEntry) };
       }
-      if (!base) return commit(previous, data, { source: "save" });
-      const submitted = cloud.normalize(data);
+      if (!base) return commit(previous, preserveWorkspaceFields(previous, data), { source: "save" });
+      const submitted = cloud.normalize(preserveWorkspaceFields(base, data));
       const merged = await rebaseRenderer(base, submitted, previous, cloud.preserveConflict);
       const result = await commit(previous, merged, { source: "save" });
       cloudBases.set(expected ?? 0, submitted);

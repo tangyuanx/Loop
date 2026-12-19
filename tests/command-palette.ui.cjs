@@ -138,10 +138,10 @@ const { launchRepository, resizeRepositoryWindow, task } = require("./electron-u
     const conclusion = page.locator('.flow-row[data-node-id="done"] .node-conclusion-preview');
     await conclusion.waitFor();
     assert.match(await conclusion.innerText(), /联查结论 <script>/);
-    assert.equal(await conclusion.evaluate(el => el.classList.contains("jump-flash")), true);
+    await page.locator('.flow-row[data-node-id="done"] .node-conclusion-preview.jump-flash').waitFor();
     assert.equal(await page.evaluate(() => {
       const parent = findNode(shellActiveTask().nodes, "parent");
-      return !parent.collapsed && !shellHideCompletedNodes && !shellReviewOnly && state.selectedNodeId === "done";
+      return parent.collapsed && shellHideCompletedNodes && shellReviewOnly && state.selectedNodeId === "done";
     }), true);
 
     await enter("@词句联查");

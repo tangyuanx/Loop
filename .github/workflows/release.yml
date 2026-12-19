@@ -65,6 +65,7 @@ jobs:
       - run: npm run build:milkdown
       - run: npm run build:knowledge
       - name: Check native widget focus, dragging and lifecycle
+        timeout-minutes: 4
         env:
           LOOP_STAGE3_QA_DIR: ${{ runner.temp }}/native-evidence/gestures
           LOOP_WIDGET_QA_DIR: ${{ runner.temp }}/native-evidence/widget
@@ -85,6 +86,7 @@ jobs:
           node tests/knowledge-outline-resize.ui.cjs
           node tests/node-interactions.ui.cjs
           node tests/flow-completed-filter.ui.cjs
+          npm run test:ui:task-closure
       - name: Check the Windows title bar and workspace layout
         if: runner.os == 'Windows'
         env:

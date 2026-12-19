@@ -249,10 +249,41 @@ body .entry16-dialog .entry16-date-grid { grid-template-columns: minmax(0, 1fr) 
   max-width: 100%;
   min-height: 32px;
   padding: 3px 9px;
-  overflow-wrap: anywhere;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   border: 1px solid var(--line);
   color: var(--secondary);
 }
+
+.template-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.template-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.template-list .template-choice {
+  flex: 1;
+  min-width: 0;
+  justify-content: space-between;
+}
+.template-choice span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.template-choice small,
+.template-empty { color: var(--workspace-muted); }
+.template-choice small { flex: none; }
+.template-empty { margin: 6px 0; }
+.template-list [data-confirm="true"] { width: auto; padding-inline: 6px; }
+
 body .entry16-dialog .entry16-priorities { min-height: 32px; justify-content: flex-start; }
 body .entry16-dialog .entry16-priorities button { flex: 0 0 44px; }
 body .entry16-dialog :is(.entry16-group-choices, .entry16-priorities, .recurrence-weekdays) button.active {

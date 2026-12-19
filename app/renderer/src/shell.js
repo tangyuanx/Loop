@@ -62,6 +62,7 @@ const SHELL_ICON_PATHS = {
   clock: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2",
   filter: "M4 6h16M7 12h10M10 18h4",
   arrow: "M5 12h14m-6-6 6 6-6 6",
+  arrowBack: "M19 12H5m6-6-6 6 6 6",
   flag: "M5 21V3m0 0h13l-3 4 3 4H5",
   note: "M5 3h14v18H5zM8 8h8M8 12h8M8 16h5",
   edit: "m15 4 5 5M4 20l4-1L21 6l-4-4L4 15z",
@@ -338,6 +339,10 @@ function renderShellTopbar(task = shellActiveTask()) {
         ${workspaceTask ? `<span class="shell-task-path" aria-label="任务分组：${escAttr(groupTitle)}" title="${escAttr(groupTitle)}"><span class="shell-group-context">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span></span><span class="topbar-focus-title">${shellIcon("chevron")}${renderShellTaskTitle(workspaceTask, "topbar")}</span>` : `<b>${esc(crumb)}</b>`}
       </div>
       <div class="shell-actions">
+        <div class="workspace-navigation" role="group" aria-label="浏览历史">
+          <button type="button" class="icon-button topbar-util-btn" data-action="workspace-back" aria-label="后退" title="后退" ${workspaceNavigation.canMove(-1, workspacePositionAvailable) ? "" : "disabled"}>${shellIcon("arrowBack")}</button>
+          <button type="button" class="icon-button topbar-util-btn" data-action="workspace-forward" aria-label="前进" title="前进" ${workspaceNavigation.canMove(1, workspacePositionAvailable) ? "" : "disabled"}>${shellIcon("arrow")}</button>
+        </div>
         <button class="tb-cmdk" type="button" data-action="open-command-palette" title="全局搜索与命令" aria-label="全局搜索与命令" aria-haspopup="dialog" aria-expanded="false">${shellIcon("search")}<span>搜索或命令</span></button>
         ${typeof loopClockIsPreview === "function" && loopClockIsPreview() ? `<button class="preview-date is-preview" type="button" data-action="time18-clock" title="正在预览界面时间，点击修改或恢复">预览 ${esc(loopStamp().slice(0, 10))}</button>` : `<span class="preview-date">${esc(shellDateLabel().replaceAll(" ", ""))} ${SHELL_WEEKDAY_NAMES[loopNow().getDay()]}</span>`}
         <button class="icon-button topbar-util-btn" type="button" data-action="toggle-today-widget-visibility" aria-label="今日浮窗" title="今日浮窗">${shellIcon("widget")}</button>
@@ -489,7 +494,9 @@ function shellTaskRowMeta(task) {
     const doneN = nodes.filter((node) => node.status === "done").length;
     parts.push(`<span class="task-row-progress">${doneN}/${nodes.length}</span>`);
   }
-  return parts.length ? `<span class="task-row-sub">${parts.join("")}</span>` : "";
+  const nextAction = LoopTaskClosure.nextActionSummary(task);
+  const meta = parts.length ? `<span class="task-row-sub">${parts.join("")}</span>` : "";
+  return meta + (nextAction ? `<span class="task-row-sub task-meta-next-action" title="${escAttr(nextAction)}">下一步 · ${esc(nextAction)}</span>` : "");
 }
 
 function shellTaskRowSignals(task) {
@@ -666,7 +673,7 @@ function shellQuickInboxButton(count) {
 function renderShellQuickInbox() {
   if (!shellShowsQuickInbox() || shellBulk.active) return "";
   const quick = shellOpenQuickTasks();
-  return quick.length ? `<ol class="task-rows inbox today-quick-inbox" aria-label="速记">${quick.map((task) => renderShellTaskRow(task, 0, "quick")).join("")}</ol>` : "";
+  return quick.length ? `${quick.length > 1 ? '<div class="quick-inbox-actions"><button type="button" class="text-button" data-action="quick-batch-convert">批量转为任务</button></div>' : ""}<ol class="task-rows inbox today-quick-inbox" aria-label="速记">${quick.map((task) => renderShellTaskRow(task, 0, "quick")).join("")}</ol>` : "";
 }
 
 function shellQuickText(task) {
@@ -758,10 +765,7 @@ function shellBindRepository() {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        if (input.value) { input.value = ""; update(); }
-        state.searchOpen = false;
-        heading?.classList.remove("is-searching");
-        document.querySelector(".task-rows .task-select")?.focus();
+        closeGlobalSearch({ restoreFocus: true });
       } else if (["ArrowDown", "Enter"].includes(event.key)) {
         event.preventDefault();
         document.querySelector(".task-rows .task-select")?.focus();

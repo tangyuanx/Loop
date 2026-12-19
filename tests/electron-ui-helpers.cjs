@@ -5,6 +5,15 @@ const path = require('node:path');
 const { _electron: electron } = require('../tools/guarded-electron.cjs');
 const { assertElectronStartupAllowed } = require('../tools/electron-startup-guard.cjs');
 
+async function closeRepositoryApp(app, { force = false } = {}) {
+  if (!force || !app.windows().length) return app.close();
+  // A failed test may have intentionally stalled a write or quit confirmation.
+  // Exit only this isolated fixture, before Playwright disposes its inspector.
+  const closed = app.waitForEvent('close', { timeout: 5000 });
+  const requestingExit = app.evaluate(({ app }) => { setTimeout(() => app.exit(0), 0); });
+  await Promise.all([closed, requestingExit.catch(() => {})]);
+}
+
 async function launchRepository(data, name = 'repository', executablePath = '', launchArgs = [], options = {}) {
   const root = options.appRoot || path.resolve(__dirname, '..');
   await assertElectronStartupAllowed(path.resolve(__dirname, '..'));
@@ -42,7 +51,10 @@ async function launchRepository(data, name = 'repository', executablePath = '', 
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     if (hidden) console.log('Hidden Loop Electron', JSON.stringify(runtime));
-    return { app, page, profile, errors, runtime, async close() { await app.close(); await cleanProfile(); } };
+    return { app, page, profile, errors, runtime, async close(options) {
+      try { await closeRepositoryApp(app, options); }
+      finally { await cleanProfile(); }
+    } };
   } catch (error) { await app?.close(); await cleanProfile(); throw error; }
 }
 
@@ -73,4 +85,4 @@ async function resizeRepositoryWindow(app, page, width, height) {
   }))));
 }
 
-module.exports = { launchRepository, resizeRepositoryWindow, task };
+module.exports = { closeRepositoryApp, launchRepository, resizeRepositoryWindow, task };

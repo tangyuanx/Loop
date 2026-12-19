@@ -1520,6 +1520,9 @@ body .command-search:focus-within {
 body .command-search input { flex: 1; min-width: 0; padding: 7px 0; font-size: 14.5px; }
 body .command-search input::-webkit-search-cancel-button { appearance: none; }
 body .command-palette svg { flex: none; width: 16px; height: 16px; }
+body .flow-locator .flow-locator-field { min-height: 32px; padding: 0 8px; margin-bottom: 8px; border-radius: 5px 5px 0 0; }
+body .flow-locator .flow-locator-field input { margin: 0; font-size: var(--type-13); }
+body .flow-locator .flow-locator-field svg { flex: none; width: 14px; height: 14px; }
 body .pal-prefix, body .pal-clear { display: inline-flex; align-items: center; flex: none; border-radius: 5px; }
 body .pal-prefix { min-height: 20px; padding: 0 6px; background: var(--workspace-selected); color: var(--workspace-text); font-size: var(--type-11); }
 body .pal-clear { justify-content: center; width: 22px; height: 22px; color: var(--workspace-muted); }
@@ -2091,4 +2094,28 @@ body .note-ws .note-ws-field textarea {
   font-family: var(--sans);
   font-size: calc(13.5px * var(--ui-scale));
   line-height: 1.7;
+}
+
+body .brief-h .pd[data-slot="marks"] { flex: 0 1 auto; max-width: 235px; }
+.pd[data-slot="marks"] .pv { white-space: nowrap; }
+.pd-context { color: var(--workspace-muted); }
+
+.prop-pop .pp-blocked-context {
+  display: grid;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.prop-pop .pp-blocked-context label { display: grid; gap: 3px; }
+.prop-pop .pp-blocked-context .pp-clear { justify-self: end; }
+body .prop-pop .pp-blocked-context input[type="text"] { font-family: var(--sans); }
+
+.node-next-action {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--in-bg);
+  color: var(--workspace-muted);
+  font-size: calc(10.5px * var(--ui-scale));
+  white-space: nowrap;
 }

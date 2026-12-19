@@ -15,10 +15,12 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { IMAGE_ASSETS_DIR, packImageText, syncDirectory, unpackImageText } = require("./image-store.cjs");
+const taskTemplates = require("../renderer/src/task-template-model.js");
 const { normalizeTaskActivity } = require("./task-history.cjs");
 const knowledgeDocument = require("../renderer/src/knowledge-document.js");
 const workNavigationModel = require("../renderer/src/work-navigation-model.js");
 const nodeStates = require("../renderer/src/node-states.js");
+const taskClosure = require("../renderer/src/task-closure-model.js");
 const featureGuideModel = require("../renderer/src/feature-guide-model.js");
 
 const DATA_FILE = "task-data.json";
@@ -243,6 +245,7 @@ function normalizeTaskData(data) {
     ...(safeData.onboardingSeeded === true ? { onboardingSeeded: true } : {}),
     ...(taskActivity ? { taskActivity } : {}),
     tasks,
+    ...(Array.isArray(safeData.taskTemplates) ? { taskTemplates: taskTemplates.normalize(safeData.taskTemplates) } : {}),
     nodeStates: nodeStates.normalizeDefinitions(safeData.nodeStates),
     knowledgeDocuments: knowledgeDocument.normalizeDocuments(safeData.knowledgeDocuments, tasks),
     knowledgeWorkspace: knowledgeDocument.normalizeWorkspace(safeData.knowledgeWorkspace, tasks, knowledgeDocument.normalizeDocuments(safeData.knowledgeDocuments, tasks)),
@@ -424,7 +427,7 @@ function normalizeTasks(tasks, documents = []) {
       const createdAt = normalizeDateValue(task.createdAt, new Date().toISOString());
       const updatedAt = normalizeDateValue(task.updatedAt, createdAt);
       const hypothesis = normalizeText(task.hypothesis);
-      return {
+      const normalized = {
         ...task,
         id: taskId,
         order: normalizeOrder(task.order, index + 1),
@@ -464,6 +467,7 @@ function normalizeTasks(tasks, documents = []) {
         resolvedAt: normalizeOptionalDateValue(task.resolvedAt),
         nodes: normalizeTaskNodes(task.nodes, taskId),
       };
+      return { ...normalized, ...taskClosure.normalizeFields(normalized) };
     });
 }
 

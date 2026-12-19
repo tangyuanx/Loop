@@ -1351,6 +1351,7 @@ function normalizeSnapshot(value) {
       // An empty next step is meaningful: the Demo renders the line only when the
       // record actually has one, which is what decides the row height.
       nextText: String(item?.nextText || "").slice(0, 500),
+      ...(item?.nextAction ? { nextAction: String(item.nextAction) } : {}),
       deadline: /^\d{2}:\d{2}$/.test(item?.deadline || "") ? item.deadline : "",
       deadlineDate: /^\d{4}-\d{2}-\d{2}$/.test(item?.deadlineDate || "") ? item.deadlineDate : "",
       deadlineSection: ["overdue", "dueToday"].includes(item?.deadlineSection) ? item.deadlineSection : "",
