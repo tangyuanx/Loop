@@ -3,7 +3,8 @@ const shellCommandScopes = [
   ["note", "知识笔记"], ["quick", "速记"], ["cmd", "命令"],
 ];
 const shellCommandPrefixes = { ">": ["cmd", "命令模式"], "#": ["node", "节点与结论"], "@": ["note", "知识笔记"] };
-const shellRecentJumps = [];
+const SHELL_RECENT_JUMPS_KEY = "loop-command-recent-jumps";
+let shellRecentJumps = LoopWorkspaceSession.normalizeRecentJumps(workspaceReadLocal(SHELL_RECENT_JUMPS_KEY));
 let shellCommandOrigin = null;
 
 function shellCommandActions(owner) {
@@ -261,11 +262,8 @@ function shellCommandJump(entry, query) {
     return;
   }
   if (!state.tasks.includes(entry.task) || (entry.note && !knowledgeHasDocument(entry.note))) return;
-  const recentId = JSON.stringify([entry.type, entry.key]);
-  const existing = shellRecentJumps.findIndex(jump => jump.id === recentId);
-  if (existing >= 0) shellRecentJumps.splice(existing, 1);
-  shellRecentJumps.unshift({ id: recentId, type: entry.type, key: entry.key });
-  shellRecentJumps.length = Math.min(8, shellRecentJumps.length);
+  shellRecentJumps = LoopWorkspaceSession.normalizeRecentJumps([entry, ...shellRecentJumps]);
+  workspaceWriteLocal(SHELL_RECENT_JUMPS_KEY, shellRecentJumps);
 
   shellCommandRevealTask(entry.task, { nodeId: entry.node?.id, keepToday: entry.type === "task" });
   if (entry.type === "note") {
@@ -275,28 +273,22 @@ function shellCommandJump(entry, query) {
   if (entry.type === "quick") state.quickInboxOpen = true;
   if (entry.type === "node") {
     const { node, task } = entry;
-    if (node.status === "done" && shellHideCompletedNodes) {
-      shellHideCompletedNodes = false;
-      try { localStorage.setItem(SHELL_HIDE_COMPLETED_KEY, "0"); } catch {}
-    }
-    if (node.status !== "review") shellReviewOnly = false;
-    for (const ancestor of shellNodePath(task, node.id).slice(0, -1)) ancestor.collapsed = false;
+    shellFlowReveal = null;
+    shellPendingFlow = null;
+    shellPrepareFlowReveal(task, node.id);
     if (entry.bodyMatch && node.status === "done") shellExpandedConclusions.add(shellConclusionKey(task.id, node.id));
     shellFlowSelectionOnly = true;
   }
+
   save();
-  render();
+  if (entry.node) shellRenderFlowLocation();
+  else render();
   const taskId = CSS.escape(entry.task.id);
   requestAnimationFrame(() => {
     if (state.activeTaskId !== entry.task.id) return;
     if (entry.node) {
       if (state.taskPane !== "flow" || state.selectedNodeId !== entry.node.id) return;
-      const row = document.querySelector(`.flow-row[data-task-id="${taskId}"][data-node-id="${CSS.escape(entry.node.id)}"]`);
-      const target = (entry.bodyMatch && row?.querySelector(".node-conclusion-preview")) || row;
-      row?.querySelector(".node-title")?.focus({ preventScroll: true });
-      target?.scrollIntoView({ block: "center" });
-      target?.classList.add("jump-flash");
-      if (target) setTimeout(() => target.classList.remove("jump-flash"), 1400);
+      shellFlowNavigationRuntime?.reveal(entry.node.id, entry.bodyMatch);
     } else {
       document.querySelector(`[data-task-row="${taskId}"] .task-select`)?.focus({ preventScroll: true });
     }
@@ -315,6 +307,12 @@ function shellOpenCommandPalette(trigger) {
   document.querySelector(".tb-cmdk")?.setAttribute("aria-expanded", "true");
   captureMountedMilkdownDrafts();
   const entries = shellCommandEntries();
+  const validateRecent = jump => entries[jump.type].some(entry => entry.key === jump.key);
+  const currentRecent = LoopWorkspaceSession.normalizeRecentJumps(shellRecentJumps, validateRecent);
+  if (currentRecent.length !== shellRecentJumps.length) {
+    shellRecentJumps = currentRecent;
+    workspaceWriteLocal(SHELL_RECENT_JUMPS_KEY, shellRecentJumps);
+  }
   overlay.innerHTML = `<div class="dialog-backdrop command-backdrop" data-light-dismiss><section class="dialog command-palette" role="dialog" aria-modal="true" aria-label="全局搜索与命令">
     <div class="command-search">${shellIcon("search")}<span class="pal-prefix" hidden></span><input type="search" role="combobox" aria-expanded="true" aria-controls="command-results" aria-autocomplete="list" aria-label="搜索任务、节点、知识笔记、速记或命令" placeholder="搜索任务、节点、知识笔记、速记或命令" autocomplete="off" spellcheck="false"><button type="button" class="pal-clear" tabindex="-1" aria-label="清除搜索" hidden>${shellIcon("close")}</button></div>
     <div class="pal-scopes" role="group" aria-label="搜索范围">${shellCommandScopes.map(([key, label]) => `<button type="button" data-scope="${key}" tabindex="-1" aria-pressed="false">${label}<span class="pal-count"></span></button>`).join("")}</div>

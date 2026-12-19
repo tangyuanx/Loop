@@ -226,7 +226,7 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
       const box = await page.locator('.node-context-menu').boundingBox();
       assert.ok(box.x >= 12 && box.y >= 12 && box.x + box.width <= 1268 && box.y + box.height <= 770);
       assert.equal(await page.locator('.node-context-menu').evaluate(el => getComputedStyle(el).backgroundColor),
-        theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(38, 39, 43)');
+        theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(33, 34, 39)');
       if (process.env.LOOP_TEST_SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.LOOP_TEST_SCREENSHOT_DIR, `node-menu-${theme}.png`) });
       await page.keyboard.press('Escape');
     }

@@ -1561,3 +1561,11 @@ body .list-modal .button.bulk-inspect { height: 24px; min-height: 24px; padding:
 .qm-item svg { width: 12px; height: 12px; }
 .qm-empty { padding: 18px; text-align: center; color: var(--workspace-faint); font-size: var(--type-12); }
 .qm-error { color: var(--status-danger); margin: 8px 0 0; font-size: var(--type-12); }
+
+body .workspace-navigation { display: inline-flex; align-items: center; gap: 2px; }
+body .workspace-navigation .topbar-util-btn { width: 26px; }
+body .workspace-navigation .topbar-util-btn:disabled { opacity: .32; background: transparent; }
+body .quick-inbox-actions { display: flex; justify-content: flex-end; padding: 2px 12px; }
+#overlay .qm-parent { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+#overlay .qm-parent[hidden] { display: none; }
+#overlay .qm-parent :is(select, .field22-select) { flex: 1; min-width: 0; }

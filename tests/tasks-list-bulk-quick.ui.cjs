@@ -197,6 +197,7 @@ const records = [
       await page.locator('#quick-merge-form [type="submit"]').click();
       await button('view-quick-merge').waitFor();
       assert.equal(await read(quickId, 'id'), undefined);
+      if (await page.locator('.quick-merge-modal').count()) await search.press('Escape');
       await button('view-quick-merge').click();
       if (theme === 'light') {
         assert.deepEqual(await page.evaluate(() => [state.taskPane, shellActiveTask().nodes.at(-1).title, shellActiveTask().nodes.at(-1).parentId, state.selectedNodeId]),
@@ -250,6 +251,7 @@ const records = [
     await button('toggle-quick-inbox').click();
     await row(promotedId).locator('.task-select').click();
     await page.locator('.note-ws [data-action="quick-convert"]').click();
+    await page.waitForFunction(id => state.activeTaskId === id && !shellQuickTriageBusy, promotedId);
     assert.deepEqual(await page.evaluate(() => [shellActiveTask().captureSource, shellActiveTask().notes]), ['', '升级验收\n保留附加正文']);
     const removedId = await page.evaluate(() => createQuickCapture('删除验收').id);
     await button('toggle-quick-inbox').click();

@@ -134,7 +134,7 @@ function shellCloseOverlay({ restoreFocus = true } = {}) {
 }
 
 function shellOverlayDismissBlocked() {
-  return Boolean(document.querySelector("#overlay :is([data-knowledge-conflict], [data-knowledge-close], [data-notion-dialog], [role='dialog']:has([data-notion-dialog-status]), .review-export, .quick-merge-modal)[aria-busy='true']")
+  return Boolean(document.querySelector("#overlay :is([data-knowledge-conflict], [data-knowledge-close], [data-notion-dialog], [role='dialog']:has([data-notion-dialog-status]), .review-export, .quick-merge-modal, .quick-batch-modal)[aria-busy='true']")
     || (shellCreateSaving && document.querySelector("#create-form"))
     || (state.feedbackSubmitting && document.querySelector("#help14-form"))
     || (typeof taskShareCommitBusy !== "undefined" && taskShareCommitBusy && document.querySelector("#task-share-import-confirm"))
@@ -587,7 +587,7 @@ function shellJourneyRevealTask(taskId) {
 }
 
 /** Show only the requirements that still block task completion. */
-function shellCompletionReadiness(taskId, trigger, readiness) {
+function shellCompletionReadiness(taskId, trigger, readiness, { undoStatus = false } = {}) {
   const task = state.tasks.find((item) => item.id === taskId);
   if (!task) return;
   const { missingConclusion, remaining } = readiness ?? taskCompletionState(task);
@@ -596,6 +596,8 @@ function shellCompletionReadiness(taskId, trigger, readiness) {
   const record = `data-record="${escAttr(task.id)}"`;
   const conclusionAction = `data-journey17="conclusion" ${record}`;
   const nodeAction = node => `data-journey17="node" ${record} data-next-node="${escAttr(node.id)}"`;
+  const ready = !missingConclusion && !count;
+  const pendingAction = `data-journey17="node" ${record}`;
   const number = node => shellNumberedNodePath(task, node.id).at(-1)?.number || "";
   const name = node => node.title || "未命名节点";
   const dot = review => `<span class="journey17-dot${review ? " review" : ""}" aria-hidden="true"></span>`;
@@ -623,6 +625,8 @@ function shellCompletionReadiness(taskId, trigger, readiness) {
       ${count > 3 ? `<li class="journey17-more">另有 ${count - 3} 个未完成节点</li>` : ""}
     </ul>`;
   }
+  if (ready) body += '<p class="journey17-check">待处理节点已清零，任务结论已填写。</p>';
+  if (undoStatus) body += '<button type="button" class="text-button" data-action="undo-flow-status">撤销上一次节点状态</button>';
   const returnFocus = trigger?.dataset.completeSource
     ? `[data-complete-source="${CSS.escape(trigger.dataset.completeSource)}"][data-task-id="${CSS.escape(task.id)}"]`
     : trigger?.matches?.('[data-work15="complete"]') ? ".work15-pill"
@@ -630,11 +634,11 @@ function shellCompletionReadiness(taskId, trigger, readiness) {
       ? `[data-action="${CSS.escape(trigger.dataset.action)}"][data-task-id="${CSS.escape(task.id)}"]`
       : "";
   const dialog = shellListCompactDialog({
-    title: count && missingConclusion ? "还有 2 项未完成" : missingConclusion ? "尚未填写处理结论" : `还有 ${nodeLabel}`,
+    title: ready ? "完成检查" : count && missingConclusion ? "还有 2 项未完成" : missingConclusion ? "尚未填写处理结论" : `还有 ${nodeLabel}`,
     icon: "info", className: "journey17-ready", returnFocus, body,
-    footer: `<button class="button ghost modal-start" type="button" data-journey17="force" ${record}>${count ? "强制完成" : "直接完成"}</button>
+    footer: `${ready ? "" : `<button class="button ghost modal-start" type="button" data-journey17="force" ${record}>${count ? "强制完成" : "直接完成"}</button>`}
       ${SHELL_LIST_MODAL_CANCEL}
-      <button class="button primary" type="button" ${missingConclusion ? conclusionAction : nodeAction(remaining[0])}>${missingConclusion ? "去写结论" : "查看未完成节点"}</button>`,
+      <button class="button primary" type="button" ${ready ? `data-journey17="complete" ${record}` : missingConclusion ? conclusionAction : pendingAction}>${ready ? "完成任务" : missingConclusion ? "去写结论" : "查看未完成节点"}</button>`,
   });
   dialog?.querySelector(".primary")?.focus({ preventScroll: true });
   return dialog;
@@ -695,8 +699,9 @@ function shellJourneyAction(action, trigger) {
     render();
     return true;
   }
-  if (action === "force") {
-    void runTaskCompletion(trigger.dataset.record, { force: true, expectedDone: false });
+  if (action === "force" || action === "complete") {
+    if (action === "complete") shellCloseOverlay({ restoreFocus: false });
+    void runTaskCompletion(trigger.dataset.record, { force: action === "force", expectedDone: false });
     return true;
   }
   if (action === "conclusion" || action === "node") {
@@ -704,7 +709,7 @@ function shellJourneyAction(action, trigger) {
     // Its explicit task ID also takes precedence over any older receipt.
     const target = state.tasks.find((item) => item.id === trigger?.dataset.record);
     if (!target) return true;
-    const nodeId = action === "node" ? trigger.dataset.nextNode : "";
+    const nodeId = action === "node" ? trigger.dataset.nextNode || taskCompletionState(target).remaining[0]?.id : "";
     if (action === "node" && !findNode(target.nodes, nodeId)) return true;
     const changeWorkspace = state.activeTaskId !== target.id || state.calendarOpen || state.reviewOpen
       || state.settingsOpen || state.trashOpen || state.quickInboxOpen;
@@ -715,7 +720,7 @@ function shellJourneyAction(action, trigger) {
     }
     state.taskPane = "flow";
     if (nodeId) {
-      shellNavigateFlowNode(target, nodeId);
+      shellStartPendingFlow(target, nodeId);
     } else {
       shellCloseOverlay({ restoreFocus: false });
       shellFinishNodeConclusionEdit(true);
@@ -1300,15 +1305,13 @@ let shellLocatorQuery = "";
 
 function shellLocatorResults() {
   const task = shellActiveTask();
-  const query = shellLocatorQuery.trim().toLowerCase();
-  const list = shellNodeList(task).filter((node) => shellFlowNodeVisible(node) && (!query || `${node.title} ${node.note} ${node.conclusion}`.toLowerCase().includes(query)));
+  const list = LoopWorkspaceSession.searchFlowNodes(task?.nodes || [], shellLocatorQuery);
   if (!list.length) {
     return `<div class="flow-locator-empty"><span>没有匹配节点</span><button class="text-button" type="button" data-action="clear-locator">清空</button></div>`;
   }
-  return list.map((node) => {
-    const path = shellNodePath(task, node.id);
-    const parent = path.at(-2);
-    return `<button class="flow-result ${node.id === state.selectedNodeId ? "current" : ""}" type="button" data-action="open-node-detail" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}"><strong>${esc(node.title)}</strong><small><span class="result-level">第 ${path.length} 层</span>${shellNodeStatusLabel(node.status)}${parent ? ` · ${esc(parent.title)}` : " · 顶层"}</small></button>`;
+  const visible = new Set(shellVisibleFlowTitles().map(title => title.dataset.nodeId));
+  return list.map(({ node, parent, level, bodyMatch }) => {
+    return `<button class="flow-result ${node.id === state.selectedNodeId ? "current" : ""}" type="button" data-action="locate-flow-result" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" data-body-match="${bodyMatch}"><strong>${esc(node.title)}</strong><small><span class="result-level">第 ${level} 层</span>${shellNodeStatusLabel(node.status)}${parent ? ` · ${esc(parent.title)}` : " · 顶层"}${!visible.has(node.id) ? " · 显示并定位" : ""}${bodyMatch ? " · 命中结论或记录" : ""}</small></button>`;
   }).join("");
 }
 
@@ -1316,8 +1319,10 @@ function shellFlowLocator(trigger) {
   shellLocatorQuery = "";
   const surface = shellMountSurface(
     `<section class="surface-popover flow-locator" role="dialog" aria-modal="true" aria-label="定位处理流节点">${shellSurfaceHeader("定位节点")}
-      <label class="sr-only" for="flow-locator-query">搜索当前任务的节点与记录</label>
-      <input id="flow-locator-query" type="search" placeholder="搜索节点" autocomplete="off" autofocus />
+      <label class="command-search flow-locator-field" for="flow-locator-query">${shellIcon("search")}
+        <span class="sr-only">搜索当前任务的节点与记录</span>
+        <input id="flow-locator-query" type="search" placeholder="搜索节点和结论" autocomplete="off" autofocus />
+      </label>
       <div class="flow-locator-results" aria-live="polite">${shellLocatorResults()}</div>
     </section>`,
     trigger,
@@ -1339,28 +1344,182 @@ function shellFlowLocator(trigger) {
     event.preventDefault();
     event.stopPropagation();
     const result = surface.querySelector(".flow-result, .flow-locator-empty button");
-    result?.focus({ preventScroll: true });
+    if (event.key === "Enter" && result?.matches(".flow-result")) result.click();
+    else result?.focus({ preventScroll: true });
   });
 }
 
 let shellFlowNavigationRuntime = null;
 
-function shellNavigateFlowNode(task, nodeId) {
+let shellRestoringFlowView = false;
+
+function shellPrepareFlowReveal(task, nodeId, returnView = null) {
+  const path = shellNodePath(task, nodeId);
+  if (!path.length) return false;
+  const outside = Boolean(state.flowFocusBranchNodeId && !path.some(node => node.id === state.flowFocusBranchNodeId));
+  const hidden = !shellFlowNodeVisible(path.at(-1)) || path.slice(0, -1).some(shellFlowCollapsed);
+  if (hidden || outside || shellFlowReveal?.returnView) {
+    shellFlowReveal = {
+      taskId: task.id, outside,
+      path: new Set(path.map(node => node.id)),
+      folds: new Map(path.slice(0, -1).map(node => [node.id, false])),
+      returnView: shellFlowReveal?.returnView || returnView,
+    };
+  }
+  return true;
+}
+
+function shellExitFlowReveal() {
+  const previous = shellFlowReveal?.returnView;
+  shellFlowReveal = null;
+  if (!previous) return;
+  shellFinishNodeConclusionEdit(true);
+  shellSelectFlowNode(previous.nodeId);
+  shellRestoringFlowView = true;
+  try { shellRenderFlowLocation(); } finally { shellRestoringFlowView = false; }
+  const scroll = document.querySelector(".flow-scroll");
+  if (scroll) scroll.scrollTop = previous.top;
+  document.querySelector('[data-action="open-flow-locator"]')?.focus({ preventScroll: true });
+}
+
+function shellNavigateFlowNode(task, nodeId, { temporary = false, bodyMatch = false } = {}) {
   if (shellOverlayDismissBlocked()) return;
   const path = shellNodePath(task, nodeId);
   if (!path.length) return;
+  const previous = temporary ? { nodeId: state.selectedNodeId, top: document.querySelector(".flow-scroll")?.scrollTop || 0 } : null;
   shellCloseOverlay({ restoreFocus: false });
-  const node = path.at(-1);
-  if (state.flowFocusBranchNodeId && !path.some(ancestor => ancestor.id === state.flowFocusBranchNodeId)) {
-    state.flowFocusBranchNodeId = "";
-  }
-  if (node.status === "done" && !shellFlowNodeVisible(node)) shellHideCompletedNodes = false;
-  if (shellReviewOnly && !shellFlowHasReview(node)) shellReviewOnly = false;
-  path.slice(0, -1).forEach(ancestor => { ancestor.collapsed = false; });
   shellFinishNodeConclusionEdit(true);
+  if (temporary || shellFlowReveal?.returnView) {
+    shellPrepareFlowReveal(task, nodeId, previous);
+  } else if (!shellPendingFlow) {
+    shellFlowReveal = null;
+    if (state.flowFocusBranchNodeId && !path.some(node => node.id === state.flowFocusBranchNodeId)) state.flowFocusBranchNodeId = "";
+    const node = path.at(-1);
+    if (node.status === "done" && !shellFlowNodeVisible(node)) shellHideCompletedNodes = false;
+    if (shellReviewOnly && !shellFlowHasReview(node)) shellReviewOnly = false;
+    path.slice(0, -1).forEach(node => { node.collapsed = false; });
+  }
+  if (bodyMatch) shellExpandedConclusions.add(shellConclusionKey(task.id, nodeId));
   shellSelectFlowNode(nodeId);
   shellRenderFlowLocation();
   shellFlowNavigationRuntime?.reveal(nodeId);
+}
+
+function shellStartPendingFlow(task, nodeId) {
+  shellFlowReveal = null;
+  if (shellPendingFlow?.taskId !== task.id) shellPendingFlow = {
+    taskId: task.id,
+    nodeId: state.selectedNodeId,
+    top: document.querySelector(`.flow-scroll[data-task-id="${CSS.escape(task.id)}"]`)?.scrollTop || 0,
+  };
+  shellNavigateFlowNode(task, nodeId);
+}
+
+function shellReturnFlowCompletion(task, undoStatus = false) {
+  const previous = shellPendingFlow;
+  if (previous?.taskId !== task.id) return;
+  shellPendingFlow = shellFlowReveal = null;
+  shellSelectFlowNode(previous.nodeId);
+  shellRestoringFlowView = true;
+  try { shellRenderFlowLocation(); } finally { shellRestoringFlowView = false; }
+  const scroll = document.querySelector(".flow-scroll");
+  if (scroll) scroll.scrollTop = previous.top;
+  shellCompletionReadiness(task.id,
+    document.querySelector(`[data-complete-source="detail"][data-task-id="${CSS.escape(task.id)}"]`), undefined, { undoStatus });
+}
+
+let shellUndoFlowStatus = null;
+let shellStatusSaving = false;
+
+async function shellChangeFlowStatus(task, node, status, trigger) {
+  if (shellStatusSaving || node.status === status || dataProtectionMessage || dataTransferInProgress) return;
+  if (shellConclusionDraft?.nodeId === node.id) shellFinishNodeConclusionEdit(true);
+  const before = { status: node.status, completedAt: node.completedAt, statusChangedAt: node.statusChangedAt, updatedAt: node.updatedAt };
+  const taskStamp = task.updatedAt;
+  markNodeStatus(task.id, node.id, status);
+  if (node.status !== status) return;
+
+  const changedAt = node.statusChangedAt;
+  const current = () => state.tasks.includes(task) && findNode(task.nodes, node.id) === node
+    && node.status === status && node.statusChangedAt === changedAt;
+  shellStatusSaving = true;
+  let saved = false;
+  try {
+    save();
+    saved = await flushSave();
+  } catch {
+    // The persistence layer also reports desktop write failures.
+  } finally {
+    shellStatusSaving = false;
+  }
+  if (!saved) {
+    if (current()) {
+      Object.assign(node, before);
+      if (task.updatedAt === changedAt) task.updatedAt = taskStamp;
+      save();
+    }
+    showWorkspaceError("节点状态保存失败，请重试。", "task-save");
+    render();
+    return;
+  }
+
+  const pending = shellPendingFlow;
+  const undo = async () => {
+    if (!current() || shellStatusSaving) return;
+    shellStatusSaving = true;
+    const after = { status: node.status, completedAt: node.completedAt, statusChangedAt: node.statusChangedAt, updatedAt: node.updatedAt };
+    const updatedAt = task.updatedAt;
+    const stamp = now();
+    Object.assign(node, before, { statusChangedAt: stamp, updatedAt: stamp });
+    task.updatedAt = stamp;
+    let restored = false;
+    try {
+      save();
+      restored = await flushSave();
+    } catch {
+      // Keep the saved state if the undo write failed.
+    } finally {
+      shellStatusSaving = false;
+    }
+    if (!restored) {
+      if (node.status === before.status && node.statusChangedAt === stamp) Object.assign(node, after);
+      if (task.updatedAt === stamp) task.updatedAt = updatedAt;
+      save();
+      showWorkspaceError("节点状态撤销未保存。", "task-save");
+      render();
+      return;
+    }
+    clearWorkspaceFeedback("flow-status");
+    if (state.activeTaskId === task.id && state.taskPane === "flow" && !shellIsWide()) {
+      if (pending) shellPendingFlow = pending;
+      shellNavigateFlowNode(task, node.id, { temporary: true });
+    } else render();
+  };
+
+  if (pending?.taskId === task.id && state.activeTaskId === task.id && state.taskPane === "flow" && !shellIsWide() && status === "done") {
+    const next = LoopWorkspaceSession.nextPendingNode(shellNodeList(task), node.id);
+    shellFlowReveal = null;
+    if (next) shellNavigateFlowNode(task, next.id);
+    else shellReturnFlowCompletion(task, true);
+  } else {
+    const focusAt = document.activeElement;
+    const wasActive = state.activeTaskId === task.id && (focusAt === trigger || focusAt === document.body || focusAt?.closest(".flow-row")?.dataset.nodeId === node.id);
+    const nextId = shellAdjacentFlowNode(node.id, new Set([node.id]));
+    if (wasActive && !shellFlowNodeVisible(node) && state.selectedNodeId === node.id) shellSelectFlowNode(nextId);
+    render();
+    if (wasActive) {
+      const row = document.querySelector(`.flow-row[data-node-id="${CSS.escape(node.id)}"]`);
+      const statusButton = row?.querySelector(".node-status");
+      if (statusButton && (trigger?.matches(".node-status, .status-option") || focusAt === document.body)) statusButton.focus({ preventScroll: true });
+      if (!row) shellFocusFlowNode(nextId);
+    }
+  }
+  if (current()) {
+    showWorkspaceFeedback(`已标为${shellNodeStatusLabel(status)}`,
+      '<button type="button" class="text-button" data-action="undo-flow-status">撤销</button>',
+      { source: "flow-status", onDismiss: () => { if (shellUndoFlowStatus === undo) shellUndoFlowStatus = null; } });
+    if (workspaceFeedback?.source === "flow-status") shellUndoFlowStatus = undo;
+  }
 }
 
 function shellBindFlowNavigation() {
@@ -1404,11 +1563,12 @@ function shellBindFlowNavigation() {
     }
   };
 
-  const reveal = id => {
+  const reveal = (id, inConclusion = false) => {
     const title = pane.querySelector(`.flow-row:not([inert]) .node-title[data-node-id="${CSS.escape(id)}"]`);
     const row = title?.closest(".flow-row");
     if (!row || row.closest("[inert]")) return;
-    const rowRect = row.getBoundingClientRect(), bounds = scroll.getBoundingClientRect();
+    const target = inConclusion && row.querySelector(".node-conclusion-preview") || row;
+    const rowRect = target.getBoundingClientRect(), bounds = scroll.getBoundingClientRect();
     const pinned = bar.offsetHeight;
     const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
     scroll.scrollTo({
@@ -1417,9 +1577,9 @@ function shellBindFlowNavigation() {
     });
     title.focus({ preventScroll: true });
     pane.querySelector(".jump-flash")?.classList.remove("jump-flash");
-    row.classList.add("jump-flash");
+    target.classList.add("jump-flash");
     clearTimeout(flashTimer);
-    flashTimer = setTimeout(() => row.classList.remove("jump-flash"), 800);
+    flashTimer = setTimeout(() => target.classList.remove("jump-flash"), 1200);
   };
 
   const navigate = id => {
@@ -1635,10 +1795,97 @@ function shellLinkQuickKnowledge(task, text) {
   return noteId;
 }
 
+let shellQuickTriageBusy = false;
+
+function shellQuickNext(ids, removed, currentId) {
+  return LoopWorkspaceSession.nextQuickNote(ids, new Set(removed), currentId);
+}
+
+function shellSelectQuickNext(nextId, previousIds) {
+  if (!nextId) return false;
+  if (!previousIds.includes(state.activeTaskId) && !state.quickInboxOpen) return false;
+  activateRepositoryTask(nextId);
+  state.quickInboxOpen = true;
+  state.taskPane = "flow";
+  requestAnimationFrame(() => {
+    if (state.activeTaskId !== nextId) return;
+    const row = document.querySelector(`[data-task-row="${CSS.escape(nextId)}"] .task-select`);
+    row?.scrollIntoView({ block: "nearest" });
+    if (!shellOverlayIsOpen()) row?.focus({ preventScroll: true });
+  });
+  return true;
+}
+
+async function shellConvertQuickNotes(ids, currentId, dialog) {
+  const quickIds = shellOpenQuickTasks().map(task => task.id);
+  const selected = ids.map(id => state.tasks.find(task => task.id === id && quickIds.includes(id)))
+    .filter(task => task && shellQuickText(task).trim());
+  if (!selected.length || shellQuickTriageBusy) return;
+  shellQuickTriageBusy = true;
+  recovery26Capture();
+  const result = await recovery26Transaction(() => {
+    for (const task of selected) {
+      task.notes = shellQuickText(task);
+      task.captureSource = "";
+      task.todayQuickCaptureOrder = 0;
+      task.updatedAt = now();
+    }
+    return { ok: true };
+  }).finally(() => { shellQuickTriageBusy = false; });
+  if (!result.ok) {
+    showWorkspaceError(result.message, "task-save");
+    return;
+  }
+  const nextId = shellQuickNext(quickIds, selected.map(task => task.id), currentId);
+  dialog?.removeAttribute("aria-busy");
+  shellCloseOverlay({ restoreFocus: false });
+  if (!shellSelectQuickNext(nextId, quickIds)) shellRevealQuickDestination(selected[0].id);
+  showWorkspaceFeedback(selected.length === 1 ? "已转为任务，补充背景后开始拆解" : `已将 ${selected.length} 条速记转为任务`);
+  return result;
+}
+
+function shellOpenQuickBatch() {
+  const notes = shellOpenQuickTasks().filter(task => shellQuickText(task).trim());
+  if (!notes.length) return;
+  const form = shellListCompactDialog({
+    title: "批量转为任务", icon: "bolt", formId: "quick-batch-form", className: "quick-batch-modal",
+    returnFocus: '[data-action="quick-batch-convert"]',
+    body: `<label class="qm-item"><input type="checkbox" data-quick-all>全选速记</label>
+      <div class="qm-list">${notes.map(task => `<label class="qm-item"><input type="checkbox" name="note" value="${escAttr(task.id)}"><span class="qt">${esc(shellQuickText(task))}</span></label>`).join("")}</div>`,
+    footer: `${SHELL_LIST_MODAL_CANCEL}<button type="submit" class="button primary" disabled>转为任务</button>`,
+  });
+  const all = form.querySelector("[data-quick-all]");
+  const options = [...form.querySelectorAll('[name="note"]')];
+  const submit = form.querySelector('[type="submit"]');
+  form.addEventListener("change", event => {
+    if (event.target === all) options.forEach(option => { option.checked = all.checked; });
+    const count = options.filter(option => option.checked).length;
+    all.checked = count === options.length;
+    all.indeterminate = count > 0 && !all.checked;
+    submit.disabled = !count;
+  });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (shellQuickTriageBusy) return;
+    const ids = options.filter(option => option.checked).map(option => option.value);
+    if (!ids.length) return;
+    form.setAttribute("aria-busy", "true");
+    const controls = [...form.querySelectorAll("button:not(:disabled), input")];
+    controls.forEach(control => { control.disabled = true; });
+    if (await shellConvertQuickNotes(ids, state.activeTaskId, form)) render();
+    else {
+      form.removeAttribute("aria-busy");
+      controls.forEach(control => { control.disabled = false; });
+    }
+  });
+  all.focus();
+}
+
 function shellOpenQuickMerge(task, trigger) {
   const text = shellQuickText(task);
   if (!text.trim()) return;
   const targets = () => state.tasks.filter((item) => item.status === "active" && !shellTaskIsNote(item));
+  let sourceId = task.id;
   let targetId = shellActiveTask()?.id || "";
   let mode = "node";
   let composing = false;
@@ -1651,18 +1898,31 @@ function shellOpenQuickMerge(task, trigger) {
     formId: "quick-merge-form",
     className: "quick-merge-modal",
     returnFocus,
-    body: `<div class="bak-scope">${shellIcon("bolt")}<span title="${escAttr(text)}">${esc(text)}</span></div>
+    body: `<div class="bak-scope">${shellIcon("bolt")}<span data-qm-source title="${escAttr(text)}">${esc(text)}</span></div>
       <div class="qm-mode"><span>归入方式</span><div class="set-seg" role="group" aria-label="归入方式">
         <button type="button" class="on" data-qm-mode="node" aria-pressed="true">作为处理流节点</button>
         <button type="button" data-qm-mode="note" aria-pressed="false">作为知识笔记</button>
       </div></div>
       <div class="list-modal-field qm-search">${shellIcon("search")}<input id="qmSearch" placeholder="搜索目标任务" aria-label="搜索目标任务" autocomplete="off"></div>
       <div class="qm-list" role="group" aria-label="进行中任务"></div>
+      <label class="qm-parent">归入位置 <select name="parentId" aria-label="归入位置"></select></label>
       <p class="qm-error" role="alert" hidden></p>`,
     footer: `${SHELL_LIST_MODAL_CANCEL}<button class="button primary" type="submit">确认归入</button>`,
   });
   const input = form.querySelector("#qmSearch");
   const list = form.querySelector(".qm-list");
+  const parent = form.elements.parentId;
+  let parentTaskId = "";
+  const refreshParents = () => {
+    const previous = parentTaskId === targetId ? parent.value : "";
+    const target = targets().find(item => item.id === targetId);
+    parentTaskId = targetId;
+    const nodes = target ? shellNodeList(target) : [];
+    parent.innerHTML = '<option value="">处理流根层级</option>' + nodes.map(node =>
+      `<option value="${escAttr(node.id)}">${esc(shellNumberedNodePath(target, node.id).at(-1)?.number || "")} ${esc(node.title)}</option>`).join("");
+    parent.value = nodes.some(node => node.id === previous) ? previous : "";
+    parent.closest("label").hidden = mode !== "node" || !target;
+  };
   const submit = form.querySelector('[type="submit"]');
   const refresh = () => {
     const query = input.value.trim().toLocaleLowerCase();
@@ -1677,6 +1937,7 @@ function shellOpenQuickMerge(task, trigger) {
     }).join("") || '<div class="qm-empty">没有匹配的进行中任务</div>';
     list.scrollTop = top;
     submit.disabled = !targetId;
+    refreshParents();
   };
   input.addEventListener("compositionstart", () => { composing = true; });
   input.addEventListener("compositionend", () => { composing = false; refresh(); });
@@ -1700,6 +1961,7 @@ function shellOpenQuickMerge(task, trigger) {
         button.classList.toggle("on", active);
         button.setAttribute("aria-pressed", String(active));
       });
+      refreshParents();
     } else {
       targetId = choice.dataset.qmTid;
       refresh();
@@ -1710,11 +1972,13 @@ function shellOpenQuickMerge(task, trigger) {
     event.preventDefault();
     if (composing || form.getAttribute("aria-busy") === "true") return;
     const target = targets().find((item) => item.id === targetId);
-    const source = state.tasks.find((item) => item.id === task.id && shellTaskIsNote(item));
-    if (!target || !source) { refresh(); return; }
+    const source = state.tasks.find((item) => item.id === sourceId && shellTaskIsNote(item));
+    const parentNode = parent.value && target ? findNode(target.nodes, parent.value) : null;
+    if (!target || !source || mode === "node" && parent.value && !parentNode) { refresh(); return; }
+    const quickIds = shellOpenQuickTasks().map(task => task.id);
     const body = shellQuickText(source);
     if (!body.trim()) return;
-    const controls = [...form.querySelectorAll("button:not(:disabled), input")];
+    const controls = [...form.querySelectorAll("button:not(:disabled), input, select")];
     form.setAttribute("aria-busy", "true");
     controls.forEach((control) => { control.disabled = true; });
     recovery26Capture();
@@ -1722,9 +1986,10 @@ function shellOpenQuickMerge(task, trigger) {
     let noteId = "";
     const outcome = await recovery26Transaction(() => {
       if (mode === "node") {
-        const node = makeNode(target.id, null, target.nodes.length + 1);
+        const siblings = parentNode ? parentNode.children : target.nodes;
+        const node = makeNode(target.id, parentNode?.id || null, siblings.length + 1);
         node.title = body;
-        target.nodes.push(node);
+        siblings.push(node);
         nodeId = node.id;
       } else {
         noteId = shellLinkQuickKnowledge(target, body);
@@ -1740,7 +2005,18 @@ function shellOpenQuickMerge(task, trigger) {
       controls.forEach((control) => { control.disabled = false; });
       return;
     }
-    shellCloseOverlay({ restoreFocus: false });
+    const nextId = shellQuickNext(quickIds, [source.id], source.id);
+    const next = state.tasks.find(item => item.id === nextId && shellQuickText(item).trim());
+    if (next && shellSelectQuickNext(next.id, quickIds) && form.isConnected) {
+      sourceId = next.id;
+      const preview = form.querySelector("[data-qm-source]");
+      preview.textContent = preview.title = shellQuickText(next);
+      const error = form.querySelector(".qm-error");
+      error.hidden = true;
+      controls.forEach(control => { control.disabled = false; });
+      refresh();
+      input.focus({ preventScroll: true });
+    } else shellCloseOverlay({ restoreFocus: false });
     if (noteId) {
       scheduleKnowledgeRecovery(noteId, knowledgeFindDocument(noteId).notes);
       knowledgeDidEdit(noteId);
@@ -2790,6 +3066,9 @@ async function shellAction(data, event) {
         window.requestAnimationFrame(() => document.querySelector('[data-action="toggle-today-done"]')?.focus({ preventScroll: true }));
       }
       return true;
+    case "quick-batch-convert":
+      shellOpenQuickBatch();
+      return true;
     case "quick-merge":
     case "quick-convert":
     case "quick-delete": {
@@ -2799,14 +3078,8 @@ async function shellAction(data, event) {
         shellOpenQuickMerge(quick, trigger);
       } else if (data.action === "quick-delete") {
         recovery26ReviewDeleteTask(quick.id);
-      } else if (shellQuickText(quick).trim()) {
-        quick.notes = shellQuickText(quick);
-        quick.captureSource = "";
-        quick.todayQuickCaptureOrder = 0;
-        quick.updatedAt = now();
-        shellRevealQuickDestination(quick.id);
-        save();
-        showWorkspaceFeedback("已转为任务，补充背景后开始拆解");
+      } else {
+        await shellConvertQuickNotes([quick.id], quick.id);
       }
       return true;
     }
@@ -2857,11 +3130,27 @@ async function shellAction(data, event) {
       shellFinishNodeConclusionEdit(true);
       shellSelectFlowNode(data.nodeId);
       shellToggleCompletedTitle(data.taskId, data.nodeId);
+      workspaceObserveLocation();
       return true;
-    case "cycle-node-status":
-      if (!event?.shiftKey || !trigger?.matches(".flow-node-main .node-status")) return false;
-      shellStatusMenu(trigger, data.nodeId);
+    case "locate-flow-result":
+      if (task) shellNavigateFlowNode(task, data.nodeId, { temporary: true, bodyMatch: data.bodyMatch === "true" });
       return true;
+    case "exit-flow-reveal":
+      shellExitFlowReveal();
+      return true;
+    case "return-flow-completion":
+      if (task) shellReturnFlowCompletion(task);
+      return true;
+    case "cycle-node-status": {
+      if (event?.shiftKey && trigger?.matches(".flow-node-main .node-status")) {
+        shellStatusMenu(trigger, data.nodeId);
+        return true;
+      }
+      const owner = state.tasks.find(item => item.id === data.taskId);
+      const node = owner && findNode(owner.nodes, data.nodeId);
+      if (node) await shellChangeFlowStatus(owner, node, LoopWorkspaceSession.quickNodeStatus(node.status), trigger);
+      return true;
+    }
     case "toggle-review-nodes":
       if (event?.target?.closest?.('.flow-view-options')) shellCloseOverlay();
       shellFinishNodeConclusionEdit(true);
@@ -2909,6 +3198,13 @@ async function shellAction(data, event) {
     case "toggle-task-info":
       shellTaskInfoChoices.add(data.taskId);
       shellSetTaskInfoCollapsed(data.taskId, !shellTaskInfoCollapsed.has(data.taskId));
+      return true;
+    case "workspace-back":
+    case "workspace-forward":
+      workspaceMove(data.action === "workspace-back" ? -1 : 1);
+      return true;
+    case "undo-flow-status":
+      if (shellUndoFlowStatus) await shellUndoFlowStatus();
       return true;
     case "clear-search":
       state.query = "";
@@ -3018,8 +3314,8 @@ async function shellAction(data, event) {
       if (!task) return true;
       const node = shellNodeList(task).find((item) => item.id === data.nodeId);
       if (!node) return true;
-      markNodeStatus(task.id, data.nodeId, data.status);
-      shellCloseOverlay();
+      shellCloseOverlay({ restoreFocus: false });
+      await shellChangeFlowStatus(task, node, data.status, trigger);
       return true;
     }
     case "open-node-operations":

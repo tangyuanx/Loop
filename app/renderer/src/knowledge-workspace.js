@@ -62,7 +62,7 @@ function knowledgeActivateSide(side) {
   }
   if (directory) knowledgeRefreshDirectoryFilter(directory, knowledgeDirectoryView(activeTask()).query);
   updateWorkspaceSaveStatus();
-  if (changed) { knowledgeResourceEpoch++; save(); }
+  if (changed) { knowledgeResourceEpoch++; save(); workspaceObserveLocation(); }
   knowledgeSyncFocus();
   for (const binding of knowledgeToolbarBindings.values()) binding.schedule();
   if (changed) knowledgeQueueConflictPrompt();

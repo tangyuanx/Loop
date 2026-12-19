@@ -1520,6 +1520,9 @@ body .command-search:focus-within {
 body .command-search input { flex: 1; min-width: 0; padding: 7px 0; font-size: 14.5px; }
 body .command-search input::-webkit-search-cancel-button { appearance: none; }
 body .command-palette svg { flex: none; width: 16px; height: 16px; }
+body .flow-locator .flow-locator-field { min-height: 32px; padding: 0 8px; margin-bottom: 8px; border-radius: 5px 5px 0 0; }
+body .flow-locator .flow-locator-field input { margin: 0; font-size: var(--type-13); }
+body .flow-locator .flow-locator-field svg { flex: none; width: 14px; height: 14px; }
 body .pal-prefix, body .pal-clear { display: inline-flex; align-items: center; flex: none; border-radius: 5px; }
 body .pal-prefix { min-height: 20px; padding: 0 6px; background: var(--workspace-selected); color: var(--workspace-text); font-size: var(--type-11); }
 body .pal-clear { justify-content: center; width: 22px; height: 22px; color: var(--workspace-muted); }

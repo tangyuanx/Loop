@@ -2056,7 +2056,7 @@ function showWorkspaceFeedback(message, actions = "", { source = "notice", onDis
     return;
   }
   clearWorkspaceFeedback();
-  const duration = source === "error" ? 0 : actions ? WORKSPACE_ACTION_NOTICE_MS : WORKSPACE_NOTICE_MS;
+  const duration = source === "error" || source === "flow-status" ? 0 : actions ? WORKSPACE_ACTION_NOTICE_MS : WORKSPACE_NOTICE_MS;
   const feedback = { message: String(message), actions, source, onDismiss, errorKind, duration,
     remaining: duration, deadline: null, timer: 0, hover: false, focus: false, progress: null };
   workspaceFeedback = feedback;
@@ -9030,7 +9030,7 @@ async function action(data, event = null) {
   // recognises is executed there and re-rendered, the legacy chain below
   // keeps handling the remaining project commands.
   if (typeof shellAction === "function" && await shellAction(data, event)) {
-    if (!["note-format", "note-heading", "toggle-nav", "toggle-task-list", "toggle-task-info", "open-command-palette", "open-dock-schedule", "open-dock-priority", "open-dock-marks", "edit-node-conclusion", "toggle-done-conclusion", "select-flow-node"].includes(data.action)) render();
+    if (!["note-format", "note-heading", "toggle-nav", "toggle-task-list", "toggle-task-info", "open-command-palette", "open-dock-schedule", "open-dock-priority", "open-dock-marks", "edit-node-conclusion", "toggle-done-conclusion", "select-flow-node", "locate-flow-result", "exit-flow-reveal", "return-flow-completion", "cycle-node-status", "set-node-status", "undo-flow-status", "workspace-back", "workspace-forward"].includes(data.action)) render();
     return;
   }
   state.contextMenu = null;
@@ -10653,6 +10653,10 @@ function toggleNodeCollapse(taskId, nodeId) {
   const task = state.tasks.find((item) => item.id === taskId);
   const node = task ? findNode(task.nodes, nodeId) : null;
   if (!task || !node || !node.children.length) return;
+  if (shellFlowReveal?.taskId === taskId && shellFlowReveal.returnView) {
+    shellFlowReveal.folds.set(nodeId, !shellFlowCollapsed(node));
+    return;
+  }
   node.collapsed = !node.collapsed;
   task.updatedAt = now();
 }
@@ -10690,8 +10694,7 @@ function nodeStatusSequence() {
 }
 
 function nextNodeStatus(status) {
-  const sequence = nodeStatusSequence();
-  return sequence[(sequence.indexOf(nodeStatusValues.has(status) ? status : "todo") + 1) % sequence.length];
+  return LoopWorkspaceSession.quickNodeStatus(status);
 }
 
 function cycleNodeStatus(taskId, nodeId) {
@@ -11724,7 +11727,7 @@ async function bootstrap() {
   if(state.knowledgeWorkspace.visible)state.taskPane='notes';
   workspaceLoaded = true;
   syncRecurringTasks(loopNow());
-  render();
+  workspaceStartSession();
   LoopFeatureGuides.mount();
   void desktopDeadlineReminders?.rendererReady?.().catch((error) => {
     console.error("Failed to register the deadline reminder renderer.", error);
@@ -11797,6 +11800,7 @@ if (desktopKnowledgeRecovery?.onFlushAndQuit) {
       }
     }
     try {
+      workspaceRememberScroll();
       await flushAllDataForTransfer();
       desktopKnowledgeRecovery.completeFlushAndQuit?.("saved", request);
     } catch (error) {
@@ -11815,6 +11819,12 @@ if (desktopUpdates?.onPrepareInstall) {
 
 window.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+  if (event.key === "Escape" && shellFlowReveal?.returnView && !shellOverlayIsOpen()
+      && !event.target?.closest?.("input, textarea, [contenteditable]")) {
+    event.preventDefault();
+    shellExitFlowReveal();
+    return;
+  }
 
   if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
     event.preventDefault();

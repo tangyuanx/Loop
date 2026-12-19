@@ -316,6 +316,7 @@ function rendererHarness(personalTaskTrack = undefined) {
   const context = vm.createContext({
     LoopKnowledgeCore: require("../app/renderer/src/knowledge-core.js"),
     LoopNodeStates: require("../app/renderer/src/node-states.js"),
+    LoopWorkspaceSession: require("../app/renderer/src/workspace-session-model.js"),
     LoopFeatureGuideModel: require("../app/renderer/src/feature-guide-model.js"),
     alert(message) { alerts.push(String(message)); },
     Blob,
@@ -344,6 +345,7 @@ function rendererHarness(personalTaskTrack = undefined) {
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "knowledge-document.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "knowledge-recovery.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "work-navigation-model.js"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "workspace-session.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "clock.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "shell.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "workspace.js"), "utf8"),
@@ -357,7 +359,7 @@ function rendererHarness(personalTaskTrack = undefined) {
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "workbench.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "feature-guides.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "desktop.js"), "utf8"),
-  ]).then(([documentSource, recoverySource, navigationSource, clockSource, shellSource, workspaceSource, paletteSource, actionsSource, bulkSource, knowledgeSource, pagesSource, settingsSource, source, workbenchSource, guideSource, desktopSource]) => {
+  ]).then(([documentSource, recoverySource, navigationSource, workspaceSessionSource, clockSource, shellSource, workspaceSource, paletteSource, actionsSource, bulkSource, knowledgeSource, pagesSource, settingsSource, source, workbenchSource, guideSource, desktopSource]) => {
       vm.runInContext(documentSource, context, {
         filename: "app/renderer/src/knowledge-document.js",
       });
@@ -368,6 +370,9 @@ function rendererHarness(personalTaskTrack = undefined) {
         filename: "app/renderer/src/work-navigation-model.js",
       });
       // The three-column shell modules load before app.js, exactly as index.html does.
+      vm.runInContext(workspaceSessionSource, context, {
+        filename: "app/renderer/src/workspace-session.js",
+      });
       vm.runInContext(clockSource, context, {
         filename: "app/renderer/src/clock.js",
       });
@@ -4670,7 +4675,7 @@ test("processing flow matches the compact reference tree and opens details only 
   assert.match(result.tree, /flow-status-badge status-todo"[^>]*data-action="cycle-node-status"[^>]*>todo</);
   assert.doesNotMatch(result.tree, /flow-status-badge status-(?:later|blocked)/);
   assert.match(result.tree, /flow-status-badge status-done"[^>]*data-action="cycle-node-status"[^>]*>done</);
-  assert.deepEqual(result.cycleStatuses, ["done", "review", "todo", "done"]);
+  assert.deepEqual(result.cycleStatuses, ["done", "todo", "done", "todo"]);
   assert.match(result.tree, /class="flow-tree-rail/);
   assert.match(result.tree, /class="flow-tree-elbow"/);
   assert.match(result.tree, /data-flow-select data-task-id="flow_reference" data-node-id="root_todo"/);

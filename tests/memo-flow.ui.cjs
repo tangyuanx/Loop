@@ -14,13 +14,13 @@ const {launchRepository,task} = require('./electron-ui-helpers.cjs');
   const collapse=p.locator('[data-action="toggle-node-collapse"][data-node-id="parent"]');
   await collapse.click();await p.waitForFunction(()=>findNode(shellActiveTask().nodes,'parent').collapsed);
   await collapse.click();await p.waitForFunction(()=>!findNode(shellActiveTask().nodes,'parent').collapsed);
-  // Keyboard activation follows the same fixed three-state cycle as clicks.
-  await status.focus();await status.press('Space');assert.equal(await p.evaluate(()=>findNode(shellActiveTask().nodes,'parent').status),'done');
-  await status.press('Enter');assert.equal(await p.evaluate(()=>findNode(shellActiveTask().nodes,'parent').status),'review');
-  await status.press('Space');assert.equal(await p.evaluate(()=>findNode(shellActiveTask().nodes,'parent').status),'todo');
+  // Keyboard activation matches the quick toggle. The menu exposes review and custom states.
+  const waitStatus = value => p.waitForFunction(value => !shellStatusSaving && findNode(shellActiveTask().nodes, 'parent').status === value, value);
+  await status.focus(); await status.press('Space'); await waitStatus('done');
+  await status.press('Enter'); await waitStatus('todo');
   await status.click({modifiers:['Shift']});
   assert.equal(await p.getByRole('menuitemradio',{name:/历史状态/}).count(),1);
-  await p.keyboard.press('Escape');
+  await p.getByRole('menuitemradio',{name:/待确认/}).click(); await waitStatus('review');
   assert.equal(await p.evaluate(()=>taskCompletionBlocker(shellActiveTask())),'FLOW_INCOMPLETE');
   // Opening task settings must preserve existing custom states and records.
   await p.locator('[data-action="toggle-settings"]').click();
@@ -32,6 +32,6 @@ const {launchRepository,task} = require('./electron-ui-helpers.cjs');
   assert.equal(await p.evaluate(()=>findNode(shellActiveTask().nodes,'child').status),'custom_legacy');
   assert.equal(await p.locator('.flow-row[data-node-id="child"] .node-conclusion-text').innerText(),'历史记录');
   assert.deepEqual(h.errors,[]);
-  console.log('PASS memo flow: compact outline, real hierarchy/collapse, keyboard three-state cycle, completion guard and legacy state/record preservation after reload.');
+  console.log('PASS memo flow: compact outline, real hierarchy/collapse, keyboard quick toggle and explicit review, completion guard and legacy state/record preservation after reload.');
  }finally{await h.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

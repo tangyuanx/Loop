@@ -709,6 +709,9 @@ async function recovery26CommitDelete() {
     return;
   }
   if (pending.mode === "records") {
+    const quickIds = shellOpenQuickTasks().map(task => task.id);
+    const currentQuick = pending.ids.find(id => quickIds.includes(id));
+    const wasTriagingQuick = currentQuick && (state.quickInboxOpen || state.activeTaskId === currentQuick);
     recovery26Busy = true;
     const outcome = await recovery26Transaction(() => recovery26DeleteRecords(pending.ids));
     recovery26Busy = false;
@@ -718,6 +721,7 @@ async function recovery26CommitDelete() {
     }
     if (recovery26Pending === pending) recovery26Pending = null;
     if (typeof shellBulk !== "undefined" && shellBulk.active) shellBulkStop();
+    if (wasTriagingQuick) shellSelectQuickNext(shellQuickNext(quickIds, pending.ids, currentQuick), quickIds);
     recovery26AfterRemoval(outcome.entries, `${outcome.entries.length} 项已移到最近删除`);
     return;
   }
