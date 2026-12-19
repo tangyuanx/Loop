@@ -87,8 +87,25 @@ async function release(){await app.evaluate(()=>{global.__s3Release?.();global._
    await release();await page.locator('#kn-rename-title').waitFor({state:'detached'});assert.equal((await snapshot('failure')).title,'失败重试后的中文名');
   });
   await test('F06-late-rename-cannot-close-new-dialog',async()=>{
-   await choose('late');await page.evaluate(()=>flushSave());await rename();await page.locator('#kn-rename-title').fill('A 晚返回的名称');await fault({prefix:path.join(profile,'task-data.json.tmp-'),delay:true});await page.locator('#kn-rename-commit').click();await until(()=>app.evaluate(()=>global.__s3Blocked===true));
-   await choose('other');await rename();await page.locator('#kn-rename-title').fill('B 尚未提交');await page.evaluate(()=>{globalThis.__feedbackField=document.querySelector('#kn-rename-title')});await release();await pause(300);
+   await choose('late');await page.evaluate(()=>flushSave());await rename();await page.locator('#kn-rename-title').fill('A 晚返回的名称');
+   await fault({prefix:path.join(profile,'task-data.json.tmp-'),delay:true});
+   try {
+    await page.locator('#kn-rename-commit').click();
+    await until(()=>app.evaluate(()=>global.__s3Blocked===true));
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('#kn-rename-title').getAttribute('readonly'),'');
+    // Normal dismissal waits for the write. Replace the overlay explicitly to
+    // exercise the stale completion guard when its original dialog is gone.
+    await page.evaluate(()=>{
+     globalThis.__feedbackPriorButton=document.querySelector('#kn-rename-commit');
+     shellOverlay().replaceChildren();
+    });
+    await choose('other');await rename();await page.locator('#kn-rename-title').fill('B 尚未提交');await page.evaluate(()=>{globalThis.__feedbackField=document.querySelector('#kn-rename-title')});
+   } finally {
+    await release();
+   }
+   await page.waitForFunction(()=>!globalThis.__feedbackPriorButton.disabled);
+   assert.equal((await snapshot('late')).title,'A 晚返回的名称');
    assert.equal(await page.evaluate(()=>document.querySelector('#kn-rename-title')===globalThis.__feedbackField),true);assert.equal(await page.locator('#kn-rename-title').inputValue(),'B 尚未提交');await page.keyboard.press('Escape');
   });
   await test('F07-unbound-bind-autosave-unlink',async()=>{
