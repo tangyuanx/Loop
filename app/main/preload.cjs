@@ -16,6 +16,12 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
     read: () => ipcRenderer.invoke("task-data:read"),
     write: (data, revision) => ipcRenderer.invoke("task-data:write", data, revision),
   },
+  notionSync: {
+    status: () => ipcRenderer.invoke("notion-sync:command", "status"),
+    invoke: (action, payload) => ipcRenderer.invoke("notion-sync:command", action, payload),
+    onStatus: callback => subscribe("notion-sync:status", callback),
+    onWorkspace: callback => subscribe("notion-sync:workspace", callback),
+  },
   taskShare: {
     prepare: payload => ipcRenderer.invoke('task-share:prepare', payload),
     locate: payload => ipcRenderer.invoke('task-share:locate', payload),

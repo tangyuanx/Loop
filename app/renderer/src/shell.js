@@ -19,6 +19,7 @@
 // ============================================================
 
 const SHELL_ICON_PATHS = {
+  notionCloud: "M6.5 18a4.5 4.5 0 0 1-.3-9 6 6 0 0 1 11.4 1.2 4 4 0 1 1 .4 7.8Z",
   loop: "M17.5 6.5a7 7 0 1 0 1.7 8.1M17.5 6.5H13m4.5 0V2",
   home: "m3 10 9-7 9 7M5 9v12h14V9M9 21v-8h6v8",
   tasks: "M9 6h12M9 12h12M9 18h12m-18-12 1 1 2-2m-3 7 1 1 2-2m-3 7 1 1 2-2",
@@ -303,6 +304,7 @@ function renderShellNavigation() {
       ${shellNavButton("calendar", "日历", "calendar")}
       ${shellNavButton("review", "回顾", "history")}
       ${renderShellGroupNavigation()}
+      ${typeof renderNotionNavigation === "function" ? renderNotionNavigation() : ""}
       <div class="nav-bottom">
         <div class="nav-bottom-actions">${shellNavButton("settings", "设置", "settings")}<button class="sb-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="查看保存与快照状态"></button><span class="brand-update-slot" data-brand-update-slot>${renderShellBrandUpdate()}</span></div>
       </div>

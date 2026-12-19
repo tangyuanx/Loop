@@ -1095,3 +1095,8 @@ body [data-complete-kind="pending-nodes"] > .task-completion-progress { color: v
   body [data-complete-source] > .task-completion-progress { transform: translate(-50%, -50%) rotate(-90deg); }
   .task-completion-progress circle { animation: none; stroke-dashoffset: .75; }
 }
+
+body :is(.notion-form, .notion-select) {
+  --in-border-focus: var(--focus-line-strong);
+  --in-ring: inset 0 0 0 0 transparent;
+}
