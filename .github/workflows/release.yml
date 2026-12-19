@@ -65,6 +65,7 @@ jobs:
       - run: npm run build:milkdown
       - run: npm run build:knowledge
       - name: Check native widget focus, dragging and lifecycle
+        timeout-minutes: 4
         env:
           LOOP_STAGE3_QA_DIR: ${{ runner.temp }}/native-evidence/gestures
           LOOP_WIDGET_QA_DIR: ${{ runner.temp }}/native-evidence/widget

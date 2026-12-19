@@ -1,6 +1,6 @@
 {
   "name": "loop",
-  "version": "0.2.134",
+  "version": "0.2.135",
   "description": "Loop is a local-first personal task flow tracker for closing work from creation to completion.",
   "private": true,
   "license": "UNLICENSED",
@@ -36,7 +36,7 @@
     "test:ui:product": "node tests/product-experience.ui.cjs",
     "test:ui:node-interactions": "node tests/node-interactions.ui.cjs",
     "test:ui:widget-draft": "node tests/today-widget-draft.ui.cjs",
-    "test:ui:widget": "node tests/create-widget-gestures.ui.cjs && node tests/widget-workspace.ui.cjs && npm run test:ui:widget-draft && node tests/widget-lifecycle.ui.cjs",
+    "test:ui:widget": "node tests/create-widget-gestures.ui.cjs && node tests/widget-workspace.ui.cjs && npm run test:ui:widget-draft && node tests/widget-lifecycle.ui.cjs && node tests/widget-fixture-cleanup.ui.cjs",
     "test:ui:continuity": "node tests/continuity28.ui.cjs",
     "test:ui:task-history": "node tests/task-history.ui.cjs && node tests/task-history-selection.ui.cjs",
     "test:ui:knowledge-save": "node tests/knowledge-editor.ui.cjs",

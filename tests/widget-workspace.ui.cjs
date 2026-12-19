@@ -11,6 +11,7 @@ const dueAt = days => {
   date.setHours(18, 0, 0, 0);
   return date.toISOString();
 };
+const background = process.env.LOOP_UI_TEST_HIDDEN === '1';
 const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
 
 (async () => {
@@ -29,21 +30,25 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
   let widget, surface;
   const check = text => { report.checks.push(text); console.log('PASS ' + text); };
   const shot = async (p, name) => { if (!process.env.LOOP_WIDGET_FUNCTIONAL_ONLY) { await settle(p); await p.screenshot({ path: path.join(evidence, name + '.png') }); } };
-  const native = async (which, action, value) => app.evaluate(async ({ app, BrowserWindow }, { which, action, value }) => {
-    const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith(`/app/renderer/${which}.html`));
-    if (action === 'bounds') return win.getBounds();
-    if (action === 'hide') win.hide();
-    if (action === 'show') { app.focus({steal:true}); win.show(); win.focus(); }
-    if (action === 'size') win.setSize(...value);
-    if (action === 'wait-topmost') {
-      for (let attempt = 0; win.isAlwaysOnTop() !== value && attempt < 50; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 30));
+  const waitForMain = (predicate, arg) => page.waitForFunction(predicate, arg, { polling: 50 });
+  const native = async (which, action, value) => {
+    if (background && action === 'show') return;
+    return app.evaluate(async ({ app, BrowserWindow }, { which, action, value }) => {
+      const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith(`/app/renderer/${which}.html`));
+      if (action === 'bounds') return win.getBounds();
+      if (action === 'hide') win.hide();
+      if (action === 'show') { app.focus({steal:true}); win.show(); win.focus(); }
+      if (action === 'size') win.setSize(...value);
+      if (action === 'wait-topmost') {
+        for (let attempt = 0; win.isAlwaysOnTop() !== value && attempt < 50; attempt++) {
+          await new Promise(resolve => setTimeout(resolve, 30));
+        }
+        return win.isAlwaysOnTop();
       }
-      return win.isAlwaysOnTop();
-    }
-    if (action === 'front') return { topmost: win.isAlwaysOnTop(), visible: win.isVisible(), focused: win.isFocused() };
-    return true;
-  }, { which, action, value });
+      if (action === 'front') return { topmost: win.isAlwaysOnTop(), visible: win.isVisible(), focused: win.isFocused() };
+      return true;
+    }, { which, action, value });
+  };
   const assertSinglePanel = async () => {
     const windows = await app.evaluate(({ BaseWindow, BrowserWindow }) => {
       const ids = new Set(BrowserWindow.getAllWindows().map(window => window.id));
@@ -66,7 +71,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       return result;
     }, { kind, id });
     assert.equal(result.success, true, `the native controller accepts opening ${kind}: ${result.code || 'no error code'}`);
-    surface = app.windows().find(p => p.url().endsWith('/widget-surface.html')) || await app.waitForEvent('window');
+    surface = app.windows().find(p => p.url().endsWith('/widget-surface.html')) || await app.waitForEvent('window', { timeout: 10000 });
     surface.setDefaultTimeout(10000);
     if (!surface.__s7Observed) { surface.__s7Observed = true; surface.on('pageerror', e => report.errors.push(e.message)); }
     await surface.locator('#surface-host > :first-child').waitFor();
@@ -112,27 +117,29 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
         BrowserWindow.prototype[method] = function (...args) { global.__s7WindowCalls.push({ method, url: this.webContents.getURL(), at: Date.now(), stack: new Error().stack }); return original.apply(this, args); };
       }
     });
-    await page.waitForFunction(() => typeof initializeTodayWidgetBridge === 'function');
+    await waitForMain(() => typeof initializeTodayWidgetBridge === 'function');
     // The renderer can be ready before the main window's startup show, which
     // would take focus from the first auxiliary menu and dismiss it.
-    const mainShown = await app.evaluate(({ BrowserWindow }) => {
-      const main = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('/index.html'));
-      if (!main) return false;
-      if (main.isVisible()) return true;
-      return new Promise(resolve => {
-        const timeout = setTimeout(() => {
-          main.removeListener('show', onShow);
-          resolve(false);
-        }, 10000);
-        function onShow() {
-          clearTimeout(timeout);
-          resolve(true);
-        }
-        main.once('show', onShow);
+    if (!background) {
+      const mainShown = await app.evaluate(({ BrowserWindow }) => {
+        const main = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('/index.html'));
+        if (!main) return false;
+        if (main.isVisible()) return true;
+        return new Promise(resolve => {
+          const timeout = setTimeout(() => {
+            main.removeListener('show', onShow);
+            resolve(false);
+          }, 10000);
+          function onShow() {
+            clearTimeout(timeout);
+            resolve(true);
+          }
+          main.once('show', onShow);
+        });
       });
-    });
-    assert.equal(mainShown, true, 'the main window finishes its startup show before widget interactions');
-    widget = app.windows().find(p => p.url().endsWith('/today-widget.html')) || await app.waitForEvent('window');
+      assert.equal(mainShown, true, 'the main window finishes its startup show before widget interactions');
+    }
+    widget = app.windows().find(p => p.url().endsWith('/today-widget.html')) || await app.waitForEvent('window', { timeout: 10000 });
     widget.setDefaultTimeout(10000); widget.on('pageerror', e => report.errors.push(e.message));
     await widget.locator('.today-widget').waitFor();
     await widget.locator('[data-widget-row="overdue"]').waitFor();
@@ -153,7 +160,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     assert.equal((await widget.locator('.wg-prog').boundingBox()).height, 2);
     await widget.locator('[data-widget-row="overdue"]').hover();
     await widget.locator('[data-widget12="defer"][data-widget-id="overdue"]').click();
-    await page.waitForFunction(() => localDateKey(state.tasks.find(t => t.id === 'overdue').deadlineAt) === loopTodayKey());
+    await waitForMain(() => localDateKey(state.tasks.find(t => t.id === 'overdue').deadlineAt) === loopTodayKey());
     await open('row-menu', 'unpinnable');
     await surface.locator('[data-widget12="unpin-today"]').click();
     await widget.locator('[data-widget-row="unpinnable"]').waitFor({ state: 'detached' });
@@ -163,7 +170,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     await widget.locator('#widget-title-input').waitFor();
     await widget.locator('#widget-title-input').press('Escape');
     await title.dblclick();
-    await page.waitForFunction(() => state.activeTaskId === 'today-a');
+    await waitForMain(() => state.activeTaskId === 'today-a');
     assert.equal(await widget.locator('#widget-title-input').count(), 0);
     check('268px panel, 28px rows, overdue ordering and real deferral and removal from Today');
     await app.evaluate(({ BrowserWindow }) => {
@@ -175,7 +182,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
       await widget.locator('[data-widget-row="today-b"]').hover();
       await widget.locator('[data-widget12="row-menu"][data-widget-id="today-b"]').click();
-      surface = app.windows().find(p => p.url().endsWith('/widget-surface.html')) || await app.waitForEvent('window');
+      surface = app.windows().find(p => p.url().endsWith('/widget-surface.html')) || await app.waitForEvent('window', { timeout: 10000 });
       await surface.locator('.widget13-menu').waitFor();
       const parented = await app.evaluate(({ BrowserWindow }) => {
         const child = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/widget-surface.html'));
@@ -185,10 +192,12 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       // A delayed editing-release and app activation refresh used to put the
       // widget over this visible native menu.
       await widget.evaluate(() => personalTaskTrack.todayWidget.setEditing(false));
-      const levels = await app.evaluate(() => global.__s7Levels.slice(-2));
-      assert.ok(levels[0].url.endsWith('/today-widget.html'));
-      assert.ok(levels[1].url.endsWith('/widget-surface.html'));
-      if (process.platform === 'darwin') assert.ok(levels[1].args[2] > levels[0].args[2]);
+      if (!background) {
+        const levels = await app.evaluate(() => global.__s7Levels.slice(-2));
+        assert.ok(levels[0].url.endsWith('/today-widget.html'));
+        assert.ok(levels[1].url.endsWith('/widget-surface.html'));
+        if (process.platform === 'darwin') assert.ok(levels[1].args[2] > levels[0].args[2]);
+      }
       assert.match(await widget.locator('[data-widget12="row-menu"][data-widget-id="today-b"] path').getAttribute('d'), /^M5 12h/);
       await shot(surface, `native-row-menu-${theme}`);
       await widget.locator('[data-widget-type="quick"]').click();
@@ -200,18 +209,21 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       await widget.locator('#widget-capture').fill('单次点击后直接输入');
       assert.equal(await widget.locator('#widget-capture').inputValue(), '单次点击后直接输入');
       await open('row-menu', 'quick-a');
-      await native('index', 'show');
-      await page.waitForFunction(async()=>(await personalTaskTrack.windowControls.getState())?.focused===true);
-      assert.equal((await native('index', 'front')).focused, true, 'outside dismissal must not pull focus back to the widget');
-      assert.equal((await native('widget-surface', 'front')).visible, false);
-      // The two close sources can report the same outside gesture. Neither
-      // should steal destination focus or suppress the next keyboard command.
-      await widget.evaluate(() => personalTaskTrack.todayWidget.closeSurface({ reason: 'outside' }));
-      assert.equal((await native('index', 'front')).focused, true);
-      await native('today-widget', 'show');
+      if (background) await widget.evaluate(() => personalTaskTrack.todayWidget.closeSurface({ reason: "outside" }));
+      else {
+        await native('index', 'show');
+        await waitForMain(async()=>(await personalTaskTrack.windowControls.getState())?.focused===true);
+        assert.equal((await native('index', 'front')).focused, true, 'outside dismissal must not pull focus back to the widget');
+        assert.equal((await native('widget-surface', 'front')).visible, false);
+        // The two close sources can report the same outside gesture. Neither
+        // should steal destination focus or suppress the next keyboard command.
+        await widget.evaluate(() => personalTaskTrack.todayWidget.closeSurface({ reason: 'outside' }));
+        assert.equal((await native('index', 'front')).focused, true);
+        await native('today-widget', 'show');
+      }
       await lane('task');
     }
-    check('owned native menu stays above widget refresh; one outside click operates its destination and duplicate close preserves focus');
+    check(background ? 'owned widget menu and outside-click routing survive refresh' : 'owned native menu stays above widget refresh; one outside click operates its destination and duplicate close preserves focus');
     await lane('quick');
     await widget.locator('#widget-capture').fill('尚未提交的草稿\n保留完整补充内容');
     await widget.evaluate(() => { globalThis.__s7Composer = document.querySelector('#widget-capture'); __s7Composer.setSelectionRange(2, 6); });
@@ -234,7 +246,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       const main = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/index.html'));
       for (let i = 0; i < 2; i++) main.webContents.send('today-widget:create-task', { requestId: 's7-duplicate-create', title: '同一请求只添加一次', description: '保留', addToToday: false });
     });
-    await page.waitForFunction(() => state.tasks.some(t => t.title === '同一请求只添加一次'));
+    await waitForMain(() => state.tasks.some(t => t.title === '同一请求只添加一次'));
     assert.equal(await page.evaluate(() => state.tasks.filter(t => t.title === '同一请求只添加一次').length), 1);
     check('duplicate request delivery and bridge reinitialization create one record');
 
@@ -245,18 +257,28 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     const feedback = widget.locator('.widget-compose-foot');
     const draft = '快速保存只产生一条\n失败时保留补充内容';
     const priorOrder = await page.evaluate(() => state.tasks.filter(t => t.captureSource === 'today-widget').map(t => [t.id, t.todayQuickCaptureOrder]));
-    await page.evaluate(async () => {
+    await page.evaluate(async expectedTitle => {
       await flushSave();
       globalThis.__s7Create = createQuickCapture;
       globalThis.__s7Flush = flushSave;
       globalThis.__s7CreateCalls = 0;
       createQuickCapture = (...args) => {
-        __s7CreateCalls++;
+        if (args[0] === expectedTitle) {
+          __s7CreateCalls++;
+          if (__s7CreateCalls === 1) {
+            flushSave = () => {
+              // A failed assertion must leave ordinary saves and quit unblocked.
+              flushSave = __s7Flush;
+              return new Promise(resolve => {
+                const timer = setTimeout(() => resolve(false), 4000);
+                globalThis.__s7Release = result => { clearTimeout(timer); resolve(result); };
+              });
+            };
+          }
+        }
         return __s7Create(...args);
       };
-      const writeResult = new Promise(resolve => { globalThis.__s7Release = resolve; });
-      flushSave = () => writeResult;
-    });
+    }, draft.split('\n', 1)[0]);
     await capture.fill(draft);
     const beforeBusy = await widget.locator('.wg-compose').boundingBox();
     await widget.evaluate(() => {
@@ -268,7 +290,8 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     assert.equal(await send.isDisabled(), true);
     assert.equal(await feedback.isVisible(), false);
     assert.equal((await widget.locator('.wg-compose').boundingBox()).height, beforeBusy.height);
-    await page.waitForFunction(() => __s7CreateCalls === 1);
+    assert.equal((await native('index', 'front')).visible, false);
+    await waitForMain(() => __s7CreateCalls === 1);
     await page.evaluate(() => __s7Release(false));
     await widget.getByText('速记保存失败，请稍后重试').waitFor();
     assert.equal(await capture.inputValue(), draft);
@@ -276,7 +299,6 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     assert.equal(await page.evaluate(() => state.tasks.some(t => t.title === '快速保存只产生一条')), false);
     assert.deepEqual(await page.evaluate(() => state.tasks.filter(t => t.captureSource === 'today-widget').map(t => [t.id, t.todayQuickCaptureOrder])), priorOrder);
     await shot(widget, 'capture-write-failure');
-    await page.evaluate(() => { flushSave = __s7Flush; });
     await send.click();
     await widget.locator('.wg-row').getByText('快速保存只产生一条').waitFor();
     await widget.waitForFunction(() => !document.querySelector('#widget-capture').value);
@@ -285,29 +307,29 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     assert.equal(disk.tasks.filter(t => t.title === '快速保存只产生一条').length, 1);
     assert.equal(disk.tasks.find(t => t.title === '快速保存只产生一条').description, '失败时保留补充内容');
     await page.evaluate(() => { createQuickCapture = __s7Create; });
-    check('pending capture keeps a stable layout, a failed write keeps the draft, and retry stores one record');
+    check('hidden main receives one pending capture through IPC; failed write keeps the draft and retry stores one record');
 
     // The widget reopens without activating the app. Bring its native window
     // forward before using the keyboard, as a user would before renaming.
     await native('today-widget', 'show');
-    await widget.waitForFunction(() => document.hasFocus());
+    if (!background) await widget.waitForFunction(() => document.hasFocus());
     await widget.locator('[data-widget12="edit"][data-widget-id="quick-a"]').focus();
     await widget.keyboard.press('Enter');
     await widget.locator('#widget-title-input').fill('改名草稿需要保留');
-    assert.equal(await native('today-widget', 'wait-topmost', false), false);
+    if (!background) assert.equal(await native('today-widget', 'wait-topmost', false), false);
     await native('index', 'show');
-    assert.equal(await native('today-widget', 'wait-topmost', true), true);
+    if (!background) assert.equal(await native('today-widget', 'wait-topmost', true), true);
     await page.evaluate(() => { state.tasks.find(t => t.id === 'quick-b').title = '背景刷新后的速记'; save(); render(); });
     await settle(widget);
     assert.equal(await widget.locator('#widget-title-input').inputValue(), '改名草稿需要保留');
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'quick-a').title), '速记中的想法');
     await native('today-widget', 'show');
-    assert.equal(await native('today-widget', 'wait-topmost', false), false);
+    if (!background) assert.equal(await native('today-widget', 'wait-topmost', false), false);
     await widget.locator('#widget-title-input').focus(); await widget.keyboard.press('Enter');
-    await page.waitForFunction(() => state.tasks.find(t => t.id === 'quick-a').title === '改名草稿需要保留');
+    await waitForMain(() => state.tasks.find(t => t.id === 'quick-a').title === '改名草稿需要保留');
     await widget.waitForFunction(() => !document.querySelector('#widget-title-input'));
     await widget.locator('[data-widget-id="quick-b"].wg-row-title').waitFor();
-    check('rename draft survives native window blur and queued snapshot; Enter commits and applies latest rows');
+    check(background ? 'rename draft survives a queued snapshot; Enter commits and applies latest rows' : 'rename draft survives native window blur and queued snapshot; Enter commits and applies latest rows');
 
     // Real auxiliary keyboard navigation, order, lane move, promote, delete.
     await open('row-menu', 'quick-b');
@@ -317,20 +339,20 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     await surface.locator('[data-widget12="move-up"]').click();
     await widget.waitForFunction(index => [...document.querySelectorAll('[data-widget-row]')].findIndex(row => row.dataset.widgetRow === 'quick-b') === index, beforeOrder.indexOf('quick-b') - 1);
     await open('row-menu', 'quick-b'); await surface.locator('[data-widget12="to-today"]').click();
-    await page.waitForFunction(() => state.tasks.find(t => t.id === 'quick-b').captureSource !== 'today-widget');
+    await waitForMain(() => state.tasks.find(t => t.id === 'quick-b').captureSource !== 'today-widget');
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'quick-b').tags.today), true);
     await lane('task'); await open('row-menu', 'quick-b'); await surface.locator('[data-widget12="to-quick"]').click();
-    await page.waitForFunction(() => state.tasks.find(t => t.id === 'quick-b').captureSource === 'today-widget');
+    await waitForMain(() => state.tasks.find(t => t.id === 'quick-b').captureSource === 'today-widget');
     await lane('quick'); await open('promote', 'quick-a');
     await surface.locator('[data-group-value="group-work"]').click();
-    await page.waitForFunction(() => state.tasks.find(t => t.id === 'quick-a').groupId === 'group-work');
+    await waitForMain(() => state.tasks.find(t => t.id === 'quick-a').groupId === 'group-work');
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'quick-a').description), '这里保留补充内容。');
     await open('delete', 'quick-c');
     await surface.locator('.dialog-head button').focus(); await surface.keyboard.press('Shift+Tab');
     assert.equal(await surface.evaluate(() => document.activeElement.dataset.widget12), 'confirm-delete');
     await surface.keyboard.press('Escape'); assert.equal(await page.evaluate(() => state.tasks.some(t => t.id === 'quick-c')), true);
     await open('delete', 'quick-c'); await surface.locator('[data-widget12="confirm-delete"]').click();
-    await page.waitForFunction(() => !state.tasks.some(t => t.id === 'quick-c'));
+    await waitForMain(() => !state.tasks.some(t => t.id === 'quick-c'));
     assert.equal(await page.evaluate(() => r26Archive().some(e => e.objectId === 'quick-c')), true);
     // The model changes before persistence acknowledges the native mutation.
     await surface.locator('.dialog').waitFor({ state: 'detached' });
@@ -339,26 +361,26 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     // Failure response is local fault injection, not a claim of disk failure.
     await page.evaluate(() => { globalThis.__s7Delete = deleteQuickCaptureFromWidget; deleteQuickCaptureFromWidget = () => new Promise(resolve => { globalThis.__s7DeleteRelease = () => resolve({ success: false, code: 'DELETE_FAILED' }); }); });
     await open('delete', 'quick-b'); await surface.locator('[data-widget12="confirm-delete"]').click();
-    await page.waitForFunction(() => typeof __s7DeleteRelease === 'function');
+    await waitForMain(() => typeof __s7DeleteRelease === 'function');
     await surface.keyboard.press('Escape');
     assert.equal(await surface.locator('.dialog').count(), 1);
-    assert.equal(await native('widget-surface', 'front').then(s => s.visible), true);
+    if (!background) assert.equal(await native('widget-surface', 'front').then(s => s.visible), true);
     await page.evaluate(() => __s7DeleteRelease());
     await surface.waitForFunction(() => document.querySelector('.widget-surface-feedback').textContent.includes('重试'));
-    assert.equal(await native('widget-surface', 'front').then(s => s.visible), true);
+    if (!background) assert.equal(await native('widget-surface', 'front').then(s => s.visible), true);
     assert.equal(await page.evaluate(() => state.tasks.some(t => t.id === 'quick-b')), true);
     await page.evaluate(() => { deleteQuickCaptureFromWidget = __s7Delete; });
     await close(); check('failed deletion keeps confirmation and retry feedback; busy Escape does not dismiss');
 
     await lane('task'); await widget.locator('[data-complete-task="today-a"]').click();
-    await page.waitForFunction(() => state.tasks.find(t => t.id === 'today-a').status === 'done');
+    await waitForMain(() => state.tasks.find(t => t.id === 'today-a').status === 'done');
     const done = widget.locator('.wg-done-bar');
     await done.waitFor();
     assert.equal(await done.getAttribute('aria-expanded'), 'false');
     assert.equal(await widget.locator('.wg-prog').getAttribute('aria-valuenow'), '1');
     await done.click();
     await widget.locator('[data-reopen="true"][data-complete-task="today-a"]').click();
-    await page.waitForFunction(() => state.tasks.find(t => t.id === 'today-a').status === 'active');
+    await waitForMain(() => state.tasks.find(t => t.id === 'today-a').status === 'active');
     await page.evaluate(() => flushSave());
     assert.equal(JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8')).tasks.find(t => t.id === 'today-a').status, 'active');
     check('completion progress, folded done list and reopening use the main data model');
@@ -474,7 +496,7 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
       await surface.mouse.move(0, 0);
       await shot(surface, `settings-${theme}-${scale}`); await close();
       await native('today-widget', 'show');
-      await widget.waitForFunction(() => document.hasFocus());
+      if (!background) await widget.waitForFunction(() => document.hasFocus());
       await widget.locator('[data-widget-id="quick-b"].wg-row-title').focus(); await widget.keyboard.press('Enter');
       await audit(widget, '#widget-title-input', `${theme}-${scale}-rename`);
       assert.match(await widget.locator('#widget-title-input').evaluate(n => getComputedStyle(n).boxShadow), /0px 0px 0px 1px inset/);
@@ -589,21 +611,23 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ alwaysOnTop: false }));
     assert.equal((await native('today-widget', 'front')).topmost, false);
     await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ alwaysOnTop: true }));
-    assert.equal((await native('today-widget', 'front')).topmost, true);
+    if (!background) assert.equal((await native('today-widget', 'front')).topmost, true);
     await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ docked: true }));
     await page.evaluate(() => personalTaskTrack.todayWidget.setPreferences({ docked: false }));
     await page.evaluate(() => personalTaskTrack.todayWidget.hide());
     assert.equal((await native('today-widget', 'front')).visible, false);
     await page.evaluate(() => personalTaskTrack.todayWidget.show());
-    assert.equal((await native('today-widget', 'front')).visible, true);
+    if (!background) assert.equal((await native('today-widget', 'front')).visible, true);
     await widget.evaluate(() => personalTaskTrack.todayWidget.openMain('quick-b'));
-    await page.waitForFunction(() => state.activeTaskId === 'quick-b');
-    assert.equal((await native('index', 'front')).visible, true);
-    check('light and dark fades, transparent HUD, cursor avoidance, click-to-restore and native topmost');
+    await waitForMain(() => state.activeTaskId === 'quick-b');
+    if (!background) assert.equal((await native('index', 'front')).visible, true);
+    check(background ? 'light and dark fades, transparent HUD, cursor avoidance and click-to-restore in hidden widgets' : 'light and dark fades, transparent HUD, cursor avoidance, click-to-restore and native topmost');
+    if (background) assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible() && !win.isFocused())), true);
     assert.deepEqual(report.errors, []); assert.deepEqual(run.errors, []);
     report.complete = true;
   } catch (error) {
     report.failure = error.stack;
+    console.error(error);
     report.native = await app.evaluate(({ BrowserWindow }) => ({
       windows: BrowserWindow.getAllWindows().map(window => ({
         url: window.webContents.getURL(),
@@ -617,5 +641,18 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     console.error('Native widget state on failure:', JSON.stringify(report.native));
     throw error;
   }
-  finally { await fs.writeFile(path.join(evidence, 'results.json'), JSON.stringify(report, null, 2)); await run.close(); }
+  finally {
+    try {
+      await page.evaluate(() => {
+        globalThis.__s7Release?.(false);
+        if (globalThis.__s7Flush) flushSave = globalThis.__s7Flush;
+        if (globalThis.__s7Create) createQuickCapture = globalThis.__s7Create;
+        globalThis.__s7DeleteRelease?.();
+        if (globalThis.__s7Delete) deleteQuickCaptureFromWidget = globalThis.__s7Delete;
+      }).catch(() => {});
+      await fs.writeFile(path.join(evidence, 'results.json'), JSON.stringify(report, null, 2));
+    } finally {
+      await run.close({ force: Boolean(report.failure) });
+    }
+  }
 })().catch(error => { console.error(error); process.exitCode = 1; });

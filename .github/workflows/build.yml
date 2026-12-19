@@ -89,4 +89,5 @@ jobs:
           npm run test:ui:task-closure
           npm run test:ui:stage-e
       - name: Verify memo improvements
+        timeout-minutes: 8
         run: npm run test:ui:memo
