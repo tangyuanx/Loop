@@ -1,19 +1,24 @@
 const http = require("node:http");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomBytes, randomUUID } = require("node:crypto");
 
 function notionFixture({ pageSize = 2 } = {}) {
   const parentId = randomUUID();
+  const otherParentId = randomUUID();
   const databaseId = randomUUID();
   const sourceId = randomUUID();
   const pages = new Map();
   const blocks = new Map();
   const calls = [];
+  const authorizations = new Map();
   const timestamp = new Date(Date.UTC(2026, 0, 1));
   let database;
   let hook;
   let step = 0;
   const now = () => new Date(timestamp.getTime() + step++ * 1000).toISOString();
   const property = (type, value) => ({ type, [type]: value });
+  const parents = new Map([[parentId, "Sandbox parent"], [otherParentId, "Sandbox alternate"]]);
+  const parentPage = (id, name) => ({ object: "page", id, in_trash: false,
+    properties: { Name: property("title", [{ plain_text: name }]) } });
   const freshPage = properties => ({ object: "page", id: randomUUID(), parent: { data_source_id: sourceId }, properties,
     created_time: now(), last_edited_time: now(), in_trash: false });
   function paginated(results, cursor) {
@@ -23,7 +28,7 @@ function notionFixture({ pageSize = 2 } = {}) {
       next_cursor: next < results.length ? String(next) : null };
   }
   const fixtures = {
-    parentId, pages, blocks, calls, sourceId, databaseId,
+    parentId, otherParentId, pages, blocks, calls, sourceId, databaseId,
     setHook(value) { hook = value; },
     update(id, properties) {
       const row = pages.get(id);
@@ -53,15 +58,30 @@ function notionFixture({ pageSize = 2 } = {}) {
         calls.push({ method, route, ...(body.start_cursor ? { cursor: body.start_cursor } : {}) });
         const send = (status, value, headers = {}) => res.writeHead(status, { "Content-Type": "application/json", ...headers }).end(JSON.stringify(value));
         const handle = () => {
+          if (route === "/oauth/notion/start") {
+            const state = randomBytes(32).toString("base64url");
+            authorizations.set(state, body.challenge);
+            const authorize = new URL("https://api.notion.com/v1/oauth/authorize");
+            authorize.search = new URLSearchParams({ state, redirect_uri: "https://notion-fixture.invalid/oauth/notion/callback" });
+            return [200, { state, authorize: authorize.href }];
+          }
+          if (route === "/oauth/notion/result") {
+            const expected = authorizations.get(body.state);
+            if (!expected || expected !== createHash("sha256").update(body.verifier).digest("base64url")) return [403, {}];
+            authorizations.delete(body.state);
+            return [200, { accessToken: "fixture-token", refreshToken: "fixture-refresh",
+              workspaceId: "fixture-workspace", workspace: "Sandbox", botId: "fixture-bot", account: "Fixture" }];
+          }
           if (!/^Bearer (fixture-token|fixture-refresh)$/.test(req.headers.authorization || "")) return [401, {}];
           if (req.headers["notion-version"] !== "2025-09-03") return [400, {}];
           if (route === "/users/me") return [200, { id: "fixture-bot", name: "Fixture", bot: { workspace_name: "Sandbox", workspace_id: "fixture-workspace" } }];
-          if (route === "/search") return [200, paginated([], body.start_cursor)];
-          if (route === "/pages/" + parentId) return [200, { object: "page", id: parentId, properties: { Name: property("title", [{ plain_text: "Sandbox parent" }]) } }];
+          if (route === "/search") return [200, paginated([...parents].map(([id, name]) => parentPage(id, name)), body.start_cursor)];
+          const parent = route.startsWith("/pages/") ? route.slice(7) : "";
+          if (method === "GET" && parents.has(parent)) return [200, parentPage(parent, parents.get(parent))];
           if (route === "/databases/" + databaseId && database) return [200, database];
           if (route === "/data_sources/" + sourceId && database) return [200, { id: sourceId, properties: database.properties }];
           if (route === "/databases" && method === "POST") {
-            database = { id: databaseId, url: "https://www.notion.so/" + databaseId, data_sources: [{ id: sourceId }],
+            database = { id: databaseId, parent: body.parent, url: "https://www.notion.so/" + databaseId, data_sources: [{ id: sourceId }],
               properties: Object.fromEntries(Object.entries(body.initial_data_source.properties).map(([name, v]) => [name, { type: Object.keys(v)[0] }])) };
             return [200, database];
           }
@@ -78,7 +98,8 @@ function notionFixture({ pageSize = 2 } = {}) {
           const block = /^\/blocks\/([^/]+)\/children$/.exec(route);
           if (block) {
             const id = block[1];
-            if (id === parentId) return [200, paginated(database ? [{ type: "child_database", id: databaseId, child_database: { title: "Loop 同步" } }] : [], url.searchParams.get("start_cursor"))];
+            if (parents.has(id)) return [200, paginated(database?.parent?.page_id === id
+              ? [{ type: "child_database", id: databaseId, child_database: { title: "Loop 同步" } }] : [], url.searchParams.get("start_cursor"))];
             if (!pages.has(id)) return [404, {}];
             const children = blocks.get(id) || [];
             if (method === "PATCH") {

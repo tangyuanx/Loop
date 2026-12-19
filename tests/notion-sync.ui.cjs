@@ -3,8 +3,10 @@ const { randomBytes } = require("node:crypto");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const { launchRepository, task } = require("./electron-ui-helpers.cjs");
+const { launchRepository, resizeRepositoryWindow, task } = require("./electron-ui-helpers.cjs");
 const { notionFixture } = require("./fixtures/notion-api.cjs");
+const { runNotionTwoClient } = require("./fixtures/notion-two-client.cjs");
+const { createNotionApi } = require("../app/main/notion-sync/api.cjs");
 
 (async () => {
   process.env.LOOP_UI_TEST_HIDDEN = "1";
@@ -14,6 +16,7 @@ const { notionFixture } = require("./fixtures/notion-api.cjs");
   const evidence = process.env.LOOP_NOTION_EVIDENCE_DIR;
   if (evidence) await fs.mkdir(evidence, { recursive: true });
   process.env.LOOP_NOTION_TEST_API = api.base;
+  process.env.LOOP_NOTION_TEST_OAUTH = "1";
   process.env.LOOP_NOTION_FIXTURE_KEY = randomBytes(32).toString("base64");
   let run;
   try {
@@ -23,6 +26,16 @@ const { notionFixture } = require("./fixtures/notion-api.cjs");
     const capture = name => evidence ? page.screenshot({ path: path.join(evidence, name + ".png"), animations: "disabled" }) : Promise.resolve();
     const locator = action => page.locator(`[data-notion-action="${action}"]`);
     const receipt = () => page.evaluate(() => window.personalTaskTrack.notionSync.status());
+    const writes = () => fixture.calls.filter(({ method, route }) =>
+      (method === "POST" || method === "PATCH") && /^\/(pages|blocks|databases)/.test(route));
+    const applyTitle = () => page.locator("#notion-preview-title");
+    const proveNoBinding = async () => {
+      const status = await receipt();
+      assert.equal(status.connection, null);
+      assert.equal(status.due, null);
+      assert.equal(writes().length, 0);
+      await assert.rejects(fs.stat(path.join(profile, "notion-sync", "connection.json")), { code: "ENOENT" });
+    };
     const chooseManual = () => page.locator("#notion-sync-hours").selectOption("0");
     const assertNeutral = async selector => {
       const input = page.locator(selector);
@@ -57,10 +70,23 @@ const { notionFixture } = require("./fixtures/notion-api.cjs");
     const settingsPosition = await page.locator('.nav-bottom [data-action="toggle-settings"]').boundingBox();
     assert.ok(notionPosition.y + notionPosition.height <= settingsPosition.y, "sidebar sync control sits above settings");
     await page.locator('#notion-side').click();
+    await locator("mode-token").click();
     await page.locator('#notion-token').waitFor();
     await assertNeutral("#notion-token");
     await assertNeutral("#notion-parent");
-    await page.locator('[data-notion-dialog] [data-action="close-dialog"]').click();
+    await locator("mode-oauth").click();
+    await page.locator("[data-notion-submit]").click();
+    await page.locator("#notion-parent-picker").selectOption(fixture.otherParentId);
+    await page.locator("[data-notion-submit]").click();
+    await applyTitle().waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === "notion-preview-title");
+    assert.match(await page.locator(".notion-preview").innerText(), /Sandbox alternate/);
+    await proveNoBinding();
+    await capture("preview-oauth-light");
+    await page.keyboard.press("Escape");
+    await page.locator("[data-notion-dialog]").waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.activeElement?.id === "notion-side" && !notionStatus.preview);
+    await proveNoBinding();
     await locator("settings").first().click();
     await page.locator("#prefs-notion-sync").waitFor();
     assert.equal(await page.locator("#notion-sync-hours").inputValue(), "12");
@@ -69,12 +95,33 @@ const { notionFixture } = require("./fixtures/notion-api.cjs");
     await page.waitForFunction(() => document.querySelector('[data-notion-preference="startup"]').disabled);
     assert.equal(await page.locator('[data-notion-preference="startup"]').getAttribute("aria-checked"), "true");
     await locator("connect").click();
-    await page.locator("#notion-parent").fill(fixture.parentId);
+    await locator("mode-token").click();
+    await page.locator("#notion-parent").fill(fixture.otherParentId);
     await page.locator("#notion-token").fill("fixture-token");
+    await page.locator("[data-notion-dialog]").evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
+    await applyTitle().waitFor();
+    assert.equal(fixture.calls.filter(call => call.route === "/users/me").length, 1, "duplicate preview requests are suppressed");
+    await proveNoBinding();
+    await locator("change-target").click();
+    await page.locator("#notion-parent").waitFor();
+    assert.equal(await page.locator("#notion-token").count(), 0);
+    await page.waitForFunction(() => document.activeElement?.id === "notion-parent");
+    await page.locator("#notion-parent").fill(fixture.parentId);
+    await page.locator("[data-notion-submit]").click();
+    await applyTitle().waitFor();
+    assert.match(await page.locator(".notion-preview").innerText(), /Sandbox parent/);
+    assert.doesNotMatch(await page.locator(".notion-preview").innerText(), /Sandbox alternate/);
+    await proveNoBinding();
+    await page.evaluate(() => { state.theme = "dark"; render(); });
+    await resizeRepositoryWindow(run.app, page, 1024, 680);
+    const box = await page.getByRole("dialog", { name: "连接 Notion" }).boundingBox();
+    assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1024 && box.y + box.height <= 680);
+    await capture("preview-token-dark-narrow");
     await page.locator("[data-notion-submit]").click();
     await page.waitForFunction(() => notionStatus.status === "synced", undefined, { timeout: 15000 });
     assert.equal((await receipt()).connection.workspace, "Sandbox");
     assert.equal(Object.hasOwn((await receipt()).connection, "accessToken"), false);
+    await page.evaluate(() => { state.theme = "light"; render(); });
     await capture("settings-light");
     const credentials = await fs.readFile(path.join(run.profile, "notion-sync", "connection.json"), "utf8");
     assert.doesNotMatch(credentials, /fixture-token/);
@@ -117,10 +164,26 @@ const { notionFixture } = require("./fixtures/notion-api.cjs");
     await reopened.waitForFunction(() => !notionStatus.connection);
     await assert.rejects(fs.stat(path.join(profile, "notion-sync", "connection.json")), { code: "ENOENT" });
     assert.deepEqual(run.errors, []);
-    console.log("Notion sync hidden UI passed with isolated synthetic API and both themes.");
+    await run.close();
+    run = null;
+    console.log("Notion preview and binding passed in hidden Electron with both authorization methods and themes.");
   } finally {
     await run?.close();
     await fs.rm(profile, { recursive: true, force: true });
     await api.close();
+  }
+  for (const mode of ["oauth", "token"]) {
+    const isolated = notionFixture();
+    const isolatedApi = await isolated.start();
+    process.env.LOOP_NOTION_TEST_API = isolatedApi.base;
+    try {
+      await runNotionTwoClient({
+        mode, token: "fixture-token", parent: isolated.parentId,
+        api: createNotionApi("fixture-token", { base: isolatedApi.base, spacing: 0 }),
+        onPhase: phase => console.log("Hidden Electron (" + mode + "): " + phase),
+      });
+    } finally {
+      await isolatedApi.close();
+    }
   }
 })().catch(error => { console.error(error); process.exitCode = 1; });

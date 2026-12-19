@@ -20,23 +20,29 @@ function portableNote(note) {
   return portable;
 }
 
-function portableRecord(kind, value) {
+function portableRecord(kind, value, { legacy = false } = {}) {
   if (kind === "task" || kind === "note") {
     const { activeKnowledgeId, knowledgeNoteIds, ...portable } = value;
+    if (kind === "task" && !legacy && Array.isArray(knowledgeNoteIds)) portable.knowledgeNoteIds = knowledgeNoteIds;
     return { ...portable, knowledgeNote: portableNote(portable.knowledgeNote) };
   }
   if (kind === "archive") {
     const { sourcePath, ...record } = value;
     if (record.knowledgeNote) record.knowledgeNote = portableNote(record.knowledgeNote);
     if (value.record && ["task", "quick", "note"].includes(value.kind)) {
-      record.record = portableRecord(value.kind === "note" ? "note" : "task", value.record);
+      record.record = portableRecord(value.kind === "note" ? "note" : "task", value.record, { legacy });
     }
     if (Array.isArray(value.members)) {
-      record.members = value.members.map(member => ({ ...member, record: portableRecord("task", member.record) }));
+      record.members = value.members.map(member => ({ ...member, record: portableRecord("task", member.record, { legacy }) }));
     }
     return record;
   }
   return value;
+}
+
+function withLocalMembership(local, incoming) {
+  return !Array.isArray(incoming.knowledgeNoteIds) && Array.isArray(local?.knowledgeNoteIds)
+    ? { ...incoming, knowledgeNoteIds: local.knowledgeNoteIds } : incoming;
 }
 
 function collect(data) {
@@ -81,6 +87,24 @@ function preserveLocalNote(local, incoming) {
   };
 }
 
+function preserveArchive(local, incoming) {
+  if (!local) return incoming;
+  const result = { ...incoming };
+  if (incoming.record && ["task", "quick", "note"].includes(incoming.kind)) {
+    const record = incoming.kind === "note" ? incoming.record : withLocalMembership(local.record, incoming.record);
+    result.record = preserveLocalNote(local.record, record);
+  }
+  if (Array.isArray(incoming.members)) {
+    const members = new Map((local.members || []).map(member => [member.record?.id, member.record]));
+    result.members = incoming.members.map(member => {
+      const prior = members.get(member.record?.id);
+      return { ...member, record: preserveLocalNote(prior, withLocalMembership(prior, member.record)) };
+    });
+  }
+  if (local.sourcePath && incoming.kind === "note") result.sourcePath = local.sourcePath;
+  return result;
+}
+
 function createArchive(removed, stamp) {
   const { kind, id, value } = removed;
   if (!value || !["task", "group", "note"].includes(kind)) return null;
@@ -98,10 +122,18 @@ function applyRecords(data, changes, { archive = false, archiveTimes = new Map()
   const changesByKind = new Map();
   const createdArchives = [];
   const restored = new Set();
+  const archivedTasks = new Map();
   for (const record of changes) {
     if (!collections[record.kind]) continue;
     if (!changesByKind.has(record.kind)) changesByKind.set(record.kind, new Map());
     changesByKind.get(record.kind).set(record.id, record);
+  }
+  if (archive && changesByKind.has("task")) {
+    for (const entry of data.recentlyDeleted || []) {
+      const records = entry.kind === "group" ? (entry.members || []).map(member => member.record)
+        : ["task", "quick"].includes(entry.kind) ? [entry.record] : [];
+      for (const record of records) if (record?.id && !archivedTasks.has(record.id)) archivedTasks.set(record.id, record);
+    }
   }
   for (const [kind, edits] of changesByKind) {
     const field = collections[kind];
@@ -116,7 +148,12 @@ function applyRecords(data, changes, { archive = false, archiveTimes = new Map()
         values.delete(id);
       } else {
         if (archive && !local) restored.add(syncKey(kind, id));
-        values.set(id, (kind === "task" || kind === "note") ? preserveLocalNote(local, value) : value);
+        if (kind === "task") {
+          const prior = local || archivedTasks.get(id);
+          values.set(id, preserveLocalNote(prior, withLocalMembership(prior, value)));
+        } else if (kind === "note") values.set(id, preserveLocalNote(local, value));
+        else if (kind === "archive") values.set(id, preserveArchive(local, value));
+        else values.set(id, value);
       }
     }
     result[field] = [...values.values()];

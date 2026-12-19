@@ -197,11 +197,13 @@ async function main() {
     assert.equal((await readTaskData(profile)).tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(referenceId), false);
     await app.evaluate(() => { global.__membershipFailure = false; });
     await page.getByRole('menuitem', { name: '加入本任务', exact: true }).click();
-    await page.waitForFunction(() => localSaveOutcome === 'saved');
+    await page.waitForFunction(id => state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id)
+      && !knowledgeMembershipBusy.size && !saveInFlight && !pendingPayload && localSaveOutcome === 'saved', referenceId);
     assert.equal((await readTaskData(profile)).tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(referenceId), true);
     await openMenu();
     await page.getByRole('menuitem', { name: '移出本任务', exact: true }).click();
-    await page.waitForFunction(() => localSaveOutcome === 'saved');
+    await page.waitForFunction(id => !state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id)
+      && !knowledgeMembershipBusy.size && !saveInFlight && !pendingPayload && localSaveOutcome === 'saved', referenceId);
     await page.reload();
     await page.waitForFunction(() => typeof state !== 'undefined' && state.tasks.find(task => task.id === 'a')?.knowledgeNoteIds);
     await reopen();

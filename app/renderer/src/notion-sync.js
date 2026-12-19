@@ -8,6 +8,8 @@ const notionErrors = {
   NOTION_OAUTH_UNAVAILABLE: "此版本尚未配置 Notion 授权服务。可以使用内部集成令牌。",
   NOTION_OAUTH_DENIED: "授权未完成。请重新连接。",
   NOTION_OAUTH_EXPIRED: "授权请求已过期。请重新连接。",
+  NOTION_PREVIEW_EXPIRED: "预览已过期。请返回并重新选择目标页面。",
+  NOTION_PREVIEW_CHANGED: "本机待同步记录已变化。请核对更新后的预览。",
   NOTION_ENCRYPTION_UNAVAILABLE: "系统凭证加密不可用。请解锁系统密钥存储后重试。",
   NOTION_CREDENTIAL_UNREADABLE: "系统无法读取已加密的授权。请清除旧授权后重新连接。",
   NOTION_PAGE_INVALID: "请输入有效的 Notion 父页面链接或 ID。",
@@ -190,23 +192,25 @@ function openNotionSettings() {
   }
 }
 
-function openNotionConnect(reconnect = false) {
+function openNotionConnect(reconnect = false, opener = null) {
   notionActionError = "";
   notionAuthMode = notionStatus.oauth && notionStatus.connection?.method !== "token" ? "oauth" : "token";
   document.querySelector("#notion-popover")?.hidePopover();
   shellKnowledgeDialog(reconnect ? "重新连接 Notion" : "连接 Notion", `
     <form class="notion-form" data-notion-dialog data-reconnect="${reconnect}">
-      <div class="notion-actions" aria-label="连接方式">
+      <div class="notion-actions" data-notion-modes aria-label="连接方式">
         ${notionButton("mode-oauth", "Notion 授权", "", !notionStatus.oauth)}
         ${notionButton("mode-token", "内部集成令牌")}
       </div>
-      ${!notionStatus.oauth ? `<p class="set-inline-status">${notionMessage("NOTION_OAUTH_UNAVAILABLE")}</p>` : ""}
+      ${!notionStatus.oauth ? `<p class="set-inline-status" data-notion-oauth-unavailable>${notionMessage("NOTION_OAUTH_UNAVAILABLE")}</p>` : ""}
       ${reconnect && notionStatus.connection ? `<p>原绑定 · ${esc(notionStatus.connection.workspace)} · ${esc(notionStatus.connection.parent.title)}</p>` : ""}
       <div data-notion-fields></div>
       <p class="set-inline-status err" data-notion-auth-issue role="status"></p>
       <div class="notion-actions"><button type="button" class="button" data-action="close-dialog">取消</button>
+        <button type="button" hidden class="button" data-notion-action="change-target">更改目标</button>
         <button type="submit" class="button primary" data-notion-submit></button></div>
-    </form>`, "", 465, '[data-notion-action="connect"], [data-notion-action="reconnect"], #notion-side');
+    </form>`, "", 465, opener?.closest("[data-notion-account]")
+      ? `[data-notion-account] [data-notion-action="${reconnect ? "reconnect" : "connect"}"]` : "#notion-side");
   refreshNotionAuthorization();
 }
 
@@ -214,32 +218,53 @@ function refreshNotionAuthorization() {
   const form = document.querySelector("[data-notion-dialog]");
   if (!form) return;
   const reconnect = form.dataset.reconnect === "true";
-  const authorized = notionAuthMode === "oauth" && notionStatus.authorization;
+  const authorized = notionStatus.authorization?.method === "oauth" ? notionStatus.authorization : null;
+  const tokenReady = notionStatus.authorization?.method === "token";
   const waiting = notionAuthMode === "oauth" && notionStatus.authorizing;
+  const preview = notionStatus.preview;
+  const busy = form.getAttribute("aria-busy") === "true";
+  form.querySelector("[data-notion-modes]").hidden = Boolean(preview);
+  const unavailable = form.querySelector("[data-notion-oauth-unavailable]");
+  if (unavailable) unavailable.hidden = Boolean(preview);
+  const change = form.querySelector('[data-notion-action="change-target"]');
+  change.hidden = !preview;
+  change.disabled = busy || notionStatus.busy;
   for (const button of form.querySelectorAll('[data-notion-action^="mode-"]')) {
     button.setAttribute("aria-pressed", button.dataset.notionAction === "mode-" + notionAuthMode);
+    button.disabled = busy || notionStatus.busy || (button.dataset.notionAction === "mode-oauth" && !notionStatus.oauth);
   }
   const parent = reconnect ? "" : `<label for="notion-parent">目标父页面</label>
     ${authorized?.pages?.length ? `<select id="notion-parent-picker" class="field" aria-label="已授权页面"><option value="">选择页面或输入链接</option>
       ${authorized.pages.map(page => `<option value="${escAttr(page.id)}">${esc(page.title)}</option>`).join("")}</select>` : ""}
     <input id="notion-parent" class="field" name="parent" autocomplete="off" placeholder="Notion 页面链接或 ID" required>`;
   const content = notionAuthMode === "token"
-    ? `<p>先在 Notion 的父页面连接内部集成，再输入该集成的令牌。</p>
+    ? tokenReady ? `<p>已验证内部集成令牌。</p>${parent}`
+      : `<p>先在 Notion 的父页面连接内部集成，再输入该集成的令牌。</p>
       <label for="notion-token">Internal Integration Token</label>
       <input id="notion-token" class="field" name="token" type="password" autocomplete="off" spellcheck="false" required>${parent}`
     : authorized ? `<p>工作区 ${esc(authorized.workspace || "Notion")}</p>${parent}`
       : waiting ? "<p role='status'>请在浏览器完成 Notion 授权，然后返回 Loop。</p>"
         : "<p>在浏览器选择工作区并授权目标页面，然后返回 Loop。</p>";
   const fields = form.querySelector("[data-notion-fields]");
-  if (fields.notionMarkup !== content) updateNotionMarkup(fields, content);
+  const markup = preview ? `
+    <section class="notion-preview" aria-labelledby="notion-preview-title" data-notion-preview="${escAttr(preview.id)}">
+      <h3 id="notion-preview-title" tabindex="-1">首次同步预览</h3>
+      <dl><dt>工作区</dt><dd>${esc(preview.workspace || "Notion")}</dd>
+        <dt>目标父页面</dt><dd>${esc(preview.parent.title)}</dd>
+        <dt>预计上传</dt><dd>${preview.uploads} 项</dd></dl>
+      <p>同步任务与处理树、分组、节点状态、历史、回收站、知识笔记及原始 Markdown。</p>
+      <p>本机附件文件和绑定路径留在本机。Markdown 中的链接会随正文同步，其他设备可能无法打开本机链接。</p>
+    </section>` : content;
+  if (fields.notionMarkup !== markup) updateNotionMarkup(fields, markup);
   const submit = form.querySelector("[data-notion-submit]");
-  submit.disabled = Boolean(notionStatus.busy || waiting);
-  submit.textContent = notionAuthMode === "token" || authorized ? "连接并同步" : waiting ? "等待授权…" : "在浏览器授权";
+  submit.disabled = Boolean(notionStatus.busy || waiting || busy);
+  submit.textContent = preview ? "确认并开始同步" : notionAuthMode === "token" || authorized
+    ? reconnect ? "恢复连接" : "预览首次同步" : waiting ? "等待授权…" : "在浏览器授权";
   form.querySelector("[data-notion-auth-issue]").textContent = notionMessage(notionActionError || notionStatus.problem);
 }
 
 function closeNotionAuthorization() {
-  if (notionStatus.authorizing || notionStatus.authorization) void notionCommand("cancelOAuth");
+  if (notionStatus.authorizing || notionStatus.authorization || notionStatus.preview) void notionCommand("cancelAuthorization");
 }
 
 async function notionCommand(action, payload) {
@@ -304,13 +329,16 @@ function bindNotionUI() {
     const action = button.dataset.notionAction;
     if (action === "side") {
       if (notionStatus.connection || !notionStatus.encryption) openNotionPopover(button);
-      else openNotionConnect();
+      else openNotionConnect(false, button);
     } else if (action === "settings") openNotionSettings();
-    else if (action === "connect" || action === "reconnect") openNotionConnect(action === "reconnect");
+    else if (action === "connect" || action === "reconnect") openNotionConnect(action === "reconnect", button);
     else if (action === "mode-token" || action === "mode-oauth") {
       notionAuthMode = action.slice(5);
-      if (notionAuthMode === "token") await notionCommand("cancelOAuth");
+      await notionCommand("cancelAuthorization");
       refreshNotionAuthorization();
+    } else if (action === "change-target") {
+      const result = await notionCommand("changeTarget");
+      if (!result.actionError) document.querySelector("#notion-parent")?.focus({ preventScroll: true });
     } else if (action === "disconnect") {
       shellKnowledgeDialog("断开 Notion 同步？", '<p class="knowledge-dialog-copy">Loop 将停止同步。本机和 Notion 中已有的记录会保留。</p>',
         '<button class="set-btn ghost" type="button" data-action="close-dialog">取消</button>' + notionButton("confirm-disconnect", "断开", "primary"),
@@ -344,10 +372,15 @@ function bindNotionUI() {
     const input = form.elements.token;
     const payload = { parent: form.elements.parent?.value, reconnect: form.dataset.reconnect === "true" };
     let action = "beginOAuth";
-    if (notionAuthMode === "token") {
+    if (notionStatus.preview) {
+      action = "confirmBinding";
+      payload.id = notionStatus.preview.id;
+    } else if (notionAuthMode === "token") {
       action = "token";
-      payload.token = input.value;
-      input.value = "";
+      if (input) {
+        payload.token = input.value;
+        input.value = "";
+      }
     } else if (notionStatus.authorization) action = "finishOAuth";
     form.querySelector("[data-notion-submit]").disabled = true;
     form.setAttribute("aria-busy", "true");
@@ -358,7 +391,12 @@ function bindNotionUI() {
     }
     const result = await notionCommand(action, payload);
     form.removeAttribute("aria-busy");
-    if (action !== "beginOAuth" && !result.actionError && result.connection) shellCloseOverlay();
+    refreshNotionAuthorization();
+    if (result.preview) form.querySelector("#notion-preview-title")?.focus({ preventScroll: true });
+    if (action !== "beginOAuth" && !result.actionError && result.connection) {
+      shellCloseOverlay();
+      if (notionWorkspacePending) await applyNotionWorkspace();
+    }
   });
   desktopNotionSync.onStatus(status => {
     notionStatus = status;

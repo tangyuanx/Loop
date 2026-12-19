@@ -980,9 +980,12 @@ function registerStorageHandlers() {
 
 function registerNotionSync(userDataPath) {
   const settings = require("../../package.json");
-  const origin = oauthOrigin(app.isPackaged ? settings.notionOAuthOrigin : process.env.LOOP_NOTION_OAUTH_ORIGIN || settings.notionOAuthOrigin);
   const fixture = hiddenUiTest && /^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(process.env.LOOP_NOTION_TEST_API || "")
     ? require("../../tests/fixtures/notion-safe-storage.cjs") : null;
+  const fixtureOrigin = fixture && process.env.LOOP_NOTION_TEST_OAUTH === "1" ? "https://notion-fixture.invalid" : "";
+  const origin = fixtureOrigin || oauthOrigin(app.isPackaged ? settings.notionOAuthOrigin : process.env.LOOP_NOTION_OAUTH_ORIGIN || settings.notionOAuthOrigin);
+  const fetchNotion = (url, options) => net.fetch(fixtureOrigin && url.startsWith(fixtureOrigin + "/oauth/notion/")
+    ? process.env.LOOP_NOTION_TEST_API + new URL(url).pathname : url, options);
   const send = (channel, payload) => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
   };
@@ -996,7 +999,7 @@ function registerNotionSync(userDataPath) {
     canWrite: () => !workspaceProtection && !dataMaintenance.isActive(),
     notify: value => send("notion-sync:status", value),
     onPull: () => send("notion-sync:workspace"),
-    apiOptions: { fetch: (url, options) => net.fetch(url, options),
+    apiOptions: { fetch: fetchNotion,
       ...(fixture ? { base: process.env.LOOP_NOTION_TEST_API, spacing: 0 } : {}) },
   });
   const initialized = workspaceProtection ? Promise.resolve() : notionSync.init();

@@ -1,8 +1,9 @@
-const { collect, applyRecords, syncKey, digest, tombstone, conflictRecord } = require("./model.cjs");
+const { collect, applyRecords, syncKey, digest, tombstone, conflictRecord, portableRecord } = require("./model.cjs");
 const { keyFor } = require("./remote.cjs");
 const { syncError } = require("./persistence.cjs");
 
 const localHash = record => record?.value ? digest(record) : null;
+const legacyHash = record => record?.value ? digest({ ...record, value: portableRecord(record.kind, record.value, { legacy: true }) }) : null;
 function bookkeeping(remote, base, local, remembered) {
   return {
     page: remote?.row?.id || remembered?.page,
@@ -77,7 +78,18 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
       delete ledger.operations[key];
       continue;
     }
-    const localMoved = remembered ? remembered.localHash !== localHash(ours) : Boolean(ours);
+    const missingMembership = remoteValue?.kind === "task" && remoteValue.value && !Array.isArray(remoteValue.value.knowledgeNoteIds);
+    const canBackfill = missingMembership && Array.isArray(ours?.value.knowledgeNoteIds)
+      && legacyHash(ours) === digest(remoteValue);
+    if (canBackfill && !theirs.divergent) {
+      await push(key, ours, theirs, { record: ours, localHash: localHash(ours) });
+      continue;
+    }
+    // A ledger written before membership was synchronized used a hash with
+    // those fields removed. Another edit to the legacy row can still pull.
+    const storedLegacy = remembered?.base?.value && legacyHash(remembered.base) === localHash(remembered.base);
+    const localMoved = remembered ? remembered.localHash !== localHash(ours)
+      && (!storedLegacy || remembered.localHash !== legacyHash(ours)) : Boolean(ours);
     const remoteMoved = remoteValue && (remembered ? digest(remembered.base) !== digest(remoteValue) : true);
     if ((localMoved || theirs?.divergent) && remoteMoved) {
       const conflict = conflictRecord(remembered?.base || null, desired, remoteValue);
@@ -97,7 +109,7 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
       await push(key, desired, theirs, resumable || {
         record: desired, localHash: localHash(ours), createAt: operation?.createAt,
       });
-    } else if (ours && remoteValue && !theirs.revision) {
+    } else if (ours && remoteValue && (!theirs.revision || missingMembership)) {
       // Adopt a row created in Notion after it has safely reached local storage.
       await push(key, ours, theirs, operation || { record: ours, localHash: localHash(ours) });
     } else if (remoteValue) {

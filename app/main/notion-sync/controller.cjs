@@ -1,4 +1,5 @@
 const fs = require("node:fs/promises");
+const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createNotionApi, pageId, title } = require("./api.cjs");
@@ -34,6 +35,8 @@ function createNotionController({
   let credentialNeedsPersist = false;
   let connectionReadError = "";
   let draft = null;
+  let proposal = null;
+  let authGeneration = 0;
   let authorizing = null;
   let running = null;
   let timer;
@@ -47,13 +50,14 @@ function createNotionController({
   let quitting = false;
   let changing = false;
 
-  function ledgerPath() { return path.join(directory, connection.parent.id, "ledger.json"); }
+  function ledgerPath(parent = connection.parent.id) { return path.join(directory, parent, "ledger.json"); }
   function conflictsPath(parent = connection?.parent.id) { return path.join(directory, parent || "local", "conflicts"); }
   function api(credential, signal) { return createNotionApi(credential.accessToken, { ...apiOptions, signal }); }
   function snapshot() {
     return { preferences, status, problem, receipt, due, conflictCount, busy: changing || Boolean(running),
       encryption: vault.available(), oauth: Boolean(oauthOrigin), protected: !canWrite(),
       authorization: draft ? { method: draft.method, workspace: draft.workspace, pages: draft.pages } : null,
+      preview: proposal?.public || null,
       authorizing: Boolean(authorizing),
       connection: connection ? { method: connection.method, workspace: connection.workspace,
         account: connection.account, parent: connection.parent } : null };
@@ -85,8 +89,8 @@ function createNotionController({
     emit();
   }
 
-  async function listConflicts() {
-    const locations = [conflictsPath()];
+  async function listConflicts(parent) {
+    const locations = [conflictsPath(parent)];
     const conflicts = new Map();
     for (const location of new Set(locations)) {
       const files = await fs.readdir(location).catch(error => {
@@ -221,8 +225,7 @@ function createNotionController({
   async function beginOAuth() {
     return transaction(async () => {
       await vault.requireEncryption();
-      authorizing?.abort();
-      if (draft) draft = null;
+      cancelAuthorization();
       const abort = new AbortController();
       authorizing = abort;
       try {
@@ -261,28 +264,104 @@ function createNotionController({
     }
   }
 
-  async function finishBinding(credential, parentInput, reconnect) {
+  function cancelAuthorization() {
+    authGeneration++;
+    authorizing?.abort();
+    authorizing = null;
+    draft = null;
+    proposal = null;
+  }
+
+  async function bindingPreview(credential, target) {
+    const ledger = await readJson(ledgerPath(target.id), {});
+    const records = [...collect(await store.read()).values()];
+    const conflicts = await listConflicts(target.id);
+    const pendingEntries = records.filter(record => ledger.entries?.[keyFor(record)]?.localHash !== digest(record));
+    const recordKeys = new Set(records.map(keyFor));
+    const pendingDeletes = Object.entries(ledger.entries || {}).filter(([key, entry]) => entry.localHash && !recordKeys.has(key));
+    const pendingConflicts = conflicts.filter(record => !ledger.entries?.[keyFor(record)]?.base?.value);
+    return {
+      public: { id: randomUUID(), method: credential.method, workspace: credential.workspace, parent: target,
+        uploads: pendingEntries.length + pendingDeletes.length + pendingConflicts.length },
+      fingerprint: digest({ pendingEntries, pendingDeletes, pendingConflicts }),
+      expires: now() + 10 * 60_000, credential,
+    };
+  }
+
+  async function activate(credential, target) {
+    const ledger = await readJson(ledgerPath(target.id), {});
+    const conflicts = await listConflicts(target.id);
+    const { pages, ...authorized } = credential;
+    const next = { ...authorized, parent: target };
+    await vault.write(next);
+    connection = next;
+    credentialNeedsPersist = false;
+    connectionReadError = "";
+    receipt = ledger.receipt || null;
+    conflictCount = conflicts.length;
+    cancelAuthorization();
+    setStatus("pending");
+  }
+
+  async function selectTarget(method, payload) {
+    const reconnect = payload?.reconnect === true;
     await transaction(async () => {
-      await vault.requireEncryption();
+      const generation = authGeneration;
+      proposal = null;
       const prior = connection;
-      const target = await verifyParent(credential, reconnect ? prior?.parent.id : parentInput);
-      if (prior && (!reconnect || prior.parent.id !== target.id
+      if (Boolean(prior) !== reconnect) throw syncError("NOTION_BINDING_MISMATCH");
+      await vault.requireEncryption();
+      let credential = draft?.method === method ? draft : null;
+      if (method === "token" && (payload?.token || !credential)) {
+        const accessToken = typeof payload?.token === "string" ? payload.token.trim() : "";
+        if (!accessToken || accessToken.length > 512 || !/^[A-Za-z0-9._-]+$/.test(accessToken)) throw syncError("NOTION_TOKEN_INVALID");
+        const info = await api({ accessToken }).request("/users/me");
+        credential = { method: "token", accessToken, botId: info.id,
+          workspaceId: info.bot?.workspace_id || "", workspace: info.bot?.workspace_name || info.name || "Notion",
+          account: info.name || "内部集成" };
+      }
+      if (!credential) throw syncError("NOTION_OAUTH_EXPIRED");
+      const target = await verifyParent(credential, reconnect ? prior.parent.id : payload?.parent);
+      if (reconnect && (prior.parent.id !== target.id
         || (prior.workspaceId && credential.workspaceId && prior.workspaceId !== credential.workspaceId))) {
         throw syncError("NOTION_BINDING_MISMATCH");
       }
-      const { pages, ...authorized } = credential;
-      const next = { ...authorized, parent: target };
-      await vault.write(next);
-      connection = next;
-      credentialNeedsPersist = false;
-      connectionReadError = "";
-      receipt = (await readJson(ledgerPath(), {})).receipt || null;
-      conflictCount = (await listConflicts()).length;
-      draft = null;
-      setStatus("pending");
+      await api(credential).request("/blocks/" + target.id + "/children?page_size=1");
+      const next = reconnect ? null : await bindingPreview(credential, target);
+      if (generation !== authGeneration) throw syncError("NOTION_INTERRUPTED");
+      if (reconnect) await activate(credential, target);
+      else {
+        draft = credential;
+        proposal = next;
+      }
     });
+    if (reconnect) startBindingSync();
+  }
+
+  function startBindingSync() {
     schedule();
     void run("manual");
+  }
+
+  async function confirmBinding(id) {
+    let changed = false;
+    await transaction(async () => {
+      const confirmed = proposal;
+      if (connection || !confirmed || confirmed.public.id !== id || confirmed.expires <= now()) {
+        throw syncError("NOTION_PREVIEW_EXPIRED");
+      }
+      const target = await verifyParent(confirmed.credential, confirmed.public.parent.id);
+      const fresh = await bindingPreview(confirmed.credential, target);
+      if (proposal !== confirmed) throw syncError("NOTION_PREVIEW_EXPIRED");
+      if (confirmed.fingerprint !== fresh.fingerprint || target.title !== confirmed.public.parent.title) {
+        proposal = fresh;
+        changed = true;
+        return;
+      }
+      await activate(confirmed.credential, confirmed.public.parent);
+    });
+    if (changed) throw syncError("NOTION_PREVIEW_CHANGED");
+    startBindingSync();
   }
 
   return {
@@ -316,24 +395,15 @@ function createNotionController({
         else if (action === "status") return snapshot();
         else if (action === "sync") await run();
         else if (action === "beginOAuth") await beginOAuth();
-        else if (action === "cancelOAuth") {
-          authorizing?.abort();
-          authorizing = null;
-          draft = null;
+        else if (action === "cancelAuthorization") {
+          cancelAuthorization();
           emit();
-        } else if (action === "finishOAuth") {
-          if (!draft) throw syncError("NOTION_OAUTH_EXPIRED");
-          await finishBinding(draft, payload?.parent, payload?.reconnect === true);
-        } else if (action === "token") {
-          checkChange();
-          await vault.requireEncryption();
-          const accessToken = typeof payload?.token === "string" ? payload.token.trim() : "";
-          if (!accessToken || accessToken.length > 512 || !/^[A-Za-z0-9._-]+$/.test(accessToken)) throw syncError("NOTION_TOKEN_INVALID");
-          const info = await api({ accessToken }).request("/users/me");
-          const credential = { method: "token", accessToken, botId: info.id,
-            workspaceId: info.bot?.workspace_id || "", workspace: info.bot?.workspace_name || info.name || "Notion",
-            account: info.name || "内部集成" };
-          await finishBinding(credential, payload?.parent, payload?.reconnect === true);
+        } else if (action === "changeTarget") {
+          await transaction(() => { proposal = null; });
+        } else if (action === "confirmBinding") {
+          await confirmBinding(payload?.id);
+        } else if (action === "finishOAuth" || action === "token") {
+          await selectTarget(action === "token" ? "token" : "oauth", payload);
         } else if (action === "preferences") {
           await transaction(async () => {
             const next = normalizePreferences({ ...preferences, ...payload });
@@ -348,8 +418,7 @@ function createNotionController({
             connection = null;
             credentialNeedsPersist = false;
             connectionReadError = "";
-            authorizing?.abort();
-            draft = null;
+            cancelAuthorization();
             receipt = null;
             retry = 0;
             setStatus("disconnected");
