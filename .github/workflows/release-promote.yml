@@ -1,0 +1,109 @@
+name: Promote Verified Desktop Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Successful Release Desktop Apps candidate run ID"
+        required: true
+        type: string
+      tag:
+        description: "Expected stable version (vMAJOR.MINOR.PATCH)"
+        required: true
+        type: string
+      dry_run:
+        description: "Read-only verification (uncheck to publish)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  inspect:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --omit=dev --ignore-scripts
+      - name: Verify run provenance and successful gates
+        id: candidate
+        run: node tools/promote-release.cjs inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ inputs.run_id }}
+          RELEASE_TAG: ${{ inputs.tag }}
+    outputs:
+      artifact_ids: ${{ steps.candidate.outputs.artifact_ids }}
+      run_id: ${{ steps.candidate.outputs.run_id }}
+
+  dry-run:
+    if: github.ref == 'refs/heads/main' && inputs.dry_run
+    needs: inspect
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --omit=dev --ignore-scripts
+      - name: Download verified payloads by immutable artifact ID
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.inspect.outputs.artifact_ids }}
+          run-id: ${{ needs.inspect.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate-payloads
+      - name: Verify the complete payload and publication preconditions
+        run: node tools/promote-release.cjs promote "$RUNNER_TEMP/candidate-payloads"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ needs.inspect.outputs.run_id }}
+          VERIFIED_ARTIFACT_IDS: ${{ needs.inspect.outputs.artifact_ids }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          DRY_RUN: 'true'
+
+  publish:
+    if: github.ref == 'refs/heads/main' && !inputs.dry_run
+    needs: inspect
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: release-publication
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --omit=dev --ignore-scripts
+      - name: Download verified payloads by immutable artifact ID
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.inspect.outputs.artifact_ids }}
+          run-id: ${{ needs.inspect.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/candidate-payloads
+      - name: Verify the bytes, stage the draft and publish Latest
+        run: node tools/promote-release.cjs promote "$RUNNER_TEMP/candidate-payloads"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ needs.inspect.outputs.run_id }}
+          VERIFIED_ARTIFACT_IDS: ${{ needs.inspect.outputs.artifact_ids }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          DRY_RUN: 'false'
