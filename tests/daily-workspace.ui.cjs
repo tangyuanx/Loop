@@ -151,6 +151,7 @@ test('workspace location and valid recent jumps survive a real restart, with his
   try {
     run = await launchRepository(fixture, 'daily-session', '', [], { profile });
     let { page } = run;
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.locator('.navigation [data-action="select-nav-group"][data-group-id="work"]').click();
     await page.locator('[data-task-row="alpha"] .task-select').click();
     await row(page, 'step-4').locator('.node-title').click();
@@ -169,12 +170,17 @@ test('workspace location and valid recent jumps survive a real restart, with his
     await selected(page, 'alpha', 'flow', 'step-34');
     await go(page, '@现场笔记');
     await page.waitForFunction(() => state.taskPane === 'notes' && knowledgeCurrentEntry('memo')?.root?.isConnected);
-    await page.locator('.kn-find [name=search]:visible').waitFor();
+    const find = page.locator('.kn-find [name=search]:visible');
+    await find.waitFor();
+    await find.press('Escape');
+    await find.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => {
       const scroller = document.querySelector('[data-knowledge-scroll]');
       return scroller && scroller.scrollHeight - scroller.clientHeight >= 720;
     });
-    await page.locator('[data-knowledge-scroll]').evaluate(el => { el.scrollTop = 720; });
+    // Let the note and its search finish laying out before setting a reading position.
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await page.locator('[data-knowledge-scroll]').evaluate(el => el.scrollTo({ top: 720, behavior: 'instant' }));
     await page.waitForFunction(() => workspaceSessionPosition?.scroll.note === 720);
     assert.equal(await page.evaluate(() => shellRecentJumps.length), 2);
     assert.deepEqual(run.errors, []);

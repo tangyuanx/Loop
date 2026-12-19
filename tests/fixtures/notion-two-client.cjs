@@ -43,8 +43,9 @@ async function bind(client, { mode, token, parent, onConsent }) {
   assert.ok(Number.isInteger(preview.preview.downloads));
   await page.locator("[data-notion-submit]").click();
   await wait(client, () => notionStatus.connection && ["synced", "pending", "error", "expired"].includes(notionStatus.status) && !notionStatus.busy);
-  assert.ok(["pending", "synced"].includes((await connection(client)).status));
-  assert.equal((await connection(client)).connection.method, mode);
+  const result = await connection(client);
+  assert.ok(["pending", "synced"].includes(result.status), `Unexpected bind status ${result.status} ${result.problem || ""}`);
+  assert.equal(result.connection.method, mode);
   await page.locator("[data-notion-dialog]").waitFor({ state: "detached" });
   return preview.preview;
 }
