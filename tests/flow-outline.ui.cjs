@@ -12,7 +12,7 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
   const run = await launchRepository({tasks:[task('outline',{title:'处理流极简验收',nodes:[
     {id:'parent',title:'父节点',status:'todo',conclusion:'阶段结论',note:oldNote,children:[
       {id:'complete',title:longTitle,status:'done',conclusion:longText,children:[]},
-      {id:'review',title:'待确认节点',status:'review',note:'待确认的已有记录',children:[]},
+      {id:'review',title:'待确认节点',status:'todo',note:'待确认的已有记录',children:[]},
     ]},
     {id:'blank',title:'没有结论的节点',status:'todo',children:[]},
   ]})]},'flow-outline');
@@ -50,11 +50,27 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     assert.equal(await page.getByText(conclusionHint,{exact:true}).count(),0);
     assert.equal(await page.locator('.flow-row .node-add,.flow-node-actions,.flow-column-head,.conclusion-expand').count(),0);
     assert.equal(await row('blank').locator('.node-conclusion-text').count(),0);
-    // Three states survive persistence and do not change children.
-    const children=(await model('parent')).children;
-    const sequence=[];for(let i=0;i<3;i++){await row('parent').locator('.node-status').click();sequence.push((await model('parent')).status);}
-    assert.deepEqual(sequence,['done','review','todo']);assert.deepEqual((await model('parent')).children,children);
-    assert.equal(await page.locator('.status-menu').count(),0);
+    // Quick activation switches completion without changing children.
+    const children = (await model('parent')).children;
+    const status = row('parent').locator('.node-status');
+    const expectStatus = async (id, expected) => {
+      await row(id).locator(`.node-status.${expected}`).waitFor();
+      assert.equal((await model(id)).status, expected);
+    };
+    await status.click();
+    await expectStatus('parent', 'done');
+    await status.click();
+    await expectStatus('parent', 'todo');
+    assert.equal(await page.locator('.status-menu').count(), 0);
+    await status.press('Space');
+    await expectStatus('parent', 'done');
+    await status.press('Space');
+    await expectStatus('parent', 'todo');
+    assert.deepEqual((await model('parent')).children, children);
+    await row('review').locator('.node-status').click({ modifiers: ['Shift'] });
+    const statusMenu = page.getByRole('menu', { name: '选择节点状态' });
+    await statusMenu.getByRole('menuitemradio', { name: /^待确认/ }).click();
+    await expectStatus('review', 'review');
     await title('parent').click();assert.equal(await page.locator('.node-record-window').count(),0);
     // Right-click creation delegates to the production hierarchy code.
     await selectNodeMenuItem('blank','添加子节点');
@@ -96,7 +112,7 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     assert.deepEqual(await page.evaluate(()=>shellActiveTask().nodes),before);await (await openFlowOptions(page)).getByRole('button',{name:/^仅看待确认/}).click();
     await page.evaluate(()=>flushSave());const disk=JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8'));
     assert.equal(await page.locator('.workspace-toast').filter({hasText:'可在节点右侧添加结论'}).count(),0);assert.equal(disk.tasks[0].nodes[0].children[1].status,'review');
-    await page.reload();await page.locator('.flow-scroll').waitFor();assert.ok((await model('parent')).conclusion.includes('保存后的新内容'));assert.deepEqual(errors,[]);
-    console.log('PASS: compact outline, legacy records, three-state persistence, no first-node hint, real children, double-click editors, save/cancel, automatic height, light/dark focus and completed single-line/hover/pinned reading.');
+    await page.reload();await page.locator('.flow-scroll').waitFor();assert.ok((await model('parent')).conclusion.includes('保存后的新内容'));assert.equal((await model('review')).status, 'review');assert.deepEqual(errors,[]);
+    console.log('PASS: compact outline, completion toggle, persistent review from the status menu, legacy records, no first-node hint, real children, double-click editors, save/cancel, automatic height, light/dark focus and completed single-line/hover/pinned reading.');
   } catch(error){await shot('outline-failure');throw error;} finally {await run.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
