@@ -15,6 +15,7 @@ const CAPTURE_SOURCE_FILTER_KEY = "task-track-capture-source-filter";
 const NEW_TASK_PRIORITY_KEY = "task-track-new-task-priority";
 const KNOWLEDGE_WIDTH_KEY = "task-track-knowledge-width";
 const KNOWLEDGE_MODE_KEY = "task-track-knowledge-mode";
+const TASK_TEMPLATES_KEY = "loop-task-templates";
 const TASK_GROUPS_KEY = "task-track-groups";
 const ACTIVE_GROUP_KEY = "task-track-active-group";
 const SIDEBAR_WIDTH_KEY = "task-track-sidebar-width";
@@ -274,6 +275,7 @@ let state = {
 // STATE -- single source of truth
 // ============================================================
   tasks: [],
+  taskTemplates: [],
   knowledgeDocuments: [],
   knowledgeWorkspace: {openIds:[],activeId:'',recentIds:[],taskId:'',lastByTask:{},tabsByTask:{},visible:false},
   taskGroups: [{ ...defaultTaskGroup }],
@@ -1741,7 +1743,7 @@ async function handleKnowledgeFileChange(event, { duringSave = false } = {}) {
     return;
   }
   if (event.type === "file-missing") {
-    if (note.documentState === "EXTERNAL_CHANGED") return;
+    if (["EXTERNAL_CHANGED", "FILE_MISSING"].includes(note.documentState)) return;
     delete state.knowledgeFileIssues[note.noteId];
     task.knowledgeNote = knowledgeDocument.markDocumentFileMissing(note);
     save();
@@ -1960,7 +1962,7 @@ async function loadAppData() {
       const recentlyDeleted = normalizeRecentlyDeleted(stored?.recentlyDeleted);
       const knowledgeDocuments = knowledgeDocument.normalizeDocuments(stored?.knowledgeDocuments, tasks);
       const knowledgeWorkspace = knowledgeDocument.normalizeWorkspace(stored?.knowledgeWorkspace,tasks,knowledgeDocuments);
-      return { tasks, hasWorkspace: Boolean(stored), nodeStates, knowledgeDocuments, knowledgeWorkspace, taskGroups, activeGroupId, flowWidths, sidebarWidth, detailHeight, attachments, theme, zhFont, enFont, fontScale, taskFilter, priorityFilter, captureSourceFilter, newTaskPriority, knowledgeWidth, markdownMode, uiPreferences, installationId, workNavigation, recentlyDeleted, onboardingSeeded: stored?.onboardingSeeded === true };
+      return { tasks, taskTemplates: LoopTaskTemplates.normalize(stored?.taskTemplates), hasWorkspace: Boolean(stored), nodeStates, knowledgeDocuments, knowledgeWorkspace, taskGroups, activeGroupId, flowWidths, sidebarWidth, detailHeight, attachments, theme, zhFont, enFont, fontScale, taskFilter, priorityFilter, captureSourceFilter, newTaskPriority, knowledgeWidth, markdownMode, uiPreferences, installationId, workNavigation, recentlyDeleted, onboardingSeeded: stored?.onboardingSeeded === true };
     } catch (error) {
       console.error("Failed to read local task data.", error);
       // Electron only forwards the message of an error thrown inside an
@@ -1984,11 +1986,15 @@ async function loadAppData() {
   const taskGroups = loadBrowserTaskGroups(tasks);
   const typography = loadBrowserTypography();
   const preferences = loadBrowserPreferences();
-  const hasWorkspace = [STORAGE_KEY, INSTALLATION_ID_KEY, TASK_GROUPS_KEY, "loop-knowledge-documents-v1", "loop.interaction28"]
+  let taskTemplates = [];
+  try { taskTemplates = LoopTaskTemplates.normalize(JSON.parse(localStorage.getItem(TASK_TEMPLATES_KEY))); }
+  catch { /* Ignore malformed browser preferences. */ }
+  const hasWorkspace = [STORAGE_KEY, TASK_TEMPLATES_KEY, INSTALLATION_ID_KEY, TASK_GROUPS_KEY, "loop-knowledge-documents-v1", "loop.interaction28"]
     .some(key => localStorage.getItem(key) !== null);
   return {
     hasWorkspace,
     tasks,
+    taskTemplates,
     taskGroups,
     activeGroupId: localStorage.getItem(ACTIVE_GROUP_KEY)
       ? normalizeActiveGroupId(localStorage.getItem(ACTIVE_GROUP_KEY), taskGroups)
@@ -2200,6 +2206,7 @@ function save() {
     knowledgeSchemaVersion: KNOWLEDGE_MIGRATION_VERSION,
     ...(state.onboardingSeeded ? { onboardingSeeded: true } : {}),
     tasks: tasksWithoutBlankNodeDraft(),
+    taskTemplates: state.taskTemplates,
     knowledgeDocuments: state.knowledgeDocuments,
     knowledgeWorkspace: desktopReminderScope
       ? { ...state.knowledgeWorkspace, visible: desktopReminderScope.knowledgeVisible }
@@ -2343,7 +2350,8 @@ function saveFlowWidths() {
  * Flush pending save payload to Electron IPC storage.
  * Uses a save-in-flight flag to prevent concurrent writes.
  */
-async function flushSave({ newTask = null } = {}) {
+async function flushSave({ newTask = null, nextTaskTemplates = null } = {}) {
+  const independentWrite = newTask || nextTaskTemplates;
   if (taskShareCommitBusy) return false;
   window.clearTimeout(saveTimer);
   saveTimer = 0;
@@ -2358,12 +2366,16 @@ async function flushSave({ newTask = null } = {}) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify([...tasksWithoutBlankNodeDraft(), newTask]));
       state.tasks.push(newTask);
     }
+    if (nextTaskTemplates) {
+      localStorage.setItem(TASK_TEMPLATES_KEY, JSON.stringify(nextTaskTemplates));
+      state.taskTemplates = nextTaskTemplates;
+    }
     return true;
   }
-  if (saveInFlight) return saveInFlightPromise ? saveInFlightPromise.then(() => flushSave({ newTask })) : false;
-  // A task being created belongs to this write only. A failed create must
-  // never reappear later as part of an unrelated autosave.
-  if (newTask) {
+  if (saveInFlight) return saveInFlightPromise ? saveInFlightPromise.then(() => flushSave({ newTask, nextTaskTemplates })) : false;
+  // Stage creates and template edits for this write. Only acknowledged
+  // changes enter subsequent autosaves.
+  if (independentWrite) {
     save();
     window.clearTimeout(saveTimer);
     saveTimer = 0;
@@ -2371,11 +2383,16 @@ async function flushSave({ newTask = null } = {}) {
   if (!pendingPayload) return true;
   const payload = pendingPayload;
   pendingPayload = null;
-  const storedPayload = newTask ? { ...payload, tasks: [...payload.tasks, newTask] } : payload;
+  const storedPayload = {
+    ...payload,
+    ...(newTask ? { tasks: [...payload.tasks, newTask] } : {}),
+    ...(nextTaskTemplates ? { taskTemplates: nextTaskTemplates } : {}),
+  };
   const payloadFingerprintValue = payloadFingerprint(storedPayload);
   const payloadRevision = persistedStateRevision();
   if (payloadFingerprintValue === lastWrittenPayloadFingerprint) {
     localSaveOutcome = "saved";
+    if (nextTaskTemplates) state.taskTemplates = nextTaskTemplates;
     updateLocalSaveReceipt();
     return true;
   }
@@ -2402,24 +2419,24 @@ async function flushSave({ newTask = null } = {}) {
         pendingPersistedRevision = payloadRevision;
         pendingPayloadFingerprint = "";
       }
-      if (!newTask && (typeof Recovery26Persisting === "undefined" || !Recovery26Persisting)) {
+      if (!independentWrite && (typeof Recovery26Persisting === "undefined" || !Recovery26Persisting)) {
         showWorkspaceError("本地任务数据保存失败，请检查磁盘空间或权限后重试。Recovery 草稿将继续保留。", "task-save");
       }
       return false;
     }
   })();
   const success = await saveInFlightPromise;
-  if (success && newTask) {
-    state.tasks.push(newTask);
-    // A save queued while the write was in flight may have copied tasks
-    // to filter out a blank node. Refresh it with the acknowledged task.
+  if (success && independentWrite) {
+    if (newTask) state.tasks.push(newTask);
+    if (nextTaskTemplates) state.taskTemplates = nextTaskTemplates;
+    // Refresh any save queued during this write with the acknowledged state.
     if (pendingPayload) save();
   }
   saveInFlight = false;
   saveInFlightPromise = null;
   if (success && !pendingPayload && workspaceFeedback?.errorKind === "task-save") clearWorkspaceFeedback("error");
   updateLocalSaveReceipt();
-  if (!newTask && pendingPayload && success) return (await flushSave()) && success;
+  if (!independentWrite && pendingPayload && success) return (await flushSave()) && success;
   return success;
 }
 
@@ -3193,7 +3210,7 @@ function renderRepositoryGroupOption(groupId, title) {
   if (personalGroup && state.editingGroupId === groupId) {
     return `<div class="repository-group-option is-editing" role="option" aria-selected="${selected}" data-group-id="${escAttr(groupId)}" data-personal-group="true"><input class="repository-group-edit" data-group-title="${escAttr(groupId)}" value="${escAttr(title)}" aria-label="修改分组名称" /></div>`;
   }
-  return `<button class="repository-group-option ${selected ? "selected" : ""}" type="button" role="option" aria-selected="${selected}" data-action="select-repository-group" data-group-id="${escAttr(groupId)}" ${personalGroup ? 'data-personal-group="true"' : ""}><span>${esc(title)}</span>${selected ? `<span class="repository-group-check" aria-hidden="true">✓</span>` : ""}</button>`;
+  return `<button class="repository-group-option ${selected ? "selected" : ""}" type="button" role="option" aria-selected="${selected}" data-action="select-repository-group" data-group-id="${escAttr(groupId)}" title="${escAttr(title)}" ${personalGroup ? 'data-personal-group="true"' : ""}><span>${esc(title)}</span>${selected ? `<span class="repository-group-check" aria-hidden="true">✓</span>` : ""}</button>`;
 }
 
 function renderRepositoryGroupOptions() {
@@ -3223,7 +3240,7 @@ function renderRepositoryGroupPicker() {
   const isGrowthSource = activePersonalGroup?.id === growthSource;
   return `
     <div class="repository-group-picker ${open ? "is-open" : ""}">
-      <button class="repository-group-trigger" type="button" data-action="toggle-repository-group-picker" aria-expanded="${open}" aria-haspopup="listbox" title="选择分组；双击可修改当前分组名称"><span class="repository-group-value">${esc(repositoryGroupLabel())}</span>${briefFieldIcon("chevron-down", "repository-group-chevron")}</button>
+      <button class="repository-group-trigger" type="button" data-action="toggle-repository-group-picker" aria-expanded="${open}" aria-haspopup="listbox" title="${escAttr(repositoryGroupLabel())}"><span class="repository-group-value">${esc(repositoryGroupLabel())}</span>${briefFieldIcon("chevron-down", "repository-group-chevron")}</button>
       ${open ? `
         <div class="repository-group-popover" role="listbox" aria-label="选择分组">
           <label class="repository-group-search"><span aria-hidden="true">⌕</span><input type="search" value="${escAttr(repositoryGroupQuery)}" placeholder="搜索" aria-label="搜索分组" autocomplete="off" /></label>
@@ -3407,9 +3424,12 @@ function bindGooeySearch() {
     refreshSearch();
     state.focusSearch = false;
     search.blur();
-    if (!search.value && event.key === "Escape") {
-      closeGlobalSearch();
-      document.querySelector("[data-gooey-search-trigger]")?.focus({ preventScroll: true });
+    if (event.key === "Escape") {
+      if (state.searchOpen) closeGlobalSearch({ restoreFocus: true });
+      else {
+        setGooeySearchOpen(control, false);
+        control.querySelector("[data-gooey-search-trigger]")?.focus({ preventScroll: true });
+      }
     }
   });
 
@@ -3438,12 +3458,45 @@ function refreshGlobalSearchResults() {
   bindGlobalSearchResultActions(results);
 }
 
-function closeGlobalSearch() {
+function closeInlineWorkspacePopup() {
+  let selector = "";
+  if (repositoryGroupPickerOpen) {
+    repositoryGroupPickerOpen = false;
+    repositoryGroupQuery = "";
+    selector = ".repository-group-trigger";
+  } else if (repositoryPriorityFilterOpen) {
+    repositoryPriorityFilterOpen = false;
+    selector = ".repository-priority-trigger";
+  } else if (repositoryFilterMenuOpen) {
+    repositoryFilterMenuOpen = false;
+    selector = ".repository-filter-trigger";
+  } else if (recurrencePopoverTaskId) {
+    selector = `[data-recurrence-toggle][data-task-id="${CSS.escape(recurrencePopoverTaskId)}"]`;
+    recurrencePopoverTaskId = "";
+  } else if (taskGroupSelectTaskId) {
+    selector = `.task-group-select-trigger[data-task-id="${CSS.escape(taskGroupSelectTaskId)}"]`;
+    taskGroupSelectTaskId = "";
+  } else if (deadlinePopoverTaskId) {
+    selector = `.task-deadline-trigger[data-task-id="${CSS.escape(deadlinePopoverTaskId)}"]`;
+    deadlinePopoverTaskId = "";
+  } else if (taskPriorityMenu) {
+    selector = `[data-action="toggle-task-priority-menu"][data-task-id="${CSS.escape(taskPriorityMenu.taskId)}"]`;
+    taskPriorityMenu = null;
+  }
+  if (!selector) return false;
+  render();
+  shellRestoreFocus(selector);
+  return true;
+}
+
+function closeGlobalSearch({ restoreFocus = false } = {}) {
+  const selector = '[data-action="open-list-search"], [data-action="toggle-global-search"], [data-gooey-search-trigger]';
   state.searchOpen = false;
   state.focusSearch = false;
   state.searchCursor = 0;
   state.query = "";
   render();
+  if (restoreFocus) shellRestoreFocus(selector);
 }
 
 function taskSubtitle(task) {
@@ -4084,7 +4137,7 @@ function closeContextMenu(restoreFocus = false) {
   state.contextMenu = null;
   taskContextMenuReturnFocus = null;
   syncContextMenuRoot();
-  if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true });
+  if (restoreFocus) shellRestoreFocus("", shellFocusReference(trigger));
 }
 
 function openTaskListMenu(trigger) {
@@ -4167,7 +4220,7 @@ function renderContextMenu() {
     const completionKind = taskCompletionKind(task);
     return `
       <div class="context-menu task-context-menu" role="menu" aria-label="${escAttr(task.title || "未命名任务")}的操作" style="left:${menu.x}px; top:${menu.y}px">
-        <div class="context-menu-title">${esc(task.title || "未命名任务")}</div>
+        <div class="context-menu-title" title="${escAttr(task.title || "未命名任务")}">${esc(task.title || "未命名任务")}</div>
         <button type="button" role="menuitem" data-action="toggle-task-done" data-task-id="${escAttr(menu.taskId)}">${shellIcon(task.status === "done" ? "history" : "done")}<span>${task.status === "done" ? "标记为未完成" : "完成任务"}</span></button>
         ${completionKind ? `<button type="button" role="menuitem" data-action="force-task-done" data-task-id="${escAttr(task.id)}">${shellIcon("done")}<span>${completionKind === "pending-nodes" ? "强制完成" : "直接完成（无结论）"}</span></button>` : ""}
         <hr role="separator" />
@@ -4175,6 +4228,7 @@ function renderContextMenu() {
         <button type="button" role="menuitemcheckbox" aria-checked="${tags.later}" data-action="toggle-task-tag" data-task-id="${escAttr(menu.taskId)}" data-tag="later">${shellIcon("later")}<span>${tags.later ? "取消稍后" : "标记稍后"}</span>${tags.later ? shellIcon("check", "context-menu-check") : ""}</button>
         <button type="button" role="menuitemcheckbox" aria-checked="${tags.blocked}" data-action="toggle-task-tag" data-task-id="${escAttr(menu.taskId)}" data-tag="blocked">${shellIcon("blocked")}<span>${tags.blocked ? "取消卡住" : "标记卡住"}</span>${tags.blocked ? shellIcon("check", "context-menu-check") : ""}</button>
         <hr role="separator" />
+        ${!shellTaskIsNote(task) ? renderSaveTaskTemplateAction(task, true) : ""}
         <button type="button" role="menuitem" class="danger" data-action="delete-task" data-task-id="${escAttr(menu.taskId)}">${shellIcon("close")}<span>删除任务…</span></button>
       </div>
     `;
@@ -4469,7 +4523,7 @@ function renderTaskGroupSelect(task) {
       ${open ? `
         <div class="task-group-select-content" id="${escAttr(popoverId)}" role="listbox" aria-label="选择分组">
           ${Object.entries(options).map(([groupId, label]) => `
-            <button class="task-group-select-option ${groupId === selectedId ? "selected" : ""}" type="button" role="option" aria-selected="${groupId === selectedId}" data-action="select-task-group" data-task-id="${escAttr(task.id)}" data-group-id="${escAttr(groupId)}">
+            <button class="task-group-select-option ${groupId === selectedId ? "selected" : ""}" type="button" role="option" aria-selected="${groupId === selectedId}" data-action="select-task-group" data-task-id="${escAttr(task.id)}" data-group-id="${escAttr(groupId)}" title="${escAttr(label)}">
               <span>${esc(label)}</span>
               ${groupId === selectedId ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"></path></svg>` : ""}
             </button>
@@ -7340,9 +7394,9 @@ function bindTaskRepositoryRows(scope = document) {
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        repositoryGroupPickerOpen = false;
-        repositoryGroupQuery = "";
-        render();
+        event.stopPropagation();
+        closeInlineWorkspacePopup();
+        return;
       }
       if (event.key === "Enter") {
         const first = document.querySelector(".repository-group-option.is-highlighted") || document.querySelector(".repository-group-option");
@@ -9032,7 +9086,7 @@ async function action(data, event = null) {
   // recognises is executed there and re-rendered, the legacy chain below
   // keeps handling the remaining project commands.
   if (typeof shellAction === "function" && await shellAction(data, event)) {
-    if (!["note-format", "note-heading", "toggle-nav", "toggle-task-list", "toggle-task-info", "open-command-palette", "open-dock-schedule", "open-dock-priority", "open-dock-marks", "edit-node-conclusion", "toggle-done-conclusion", "select-flow-node", "locate-flow-result", "exit-flow-reveal", "return-flow-completion", "cycle-node-status", "set-node-status", "undo-flow-status", "workspace-back", "workspace-forward"].includes(data.action)) render();
+    if (!["note-format", "note-heading", "clear-search", "toggle-nav", "toggle-task-list", "toggle-task-info", "open-command-palette", "open-dock-schedule", "open-dock-priority", "open-dock-marks", "edit-node-conclusion", "toggle-done-conclusion", "select-flow-node", "locate-flow-result", "exit-flow-reveal", "return-flow-completion", "cycle-node-status", "set-node-status", "undo-flow-status", "workspace-back", "workspace-forward"].includes(data.action)) render();
     return;
   }
   state.contextMenu = null;
@@ -9492,8 +9546,12 @@ async function action(data, event = null) {
   if (data.action === "close-task-priority-menu") taskPriorityMenu = null;
   if (data.action === "add-task") {
     // Demo phase 16: 新建 opens a dialog instead of dropping a blank task.
-    if (typeof shellOpenCreateDialog === "function") shellOpenCreateDialog();
-    else addBlankTask();
+    if (typeof shellOpenCreateDialog === "function") {
+      const trigger = event?.target?.closest?.('[data-action="add-task"]');
+      const contextTrigger = trigger?.closest(".context-menu") ? null : trigger;
+      shellOpenCreateDialog({ returnFocus: shellFocusReference(contextTrigger)?.selector });
+      if (contextTrigger) shellOverlayOrigin = shellFocusReference(contextTrigger);
+    } else addBlankTask();
   }
   if (data.action === "delete-task") {
     // Phase26: every record delete goes through the archive service, which
@@ -11694,6 +11752,7 @@ async function bootstrap() {
     return;
   }
   state.tasks = data.tasks;
+  state.taskTemplates = data.taskTemplates || [];
   state.nodeStates = LoopNodeStates.normalizeDefinitions(data.nodeStates);
   state.knowledgeDocuments = data.knowledgeDocuments || [];
   state.knowledgeWorkspace = knowledgeDocument.normalizeWorkspace(data.knowledgeWorkspace,data.tasks,state.knowledgeDocuments);
@@ -11860,7 +11919,10 @@ window.addEventListener("keydown", (event) => {
   if (mod && !event.altKey && !shellOverlayIsOpen() && !state.contextMenu && !state.taskMenuOpen) {
     if (!event.shiftKey && key === "n") {
       event.preventDefault();
-      if (!event.repeat) shellOpenCreateDialog();
+      if (!event.repeat) {
+        shellOverlayOrigin = shellFocusReference(document.activeElement);
+        shellOpenCreateDialog({ returnFocus: shellOverlayOrigin?.selector });
+      }
       return;
     }
     if (!event.shiftKey && key === "o" && task && !shellIsWide() && !shellTaskIsNote(task)) {
@@ -11899,6 +11961,16 @@ window.addEventListener("keydown", (event) => {
 
   if (event.key !== "Escape" && isEditableTarget(event.target)) return;
   if (event.key === "Escape") {
+    const closeInline = closeInlineWorkspacePopup();
+    if (closeInline) {
+      event.preventDefault();
+      return;
+    }
+    if (state.contextMenu) {
+      event.preventDefault();
+      closeContextMenu(true);
+      return;
+    }
     if (state.taskFocus && !shellOverlayIsOpen() && !state.taskMenuOpen) {
       event.preventDefault();
       state.taskFocus = false;
@@ -11907,29 +11979,16 @@ window.addEventListener("keydown", (event) => {
     }
     if (state.searchOpen) {
       event.preventDefault();
-      closeGlobalSearch();
+      closeGlobalSearch({ restoreFocus: true });
       return;
     }
-    if (state.contextMenu) {
-      event.preventDefault();
-      closeContextMenu(true);
-      return;
-    }
-    if (state.selectedNodeId || state.trashOpen || state.settingsOpen || state.calendarOpen || state.reviewOpen || state.feedbackOpen || recurrencePopoverTaskId || taskGroupSelectTaskId || deadlinePopoverTaskId || repositoryGroupPickerOpen || repositoryFilterMenuOpen || taskPriorityMenu) {
+    if (state.selectedNodeId || state.trashOpen || state.settingsOpen || state.calendarOpen || state.reviewOpen || state.feedbackOpen) {
       event.preventDefault();
       exitNodeDetail({ restoreFocus: true });
       state.settingsOpen = false;
       state.trashOpen = false;
       state.calendarOpen = false;
       state.reviewOpen = false;
-      recurrencePopoverTaskId = "";
-      taskGroupSelectTaskId = "";
-      deadlinePopoverTaskId = "";
-      repositoryGroupPickerOpen = false;
-      repositoryFilterMenuOpen = false;
-      repositoryPriorityFilterOpen = false;
-      repositoryGroupQuery = "";
-      taskPriorityMenu = null;
       closeBugReport();
       render();
       return;

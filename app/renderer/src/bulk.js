@@ -93,31 +93,59 @@ function shellBulkShowResult(message, undo) {
 }
 
 function shellBulkSnapshot(items, fields) {
-  const keys = [...fields, "updatedAt", "resolvedAt"];
+  const keys = [...fields, "updatedAt"];
   return items.map((task) => ({ id: task.id, values: Object.fromEntries(keys.map((key) => [key, structuredClone(task[key])])) }));
 }
 
-function shellBulkApply(items, fields, patch, message) {
-  if (!items.length) return;
+let shellBulkSaving = false;
+
+function shellBulkRestore(snapshots) {
+  const tasks = new Map(state.tasks.map(task => [task.id, task]));
+  snapshots.forEach(({ id, values }) => {
+    if (tasks.has(id)) Object.assign(tasks.get(id), values);
+  });
+  clearFilteredTasksCache();
+}
+
+async function shellBulkApply(items, fields, patch, message) {
+  if (!items.length || shellBulkSaving) return;
   const snapshots = shellBulkSnapshot(items, fields);
   items.forEach((task) => {
     patch(task);
     task.updatedAt = now();
   });
+  if (!await shellBulkPersist(snapshots)) return;
   shellCloseOverlay({ restoreFocus: false });
   shellBulkStop();
   clearFilteredTasksCache();
   if (!filteredTasks().some((task) => task.id === state.activeTaskId)) state.activeTaskId = "";
-  save();
   render();
-  shellBulkShowResult(message, () => {
-    snapshots.forEach((snapshot) => {
-      const task = state.tasks.find((item) => item.id === snapshot.id);
-      if (task) Object.assign(task, snapshot.values);
-    });
-    save();
+  document.querySelector('[data-bulk-action="start"]:not(:disabled), .task-list-pane [data-action="add-task"]')?.focus({ preventScroll: true });
+  shellBulkShowResult(message, async () => {
+    const restored = state.tasks.filter(task => snapshots.some(snapshot => snapshot.id === task.id));
+    const beforeUndo = shellBulkSnapshot(restored, fields);
+    shellBulkRestore(snapshots);
+    if (!await shellBulkPersist(beforeUndo)) return false;
     render();
+    return true;
   });
+}
+
+async function shellBulkPersist(rollback) {
+  shellBulkSaving = true;
+  try {
+    clearFilteredTasksCache();
+    save();
+    if (await flushSave()) return true;
+  } catch (error) {
+    console.error("Failed to save batch change.", error);
+  } finally {
+    shellBulkSaving = false;
+  }
+  shellBulkRestore(rollback);
+  save();
+  showWorkspaceError("批量修改未能保存，请重试。", "task-save");
+  return false;
 }
 
 function shellBulkPopup(trigger, title, body) {
@@ -136,13 +164,17 @@ function shellBulkMore(trigger) {
   shellBulkPopup(trigger, `批量操作 · ${list.length} 项`,
     item("today-add", "加入今日", "sun")
     + item("today-remove", "移出今日", "close") + divider
-    + item("deadline", "设置截止时间…", "clock")
+    + item("deadline-preset", "今天截止", "calendar", "0")
+    + item("deadline-preset", "明天截止", "calendar", "1")
+    + item("clear-deadline", "清除截止时间", "close")
+    + item("deadline", "设置截止时间…", "clock") + divider
     + item("choose-priority", "设为高优先级", "flag", "high")
     + item("choose-priority", "设为中优先级", "flag", "medium")
     + item("choose-priority", "设为低优先级", "flag", "low") + divider
     + item("tag", "标记为卡住", "pauseCircle", "blocked")
     + item("tag", "标记为稍后", "clock", "later")
     + item("tag", "清除标记", "close", "clear")
+    + item("tag", "清除所有标签", "close", "clear-all")
     + (list.some((task) => task.status === "done") ? divider + item("restore", "恢复为进行中", "history", "", true) : "")
     + divider + item("delete", `移到最近删除（${list.length} 项）`, "trash", "", true));
 }
@@ -220,6 +252,7 @@ function shellBulkReviewComplete() {
 /** Phase26: batch delete goes through the same archive service as a single
  *  delete, using the real selected ids and the same impact dialog. */
 function shellBulkActionRun(action, element) {
+  if (shellBulkSaving) return true;
   const list = shellBulkSelected();
   switch (action) {
     case "start":
@@ -272,6 +305,7 @@ function shellBulkActionRun(action, element) {
       shellBulkApply(tasks, ["tags"], (task) => {
         task.tags = normalizeTaskTags(task.tags);
         if (label) task.tags[tag] = true;
+        else if (tag === "clear-all") task.tags = normalizeTaskTags({});
         else Object.assign(task.tags, { blocked: false, later: false });
       }, label ? `已标记 ${tasks.length} 项为「${label}」` : `已清除 ${tasks.length} 项的标记`);
       return true;
@@ -279,6 +313,13 @@ function shellBulkActionRun(action, element) {
     case "deadline":
       shellBulkDeadline();
       return true;
+    case "deadline-preset": {
+      const tasks = shellBulkTaskOnly();
+      const date = shellCreateDate(Number(element.dataset.bulkValue));
+      const stamp = safeDate(`${date}T18:00`).toISOString();
+      void shellBulkApply(tasks, ["deadlineAt"], task => { task.deadlineAt = stamp; }, `已更新 ${tasks.length} 项任务的截止时间`);
+      return true;
+    }
     case "clear-deadline": {
       const tasks = shellBulkTaskOnly();
       shellBulkApply(tasks, ["deadlineAt", "deadlineReminderMinutes"], (task) => {
@@ -292,7 +333,7 @@ function shellBulkActionRun(action, element) {
       return true;
     case "confirm-complete": {
       const eligible = list.filter((task) => !shellBulkReason(task));
-      shellBulkApply(eligible, ["status", "recurrence"], (task) => {
+      shellBulkApply(eligible, ["status", "recurrence", "resolvedAt"], (task) => {
         const occurrence = recurringOccurrenceKey(task);
         task.status = "done";
         task.resolvedAt = now();
@@ -302,7 +343,7 @@ function shellBulkActionRun(action, element) {
     }
     case "restore": {
       const done = list.filter((task) => task.status === "done");
-      shellBulkApply(done, ["status", "recurrence"], (task) => {
+      shellBulkApply(done, ["status", "recurrence", "resolvedAt"], (task) => {
         const occurrence = recurringOccurrenceKey(task);
         task.status = "active";
         task.resolvedAt = "";
@@ -328,9 +369,13 @@ function shellBulkActionRun(action, element) {
       return true;
     case "undo": {
       const undo = shellBulk.undo;
-      shellBulk.undo = null;
-      clearWorkspaceFeedback("bulk");
-      if (undo) undo();
+      if (undo) void undo().then(saved => {
+        if (!saved) return;
+        clearWorkspaceFeedback("bulk");
+        if (document.activeElement === document.body) {
+          document.querySelector('[data-bulk-action="start"]:not(:disabled)')?.focus({ preventScroll: true });
+        }
+      });
       return true;
     }
     default:

@@ -765,10 +765,7 @@ function shellBindRepository() {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        if (input.value) { input.value = ""; update(); }
-        state.searchOpen = false;
-        heading?.classList.remove("is-searching");
-        document.querySelector(".task-rows .task-select")?.focus();
+        closeGlobalSearch({ restoreFocus: true });
       } else if (["ArrowDown", "Enter"].includes(event.key)) {
         event.preventDefault();
         document.querySelector(".task-rows .task-select")?.focus();

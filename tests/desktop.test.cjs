@@ -327,6 +327,7 @@ function rendererHarness(personalTaskTrack = undefined) {
       constructor(type, options = {}) { super(type); this.detail = options.detail; }
     },
     document,
+    structuredClone,
     Event,
     FileReader: class {},
     HTMLTextAreaElement: class {},
@@ -342,6 +343,7 @@ function rendererHarness(personalTaskTrack = undefined) {
     window,
     performance,
   });
+  context.LoopTaskTemplates = require("../app/renderer/src/task-template-model.js");
   return Promise.all([
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "knowledge-document.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "knowledge-recovery.js"), "utf8"),
@@ -5795,7 +5797,8 @@ test("task context menu preserves the working task and record draft without rebu
   assert.match(result.markup, /取消手动加入今日/);
   assert.match(result.markup, /aria-checked="true"[^>]*data-tag="later"/);
   assert.match(result.markup, /aria-checked="false"[^>]*data-tag="blocked"/);
-  assert.equal((result.markup.match(/<button /g) || []).length, 5);
+  assert.equal((result.markup.match(/<button /g) || []).length, 6);
+  assert.match(result.markup, /data-action="save-task-template" data-task-id="other"/);
   assert.match(result.markup, /data-action="delete-task"/);
 });
 
@@ -8038,4 +8041,54 @@ test('workspace save failures take priority over success feedback and completion
   assert.equal(h.evaluate('state.conclusionPromptTaskId'), '');
   h.evaluate(`clearWorkspaceFeedback();`);
   assert.equal(h.evaluate('state.flowPromptTaskId'), '');
+});
+
+test("bulk undo restores each task's original fields and a failed write rolls back the operation", async () => {
+  const h = await rendererHarness();
+  const result = await h.evaluate(`(async () => {
+    state.tasks = [
+      { id: "first", priority: "low", tags: { today: true }, updatedAt: "first-stamp" },
+      { id: "second", priority: "medium", tags: { later: true }, updatedAt: "second-stamp" },
+    ];
+    const original = JSON.stringify(state.tasks);
+    let receipts = 0, errors = 0;
+    filteredTasks = () => state.tasks;
+    save = render = shellCloseOverlay = () => {};
+    showWorkspaceFeedback = () => { receipts++; };
+    showWorkspaceError = () => { errors++; };
+    flushSave = async () => true;
+    const apply = () => shellBulkApply(state.tasks, ["priority", "tags"], task => {
+      task.priority = "high";
+      task.tags = { blocked: true };
+    }, "已更新");
+    await apply();
+    const changed = state.tasks.every(task => task.priority === "high" && task.tags.blocked);
+    const undone = await shellBulk.undo();
+    const restored = JSON.stringify(state.tasks) === original;
+    flushSave = async () => false;
+    await apply();
+    return { changed, undone, restored, failedRestored: JSON.stringify(state.tasks) === original, receipts, errors };
+  })()`);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), { changed: true, undone: true, restored: true, failedRestored: true, receipts: 1, errors: 1 });
+});
+
+test("overlay dismissal restores a replacement trigger and skips hidden controls", async () => {
+  const h = await rendererHarness();
+  assert.deepEqual(h.json(`(() => {
+    const calls = [];
+    const old = { isConnected: true, focus() { calls.push("old"); } };
+    const hidden = { isConnected: true, getClientRects: () => [], focus() { calls.push("hidden"); } };
+    const live = { isConnected: true, focus() { calls.push("replacement"); } };
+    let elements = [old];
+    let restore;
+    document.activeElement = document.body;
+    document.querySelector = () => elements[0];
+    document.querySelectorAll = () => elements;
+    window.requestAnimationFrame = callback => { restore = callback; };
+    shellRestoreFocus("#trigger");
+    old.isConnected = false;
+    elements = [hidden, live];
+    restore();
+    return calls;
+  })()`), ["old", "replacement"]);
 });

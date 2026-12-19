@@ -571,7 +571,7 @@ function registerStorageHandlers() {
     userDataPath: app.getPath("userData"),
     dataFilePath: dataFilePath(app.getPath("userData")),
   });
-  knowledgeResources=registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell,getWindow:()=>mainWindow,readData:()=>readTaskData(app.getPath('userData')),gate:knowledgeGate});
+  knowledgeResources=registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell,dialog,getWindow:()=>mainWindow,readData:()=>taskStore.read(),gate:knowledgeGate,userData:app.getPath("userData")});
   ipcMain.on("app:version", (event) => {
     event.returnValue = app.getVersion();
   });

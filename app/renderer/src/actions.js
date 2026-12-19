@@ -48,10 +48,50 @@ function shellSurfaceHeader(title, icon = "") {
   return `<header class="dialog-head">${icon ? shellIcon(icon, "i") : ""}<h2>${esc(title)}</h2><button type="button" class="icon-button" data-action="close-dialog" aria-label="关闭">${shellIcon("close")}</button></header>`;
 }
 
+let shellOverlayOrigin = null;
+
+function shellFocusReference(element) {
+  if (!element || element === document.body) return null;
+  const keys = ["data-action", "data-task-id", "data-node-id", "data-group-id", "data-note-id", "data-key", "data-wb-action",
+    "data-kn-action", "data-kn-layout", "data-kn-document", "data-kn-row-menu", "data-manage24", "data-bulk-action", "data-complete-source"];
+  const identity = keys.filter(key => element.hasAttribute?.(key))
+    .map(key => `[${key}="${CSS.escape(element.getAttribute(key))}"]`).join("");
+  const pane = element.closest?.(".knowledge-pane[data-task-id]");
+  const scope = pane ? `.knowledge-pane[data-task-id="${CSS.escape(pane.dataset.taskId)}"] ` : "";
+  const selector = element.id ? `#${CSS.escape(element.id)}` : identity ? scope + element.localName + identity : "";
+  return { element, selector };
+}
+
+function shellFocusTarget(selector, reference) {
+  const visible = element => element && element.isConnected !== false && !element.disabled && (element.getClientRects?.().length ?? true)
+    && !element.closest?.("[inert], [hidden]");
+  const original = reference?.element;
+  if (visible(original) && (!selector || original.matches?.(selector))) return original;
+  for (const key of [selector, reference?.selector]) {
+    if (!key) continue;
+    const first = document.querySelector(key);
+    const target = visible(first) ? first : [...document.querySelectorAll(key)].find(visible);
+    if (target) return target;
+  }
+  return visible(original) ? original : null;
+}
+
+function shellRestoreFocus(selector, reference) {
+  const initial = shellFocusTarget(selector, reference);
+  initial?.focus({ preventScroll: true });
+  window.requestAnimationFrame(() => {
+    if (document.activeElement !== document.body && document.activeElement?.isConnected !== false) return;
+    const replacement = shellFocusTarget(selector, reference);
+    if (replacement !== initial) replacement?.focus({ preventScroll: true });
+  });
+}
+
 function shellMountSurface(markup, trigger, width = 320, { alignRight = false } = {}) {
   const overlay = shellOverlay();
   if (!overlay) return null;
   const rect = trigger?.getBoundingClientRect?.() || { left: 12, right: 340, bottom: 48 };
+  const reference = !overlay.contains?.(trigger) && shellFocusReference(trigger);
+  if (reference) shellOverlayOrigin = reference;
   const key = ["data-action", "data-edit-node-title", "data-node-operations", "data-flow-action"].find((name) => trigger?.hasAttribute?.(name));
   const selector = key ? `[${key}="${CSS.escape(trigger.getAttribute(key))}"]` : null;
   overlay.innerHTML = markup;
@@ -78,7 +118,7 @@ function shellMountSurface(markup, trigger, width = 320, { alignRight = false } 
     surface.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`;
     surface.style.top = `${Math.max(12, Math.min(rect.bottom + 7, window.innerHeight - 50 - surface.offsetHeight))}px`;
   }
-  if (selector) surface.dataset.returnFocus = selector;
+  if (reference?.selector || selector) surface.dataset.returnFocus = reference?.selector || selector;
   trigger?.setAttribute?.("aria-expanded", "true");
   shellClampFloatingSurface(surface);
   (surface.querySelector("[autofocus]") || surface.querySelector("button:not(:disabled), input:not(:disabled), select:not(:disabled)"))?.focus({ preventScroll: true });
@@ -104,6 +144,8 @@ function shellCloseOverlay({ restoreFocus = true } = {}) {
   if (document.querySelector("#create-form") && state.createDraft) shellCaptureCreateDraft();
   const overlay = shellOverlay();
   if (!overlay) return;
+  const origin = shellOverlayOrigin;
+  shellOverlayOrigin = null;
   const host = overlay.querySelector("[data-return-focus]");
   const selector = host?.dataset.returnFocus || "";
   const commandOrigin = overlay.querySelector(".command-backdrop") ? shellCommandOrigin : null;
@@ -118,23 +160,14 @@ function shellCloseOverlay({ restoreFocus = true } = {}) {
     trigger?.setAttribute("aria-expanded", "false");
     if (restoreFocus) (commandOrigin.isConnected && commandOrigin !== document.body ? commandOrigin : trigger)?.focus({ preventScroll: true });
   }
-  if (!selector) return;
-  const trigger = document.querySelector(selector);
+  const trigger = shellFocusTarget(selector, origin);
   if (trigger?.hasAttribute("aria-haspopup") || trigger?.hasAttribute("aria-expanded")) trigger.setAttribute("aria-expanded", "false");
-  if (restoreFocus) {
-    trigger?.focus({ preventScroll: true });
-    // The closing command can render immediately afterwards. Restore against
-    // its live markup without taking focus from an explicitly opened editor.
-    window.requestAnimationFrame(() => {
-      if (document.activeElement === document.body || !document.activeElement?.isConnected) {
-        document.querySelector(selector)?.focus({ preventScroll: true });
-      }
-    });
-  }
+  if (restoreFocus && !commandOrigin) shellRestoreFocus(selector, origin);
 }
 
 function shellOverlayDismissBlocked() {
-  return Boolean(document.querySelector("#overlay :is([data-knowledge-conflict], [data-knowledge-close], [data-notion-dialog], [role='dialog']:has([data-notion-dialog-status]), .review-export, .quick-merge-modal, .quick-batch-modal)[aria-busy='true']")
+  return Boolean(document.querySelector("#overlay :is([data-knowledge-conflict], [data-knowledge-close], [data-notion-dialog], [role='dialog']:has([data-notion-dialog-status]), .review-export, .quick-merge-modal, .quick-batch-modal, .knowledge-dialog, #save-task-template, #create-form[data-template-saving])[aria-busy='true']")
+    || (typeof shellBulkSaving !== "undefined" && shellBulkSaving && document.querySelector("#overlay .bulk-form, #overlay .bulk-review, #overlay .bulk-menu"))
     || (shellCreateSaving && document.querySelector("#create-form"))
     || (state.feedbackSubmitting && document.querySelector("#help14-form"))
     || (typeof taskShareCommitBusy !== "undefined" && taskShareCommitBusy && document.querySelector("#task-share-import-confirm"))
@@ -187,6 +220,7 @@ function shellCreateDraftFresh() {
     reminder: String(state.uiPreferences?.deadlineReminderLead ?? defaultDeadlineReminderMinutes),
     recurrence: { frequency: "none", time: "09:00", weekdays: [1, 2, 3, 4, 5], lastCompletedOccurrence: "" },
     sectionOpen: "",
+    templateId: "",
   };
 }
 
@@ -205,6 +239,7 @@ function shellCreateDate(offsetDays) {
 function shellCreateDraftValues(draft) {
   return {
     title: draft.title.trim(),
+    templateId: draft.templateId,
     description: draft.description.trim(),
     quickText: draft.quickText.trim(),
     blocked: draft.blocked,
@@ -253,8 +288,11 @@ function shellCreateDeadlineLabel(draft) {
 
 function shellCreateSection(draft, groups, error) {
   const { sectionOpen, recurrence } = draft;
+  if (sectionOpen === "template") {
+    return shellRenderTemplateChoices(draft);
+  }
   if (sectionOpen === "group") {
-    return `<div class="entry16-group-choices" role="group" aria-label="选择分组">${groups.map((group) => shellCreateChoice(escAttr(group.id), esc(group.title), "data-entry16-group", draft.groupId === group.id)).join("")}</div>`;
+    return `<div class="entry16-group-choices" role="group" aria-label="选择分组">${groups.map(group => `<button type="button" data-entry16-group="${escAttr(group.id)}" title="${escAttr(group.title)}" class="${draft.groupId === group.id ? "active" : ""}" aria-pressed="${draft.groupId === group.id}">${esc(group.title)}</button>`).join("")}</div>`;
   }
   if (sectionOpen === "priority") {
     return `<div class="entry16-priorities" role="group" aria-label="选择优先级">${Object.entries(priorityLabels).map(([value, label]) => shellCreateChoice(value, label, "data-entry16-priority", draft.priority === value)).join("")}</div>`;
@@ -290,7 +328,9 @@ function shellRenderCreateDialog(focusSelector) {
   const group = groups.find(({ id }) => id === draft.groupId);
   const priority = priorityLabels[draft.priority];
   const frequency = { daily: "每天", weekly: "每周" }[draft.recurrence.frequency];
+  const template = state.taskTemplates?.find(item => item.id === draft.templateId);
   const attributes = [
+    { key: "template", icon: "note", label: "从模板创建", value: template?.title, detail: template?.title },
     { key: "group", icon: "folder", label: "分组", value: group?.title || "未分组", detail: group?.title || "未分组" },
     { key: "priority", icon: "flag", label: "优先级", value: `优先级 · ${priority}`, detail: priority },
     { key: "date", icon: "calendar", label: "截止日期", value: draft.deadline ? `${draft.deadline.slice(5).replace("-", "/")} 截止` : "", detail: shellCreateDeadlineLabel(draft) },
@@ -344,6 +384,108 @@ function shellRenderCreateDialog(focusSelector) {
     target?.focus({ preventScroll: true });
     if (target?.closest(".entry16-section")) target.scrollIntoView({ block: "nearest" });
   }
+}
+
+function renderSaveTaskTemplateAction(task, contextMenu = false) {
+  const label = "存为模板…";
+  return `<button type="button" role="menuitem" data-action="save-task-template" data-task-id="${escAttr(task.id)}">${shellIcon("note")}${contextMenu ? `<span>${label}</span>` : label}</button>`;
+}
+
+function shellRenderTemplateChoices(draft) {
+  const templates = state.taskTemplates || [];
+  if (!templates.length) return '<p class="template-empty">暂无模板。可从任务操作菜单存为模板。</p>';
+  return `<ul class="template-list" aria-label="任务模板">
+    <li><button type="button" class="button ghost" data-template-select="" aria-pressed="${!draft.templateId}">不使用模板</button></li>
+    ${templates.map(template => `<li><button type="button" class="button ghost template-choice" data-template-select="${escAttr(template.id)}" aria-pressed="${draft.templateId === template.id}" title="${escAttr(template.title)}">
+      <span>${esc(template.title)}</span><small>${LoopTaskTemplates.count(template.nodes)} 个节点</small></button>
+      <button type="button" class="icon-button" data-template-delete="${escAttr(template.id)}" title="删除模板" aria-label="删除模板 ${escAttr(template.title)}">${shellIcon("trash")}</button></li>`).join("")}
+  </ul>`;
+}
+
+function shellOpenSaveTaskTemplate(task) {
+  const row = state.contextMenu?.kind === "task";
+  const returnFocus = row
+    ? `[data-task-row="${CSS.escape(task.id)}"] .task-select`
+    : '[data-action="open-task-menu"]';
+  if (row) closeContextMenu();
+  else shellCloseTaskMenu();
+  const form = shellListCompactDialog({
+    title: "存为任务模板", icon: "note", formId: "save-task-template", returnFocus,
+    body: `<label for="task-template-name">模板名称</label><div class="list-modal-field">
+      <input id="task-template-name" maxlength="160" required value="${escAttr(task.title.slice(0, 160))}"></div>
+      <p class="template-empty">保留分组、简报标题与 ${LoopTaskTemplates.count(task.nodes)} 个处理节点。节点重置为待办。</p>
+      <p class="error" role="alert"></p>`,
+    footer: `${SHELL_LIST_MODAL_CANCEL}<button type="submit" class="button primary">保存模板</button>`,
+  });
+  const field = form.querySelector("input");
+  field.focus();
+  field.select();
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (form.getAttribute("aria-busy") === "true") return;
+    const template = LoopTaskTemplates.capture(task, id("template"), field.value);
+    if (!template) {
+      form.querySelector("p.error").textContent = "请输入模板名称。";
+      field.focus();
+      return;
+    }
+    if (await shellCommitTemplates(form, [...(state.taskTemplates || []), template])) {
+      shellCloseOverlay();
+      showWorkspaceFeedback("已保存任务模板");
+    }
+  });
+}
+
+function shellApplyCreateTemplate(draft, template, previous = state.taskTemplates.find(item => item.id === draft.templateId)) {
+  const templateGroup = item => state.taskGroups.some(group => group.id === item.groupId) ? item.groupId : "";
+  if (previous && draft.groupId === templateGroup(previous)) draft.groupId = draft.groupBeforeTemplate;
+  if (previous && draft.description === previous.brief.description) draft.description = "";
+  draft.templateId = template?.id || "";
+  draft.groupBeforeTemplate = draft.groupId;
+  if (template) {
+    draft.groupId = templateGroup(template);
+    if (!draft.description.trim()) draft.description = template.brief.description;
+  }
+}
+
+async function shellRequestTemplateDelete(template, button) {
+  const form = button.form;
+  const row = button.closest("li");
+  if (button.dataset.confirm !== "true") {
+    row.querySelector("[data-template-select]").textContent = "删除此模板？";
+    button.dataset.confirm = "true";
+    button.title = "确认删除模板";
+    button.setAttribute("aria-label", `确认删除模板 ${template.title}`);
+    button.textContent = "删除";
+    return;
+  }
+  if (form.getAttribute("aria-busy") === "true") return;
+  const clearSelected = state.createDraft.templateId === template.id;
+  if (await shellCommitTemplates(form, state.taskTemplates.filter(item => item.id !== template.id))) {
+    if (clearSelected) shellApplyCreateTemplate(state.createDraft, null, template);
+    shellRenderCreateDialog('[data-entry16="template"]');
+  }
+}
+
+async function shellCommitTemplates(form, templates) {
+  const controls = [...form.querySelectorAll("input:not(:disabled), textarea:not(:disabled), select:not(:disabled), button:not(:disabled)")];
+  const focus = document.activeElement;
+  form.setAttribute("aria-busy", "true");
+  form.dataset.templateSaving = "";
+  controls.forEach(control => { control.disabled = true; });
+  let saved = false;
+  try { saved = await flushSave({ nextTaskTemplates: templates }); }
+  catch (error) { console.error("Failed to save task templates.", error); }
+  finally {
+    form.removeAttribute("aria-busy");
+    delete form.dataset.templateSaving;
+    controls.forEach(control => { control.disabled = false; });
+  }
+  if (!saved) {
+    form.querySelector(".entry16-status, p.error").textContent = "未能保存模板，请重试。";
+    focus?.focus({ preventScroll: true });
+  }
+  return saved;
 }
 
 function shellCreateRecurrenceLabel(recurrence) {
@@ -422,6 +564,11 @@ async function shellSubmitCreateDialog(event) {
     return;
   }
   const task = makeTask(title);
+  const template = !quick && state.taskTemplates.find(item => item.id === draft.templateId);
+  if (template) {
+    Object.assign(task, template.brief);
+    task.nodes = LoopTaskTemplates.instantiate(template.nodes, task.id, task.createdAt, id);
+  }
   task.description = quick ? "" : draft.description.trim();
   task.groupId = state.taskGroups.some((group) => group.id === draft.groupId) ? draft.groupId : "";
   task.priority = quick ? "low" : draft.priority;
@@ -823,6 +970,17 @@ function shellBindCreateDialog() {
       draft.kind = button.dataset.composerType;
       draft.sectionOpen = "";
       focus = "#create-title";
+    } else if (button.hasAttribute("data-template-select")) {
+      const template = state.taskTemplates.find(item => item.id === button.dataset.templateSelect);
+      shellApplyCreateTemplate(draft, template);
+      draft.sectionOpen = "";
+      focus = '[data-entry16="template"]';
+    } else if (button.hasAttribute("data-template-delete")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const template = state.taskTemplates.find(item => item.id === button.dataset.templateDelete);
+      if (template) void shellRequestTemplateDelete(template, button);
+      return;
     } else if (button.dataset.entry16Priority) {
       draft.priority = button.dataset.entry16Priority;
       draft.sectionOpen = "";
@@ -1736,7 +1894,7 @@ function shellAdvancedListFilter(trigger) {
 }
 
 function shellListMenuLabel(label, icon = "", checked = false) {
-  return `${icon ? shellIcon(icon, "menu-icon") : ""}<span>${esc(label)}</span>${checked ? shellIcon("check", "menu-check") : ""}`;
+  return `${icon ? shellIcon(icon, "menu-icon") : ""}<span title="${escAttr(label)}">${esc(label)}</span>${checked ? shellIcon("check", "menu-check") : ""}`;
 }
 
 function shellCombinedFilter(trigger) {
@@ -3306,9 +3464,7 @@ async function shellAction(data, event) {
       if (shellUndoFlowStatus) await shellUndoFlowStatus();
       return true;
     case "clear-search":
-      state.query = "";
-      state.searchOpen = false;
-      state.focusSearch = true;
+      closeGlobalSearch({ restoreFocus: true });
       return true;
     case "open-toast-record":
       shellJourneyRevealTask(data.taskId);
@@ -3467,6 +3623,11 @@ async function shellAction(data, event) {
     case "toggle-note-preview":
       state.nodeRecordPreview = !state.nodeRecordPreview;
       return true;
+    case "save-task-template": {
+      const source = state.tasks.find(item => item.id === data.taskId);
+      if (source && !shellTaskIsNote(source)) shellOpenSaveTaskTemplate(source);
+      return true;
+    }
     case "open-task-menu":
       shellStartTaskMenu();
       return true;
@@ -4407,6 +4568,14 @@ function shellBindOverlayDismissal() {
     document.querySelectorAll("#overlay .surface-popover, #overlay .priority-popover, #overlay .status-menu")
       .forEach((surface) => surface.matches?.(".prop-pop") ? shellLayoutDockPanel(surface) : shellClampFloatingSurface(surface));
   });
+  document.addEventListener("click", event => {
+    if (shellOverlayIsOpen()) return;
+    shellOverlayOrigin = shellFocusReference(event.target?.closest?.("button, a[href], summary, [role='button']"));
+  }, true);
+  document.addEventListener("focusin", event => {
+    if (!shellOverlay()?.contains(event.target) || shellOverlayOrigin || shellOverlay()?.contains(event.relatedTarget)) return;
+    shellOverlayOrigin = shellFocusReference(event.relatedTarget);
+  }, true);
   let consumeOutsideClick = false;
   document.addEventListener("keydown", (event) => {
     if (event.isComposing || event.keyCode === 229 || desktopReminderGuardOpen()) return;
@@ -4463,12 +4632,9 @@ function shellBindOverlayDismissal() {
     // multi-select shortcuts from also reacting to the same key press.
     event.stopImmediatePropagation();
     if (shellOverlayDismissBlocked()) return;
-    const lightDismiss = shellOverlay().firstElementChild?.hasAttribute("data-light-dismiss");
     shellCloseOverlay();
-    if (lightDismiss) return;
-    state.taskMenuOpen = false;
-    state.contextMenu = null;
-    render();
+    if (state.taskMenuOpen) shellCloseTaskMenu();
+    if (state.contextMenu) closeContextMenu();
   }, true);
   document.addEventListener("pointerdown", (event) => {
     consumeOutsideClick = false;
@@ -4497,10 +4663,9 @@ function shellBindOverlayDismissal() {
       shellCloseOverlay();
       return;
     }
-    shellCloseOverlay({ restoreFocus: false });
-    state.taskMenuOpen = false;
-    state.contextMenu = null;
-    render();
+    shellCloseOverlay();
+    if (state.taskMenuOpen) shellCloseTaskMenu();
+    if (state.contextMenu) closeContextMenu();
   }, true);
   document.addEventListener("click", (event) => {
     // The closing pointer click must not activate a control exposed underneath.

@@ -831,6 +831,7 @@
       <button type="button" role="menuitem" data-manage24="task-move-menu" data-task-id="${manage24Attr(task.id)}">${manage24Icon("folder")}移动到分组…</button>
       <button type="button" role="menuitem" data-action="copy-task-link">${shellIcon("loop")}复制任务链接</button>
       <button type="button" role="menuitem" data-action="copy-task-markdown">${shellIcon("note")}复制为 Markdown</button>
+      ${!shellTaskIsNote(task) ? renderSaveTaskTemplateAction(task) : ""}
       <div class="menu-divider"></div>
       <button type="button" role="menuitem" data-action="show-task-history">${shellIcon("history")}查看处理历史</button>
       <button type="button" role="menuitem" data-action="toggle-task-focus">${shellIcon("expandRecord")}${state.taskFocus ? "退出专注模式" : "专注模式"}</button>
@@ -1005,7 +1006,7 @@
     return list.map((choice) => {
       const counts = manage24TaskCounts(choice.id);
       const checked = choice.id === draft.groupId;
-      return `<button type="button" class="manage24-destination" role="radio" aria-checked="${checked}" data-manage24-target="${manage24Attr(choice.id)}">${shellIcon("folder")}<span>${manage24Esc(choice.title)}</span><small>${counts.tasks}</small>${checked ? shellIcon("check") : ""}</button>`;
+      return `<button type="button" class="manage24-destination" role="radio" aria-checked="${checked}" data-manage24-target="${manage24Attr(choice.id)}" title="${manage24Attr(choice.title)}">${shellIcon("folder")}<span>${manage24Esc(choice.title)}</span><small>${counts.tasks}</small>${checked ? shellIcon("check") : ""}</button>`;
     }).join("");
   }
 

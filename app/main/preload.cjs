@@ -82,6 +82,8 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
     readImageDataUrlSync: () => ipcRenderer.sendSync("clipboard:read-image-data-url-sync"),
   },
   knowledgeResources: {
+    check: payload=>ipcRenderer.invoke('knowledge-resource:check',payload),
+    chooseReplacement: payload=>ipcRenderer.invoke('knowledge-resource:choose-replacement',payload),
     open: payload=>ipcRenderer.invoke('knowledge-resource:open',payload),
     show: payload=>ipcRenderer.invoke('knowledge-resource:show',payload),
     external: payload=>ipcRenderer.invoke('knowledge-resource:external',payload),

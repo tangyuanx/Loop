@@ -1577,3 +1577,10 @@ body .task-row-sub.task-meta-next-action {
   text-overflow: ellipsis;
   color: var(--workspace-muted);
 }
+
+#overlay .list-action-menu > button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

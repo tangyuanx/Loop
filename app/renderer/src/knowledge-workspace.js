@@ -773,7 +773,7 @@ function knowledgeRememberSaveDirectory(task,filePath,ownerId) {
 async function knowledgeSetMembership(taskId,noteId,joined,button,index = null) {
   const owner=state.tasks.find(task=>task.id===taskId),note=knowledgeFindDocument(noteId);
   if(!owner||!note||note.knowledgeNote?.isDeleted||knowledgeMembershipBusy.has(taskId))return;
-  const status=button?.closest('.surface-popover')?.querySelector('[data-kn-membership-status]');
+  const status=button?.closest('.surface-popover, .knowledge-dialog')?.querySelector('[data-kn-membership-status]');
   const report=message=>{
     if(status?.isConnected){status.textContent=message;status.hidden=!message;}
     else if(message)showWorkspaceError(message);
@@ -809,6 +809,161 @@ async function knowledgeSetMembership(taskId,noteId,joined,button,index = null) 
     }
   }
 }
+function knowledgeShowTaskLinks(note, focusTaskId = "") {
+  const owners = state.tasks.filter(task => knowledgeDocument.taskNoteIds(task, state.knowledgeDocuments).includes(note.id));
+  const returnFocus = `.knowledge-pane[data-task-id="${CSS.escape(note.id)}"] [data-wb-action="more"]`;
+  shellKnowledgeDialog("关联任务", `
+    <p class="knowledge-dialog-copy">仅解除任务关联，保留本机笔记文件。</p>
+    ${owners.length ? `<ul class="kn-reference-list">${owners.map(task => {
+      const title = escAttr(task.title || "未命名任务");
+      return `<li><button type="button" class="text-button kn-reference-title" data-kn-jump-task="${escAttr(task.id)}" title="${title}">${esc(task.title || "未命名任务")}</button>
+        <button type="button" class="button ghost" data-kn-unlink-task="${escAttr(task.id)}" aria-label="解除与${title}的关联" title="解除与${title}的关联">解除关联</button></li>`;
+    }).join("")}</ul>` : '<p class="knowledge-dialog-copy">这篇笔记暂未关联任务。</p>'}
+    <p data-kn-membership-status role="alert" hidden></p>`,
+    '<button type="button" class="button" data-action="close-dialog">关闭</button>', 480, returnFocus);
+  const dialog = shellOverlay().querySelector(".knowledge-dialog");
+  if (focusTaskId) {
+    (dialog.querySelector(`[data-kn-jump-task="${CSS.escape(focusTaskId)}"]`) ||
+      dialog.querySelector("footer button"))?.focus({ preventScroll: true });
+  }
+  dialog.addEventListener("click", async event => {
+    const button = event.target.closest("[data-kn-jump-task], [data-kn-unlink-task]");
+    if (!button || dialog.getAttribute("aria-busy") === "true") return;
+    if (button.dataset.knJumpTask) {
+      shellCloseOverlay({ restoreFocus: false });
+      captureMountedMilkdownDrafts();
+      flushNodeNoteDrafts({ persist: true });
+      openTaskFromGlobalList(button.dataset.knJumpTask);
+      state.taskPane = "flow";
+      save();
+      render();
+      shellRestoreFocus(".ws-task-head .title-edit, .note-ws .title-edit, .breadcrumb .title-edit");
+      return;
+    }
+    if (button.dataset.confirm !== "true") {
+      dialog.querySelectorAll('[data-kn-unlink-task][data-confirm="true"]').forEach(other => {
+        delete other.dataset.confirm;
+        other.textContent = "解除关联";
+        other.setAttribute("aria-label", other.title);
+      });
+      button.dataset.confirm = "true";
+      button.textContent = "确认解除";
+      button.setAttribute("aria-label", `确认${button.title}`);
+      return;
+    }
+    const taskId = button.dataset.knUnlinkTask;
+    dialog.setAttribute("aria-busy", "true");
+    const result = await knowledgeSetMembership(taskId, note.id, false, button);
+    dialog.removeAttribute("aria-busy");
+    button.disabled = false;
+    if (!result?.success) {
+      button.focus({ preventScroll: true });
+      return;
+    }
+    render();
+    const nextTaskId = owners[owners.findIndex(task => task.id === taskId) + 1]?.id || owners.find(task => task.id !== taskId)?.id;
+    knowledgeShowTaskLinks(note, nextTaskId);
+    showWorkspaceFeedback("已解除任务关联");
+  });
+}
+
+const knowledgeResourceChecks = new WeakMap();
+
+function knowledgeCheckResources(note, pane, force = false) {
+  const bridge = window.personalTaskTrack?.knowledgeResources;
+  if (!bridge?.check || !pane) return;
+  const source = knowledgeText(note);
+  const path = note.knowledgeNote.filePath;
+  const previous = knowledgeResourceChecks.get(note);
+  if (!force && previous?.source === source && previous.path === path && previous.pane === pane) return;
+  clearTimeout(previous?.timer);
+  const check = { source, path, pane, missing: previous?.missing || [] };
+  knowledgeResourceChecks.set(note, check);
+  knowledgePaintResourceCheck(note);
+  check.timer = setTimeout(async () => {
+    if (!pane.isConnected || knowledgeResourceChecks.get(note) !== check) return;
+    try {
+      if (knowledgeText(note) !== note.notes || !await flushSave()) {
+        if (knowledgeResourceChecks.get(note) === check) knowledgeResourceChecks.delete(note);
+        return;
+      }
+      if (!pane.isConnected || knowledgeResourceChecks.get(note) !== check) return;
+      const result = await bridge.check({ noteId: note.id });
+      if (!result?.success || knowledgeResourceChecks.get(note) !== check || knowledgeText(note) !== source) return;
+      check.missing = result.missing;
+      knowledgePaintResourceCheck(note);
+    } catch (error) {
+      console.error("Failed to check knowledge resources.", error);
+    }
+  }, 650);
+}
+
+function knowledgePaintResourceCheck(note) {
+  const button = knowledgePane(note.id)?.querySelector('[data-kn-action="missing-resources"]');
+  if (!button) return;
+  const missing = knowledgeResourceChecks.get(note)?.missing || [];
+  button.hidden = missing.length === 0;
+  if (!button.hidden) {
+    button.textContent = `${missing.length} 个失效引用`;
+    button.title = missing.map(ref => ref.href).join("\n");
+  }
+}
+
+function knowledgeShowMissingResources(note) {
+  const missing = knowledgeResourceChecks.get(note)?.missing || [];
+  const selector = `.knowledge-pane[data-task-id="${CSS.escape(note.id)}"]`;
+  const returnFocus = `${selector} [data-kn-action="missing-resources"]:not([hidden])`;
+  shellKnowledgeDialog("失效引用", `<ul class="kn-reference-list">
+    ${missing.map(({ href }, index) => `<li><span class="kn-reference-title" title="${escAttr(href)}">${esc(href)}</span>
+      <button type="button" class="button ghost" data-kn-repair-resource="${index}" data-replace>重新选择路径</button>
+      <button type="button" class="button ghost" data-kn-repair-resource="${index}">移除失效引用</button></li>`).join("")}
+    </ul><p data-kn-resource-status role="alert"></p>`,
+    '<button type="button" class="button" data-action="close-dialog">关闭</button>', 660, returnFocus);
+  const dialog = shellOverlay().querySelector(".knowledge-dialog");
+  dialog.addEventListener("click", async event => {
+    const button = event.target.closest("[data-kn-repair-resource]");
+    if (!button || dialog.getAttribute("aria-busy") === "true") return;
+    const reference = missing[Number(button.dataset.knRepairResource)];
+    const status = dialog.querySelector("[data-kn-resource-status]");
+    dialog.setAttribute("aria-busy", "true");
+    try {
+      const editor = knowledgeCurrentEntry(note.id);
+      if (!editor || !await flushSave()) throw new Error("当前笔记暂时无法写入，请重试。");
+      let replacement;
+      if (button.hasAttribute("data-replace")) {
+        const result = await personalTaskTrack.knowledgeResources.chooseReplacement({ noteId: note.id, href: reference.href, image: reference.image });
+        if (result?.canceled) return;
+        if (!result?.success) throw new Error(result?.message || "无法读取所选路径。");
+        replacement = result.href;
+        if (reference.image) {
+          const linked = await knowledgeEditorOptions(note).uploadImage(result.dataUrl, result.name);
+          replacement = LoopShareMarkdown.scan(linked)[0]?.destination;
+        }
+        if (!replacement) throw new Error("无法创建文件引用。");
+      }
+      const source = editor.getMarkdown();
+      const updated = LoopShareMarkdown.repairLocalReference(source, reference, replacement);
+      if (source === updated || editor !== knowledgeCurrentEntry(note.id) || !editor.replaceMarkdown(updated)) {
+        throw new Error("当前引用已变更，请重新检查。");
+      }
+      flushNodeNoteDraft(noteDraftKey(note.id, ""), { persist: true });
+      if (!await flushSave()) throw new Error("笔记改动未能保存，请重试。");
+      const check = knowledgeResourceChecks.get(note);
+      if (check) check.missing = check.missing.filter(ref => ref.href !== reference.href || ref.image !== reference.image);
+      knowledgePaintResourceCheck(note);
+      dialog.removeAttribute("aria-busy");
+      shellCloseOverlay();
+      if (document.activeElement === document.body) {
+        knowledgePane(note.id)?.querySelector('[data-wb-action="more"]')?.focus({ preventScroll: true });
+      }
+    } catch (error) {
+      status.textContent = error.message || "未能更新引用，请重试。";
+    } finally {
+      dialog.removeAttribute("aria-busy");
+    }
+  });
+}
+
 async function knowledgeChangeMembership(button) {
   const { ownerTaskId, noteId, joined } = button.dataset;
   const owner = activeTask();
@@ -880,6 +1035,7 @@ function knowledgeAttach(note,anchor='',source=null,diskFile=null) {
   knowledgePresentedConflicts.delete(note);
   if (diskFile) void handleKnowledgeFileChange({...diskFile,type:'external-changed',noteId:note.knowledgeNote.noteId});
   else if (note.knowledgeNote.filePath) void knowledgeInspectFileChange(note);
+  knowledgeCheckResources(note, knowledgePane(note.id), true);
   const split=knowledgeSplitLayout(task);
   if(split){
     const side=split.leftTabs.includes(note.id)?'left':split.rightTabs.includes(note.id)?'right':split.active;
@@ -1230,7 +1386,7 @@ function knowledgeUpdateChrome(task) {
   const metadata = pane.querySelector("[data-kn-status-meta]");
   if (metadata) {
     const path = knowledgeRelativePath(task);
-    const copy = metadata.querySelector("button");
+    const copy = metadata.querySelector('[data-kn-action="copy-path"]');
     if (copy.textContent !== path) copy.textContent = path;
     copy.title = "复制相对路径：" + path;
     const info = metadata.querySelector("[data-note-metadata]");
@@ -1238,6 +1394,7 @@ function knowledgeUpdateChrome(task) {
     if (info.textContent !== text) info.textContent = text;
     info.title = text;
   }
+  knowledgeCheckResources(task, pane);
   const noteState=shellKnowledgeState(task);
   pane.dataset.knowledgeState=noteState.key;
   const noteSelector = CSS.escape(task.id);
@@ -2148,6 +2305,16 @@ document.addEventListener('click',event=>{
     void knowledgeChangeMembership(button);
     return;
   }
+  if(action==='task-links'||action==='missing-resources'){
+    const note=knowledgeFindDocument(button.dataset.noteId||button.closest('.knowledge-pane')?.dataset.taskId);
+    if(note) {
+      if(action==='task-links') {
+        shellCloseOverlay({restoreFocus:false});
+        knowledgeShowTaskLinks(note);
+      } else knowledgeShowMissingResources(note);
+    }
+    return;
+  }
   if(action==='new-note'){shellCloseOverlay({restoreFocus:false});void knowledgeCreate();return;}
   if(action==='open-file'){shellCloseOverlay();void knowledgeOpenFile();return;}
   if(action==='recent'){knowledgeShowRecent();return;}
@@ -2297,7 +2464,9 @@ async function knowledgeInspectFileChange(task, options) {
     const current=await desktopKnowledgeFile.read({filePath});
     const note=task.knowledgeNote;
     if(!knowledgeHasDocument(task)||note.filePath!==filePath||note.lastSavedHash!==lastSavedHash||note.noteId!==noteId)return;
-    if(current?.success && current.lastSavedHash!==lastSavedHash) {
+    if (["ENOENT", "ENOTDIR"].includes(current?.errorCode)) {
+      await handleKnowledgeFileChange({ type: "file-missing", filePath, noteId }, options);
+    } else if(current?.success && current.lastSavedHash!==lastSavedHash) {
       await handleKnowledgeFileChange({...current,type:'external-changed',noteId},options);
     }
   } catch { /* The watcher reports unavailable files. */ }
