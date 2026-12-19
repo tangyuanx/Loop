@@ -28,7 +28,7 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
       await page.waitForSelector('.node-context-menu');
       assert.deepEqual(await page.locator('.node-context-menu button').evaluateAll(buttons => buttons.map(button => button.dataset.action)), [
         'add-sibling-node', 'add-child-node', 'rename-context-node', 'open-node-status', 'edit-node-conclusion',
-        'share-node', 'copy-node-markdown', 'delete-node',
+        'share-node', 'copy-node-markdown', 'toggle-next-action', 'collect-node-knowledge', 'delete-node',
       ]);
     };
     const nameDraft = async text => {

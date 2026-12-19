@@ -116,9 +116,11 @@
       ${through ? '<span class="tcheck"></span>' : `<button class="${quick ? "wg-qicon" : "tcheck"}" data-complete-task="${id}" ${done ? 'data-reopen="true"' : ""} aria-label="${label}：${title}" title="${completionTip}" data-complete-source="widget" data-complete-kind="${esc(completionKind)}" draggable="false"${completionKind ? ` aria-description="${completionTip}"` : ""}>${quick ? `<span class="note-icon">${icon("note")}</span><span class="completion-icon">${icon("check")}</span>` : icon("check")}</button>`}
       ${editing
         ? `<input class="wg-edit-in" id="widget-title-input" data-widget-id="${id}" aria-label="修改记录标题" maxlength="240" value="${esc(editDraft)}">`
-        : done || through
+        : `<div class="wg-row-main">${done || through
           ? `<span class="wg-row-title">${title}</span>`
           : `<button class="wg-row-title" data-widget12="edit" data-widget-id="${id}" title="单击改名 · 双击打开主窗口" aria-label="编辑${quick ? "速记" : "任务"}：${title}">${title}</button>`}
+          ${item.nextAction ? `<span class="wg-next-action" title="${esc(item.nextAction)}">下一步 · ${esc(item.nextAction)}</span>` : ""}
+        </div>`}
       <div class="wg-row-tail">
         ${dateLabel ? `<time class="wg-due ${overdue ? "over" : today ? "today" : ""}">${esc(dateLabel)}</time>` : ""}
         ${through ? "" : `<div class="wg-row-acts">

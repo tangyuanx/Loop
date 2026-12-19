@@ -362,6 +362,7 @@ function renderShellFlowNode(task, node, depth = 0, path = "") {
       <span class="node-status-slot"><button class="node-status ${statusClass}"${statusStyle} type="button" data-action="cycle-node-status" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" title="${escAttr(shellNodeStatusLabel(node.status))} · 点击切换为${escAttr(shellNodeStatusLabel(LoopWorkspaceSession.quickNodeStatus(node.status)))}" aria-label="${escAttr(shellNodeStatusButtonLabel(node))}"><span class="st-dot" aria-hidden="true">${node.status === "done" ? shellIcon("check") : ""}</span></button></span>
       ${renderShellNodeTitle(task, node, selected)}
       ${collapsedSummary}${statusTag}
+      ${task.nextActionNodeId === node.id && node.status !== "done" ? '<span class="node-next-action">下一步</span>' : ""}
       <div class="flow-row-actions">
         <button class="icon-button" type="button" data-action="edit-node-conclusion" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" aria-label="编辑结论" title="编辑结论">${shellIcon("note")}</button>
         <button class="icon-button" type="button" data-action="add-child-node" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" aria-label="新增下级节点" title="新增下级节点">${shellIcon("indent")}</button>
@@ -1520,7 +1521,9 @@ function renderTaskPropertyDock(task) {
   const overdue = deadline && !shellTaskDone(task) && deadline < loopNow();
   const cycle = recurrenceCompactLabel(task.recurrence);
   const schedule = [due && `截止 ${due}`, cycle && `循环 ${recurrenceSummaryLabel(task.recurrence)}`].filter(Boolean).join(" · ");
+  const context = blocked ? LoopTaskClosure.blockedContext(task) : "";
   const marks = [blocked && "卡住", later && "稍后"].filter(Boolean).join(" · ");
+  const marksValue = esc(marks) + (context ? `<span class="pd-context"> · ${esc(context)}</span>` : "");
   const slot = (key, icon, value, tone, title) => {
     const action = key === "today" ? "toggle-dock-today" : `open-dock-${key}`;
     const expanded = typeof shellOverlay === "function" && shellOverlay()?.querySelector(".prop-pop")?.dataset.mode === key;
@@ -1533,7 +1536,7 @@ function renderTaskPropertyDock(task) {
     ${slot("schedule", !deadline && cycle ? "repeat" : "clock", due ? `<span class="mono">${esc(due)}</span>${cycle ? shellIcon("repeat", "pd-repeat") : ""}` : esc(cycle), overdue ? "over" : "", schedule || "设置截止与循环")}
     ${slot("priority", "flag", priorityLabel, priority === "high" ? "high" : "", `优先级：${priorityLabel}`)}
     ${slot("today", "sun", today ? "今日" : "", today ? "today" : "", today ? "已在今日，点击移出" : "加入今日")}
-    ${slot("marks", "pause", esc(marks), blocked ? "stuck" : "", marks ? `标记：${marks}` : "标记卡住 / 稍后")}
+    ${slot("marks", "pause", marksValue, blocked ? "stuck" : "", marks ? [`标记：${marks}`, context].filter(Boolean).join(" · ") : "标记卡住 / 稍后")}
   </div>`;
 }
 

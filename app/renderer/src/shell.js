@@ -494,7 +494,9 @@ function shellTaskRowMeta(task) {
     const doneN = nodes.filter((node) => node.status === "done").length;
     parts.push(`<span class="task-row-progress">${doneN}/${nodes.length}</span>`);
   }
-  return parts.length ? `<span class="task-row-sub">${parts.join("")}</span>` : "";
+  const nextAction = LoopTaskClosure.nextActionSummary(task);
+  const meta = parts.length ? `<span class="task-row-sub">${parts.join("")}</span>` : "";
+  return meta + (nextAction ? `<span class="task-row-sub task-meta-next-action" title="${escAttr(nextAction)}">下一步 · ${esc(nextAction)}</span>` : "");
 }
 
 function shellTaskRowSignals(task) {

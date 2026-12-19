@@ -1577,14 +1577,24 @@ function knowledgeOpenLink(link,origin) {
 function knowledgeOpenRelative(url,origin) {
   return knowledgeOpenResource(url,origin);
 }
-async function knowledgeCreate(title='',origin=knowledgeAllDocuments().find(t=>t.id===state.activeTaskId),anchor='') {
-  title=String(title).trim();if(title.startsWith('note:')){knowledgeShowSwitcher();return;}
-  const stamp=now(),noteId=id('document'),creatorTaskId=state.activeTaskId;
-  const content=title?'# '+title.replace(/[\r\n]/g,' ')+'\n\n':'';title=title||'未命名';
-  const task={id:noteId,title,creatorTaskId,notes:content,createdAt:stamp,updatedAt:stamp,knowledgeNote:knowledgeDocument.createKnowledgeNoteMetadata({taskId:noteId,title,createdAt:stamp})};
-  const owner=state.tasks.find(task=>task.id===creatorTaskId);
-  if(owner)owner.knowledgeNoteIds=knowledgeDocument.normalizeNoteLinks([...knowledgeDocument.taskNoteIds(owner,state.knowledgeDocuments),noteId]);
-  state.knowledgeDocuments.push(task);task.knowledgeNote=knowledgeDocument.markDocumentEdited(task.knowledgeNote);
+function knowledgeAddDocument(title, content, owner) {
+  const stamp = now();
+  const noteId = id("document");
+  const metadata = knowledgeDocument.createKnowledgeNoteMetadata({ taskId: noteId, title, createdAt: stamp });
+  const note = { id: noteId, title, creatorTaskId: owner?.id || "", notes: content, createdAt: stamp, updatedAt: stamp,
+    knowledgeNote: knowledgeDocument.markDocumentEdited(metadata) };
+  if (owner) {
+    owner.knowledgeNoteIds = knowledgeDocument.normalizeNoteLinks([...knowledgeDocument.taskNoteIds(owner, state.knowledgeDocuments), noteId]);
+  }
+  state.knowledgeDocuments.push(note);
+  return note;
+}
+
+async function knowledgeCreate(title='',origin=knowledgeAllDocuments().find(t=>t.id===state.activeTaskId),anchor='', { markdown } = {}) {
+  title=String(title).trim();if(markdown === undefined && title.startsWith('note:')){knowledgeShowSwitcher();return;}
+  const owner=state.tasks.find(task=>task.id===state.activeTaskId);
+  const content=markdown ?? (title?'# '+title.replace(/[\r\n]/g,' ')+'\n\n':'');
+  const task=knowledgeAddDocument(title||'未命名',content,owner);
   if(shellKnowledgeMode()==='preview'){
     const split=knowledgeSplitLayout();
     if(split)split[split.active+'Mode']='edit';else applySetting('knowledge-mode','edit');

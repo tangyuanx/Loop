@@ -86,5 +86,6 @@ jobs:
           npm run test:ui:node-draft
           npm run test:ui:node-interactions
           npm run test:ui:flow-filter
+          npm run test:ui:task-closure
       - name: Verify memo improvements
         run: npm run test:ui:memo

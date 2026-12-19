@@ -85,6 +85,7 @@ jobs:
           node tests/knowledge-outline-resize.ui.cjs
           node tests/node-interactions.ui.cjs
           node tests/flow-completed-filter.ui.cjs
+          npm run test:ui:task-closure
       - name: Check the Windows title bar and workspace layout
         if: runner.os == 'Windows'
         env:

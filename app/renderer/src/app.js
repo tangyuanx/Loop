@@ -750,7 +750,7 @@ function normalizeTasks(tasks, documents = []) {
       const legacyKnowledgeBody = task.notes === undefined && typeof task.knowledgeNote === "string"
         ? task.knowledgeNote
         : task.notes;
-      return {
+      const normalized = {
         ...task,
         id: taskId,
         order: normalizeOrder(task.order, index + 1),
@@ -792,6 +792,7 @@ function normalizeTasks(tasks, documents = []) {
         resolvedAt: normalizeOptionalDateValue(task.resolvedAt),
         nodes: normalizeNodes(task.nodes, taskId),
       };
+      return { ...normalized, ...LoopTaskClosure.normalizeFields(normalized) };
     });
 }
 
@@ -2302,7 +2303,7 @@ function persistedStateRevision() {
       + `${task.deadlineReminderMinutes}\u0001${task.resolvedAt}\u0001${task.captureSource || ""}\u0001`
       + `${task.estimateMinutes}\u0001${task.todayTaskOrder || 0}\u0001${task.todayQuickCaptureOrder || 0}\u0001`
       + `${task.description.length}\u0001${task.hypothesis.length}\u0001${task.conclusion.length}\u0001`
-      + `${task.notes.length}\u0001${JSON.stringify(task.tags)}\u0001`,
+      + `${task.notes.length}\u0001${JSON.stringify(task.tags)}\u0001${task.nextActionNodeId || ""}\u0001`,
     );
     for (const node of flatten(task.nodes)) {
       parts.push(
@@ -4202,6 +4203,7 @@ function renderContextMenu() {
       <button type="button" role="menuitem" data-action="edit-node-conclusion" data-task-id="${escAttr(menu.taskId)}" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("edit")}<span>${shellNodeConclusionValue(node).trim() ? "编辑结论" : "添加结论"}</span></button>
       <button type="button" role="menuitem" aria-haspopup="dialog" data-action="share-node" data-task-id="${escAttr(menu.taskId)}" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("share")}<span>分享此节点…</span></button>
       <button type="button" role="menuitem" data-action="copy-node-markdown" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("note")}<span>复制为 Markdown</span></button>
+      ${shellNodeClosureActions(task, node)}
       <hr role="separator" />
       <button type="button" role="menuitem" aria-haspopup="dialog" class="danger" data-action="delete-node" data-task-id="${escAttr(menu.taskId)}" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("trash")}<span>删除节点…</span></button>
     </div>
@@ -10641,12 +10643,7 @@ function toggleNodeDone(taskId, nodeId) {
   const task = state.tasks.find((item) => item.id === taskId);
   const node = task ? findNode(task.nodes, nodeId) : null;
   if (!task || !node) return;
-  const timestamp = now();
-  node.status = node.status === "done" ? "todo" : "done";
-  node.statusChangedAt = timestamp;
-  node.updatedAt = timestamp;
-  node.completedAt = node.status === "done" ? timestamp : "";
-  task.updatedAt = timestamp;
+  markNodeStatus(taskId, nodeId, node.status === "done" ? "todo" : "done");
 }
 
 function toggleNodeCollapse(taskId, nodeId) {
@@ -10686,6 +10683,7 @@ function markNodeStatus(taskId, nodeId, status) {
   node.statusChangedAt = timestamp;
   node.updatedAt = timestamp;
   node.completedAt = status === "done" ? timestamp : "";
+  if (status === "done" && task.nextActionNodeId === nodeId) task.nextActionNodeId = "";
   task.updatedAt = timestamp;
 }
 
@@ -10715,6 +10713,7 @@ async function deleteNode(taskId, nodeId) {
   const deletedNode = findNode(task.nodes, nodeId);
   const deletedIds = new Set(deletedNode ? flatten([deletedNode]).map((node) => node.id) : []);
   task.nodes = removeNode(task.nodes, nodeId);
+  if (deletedIds.has(task.nextActionNodeId)) task.nextActionNodeId = "";
   task.updatedAt = now();
   if (deletedIds.has(state.selectedNodeId)) {
     state.selectedNodeId = "";
@@ -11416,17 +11415,21 @@ function todayWidgetSnapshot(appearance = todayWidgetAppearance()) {
     // row highlighted while the main window is in the background: only publish
     // it while that window is actually in front.
     activeTaskId: mainWindowShowsSelection() ? state.activeTaskId || "" : "",
-    items: todayWidgetTaskItems(at).map(({ task, kind, nextText, deadlineSection }) => ({
-      taskId: task.id,
-      title: task.title || "未命名任务",
-      nextText,
-      deadline: task.deadlineAt ? shellTimeLabel(task.deadlineAt) : "",
-      deadlineDate: task.deadlineAt ? localDateKey(task.deadlineAt) : "",
-      deadlineSection,
-      canUnpin: canUnpinTaskToday(task, at),
-      completionKind: taskCompletionKind(task),
-      kind,
-    })),
+    items: todayWidgetTaskItems(at).map(({ task, kind, nextText, deadlineSection }) => {
+      const nextAction = LoopTaskClosure.nextActionSummary(task);
+      return {
+        taskId: task.id,
+        title: task.title || "未命名任务",
+        nextText,
+        ...(nextAction ? { nextAction } : {}),
+        deadline: task.deadlineAt ? shellTimeLabel(task.deadlineAt) : "",
+        deadlineDate: task.deadlineAt ? localDateKey(task.deadlineAt) : "",
+        deadlineSection,
+        canUnpin: canUnpinTaskToday(task, at),
+        completionKind: taskCompletionKind(task),
+        kind,
+      };
+    }),
     quickCaptures,
     quickCaptureTotal: quickCaptures.length,
     groups: sort(state.taskGroups).map((group) => ({ id: group.id, title: group.title })),

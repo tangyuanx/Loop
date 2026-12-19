@@ -316,6 +316,7 @@ function rendererHarness(personalTaskTrack = undefined) {
   const context = vm.createContext({
     LoopKnowledgeCore: require("../app/renderer/src/knowledge-core.js"),
     LoopNodeStates: require("../app/renderer/src/node-states.js"),
+    LoopTaskClosure: require("../app/renderer/src/task-closure-model.js"),
     LoopWorkspaceSession: require("../app/renderer/src/workspace-session-model.js"),
     LoopFeatureGuideModel: require("../app/renderer/src/feature-guide-model.js"),
     alert(message) { alerts.push(String(message)); },

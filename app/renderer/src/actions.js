@@ -1222,9 +1222,18 @@ function shellNodeSiblings(task, nodeId) {
   return { path, parent, siblings, index: siblings.findIndex((item) => item.id === nodeId) };
 }
 
+function shellNodeClosureActions(task, node) {
+  const attrs = `data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}"`;
+  const selected = task.nextActionNodeId === node.id;
+  return `${node.status === "done" ? "" : `<button class="button" type="button" role="menuitemcheckbox" aria-checked="${selected}" data-action="toggle-next-action" ${attrs}>${shellIcon("arrow")}<span>${selected ? "取消下一步行动" : "设为下一步行动"}</span></button>`}
+    <button class="button" type="button" role="menuitem" data-action="collect-node-knowledge" ${attrs}>${shellIcon("note")}<span>整理为知识笔记</span></button>`;
+}
+
 function shellNodeOperations(trigger, nodeId) {
   const task = shellActiveTask();
   const { parent, siblings, index } = shellNodeSiblings(task, nodeId);
+  const node = siblings[index];
+  if (!node) return;
   const moves = [
     ["up", "上移", index === 0],
     ["down", "下移", index === siblings.length - 1],
@@ -1240,6 +1249,7 @@ function shellNodeOperations(trigger, nodeId) {
       <button class="button" type="button" role="menuitem" data-action="edit-node-conclusion" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(nodeId)}">${shellIcon("note")}编辑结论</button>
       <button class="button" type="button" role="menuitem" data-action="share-node" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(nodeId)}">${shellIcon("share")}分享此节点…</button>
       <button class="button" type="button" role="menuitem" data-action="copy-node-markdown" data-node-id="${escAttr(nodeId)}">${shellIcon("note")}复制为 Markdown</button>
+      ${shellNodeClosureActions(task, node)}
       <div class="menu-divider"></div>
       ${moves.map(([value, label, disabled]) => `<button class="button" type="button" role="menuitem" data-action="move-node" data-node-id="${escAttr(nodeId)}" data-direction="${value}" ${disabled ? "disabled" : ""}>${label}</button>`).join("")}
       <div class="menu-divider"></div>
@@ -1436,6 +1446,7 @@ async function shellChangeFlowStatus(task, node, status, trigger) {
   if (shellConclusionDraft?.nodeId === node.id) shellFinishNodeConclusionEdit(true);
   const before = { status: node.status, completedAt: node.completedAt, statusChangedAt: node.statusChangedAt, updatedAt: node.updatedAt };
   const taskStamp = task.updatedAt;
+  const clearedNextAction = status === "done" && task.nextActionNodeId === node.id;
   markNodeStatus(task.id, node.id, status);
   if (node.status !== status) return;
 
@@ -1455,6 +1466,7 @@ async function shellChangeFlowStatus(task, node, status, trigger) {
   if (!saved) {
     if (current()) {
       Object.assign(node, before);
+      if (clearedNextAction && task.nextActionNodeId === "") task.nextActionNodeId = node.id;
       if (task.updatedAt === changedAt) task.updatedAt = taskStamp;
       save();
     }
@@ -1471,6 +1483,8 @@ async function shellChangeFlowStatus(task, node, status, trigger) {
     const updatedAt = task.updatedAt;
     const stamp = now();
     Object.assign(node, before, { statusChangedAt: stamp, updatedAt: stamp });
+    const restoreNextAction = clearedNextAction && task.nextActionNodeId === "";
+    if (restoreNextAction) task.nextActionNodeId = node.id;
     task.updatedAt = stamp;
     let restored = false;
     try {
@@ -1482,7 +1496,10 @@ async function shellChangeFlowStatus(task, node, status, trigger) {
       shellStatusSaving = false;
     }
     if (!restored) {
-      if (node.status === before.status && node.statusChangedAt === stamp) Object.assign(node, after);
+      if (node.status === before.status && node.statusChangedAt === stamp) {
+        Object.assign(node, after);
+        if (restoreNextAction && task.nextActionNodeId === node.id) task.nextActionNodeId = "";
+      }
       if (task.updatedAt === stamp) task.updatedAt = updatedAt;
       save();
       showWorkspaceError("节点状态撤销未保存。", "task-save");
@@ -2330,7 +2347,7 @@ function shellApplyDeadline(date, time, reminder) {
 const DOCK_RECURRENCE_PRESETS = [["none", "不循环"], ["daily", "每天"], ["weekly", "每周"], ["monthly", "每月"]];
 const DOCK_RECURRENCE_UNITS = [["daily", "天"], ["weekly", "周"], ["monthly", "个月"], ["yearly", "年"]];
 const DOCK_LABELS = { schedule: "截止与循环", priority: "优先级", marks: "标记" };
-const DOCK_WIDTHS = { schedule: 316, priority: 244, marks: 244 };
+const DOCK_WIDTHS = { schedule: 316, priority: 244, marks: 280 };
 const DOCK_REMINDERS = [["none", "关闭"], ["0", "准时"], ["15", "提前 15 分"], ["60", "提前 1 小时"]];
 
 function shellDockDates() {
@@ -2366,9 +2383,15 @@ function shellDockPanelMarkup(task, mode, custom) {
   }
   if (mode === "marks") {
     const tags = normalizeTaskTags(task.tags);
+    const hasContext = Boolean(LoopTaskClosure.blockedContext(task));
     return head(tags.blocked || tags.later ? '<button type="button" class="pp-clear" data-p="clear-marks">清除</button>' : "")
       + `<div class="pp-options">${option("mark", "blocked", "卡住", "遇到阻塞或等待外部依赖", tags.blocked)}
-        ${option("mark", "later", "稍后", "暂缓推进，不占用当前精力", tags.later)}</div>`;
+        ${option("mark", "later", "稍后", "暂缓推进，不占用当前精力", tags.later)}</div>
+      ${tags.blocked || hasContext ? `<div class="pp-blocked-context">
+        <label class="pp-lbl">原因或等待对象<input class="pp-in" type="text" data-blocked-field="blockedReason" maxlength="240" value="${escAttr(task.blockedReason || "")}"></label>
+        <label class="pp-lbl">下次跟进<input class="pp-in" type="date" data-blocked-field="blockedFollowUpAt" value="${LoopTaskClosure.followUpDate(task.blockedFollowUpAt)}"></label>
+        <button class="pp-clear" type="button" data-p="clear-blocked-context" ${hasContext ? "" : "disabled"}>清空备注</button>
+      </div>` : ""}`;
   }
   const deadline = safeDate(task.deadlineAt);
   const date = deadline ? localDateKey(deadline) : "";
@@ -2478,6 +2501,10 @@ function shellOpenDockPanel(task, mode, trigger) {
         case "priority": current.priority = value; break;
         case "mark": current.tags = normalizeTaskTags({ ...current.tags, [value]: !current.tags[value] }); break;
         case "clear-marks": current.tags = normalizeTaskTags({ ...current.tags, blocked: false, later: false }); break;
+        case "clear-blocked-context":
+          current.blockedReason = "";
+          current.blockedFollowUpAt = "";
+          break;
         case "reminder": current.deadlineReminderMinutes = value === "none" ? null : Number(value); break;
         case "clear-date": setDeadline(current, "", ""); break;
         case "date": setDeadline(current, value, current.deadlineAt ? shellTimeLabel(current.deadlineAt) : "18:00"); break;
@@ -2499,6 +2526,23 @@ function shellOpenDockPanel(task, mode, trigger) {
     });
     if (mode === "priority") shellCloseOverlay();
   });
+  if (mode === "marks") {
+    surface.addEventListener("input", event => {
+      const input = event.target.closest("[data-blocked-field]");
+      const current = shellActiveTask();
+      if (!input || input.validity.badInput || current?.id !== task.id) return;
+      if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) return;
+      const field = input.dataset.blockedField;
+      const value = field === "blockedReason" ? input.value.trim() : LoopTaskClosure.followUpDate(input.value);
+      if (value === (current[field] || "")) return;
+      current[field] = value;
+      current.updatedAt = now();
+      surface.querySelector('[data-p="clear-blocked-context"]').disabled = !LoopTaskClosure.blockedContext(current);
+      save();
+      // Keep the field alive as the user types or edits the next date segment.
+      render();
+    });
+  }
   surface.addEventListener("change", (event) => {
     const input = event.target.closest("[data-pi]");
     if (!input || (input.type === "number" && input.validity.badInput)) return;
@@ -2815,13 +2859,17 @@ function openReviewRangePopover(trigger) {
 }
 
 function openReviewExportModal() {
-  const data = computeReviewData();
+  const range = reviewRange();
+  if (shellReviewRangeError(range)) return;
+  const data = computeReviewData(range);
+  const destinations = state.tasks.filter(task => !shellTaskIsNote(task));
+  const title = `Loop ${data.period}复盘（${data.dates}）`;
   const options = { metrics: true, closed: true, open: true };
   const overlay = shellOverlay();
   if (!overlay) return;
   overlay.innerHTML = `<div class="dialog-backdrop" data-return-focus="[data-action='open-review-export']">
     <section class="dialog review-export" role="dialog" aria-modal="true" aria-labelledby="review-export-title">
-      <header class="dialog-head"><h2 id="review-export-title">导出复盘摘要（${esc(data.period)} · ${esc(data.dates)}）</h2>
+      <header class="dialog-head"><h2 id="review-export-title">生成复盘 Markdown</h2>
         <button class="icon-button" type="button" data-action="close-dialog" aria-label="关闭">${shellIcon("close")}</button></header>
       <div class="review-export-options" role="group" aria-label="摘要内容">
         ${[["metrics", "包含核心指标"], ["closed", "包含已闭环结论"], ["open", "包含尚未闭环项"]].map(([key, label]) =>
@@ -2829,8 +2877,15 @@ function openReviewExportModal() {
       </div>
       <pre class="share-pv" aria-label="Markdown 预览" tabindex="0">${esc(buildReviewMarkdown(data, options))}</pre>
       <p class="range-error" role="alert" hidden></p>
+      <label class="review-note-destination">保存位置
+        <select class="field" data-review-note-owner>
+          <option value="">工作区知识库</option>
+          ${destinations.map(task => `<option value="${escAttr(task.id)}">${esc(task.title || "未命名任务")}</option>`).join("")}
+        </select>
+      </label>
       <footer><button class="button" type="button" data-review-export="file">导出 .md</button>
-        <button class="button primary" type="button" data-review-export="copy">复制 Markdown</button></footer>
+        <button class="button" type="button" data-review-export="copy">复制 Markdown</button>
+        <button class="button primary" type="button" data-review-export="note">保存为知识笔记</button></footer>
     </section>
   </div>`;
   const dialog = overlay.querySelector(".review-export");
@@ -2845,24 +2900,42 @@ function openReviewExportModal() {
   dialog.addEventListener("click", async event => {
     const button = event.target.closest("[data-review-export]");
     if (!button || dialog.getAttribute("aria-busy") === "true") return;
-    const copy = button.dataset.reviewExport === "copy";
-    const controls = [...dialog.querySelectorAll("button, input")];
+    const action = button.dataset.reviewExport;
+    const ownerId = dialog.querySelector("[data-review-note-owner]").value;
+    const controls = [...dialog.querySelectorAll("button, input, select")];
     const markdown = preview.textContent;
     error.hidden = true;
     dialog.setAttribute("aria-busy", "true");
     controls.forEach(control => { control.disabled = true; });
     let message = "";
     try {
-      if (copy) {
+      if (action === "copy") {
         await navigator.clipboard.writeText(markdown);
         message = "已复制复盘 Markdown 摘要";
+      } else if (action === "note") {
+        const owner = ownerId && state.tasks.find(task => task.id === ownerId);
+        if ((ownerId && !owner) || dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) throw new Error("Note destination unavailable");
+        const note = knowledgeAddDocument(title, markdown, owner);
+        let saved = false;
+        try {
+          save();
+          saved = await flushSave();
+        } finally {
+          if (!saved) {
+            state.knowledgeDocuments = state.knowledgeDocuments.filter(item => item.id !== note.id);
+            if (owner) owner.knowledgeNoteIds = owner.knowledgeNoteIds.filter(id => id !== note.id);
+            save();
+          }
+        }
+        if (!saved) throw new Error("Note save failed");
+        message = "复盘已保存为知识笔记";
       } else {
         const title = `Loop-${data.period}复盘-${localDateKey(data.today)}`;
         const result = await exportTaskMarkdown(title, markdown, { format: "md", documentKind: "review" });
         if (!result.canceled) message = "已导出复盘 Markdown 摘要";
       }
     } catch {
-      error.textContent = copy ? "无法写入剪贴板，请重试。" : "导出失败，请重试。";
+      error.textContent = { copy: "无法写入剪贴板，请重试。", note: "知识笔记保存失败，请重试。", file: "导出失败，请重试。" }[action];
       error.hidden = false;
     } finally {
       dialog.removeAttribute("aria-busy");
@@ -3162,6 +3235,32 @@ async function shellAction(data, event) {
       if (state.contextMenu?.kind === "node") closeContextMenu();
       shellStartNodeConclusionEdit(data.taskId, data.nodeId);
       return true;
+    case "toggle-next-action":
+    case "collect-node-knowledge": {
+      const owner = state.tasks.find(item => item.id === data.taskId);
+      const node = owner && findNode(owner.nodes, data.nodeId);
+      if (!node || dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) return true;
+      if (data.action === "toggle-next-action") {
+        if (LoopTaskClosure.toggleNextAction(owner, node)) {
+          owner.updatedAt = now();
+          save();
+        }
+        closeContextMenu();
+        shellCloseOverlay({ restoreFocus: false });
+        render();
+        shellFocusFlowNode(node.id);
+      } else {
+        shellFinishNodeConclusionEdit(true);
+        closeContextMenu();
+        shellCloseOverlay({ restoreFocus: false });
+        if (state.activeTaskId !== owner.id) openTaskFromGlobalList(owner.id);
+        state.selectedNodeId = "";
+        await knowledgeCreate(node.title || "未命名节点", owner, "", {
+          markdown: LoopTaskClosure.buildSubtreeMarkdown(node, shellNodeStatusLabel),
+        });
+      }
+      return true;
+    }
     case "copy-node-markdown": {
       const node = task && findNode(task.nodes, data.nodeId);
       if (!node) return true;

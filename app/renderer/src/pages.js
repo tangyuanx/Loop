@@ -205,18 +205,21 @@ function computeReviewData(range = reviewRange()) {
     }
     if (task.status === "done") {
       const date = taskReviewDate(task, "resolved");
-      if (!invalid && date && isWithinRange(date, range)) done.push({ task, date });
+      if (!invalid && date && isWithinRange(date, range)) {
+        done.push({ task, date, nodeConclusions: nodes.filter(node => node.conclusion?.trim()) });
+      }
       continue;
     }
+    // Current open loops include carryover and exclude tasks created after the period.
+    const created = safeDate(task.createdAt);
+    if (invalid || (range.end && created && created >= range.end)) continue;
     const blocked = normalizeTaskTags(task.tags).blocked;
     const overdue = todayDeadlineSection(task, localDateKey(now)) === "overdue";
     const pending = nodes.filter(node => node.status === "review").length;
-    const missing = !task.conclusion?.trim();
-    const why = [blocked && "卡住", overdue && "逾期", pending && `${pending} 待确认`, missing && "缺结论"].filter(Boolean);
-    if (why.length) open.push({ task, blocked, overdue, pending, missing, why });
-    // Current blockers can include carryover, but exclude tasks created after the period.
-    const created = safeDate(task.createdAt);
-    if (!invalid && (blocked || overdue) && (!range.end || !created || created < range.end)) stuckCount++;
+    const latest = nodes.reduce((latest, node) => Math.max(latest, Date.parse(node.updatedAt) || 0),
+      Date.parse(task.updatedAt) || 0);
+    open.push(LoopTaskClosure.reviewOpenItem(task, { blocked, overdue, pending, latest, today: now }));
+    if (blocked || overdue) stuckCount++;
   }
   done.sort((a, b) => b.date - a.date || a.task.order - b.task.order);
   const doneConclusions = done.filter(({ task }) => task.conclusion?.trim()).length;
@@ -277,19 +280,21 @@ function renderShellReviewSummary(data) {
   </div>`;
 }
 
-function shellReviewPendingRow({ task, blocked, overdue, pending, missing }) {
+function shellReviewPendingRow({ task, blocked, overdue, pending, missing, stale }) {
+  const context = blocked ? LoopTaskClosure.blockedContext(task) : "";
   const id = escAttr(task.id);
   const today = normalizeTaskTags(task.tags).today;
   const detail = (action, label) => `<button class="ol-act" type="button" data-action="${action}" data-task-id="${id}">${label}</button>`;
   return `<div class="review-pending openloop" role="button" tabindex="0" data-action="open-review-task" data-task-id="${id}">
     ${shellTaskRowSignals(task)}<span class="ol-title">${esc(task.title)}</span>
     <span class="ol-why">${blocked ? '<span class="cal-overdue">卡住</span>' : ""}${overdue ? '<span class="cal-overdue">逾期</span>' : ""}
-      ${pending ? `<span class="cal-pending">${pending} 待确认</span>` : ""}${missing ? "<span>缺结论</span>" : ""}</span>
+      ${pending ? `<span class="cal-pending">${pending} 待确认</span>` : ""}${stale ? "<span>停滞</span>" : ""}${missing ? "<span>缺结论</span>" : ""}</span>
     <div class="ol-acts">
       ${pending ? detail("review-process-pending", "处理待确认") : missing ? detail("review-edit-conclusion", "去补结论") : ""}
       ${overdue ? detail("review-defer-task", "顺延今天") : ""}
       <button class="ol-act ${today ? "on" : ""}" type="button" data-action="review-toggle-today" data-task-id="${id}" aria-pressed="${today}" ${today ? 'title="取消手动加入今日"' : ""}>${today ? "今日中" : "加入今日"}</button>
     </div>
+    ${context ? `<span class="ol-blocked-context" title="${escAttr(context)}">${esc(context)}</span>` : ""}
   </div>`;
 }
 
@@ -313,7 +318,7 @@ function renderShellReview() {
             data-action="${value === "custom" ? "open-review-range" : "set-review-preset"}" data-preset="${value}" aria-pressed="${state.reviewPreset === value}"
             ${value === "custom" ? 'aria-haspopup="dialog" aria-expanded="false"' : ""}>${label}</button>`).join("")}
         </div>
-        <button class="button primary" type="button" data-action="open-review-export" aria-haspopup="dialog" ${invalid ? "disabled" : ""}>${shellIcon("share")}导出复盘</button>
+        <button class="button" type="button" data-action="open-review-export" aria-haspopup="dialog" ${invalid ? "disabled" : ""}>生成复盘 Markdown</button>
       </div>
     </div>
     <section class="review-content review-loop">
@@ -332,29 +337,10 @@ function renderShellReview() {
     </section>`;
 }
 
-function buildReviewMarkdown(data, { metrics, closed, open }) {
-  const inline = text => String(text).replace(/\s+/g, " ").trim().replace(/[\\*`_\[\]<>!]/g, "\\$&");
-  const lines = [`# Loop ${data.period}复盘（${data.dates}）`, ""];
-  if (metrics) lines.push("## 核心指标", `- 已闭环任务：${data.done.length} 个`, `- 已完成节点：${data.doneNodes} 个`,
-    `- 已写下结论：${data.doneConclusions} 条（${data.coverage}% 有结论）`, `- 卡住或逾期：${data.stuckCount} 个`, "");
-  if (closed) {
-    lines.push("## 已闭环结论");
-    for (const { task, date } of data.done) {
-      const conclusion = task.conclusion?.trim() || "暂无结论";
-      lines.push(`- **${inline(task.title)}**（${inline(shellGroupTitle(task.groupId))} · ${shellCalendarShortDate(date)}）`,
-        `  - 结论：${conclusion.replace(/\r?\n/g, "\n    ")}`);
-    }
-    if (!data.done.length) lines.push("- 本周期暂无已闭环任务");
-    lines.push("");
-  }
-  if (open) {
-    lines.push("## 尚未闭环项");
-    for (const { task, why } of data.open) lines.push(`- [ ] **${inline(task.title)}**（${why.join(" · ")}）`);
-    if (!data.open.length) lines.push("- 没有尚未闭环项");
-    lines.push("");
-  }
-  lines.push(`— 由 Loop 自动生成 · ${localDateKey(data.today)}`);
-  return lines.join("\n");
+function buildReviewMarkdown(data, options) {
+  return LoopTaskClosure.buildReviewMarkdown(data, options, {
+    groupTitle: shellGroupTitle, shortDate: shellCalendarShortDate, dayKey: localDateKey,
+  });
 }
 
 function shellReviewRangeError(range = reviewRange()) {

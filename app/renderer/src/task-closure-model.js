@@ -1,0 +1,136 @@
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.LoopTaskClosure = factory();
+})(globalThis, function () {
+  const fields = ["nextActionNodeId", "blockedReason", "blockedFollowUpAt"];
+  const text = value => typeof value === "string" ? value : "";
+
+  // A date-only value stays on the same calendar day across time zones.
+  function followUpDate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
+    const date = new Date(value);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : "";
+  }
+
+  function nextActionNode(task, nodes = task.nodes) {
+    if (!task.nextActionNodeId) return null;
+    for (const node of nodes || []) {
+      if (node.id === task.nextActionNodeId) return node.status === "done" ? null : node;
+      const match = nextActionNode(task, node.children || []);
+      if (match) return match;
+    }
+    return null;
+  }
+
+  function normalizeFields(task) {
+    // Missing legacy fields and explicit clears have different sync semantics.
+    const result = {};
+    if (Object.hasOwn(task, "nextActionNodeId")) result.nextActionNodeId = nextActionNode(task)?.id || "";
+    if (Object.hasOwn(task, "blockedReason")) result.blockedReason = text(task.blockedReason).trim();
+    if (Object.hasOwn(task, "blockedFollowUpAt")) result.blockedFollowUpAt = followUpDate(task.blockedFollowUpAt);
+    return result;
+  }
+
+  function toggleNextAction(task, node) {
+    if (!node || node.status === "done") return false;
+    task.nextActionNodeId = task.nextActionNodeId === node.id ? "" : node.id;
+    return true;
+  }
+
+  function preserveMissingFields(previous, incoming) {
+    if (!previous) return incoming;
+    const fallback = {};
+    for (const key of fields) {
+      if (!Object.hasOwn(incoming, key) && Object.hasOwn(previous, key)) fallback[key] = previous[key];
+    }
+    const task = { ...fallback, ...incoming };
+    return { ...task, ...normalizeFields(task) };
+  }
+
+  function nextActionSummary(task) {
+    return text(nextActionNode(task)?.title).replace(/\s+/g, " ").trim();
+  }
+
+  function blockedContext(task) {
+    const reason = text(task.blockedReason).replace(/\s+/g, " ").trim();
+    const date = followUpDate(task.blockedFollowUpAt);
+    return [reason, date && `跟进 ${date}`].filter(Boolean).join(" · ");
+  }
+
+  function markdownInline(value) {
+    return text(value).replace(/\s+/g, " ").trim().replace(/[\\*`_~\[\]<>!|&#]/g, "\\$&");
+  }
+
+  function ordered(nodes) {
+    return [...(nodes || [])].sort((a, b) => a.order - b.order);
+  }
+
+  function appendConclusion(lines, value, indent) {
+    const conclusion = text(value).trim().split(/\r?\n/);
+    lines.push(`${indent}- 结论：${conclusion[0]}`, ...conclusion.slice(1).map(line => `${indent}  ${line}`));
+  }
+
+  function buildSubtreeMarkdown(root, statusLabel) {
+    const lines = [`# ${markdownInline(root.title) || "未命名节点"}`, ""];
+    function append(node, depth) {
+      const indent = "  ".repeat(depth);
+      const title = markdownInline(node.title) || "未命名节点";
+      lines.push(`${indent}- [${node.status === "done" ? "x" : " "}] ${title}（${markdownInline(statusLabel(node.status))}）`);
+      if (text(node.conclusion).trim()) appendConclusion(lines, node.conclusion, indent + "  ");
+      for (const child of ordered(node.children)) append(child, depth + 1);
+    }
+    append(root, 0);
+    return lines.join("\n") + "\n";
+  }
+
+  const STALE_DAYS = 14;
+
+  function reviewOpenItem(task, { blocked, overdue, pending, latest, today }) {
+    const staleSince = new Date(today);
+    staleSince.setDate(staleSince.getDate() - STALE_DAYS);
+    return { task, blocked, overdue, pending, missing: !text(task.conclusion).trim(),
+      stale: latest > 0 && latest <= staleSince.getTime() };
+  }
+
+  function buildReviewMarkdown(data, { metrics, closed, open }, { groupTitle, shortDate, dayKey }) {
+    const lines = [`# Loop ${data.period}复盘（${data.dates}）`, ""];
+    if (metrics) lines.push("## 核心指标", `- 已闭环任务：${data.done.length} 个`, `- 已完成节点：${data.doneNodes} 个`,
+      `- 已写下结论：${data.doneConclusions} 条（${data.coverage}% 有结论）`, `- 卡住或逾期：${data.stuckCount} 个`, "");
+    if (closed) {
+      lines.push("## 已闭环结论");
+      for (const { task, date, nodeConclusions = [] } of data.done) {
+        lines.push(`- **${markdownInline(task.title)}**（${markdownInline(groupTitle(task.groupId))} · ${shortDate(date)}）`);
+        appendConclusion(lines, text(task.conclusion).trim() || "暂无结论", "  ");
+        for (const node of nodeConclusions) {
+          lines.push(`  - ${markdownInline(node.title) || "未命名节点"}`);
+          appendConclusion(lines, node.conclusion, "    ");
+        }
+      }
+      if (!data.done.length) lines.push("- 本周期暂无已闭环任务");
+      lines.push("");
+    }
+    if (open) {
+      const blockers = data.open.filter(item => item.blocked);
+      lines.push("## 当前卡住");
+      for (const { task } of blockers) {
+        const reason = markdownInline(task.blockedReason) || "未填写原因";
+        const followUp = followUpDate(task.blockedFollowUpAt);
+        lines.push(`- **${markdownInline(task.title)}**：${reason}${followUp ? `（跟进 ${followUp}）` : ""}`);
+      }
+      if (!blockers.length) lines.push("- 没有卡住的任务");
+      lines.push("", "## 尚未闭环项");
+      for (const { task, blocked, overdue, pending, missing, stale } of data.open) {
+        const why = [blocked && "卡住", overdue && "逾期", pending && `${pending} 待确认`,
+          stale && `停滞 ${STALE_DAYS} 天以上`, missing && "缺结论"].filter(Boolean);
+        lines.push(`- [ ] **${markdownInline(task.title)}**${why.length ? `（${why.join(" · ")}）` : ""}`);
+      }
+      if (!data.open.length) lines.push("- 没有尚未闭环项");
+      lines.push("");
+    }
+    lines.push(`— 由 Loop 自动生成 · ${dayKey(data.today)}`);
+    return lines.join("\n");
+  }
+
+  return { followUpDate, nextActionNode, normalizeFields, toggleNextAction, preserveMissingFields,
+    nextActionSummary, blockedContext, buildSubtreeMarkdown, reviewOpenItem, buildReviewMarkdown };
+});

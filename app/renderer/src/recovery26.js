@@ -414,6 +414,7 @@ function recovery26DeleteNode(taskId, nodeId) {
   reorder(located.siblings);
   task.updatedAt = now();
   const removedIds = new Set(subtree.map((item) => item.id));
+  if (removedIds.has(task.nextActionNodeId)) task.nextActionNodeId = "";
   let nextNodeId;
   if (removedIds.has(state.selectedNodeId)) {
     nextNodeId = state.activeTaskId === taskId && state.taskPane === "flow"

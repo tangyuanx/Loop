@@ -19,6 +19,7 @@ const { normalizeTaskActivity } = require("./task-history.cjs");
 const knowledgeDocument = require("../renderer/src/knowledge-document.js");
 const workNavigationModel = require("../renderer/src/work-navigation-model.js");
 const nodeStates = require("../renderer/src/node-states.js");
+const taskClosure = require("../renderer/src/task-closure-model.js");
 const featureGuideModel = require("../renderer/src/feature-guide-model.js");
 
 const DATA_FILE = "task-data.json";
@@ -424,7 +425,7 @@ function normalizeTasks(tasks, documents = []) {
       const createdAt = normalizeDateValue(task.createdAt, new Date().toISOString());
       const updatedAt = normalizeDateValue(task.updatedAt, createdAt);
       const hypothesis = normalizeText(task.hypothesis);
-      return {
+      const normalized = {
         ...task,
         id: taskId,
         order: normalizeOrder(task.order, index + 1),
@@ -464,6 +465,7 @@ function normalizeTasks(tasks, documents = []) {
         resolvedAt: normalizeOptionalDateValue(task.resolvedAt),
         nodes: normalizeTaskNodes(task.nodes, taskId),
       };
+      return { ...normalized, ...taskClosure.normalizeFields(normalized) };
     });
 }
 

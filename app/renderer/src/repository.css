@@ -1569,3 +1569,11 @@ body .quick-inbox-actions { display: flex; justify-content: flex-end; padding: 2
 #overlay .qm-parent { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 #overlay .qm-parent[hidden] { display: none; }
 #overlay .qm-parent :is(select, .field22-select) { flex: 1; min-width: 0; }
+
+body .task-row-sub.task-meta-next-action {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--workspace-muted);
+}
