@@ -195,7 +195,14 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
       const hovered = await hoverColors();
       assert.notEqual(hovered.row, idle.row, 'hover highlights the whole task row');
       assert.equal(hovered.button, 'rgba(0, 0, 0, 0)', 'the inner task button has no additional hover fill');
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      const rootScroll = await page.evaluate(() => {
+        // App content scrolls in its own panes. A status announcer must not
+        // move the whole document when Chromium scrolls a control into view.
+        scrollTo(0, 1);
+        return { x: document.documentElement.scrollWidth - innerWidth, y: document.documentElement.scrollHeight - innerHeight,
+          top: window.scrollY };
+      });
+      assert.deepEqual(rootScroll, { x: 0, y: 0, top: 0 });
       const chrome = await page.locator('.topbar').evaluate(bar => {
         const rect = bar.getBoundingClientRect();
         const border = parseFloat(getComputedStyle(bar).borderBottomWidth);
