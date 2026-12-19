@@ -1,8 +1,6 @@
-name: Resume Verified Release
+name: Resume Legacy Verified Release
 
 on:
-  push:
-    branches: ["codex/release-resume/v*"]
   workflow_dispatch:
     inputs:
       tag:
@@ -11,7 +9,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 concurrency:
@@ -20,13 +18,18 @@ concurrency:
 
 jobs:
   resume:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+      actions: read
     runs-on: ubuntu-latest
     steps:
       # Publication tooling comes from trusted main; the candidate is a separate
       # immutable checkout, never the recovery branch or a replacement tag.
       - uses: actions/checkout@v4
         with:
-          ref: main
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -36,21 +39,18 @@ jobs:
         run: node tools/resume-release-publication.cjs inspect
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_REQUEST: ${{ inputs.tag || github.ref_name }}
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ steps.candidate.outputs.sha }}
-          path: release-candidate
+          RELEASE_REQUEST: ${{ inputs.tag }}
       - name: Collect original verified manifests
         uses: actions/download-artifact@v4
         with:
           run-id: ${{ steps.candidate.outputs.run_id }}
           github-token: ${{ github.token }}
           pattern: release-manifest-*
-          path: release-manifests
+          path: ${{ runner.temp }}/legacy-release-manifests
           merge-multiple: true
       - name: Revalidate candidate, server digests and Latest before publication
-        run: node tools/resume-release-publication.cjs publish
+        run: node tools/resume-release-publication.cjs publish "$RUNNER_TEMP/legacy-release-manifests"
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_REQUEST: ${{ steps.candidate.outputs.tag }}
+          VERIFIED_LEGACY_RUN_ID: ${{ steps.candidate.outputs.run_id }}

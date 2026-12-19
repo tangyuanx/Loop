@@ -2,26 +2,30 @@ name: Release Desktop Apps
 
 on:
   push:
-    tags: ["v*"]
-    branches: ["release/v*", "codex/release-validation/**"]
+    branches: ["codex/release-validation/**"]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Expected 40-character SHA at the selected branch tip"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-candidate-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
   prepare:
-    name: Check source and prepare draft (parallel gates)
+    name: Check candidate source
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      release_id: ${{ steps.draft.outputs.release_id }}
+    if: github.ref_type == 'branch' && !github.event.deleted
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -29,16 +33,16 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             services/bug-report/package-lock.json
+      - name: Pin the candidate before checking source
+        run: node tools/release-draft.cjs check-candidate
+        env:
+          EXPECTED_SHA: ${{ inputs.sha }}
       - run: npm ci
       - name: Check release source
         run: npm run check
-      - if: ${{ !startsWith(github.ref, 'refs/heads/codex/release-validation/') }}
-        run: node tools/release-draft.cjs prepare
-        id: draft
-        env:
-          GH_TOKEN: ${{ github.token }}
 
   native:
+    if: github.ref_type == 'branch' && !github.event.deleted
     name: Native desktop checks (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -51,6 +55,8 @@ jobs:
             os: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -98,9 +104,6 @@ jobs:
     name: Release ${{ matrix.platform }}
     needs: prepare
     runs-on: ${{ matrix.os }}
-    # Trusted versioned source; the script rejects uploads to published releases.
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -114,6 +117,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -185,18 +190,10 @@ jobs:
           overwrite: true
       - name: Verify update metadata against real bytes
         run: node tools/verify-update-artifacts.cjs release
-      - name: Record platform manifest in validation runs
-        if: startsWith(github.ref, 'refs/heads/codex/release-validation/')
+      - name: Record platform manifest
         run: node tools/release-draft.cjs manifest
         env:
           RELEASE_PLATFORM: ${{ matrix.platform }}
-      - name: Upload verified assets directly to draft
-        if: ${{ !startsWith(github.ref, 'refs/heads/codex/release-validation/') }}
-        run: node tools/release-draft.cjs upload
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_PLATFORM: ${{ matrix.platform }}
-          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
       - name: Preserve the installer or archive and its verification manifest
         uses: actions/upload-artifact@v4
         with:
@@ -208,11 +205,18 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: true
-      - name: Stage platform verification manifest
+      - name: Preserve full platform publication payload
         uses: actions/upload-artifact@v4
         with:
-          name: release-manifest-${{ matrix.platform }}
-          path: release-manifests/${{ matrix.platform }}.json
+          name: release-payload-${{ matrix.platform }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+            release/*.blockmap
+            release/latest*.yml
+            release-manifests/${{ matrix.platform }}.json
+          compression-level: 0
           if-no-files-found: error
           retention-days: 7
           overwrite: true
@@ -233,6 +237,8 @@ jobs:
             os: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -284,6 +290,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -319,6 +327,8 @@ jobs:
             os: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -349,36 +359,22 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  publish:
-    name: ${{ startsWith(github.ref, 'refs/heads/codex/release-validation/') && 'Validate complete release without publishing' || 'Publish complete verified release' }}
+  verify:
+    name: Verify complete candidate payload
     needs: [prepare, native, build, packaged-knowledge, windows-upgrade, cross-platform-task-share]
-    concurrency:
-      group: ${{ startsWith(github.ref, 'refs/heads/codex/release-validation/') && github.ref || 'release-publication' }}
-      cancel-in-progress: false
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install publication dependencies
-        run: npm ci --omit=dev --ignore-scripts
-      - name: Collect small verification manifests
+      - run: npm ci --omit=dev --ignore-scripts
+      - name: Download both native payloads
         uses: actions/download-artifact@v4
         with:
-          pattern: release-manifest-*
-          path: release-manifests
-          merge-multiple: true
-      - name: Verify complete cross-platform feed without publishing
-        if: startsWith(github.ref, 'refs/heads/codex/release-validation/')
-        run: node tools/release-draft.cjs verify
-      - name: Verify complete cross-platform feed and publish draft
-        if: ${{ !startsWith(github.ref, 'refs/heads/codex/release-validation/') }}
-        # Equivalent --require-all-platforms gate: verified local feed SHA-512
-        # plus GitHub's server SHA-256 of every uploaded asset.
-        run: node tools/release-draft.cjs publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          pattern: release-payload-*
+          path: candidate-payloads
+      - name: Rehash all release bytes and verify both update feeds
+        run: node tools/release-draft.cjs verify candidate-payloads
