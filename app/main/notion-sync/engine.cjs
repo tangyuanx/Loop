@@ -17,7 +17,7 @@ function bookkeeping(remote, base, local, remembered) {
 }
 
 async function synchronize({ read, apply, normalize, remote, parent, ledger, persist, preserveConflict, listConflicts,
-  signal, canWrite = () => true, progress = () => {} }) {
+  preview, signal, canWrite = () => true, progress = () => {} }) {
   const ensureRunning = () => {
     if (signal?.aborted) throw syncError("NOTION_INTERRUPTED");
     if (!canWrite()) throw syncError("NOTION_WORKSPACE_PROTECTED");
@@ -36,14 +36,16 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
     delete ledger.pendingApply;
     await persist();
   }
-  const source = await remote.database(parent, ledger, persist);
-  const cloud = await remote.scan(source, ledger.entries, ledger.operations, record => progress(receipt, record));
+  const source = await remote.database(parent, ledger, persist, Boolean(preview));
+  const cloud = source ? await remote.scan(source, ledger.entries, ledger.operations, record => progress(receipt, record)) : new Map();
+  if (preview) preview.scan(source, currentByKey, cloud);
   const blocked = new Set(Object.values(ledger.resolutions || {}).map(resolution => resolution.key));
   const pending = new Set(blocked);
   const pulls = [];
 
   async function push(key, record, theirs, operation, { local = localHash(record), count = true } = {}) {
     ensureRunning();
+    if (preview) return preview.change("upload", record, theirs?.record || ledger.entries[key]?.base);
     progress(receipt, { key, kind: record.kind });
     ledger.operations[key] = operation;
     await persist();
@@ -86,6 +88,11 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
       await persist();
     }
     if (remoteValue && digest(remoteValue) === digest(desired)) {
+      if (theirs.needsReadingCopy) {
+        await push(key, desired, theirs, operation?.record && digest(operation.record) === digest(desired)
+          ? operation : { record: desired, localHash: localHash(ours) });
+        continue;
+      }
       ledger.entries[key] = bookkeeping(theirs, remoteValue, localHash(ours), remembered);
       delete ledger.operations[key];
       continue;
@@ -127,6 +134,13 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
     } else if (remoteValue) {
       ledger.entries[key] = bookkeeping(theirs, remoteValue, localHash(ours), remembered);
     }
+  }
+
+  if (preview) {
+    for (const { key, theirs, ours, remembered } of pulls) {
+      preview.change("download", theirs.record, ours || remembered?.base);
+    }
+    return;
   }
 
   if (pulls.length) await apply(async current => {
@@ -179,4 +193,46 @@ async function synchronize({ read, apply, normalize, remote, parent, ledger, per
   return ledger.receipt;
 }
 
-module.exports = { synchronize, localHash, bookkeeping };
+// Run the same merge decisions on a disposable ledger without persisting
+// cursors, creating a database, applying changes or publishing conflicts.
+async function previewSync({ data, ledger, remote, parent, conflicts }) {
+  const summary = { uploads: 0, downloads: 0, conflicts: 0, deletions: 0, restores: 0, localLinks: 0,
+    breakdown: { tasks: 0, notes: 0, other: 0 } };
+  const pending = new Map(conflicts.map(record => [record.id, record]));
+  let fingerprint;
+  const preview = {
+    scan(source, local, cloud) {
+      const hashes = map => [...map].map(([key, record]) => [key, digest(record)]).sort(([a], [b]) => a.localeCompare(b));
+      const rows = [...cloud].map(([key, entry]) => [key, entry.row.id, entry.fingerprint, digest(entry.record)])
+        .sort(([a], [b]) => a.localeCompare(b));
+      fingerprint = digest({ source: source?.id, local: hashes(local), remote: rows, conflicts: hashes(pending) });
+    },
+    change(direction, record, previous) {
+      if (direction === "upload") {
+        summary.uploads++;
+        const category = record.kind === "task" ? "tasks" : record.kind === "note" ? "notes" : "other";
+        summary.breakdown[category]++;
+      } else summary.downloads++;
+      if (!record.value && previous?.value) summary.deletions++;
+      if (record.value && previous?.value === null) summary.restores++;
+      if (record.value && ["task", "note"].includes(record.kind)) {
+        const local = /!?\[[^\]\n]*\]\(\s*<?(?!https?:|data:|mailto:|#)[^)\n]+/gi;
+        const queue = [record.value];
+        while (queue.length) {
+          const item = queue.pop();
+          for (const text of [item.notes, item.note, item.description]) {
+            if (typeof text === "string") summary.localLinks += text.match(local)?.length || 0;
+          }
+          for (const child of item.nodes || item.children || []) if (child) queue.push(child);
+        }
+      }
+    },
+  };
+  await synchronize({ read: async () => data, ledger: structuredClone(ledger), remote, parent, preview,
+    persist: async () => {}, listConflicts: async () => conflicts,
+    preserveConflict: async record => pending.set(record.id, record) });
+  summary.conflicts = [...pending.values()].filter(record => !record.value.resolution).length;
+  return { summary, fingerprint };
+}
+
+module.exports = { synchronize, previewSync, localHash, bookkeeping };

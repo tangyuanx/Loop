@@ -5,9 +5,35 @@ const { syncError } = require("./persistence.cjs");
 
 const targetKinds = new Set(["task", "note", "state", "group", "archive", "history"]);
 
-async function resolveConflict({ conflict, choice, version, ledger, remote, source, store, normalize, persist, preserveConflict, onPull, now }) {
+// The renderer sends column choices, never replacement data. Keep structural
+// fields (trees, provenance, file bindings) on the selected whole version.
+const mergeFields = {
+  task: ["title", "status", "priority", "groupId", "deadlineAt", "description", "hypothesis", "conclusion", "notes", "knowledgeNoteIds"],
+  note: ["title", "notes"],
+};
+
+function selectFields(variants, choice, fields) {
+  const base = variants[choice];
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw syncError("NOTION_REQUEST_INVALID");
+  if (!Object.keys(fields).length) return base;
+  if (variants.length !== 2 || !variants.every(item => item.value)) throw syncError("NOTION_REQUEST_INVALID");
+  const value = { ...base.value };
+  for (const [key, index] of Object.entries(fields)) {
+    if (!mergeFields[base.kind]?.includes(key) || ![0, 1].includes(index)) throw syncError("NOTION_REQUEST_INVALID");
+    const source = variants[index].value;
+    if (Object.hasOwn(source, key)) value[key] = source[key];
+    else delete value[key];
+    if (key === "status") value.resolvedAt = source.resolvedAt || "";
+  }
+  return { ...base, value };
+}
+
+async function resolveConflict({ conflict, choice, fields = {}, version, ledger, remote, source, store, normalize, persist, preserveConflict, onPull, now }) {
   if (!conflict?.value || digest(conflict.value) !== version) throw syncError("NOTION_CONFLICT_STALE");
-  const selected = conflict.value.variants?.[choice];
+  const variantsToCompare = conflict.value.variants;
+  if (!Array.isArray(variantsToCompare) || variantsToCompare.length !== 2 || ![0, 1].includes(choice)
+    || !variantsToCompare.every(validRecord)) throw syncError("NOTION_REQUEST_INVALID");
+  const selected = selectFields(variantsToCompare, choice, fields);
   if (!validRecord(selected) || !targetKinds.has(selected.kind)) throw syncError("NOTION_REQUEST_INVALID");
   if (conflict.value.resolution) return conflict.value.resolution;
 
@@ -90,7 +116,7 @@ async function resolveConflict({ conflict, choice, version, ledger, remote, sour
   ledger.entries[key] = bookkeeping(again, again.record, localHash(applied), bookmark);
   await persist();
 
-  const resolution = { selected: selectedDigest, choice, at: journal.at, revision: again.revision };
+  const resolution = { selected: selectedDigest, choice, ...(Object.keys(fields).length ? { fields } : {}), at: journal.at, revision: again.revision };
   const receipt = { ...conflict, value: { ...conflict.value, resolution } };
   const recentConflict = await conflictOnCloud();
   if (recentConflict?.record?.value?.resolution) {

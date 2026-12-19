@@ -50,6 +50,36 @@ const readEdits = (page) => ({
 });
 const short = (value, length) => typeof value === "string" ? Array.from(value).slice(0, length).join("") : "";
 
+const longText = value => typeof value === "string" && value.length > 16000;
+const longMarker = "【Loop 长文 · ";
+function markdownDisplay(notes) {
+  if (typeof notes !== "string") return "";
+  if (!longText(notes)) return notes;
+  const summary = notes.slice(0, 180).replace(/[\uD800-\uDBFF]$/, "").replace(/\s+/g, " ");
+  return longMarker + digest(notes).slice(0, 12) + "】完整正文见页面同编号分段，修改请用 Edit Markdown 或 Loop。\n" + summary + "…";
+}
+
+// Append immutable, numbered reading copies. Only revision blocks are authoritative.
+// Reuse complete paragraphs after a partial response or a metadata-only update.
+function readingBlocks(record, existing) {
+  const notes = record.value?.notes;
+  if (!["task", "note"].includes(record.kind) || !longText(notes)) return [];
+  const id = digest(notes).slice(0, 12);
+  const seen = new Set(existing.filter(block => block.type === "paragraph").map(block => title(block.paragraph.rich_text)));
+  const parts = [];
+  for (let start = 0; start < notes.length;) {
+    let end = Math.min(start + 16000, notes.length);
+    if (end < notes.length && /[\uD800-\uDBFF]/.test(notes[end - 1])) end--;
+    parts.push(notes.slice(start, end));
+    start = end;
+  }
+  return parts.flatMap((part, i) => {
+    const label = longMarker + id + "】" + (i + 1) + "/" + parts.length + " · 阅读副本\n";
+    if (seen.has(label + part)) return [];
+    return [{ type: "paragraph", paragraph: { rich_text: [...rich(label), ...rich(part)] } }];
+  });
+}
+
 function visibleFields(record) {
   const value = record.value || {};
   const name = value.title ?? value.name ?? value.record?.title ?? (record.kind === "conflict" ? "同步冲突" : "");
@@ -60,7 +90,7 @@ function visibleFields(record) {
     deadlineAt: record.kind === "task" && value.deadlineAt ? value.deadlineAt : "",
     groupId: short(record.kind === "group" ? record.id : record.kind === "task" ? value.groupId : "", 128),
     order: ["task", "group"].includes(record.kind) && Number.isFinite(value.order) ? value.order : null,
-    notes: typeof value.notes === "string" && value.notes.length <= 16000 ? value.notes : "",
+    notes: markdownDisplay(value.notes),
   };
 }
 
@@ -88,6 +118,12 @@ function readNative(page, record, baseline = record, edits = {}) {
   for (const field of Object.keys(fields)) {
     const edited = currentEdits[field] !== edits[field] && currentEdits[field] !== null;
     if (explicit && !edited && fields[field] === published[field]) continue;
+    // Old clients left Markdown blank for long notes. Never import an empty
+    // legacy projection or a modified summary as a replacement for the full text.
+    if (field === "notes" && !edited && longText(baseline.value?.notes)) {
+      if (!fields.notes) continue;
+      if (fields.notes.startsWith(longMarker)) throw syncError("NOTION_PREVIEW_EDITED");
+    }
     if (edited) fields[field] = currentEdits[field];
     if (field === "notes" && !["task", "note"].includes(record.kind)) continue;
     if (["status", "priority", "deadlineAt", "groupId"].includes(field) && record.kind !== "task") continue;
@@ -174,10 +210,11 @@ function createRemote(api) {
     return { id: source.id, url: database.url, properties: source.properties };
   }
 
-  async function database(parent, ledger, persist) {
+  async function database(parent, ledger, persist, readOnly = false) {
     if (ledger.databaseId) return identifyDatabase(ledger.databaseId);
     const matching = (await children(parent)).filter(block => block.type === "child_database" && block.child_database.title === databaseTitle);
     if (matching.length > 1) throw syncError("NOTION_DUPLICATE_DATABASE");
+    if (readOnly) return matching.length ? identifyDatabase(matching[0].id) : null;
     if (!matching.length && Date.now() - (ledger.databaseCreateAt || 0) < 60_000) throw syncError("NOTION_CREATE_RETRY");
     if (!matching.length) {
       ledger.databaseCreateAt = Date.now();
@@ -271,7 +308,9 @@ function createRemote(api) {
       if (record) {
         const stableKey = keyFor(record);
         if (index.has(stableKey)) throw syncError("NOTION_DUPLICATE_ROW");
-        index.set(stableKey, { row, record, fingerprint, revision: revisionOf(row), divergent: relationship.divergent });
+        const needsReadingCopy = ["task", "note"].includes(record.kind) && longText(record.value?.notes)
+          && !isTrashed(row) && !title(valueOf(row, "Markdown", "rich_text"));
+        index.set(stableKey, { row, record, fingerprint, revision: revisionOf(row), divergent: relationship.divergent, needsReadingCopy });
       } else if (key) {
         if (cached?.base || !journal[key] && revisionOf(row)) throw syncError("NOTION_RECORD_DAMAGED");
         index.set(key, { row, record: null, fingerprint });
@@ -326,11 +365,18 @@ function createRemote(api) {
     operation.revision = revision;
     await persist();
     const payload = encode(record, revision, before, edits);
-    const cachedBlocks = findChunks(await children(row.id), revision).parts;
+    const existingBlocks = await children(row.id);
+    const cachedBlocks = findChunks(existingBlocks, revision).parts;
     const missing = payload.filter((chunk, index) => {
       if (cachedBlocks.has(index) && cachedBlocks.get(index) !== chunk) throw syncError("NOTION_RECORD_DAMAGED");
       return !cachedBlocks.has(index);
     });
+    const paragraphs = readingBlocks(record, existingBlocks);
+    for (let index = 0; index < paragraphs.length; index += 3) {
+      await api.request("/blocks/" + row.id + "/children", {
+        method: "PATCH", body: { children: paragraphs.slice(index, index + 3) },
+      });
+    }
     for (let index = 0; index < missing.length; index += 5) {
       await api.request("/blocks/" + row.id + "/children", {
         method: "PATCH",

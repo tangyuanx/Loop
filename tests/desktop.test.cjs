@@ -7546,7 +7546,14 @@ test('the real manual includes all Demo articles, local multiword search and cle
   const harness = await manualRendererHarness();
   harness.evaluate(`LoopManual27.open()`);
   let html = harness.evaluate('renderShellSettings()');
-  assert.equal((html.match(/class="manual27-topic"/g) || []).length, 15);
+  assert.equal((html.match(/class="manual27-topic"/g) || []).length, 16);
+  assert.match(html, /Notion 同步与隐私/);
+  harness.dispatch('input', { target: { id: 'manual27-search', value: 'Notion 冲突' } });
+  assert.match(harness.evaluate('manualTopics.innerHTML'), /data-id="notion"/);
+  harness.manualClick('article', { id: 'notion' });
+  const privacy = harness.evaluate('renderShellSettings()');
+  assert.match(privacy, /最近删除、冲突版本和笔记原文/);
+  assert.match(privacy, /断开连接会清除本机授权/);
   assert.match(html, /manual27-reader/);
   assert.match(html, /manual27-toc/);
   assert.doesNotMatch(html, /本 Demo|平台预览|v0\.1\.212/);
@@ -7557,7 +7564,7 @@ test('the real manual includes all Demo articles, local multiword search and cle
   assert.match(harness.evaluate('manualTopics.innerHTML'), /没有找到相关说明/);
   harness.manualClick('clear');
   assert.equal(harness.evaluate('manualInput.value'), '');
-  assert.equal((harness.evaluate('manualTopics.innerHTML').match(/class="manual27-topic"/g) || []).length, 15);
+  assert.equal((harness.evaluate('manualTopics.innerHTML').match(/class="manual27-topic"/g) || []).length, 16);
   harness.manualClick('close');
   const help = harness.evaluate('renderShellSettings()');
   assert.match(help, /aria-labelledby="prefs-guide"[\s\S]*data-manual27="open"/, 'manual remains available under 使用指南');

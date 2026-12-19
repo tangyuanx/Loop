@@ -995,6 +995,7 @@ function registerNotionSync(userDataPath) {
     oauthOrigin: origin,
     openExternal: url => hiddenUiTest ? Promise.resolve() : shell.openExternal(url),
     store: taskStore,
+    createSnapshot: () => automaticBackupController.createManual(),
     normalize: normalizeTaskData,
     canWrite: () => !workspaceProtection && !dataMaintenance.isActive(),
     notify: value => send("notion-sync:status", value),

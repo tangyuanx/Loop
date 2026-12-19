@@ -6,8 +6,8 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { notionFixture } = require("./fixtures/notion-api.cjs");
 const { createNotionApi, pageId } = require("../app/main/notion-sync/api.cjs");
-const { createRemote, keyFor } = require("../app/main/notion-sync/remote.cjs");
-const { synchronize } = require("../app/main/notion-sync/engine.cjs");
+const { createRemote, keyFor, properties } = require("../app/main/notion-sync/remote.cjs");
+const { synchronize, previewSync } = require("../app/main/notion-sync/engine.cjs");
 const { createVault, writeJson } = require("../app/main/notion-sync/persistence.cjs");
 const { collect, digest, portableRecord } = require("../app/main/notion-sync/model.cjs");
 const { createNotionController } = require("../app/main/notion-sync/controller.cjs");
@@ -57,9 +57,9 @@ function session(initial, remote, parent) {
     listConflicts: async () => [...conflicts.values()],
   });
   return { get data() { return data; }, get ledger() { return ledger; }, conflicts, sync,
-    async resolve(conflict, choice) {
+    async resolve(conflict, choice, fields) {
       const source = await remote.database(parent, ledger, persist);
-      return resolveConflict({ conflict, choice, version: digest(conflict.value), ledger, remote, source,
+      return resolveConflict({ conflict, choice, fields, version: digest(conflict.value), ledger, remote, source,
         store: { read: async () => data, applyCloud: apply }, normalize: normalizeTaskData,
         persist, preserveConflict, now: Date.now });
     },
@@ -655,4 +655,114 @@ test("OAuth callback consumes state once, requires verifier and returns tokens o
   assert.doesNotMatch(await fs.readFile(path.join(directory, state, "result"), "utf8"), /synthetic-(access|refresh)/);
   assert.equal((await post("refresh", { refreshToken: result.refreshToken })).status, 200);
   assert.equal(exchanges, 2);
+});
+
+test("long Markdown stays readable, resumes partial paragraphs and cannot re-import its own summary", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const text = parts => parts.map(part => part.text.content).join("");
+  const markdown = value => text(properties({ kind: "note", id: "n", value: { notes: value } }).Markdown.rich_text);
+  assert.equal(markdown("文".repeat(16000)), "文".repeat(16000));
+  assert.match(markdown("文".repeat(16001)), /Loop 长文/);
+  const notes = "文".repeat(15999) + "🌳\n" + "续".repeat(42000);
+  const a = session({ knowledgeDocuments: [{ id: "n", title: "长文", notes, createdAt: asIso }] }, remote, fixture.parentId);
+  fixture.setHook(({ method, body, handle }) => {
+    if (method === "PATCH" && body.children?.[0].type === "paragraph") {
+      fixture.setHook(null);
+      handle();
+      return "drop";
+    }
+    return handle();
+  });
+  await assert.rejects(a.sync, { code: "NOTION_NETWORK" });
+  a.restart();
+  await a.sync();
+  const row = rowFor(fixture, a.data, "note:n");
+  const paragraphs = fixture.blocks.get(row.id).filter(block => block.type === "paragraph");
+  assert.equal(paragraphs.length, 4);
+  assert.equal(paragraphs.map(block => text(block.paragraph.rich_text).split("\n").slice(1).join("\n")).join(""), notes);
+  const b = session({}, remote, fixture.parentId);
+  await b.sync();
+  assert.equal(b.data.knowledgeDocuments[0].notes, notes);
+  fixture.update(row.id, { Markdown: rich("") });
+  await b.sync();
+  assert.equal(b.data.knowledgeDocuments[0].notes, notes, "legacy blanks cannot overwrite a long note");
+  assert.match(text(row.properties.Markdown.rich_text), /Loop 长文/);
+  assert.equal(fixture.blocks.get(row.id).filter(block => block.type === "paragraph").length, 4);
+  fixture.update(row.id, { Markdown: rich(markdown(notes) + "changed") });
+  await assert.rejects(b.sync, { code: "NOTION_PREVIEW_EDITED" });
+  fixture.update(row.id, { "Edit Markdown": rich("full replacement") });
+  await b.sync();
+  assert.equal(b.data.knowledgeDocuments[0].notes, "full replacement");
+});
+
+test("bidirectional planning detects conflicts, links, deletes and restores without mutating either side", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("a"), task("b")] }, remote, fixture.parentId);
+  await a.sync();
+  const b = session({}, remote, fixture.parentId);
+  await b.sync();
+  const first = rowFor(fixture, a.data, "task:a");
+  const second = rowFor(fixture, a.data, "task:b");
+  fixture.update(first.id, { Name: title("remote") });
+  fixture.trash(second.id, true);
+  b.edit(data => ({ ...data, tasks: data.tasks.map(item => item.id === "a" ? { ...item, title: "local" } : item)
+    .concat(task("c", { notes: "![图](./local.png) [online](https://example.org)" })) }));
+  const plan = () => previewSync({ data: b.data, remote, parent: fixture.parentId, ledger: b.ledger, conflicts: [] });
+  const before = structuredClone(b.ledger);
+  const start = fixture.calls.length;
+  const { summary } = await plan();
+  assert.equal(summary.downloads, 1);
+  assert.equal(summary.conflicts, 1);
+  assert.equal(summary.deletions, 1);
+  assert.equal(summary.localLinks, 1);
+  assert.equal(summary.breakdown.tasks, 1);
+  assert.deepEqual(b.ledger, before);
+  assert.ok(fixture.calls.slice(start).every(call => call.method === "GET" || call.route.endsWith("/query")));
+  await b.sync();
+  fixture.trash(second.id, false);
+  assert.equal((await plan()).summary.restores, 1);
+});
+
+test("confirmation detects cloud edits even at the same count and stops on a failed snapshot", async t => {
+  const directory = await makeDirectory(t);
+  const { fixture, server, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("a")] }, remote, fixture.parentId);
+  await a.sync();
+  let snapshots = 0;
+  const controller = createNotionController({ directory, notify() {}, apiOptions: { base: server.base, spacing: 0 },
+    safeStorage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "gnome_libsecret",
+      encryptString: value => Buffer.from(value), decryptString: value => value.toString() },
+    store: { read: async () => ({ tasks: [] }) },
+    createSnapshot: async () => { snapshots++; throw new Error("full"); },
+  });
+  await controller.init();
+  const { preview } = await controller.dispatch("token", { token: auth, parent: fixture.parentId });
+  assert.equal(preview.downloads, 1);
+  fixture.update(rowFor(fixture, a.data, "task:a").id, { Name: title("remote change") });
+  const refresh = await controller.dispatch("confirmBinding", { id: preview.id, backup: true });
+  assert.equal(refresh.actionError, "NOTION_PREVIEW_CHANGED");
+  assert.equal(snapshots, 0);
+  const result = await controller.dispatch("confirmBinding", { id: refresh.preview.id, backup: true });
+  assert.equal(result.actionError, "NOTION_SNAPSHOT_FAILED");
+  assert.equal(snapshots, 1);
+  assert.equal(result.connection, null);
+  await assert.rejects(fs.stat(path.join(directory, "connection.json")), { code: "ENOENT" });
+});
+
+test("conflict field choices keep both originals and reject structural overrides", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("a", { notes: "base" })] }, remote, fixture.parentId);
+  await a.sync();
+  fixture.update(rowFor(fixture, a.data, "task:a").id, { Name: title("cloud"), Markdown: rich("remote body") });
+  a.edit(data => ({ ...data, tasks: [task("a", { title: "local", notes: "local body" })] }));
+  await a.sync();
+  const [conflict] = a.conflicts.values();
+  const originals = structuredClone(conflict.value.variants);
+  const choice = originals.findIndex(item => item.value.title === "local");
+  await assert.rejects(() => a.resolve(conflict, choice, { nodes: 0 }), { code: "NOTION_REQUEST_INVALID" });
+  await assert.rejects(() => a.resolve(conflict, choice, { notes: 7 }), { code: "NOTION_REQUEST_INVALID" });
+  await a.resolve(conflict, choice, { notes: 1 - choice });
+  assert.equal(a.data.tasks[0].title, "local");
+  assert.equal(a.data.tasks[0].notes, "remote body");
+  assert.deepEqual(a.conflicts.get(conflict.id).value.variants, originals);
 });

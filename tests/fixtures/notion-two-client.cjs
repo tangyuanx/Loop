@@ -33,18 +33,20 @@ async function bind(client, { mode, token, parent, onConsent }) {
   }
   await page.locator("#notion-parent").fill(parent);
   await page.locator("[data-notion-submit]").click();
-  await page.locator("#notion-preview-title").waitFor();
+  await page.locator("#notion-preview-title").waitFor({ timeout });
   const preview = await connection(client);
   assert.equal(preview.connection, null);
   assert.equal(preview.due, null);
   assert.equal(preview.preview.parent.id, parent);
   assert.equal(preview.preview.method, mode);
   assert.equal(Object.hasOwn(preview.preview, "accessToken"), false);
+  assert.ok(Number.isInteger(preview.preview.downloads));
   await page.locator("[data-notion-submit]").click();
   await wait(client, () => notionStatus.connection && ["synced", "pending", "error", "expired"].includes(notionStatus.status) && !notionStatus.busy);
   assert.ok(["pending", "synced"].includes((await connection(client)).status));
   assert.equal((await connection(client)).connection.method, mode);
   await page.locator("[data-notion-dialog]").waitFor({ state: "detached" });
+  return preview.preview;
 }
 
 async function sync(client, expected = ["synced", "pending"]) {
@@ -114,7 +116,8 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     onPhase("first preview and push from client A");
     await bind(a, binding);
     onPhase("independent authorization and pull into client B");
-    await bind(b, binding);
+    const inbound = await bind(b, binding);
+    assert.ok(inbound.downloads >= 2, "the second device previews the first device's records");
     await wait(b, id => state.tasks.some(task => task.id === id), anchor);
     assert.deepEqual((await readTask(b, anchor)).knowledgeNoteIds, [second, first]);
     assert.deepEqual((await readTask(b, peer)).knowledgeNoteIds, [second]);
@@ -147,8 +150,9 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     assert.deepEqual((await readTask(b, anchor)).knowledgeNoteIds, [first, second]);
 
     onPhase("concurrent edits keep both task versions");
-    await edit(a, anchor, { title: original + " A", knowledgeNoteIds: [second] });
-    await edit(b, anchor, { title: original + " B", knowledgeNoteIds: [first] });
+    const common = "处理说明 ".repeat(35);
+    await edit(a, anchor, { title: original + " A", description: common + "来自 A", knowledgeNoteIds: [second] });
+    await edit(b, anchor, { title: original + " B", description: common + "来自 B", knowledgeNoteIds: [first] });
     await sync(a);
     await sync(b);
     const { conflicts } = await b.page.evaluate(() => window.personalTaskTrack.notionSync.invoke("conflicts"));
@@ -158,23 +162,35 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     assert.deepEqual(variants.find(version => version.value.title === original + " A").value.knowledgeNoteIds, [second]);
     assert.deepEqual(variants.find(version => version.value.title === original + " B").value.knowledgeNoteIds, [first]);
 
-    onPhase("resolve one version and propagate the audit without losing either version");
+    onPhase("merge independent fields and propagate the audit without losing either version");
     await b.page.locator("#notion-side").click();
     await b.page.locator('#notion-popover [data-notion-action="conflicts"]').click();
     const comparison = b.page.locator(`[data-notion-conflict="${conflict.id}"]`);
     await comparison.locator("summary").first().click();
     assert.match(await comparison.locator("table").innerText(), /知识笔记关联/);
+    assert.match(await comparison.locator("table").innerText(), /当时云端/);
+    assert.ok(await comparison.locator("mark").count() >= 2);
+    if (!executable && process.env.LOOP_NOTION_EVIDENCE_DIR) {
+      await b.page.screenshot({ path: path.join(process.env.LOOP_NOTION_EVIDENCE_DIR, "comparison-" + mode + ".png"), animations: "disabled" });
+    }
     const chooseA = variants.findIndex(version => version.value.title === original + " A");
+    const full = comparison.locator(`[data-notion-full="${chooseA}"][data-field="description"]`);
+    await full.locator("summary").click();
+    await wait(b, text => [...document.querySelectorAll("[data-notion-full][open] pre")].some(node => node.textContent === text), common + "来自 A");
+    await full.locator("summary").click();
     const resolve = comparison.locator('[data-notion-action="resolve"]');
     assert.equal(await resolve.isDisabled(), true);
     await comparison.locator(`input[value="${chooseA}"]`).check();
+    await comparison.locator('[data-notion-field="title"]').selectOption(String(1 - chooseA));
     await resolve.click();
     await wait(b, id => document.querySelector(`[data-notion-conflict="${id}"] > summary`)?.textContent.includes("已处理"), conflict.id);
-    assert.match(await comparison.innerText(), new RegExp(`已保留版本${chooseA === 0 ? "一" : "二"}`));
+    assert.match(await comparison.innerText(), new RegExp(`合并至版本${chooseA === 0 ? "一" : "二"}`));
     await b.page.keyboard.press("Escape");
     await sync(a);
-    assert.equal((await readTask(b, anchor)).title, original + " A");
+    assert.equal((await readTask(b, anchor)).title, original + " B");
+    assert.equal((await readTask(a, anchor)).title, original + " B");
     assert.deepEqual((await readTask(b, anchor)).knowledgeNoteIds, [second]);
+    assert.equal((await readTask(b, anchor)).description, common + "来自 A");
     const aAudit = await a.page.evaluate(async id =>
       (await window.personalTaskTrack.notionSync.invoke("conflicts")).conflicts.find(record => record.id === id), conflict.id);
     assert.ok(aAudit.value.resolution);
