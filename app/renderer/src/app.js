@@ -2163,6 +2163,7 @@ function updateWorkspaceFeedback({ fade = false } = {}) {
 }
 
 function updateLocalSaveReceipt() {
+  if (typeof refreshNotionLocalSave === "function") refreshNotionLocalSave();
   if (typeof updateWorkspaceSaveStatus === "function") updateWorkspaceSaveStatus();
   if (state.taskPane === "notes" && typeof knowledgeUpdateChrome === "function") {
     const task = state.tasks.find(item => item.id === state.activeTaskId);
@@ -11731,6 +11732,7 @@ async function bootstrap() {
   await startKnowledgeFileWatchers();
   startRecurringSchedule();
   startRecentlyDeletedRetention();
+  if (typeof bindNotionUI === "function") bindNotionUI();
 }
 
 window.addEventListener("blur", () => {

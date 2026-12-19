@@ -2016,6 +2016,7 @@ body .task-share-send .text-button:hover { text-decoration: underline; text-unde
 #task-share-issues { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); font-size: var(--type-12); }
 #task-share-issues[hidden] { display: none; }
 body .task-share-note-search {
+  --in-bg-focus: var(--in-bg);
   display: flex;
   align-items: center;
   gap: 8px;

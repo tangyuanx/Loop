@@ -1,11 +1,13 @@
 const { assertShare } = require('./task-share-archive.cjs');
 const { readTaskActivitySummaries, findTaskActivity, recordTaskActivity, restoreTaskActivityValue } = require('./task-history.cjs');
+const { rebaseRenderer } = require('./notion-sync/model.cjs');
 
-function taskShareStore({ read, write, assertWritable, now = () => new Date() }) {
+function taskShareStore({ read, write, assertWritable, now = () => new Date(), cloud }) {
   let queue = Promise.resolve();
   let revision = 0;
   let current;
   const cleanedArchiveIds = new Set();
+  const cloudBases = new Map();
   const keepArchiveEntry = entry => !cleanedArchiveIds.has(String(entry.id || "").trim());
   function serialize(operation) {
     const pending = queue.then(operation);
@@ -23,6 +25,7 @@ function taskShareStore({ read, write, assertWritable, now = () => new Date() })
     const data = recordTaskActivity(previous, next, { now: stamp, ...context });
     const result = await write(data);
     current = result ?? data;
+    cloud?.changed(previous, current);
     return result;
   }
   return {
@@ -36,11 +39,30 @@ function taskShareStore({ read, write, assertWritable, now = () => new Date() })
     }),
     save: (data, expected) => serialize(async () => {
       assertWritable();
-      verify(expected ?? 0);
+      const previous = await snapshot();
+      const base = cloudBases.get(expected ?? 0);
+      if (!base) verify(expected ?? 0);
       if (cleanedArchiveIds.size && Array.isArray(data?.recentlyDeleted)) {
         data = { ...data, recentlyDeleted: data.recentlyDeleted.filter(keepArchiveEntry) };
       }
-      return commit(await snapshot(), data, { source: "save" });
+      if (!base) return commit(previous, data, { source: "save" });
+      const submitted = cloud.normalize(data);
+      const merged = await rebaseRenderer(base, submitted, previous, cloud.preserveConflict);
+      const result = await commit(previous, merged, { source: "save" });
+      cloudBases.set(expected ?? 0, submitted);
+      return result;
+    }),
+    applyCloud: (prepare, notify) => serialize(async () => {
+      assertWritable();
+      const previous = (await snapshot()) || cloud.normalize({});
+      const next = await prepare(previous);
+      if (!next) return false;
+      current = await write(next) ?? next;
+      cloudBases.set(revision, previous);
+      if (cloudBases.size > 16) cloudBases.delete(cloudBases.keys().next().value);
+      revision++;
+      notify();
+      return true;
     }),
     cleanRecentlyDeleted: operation => serialize(async () => {
       assertWritable();

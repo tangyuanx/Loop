@@ -298,8 +298,9 @@ function shellSettingsData() {
   }
   const restoreUnavailable = !desktopDataBackup || dataBackupOperation.busy || dataTransferInProgress || Boolean(dataProtectionMessage);
   const retention = recentlyDeletedRetentionDays;
-  return `${shellSettingsHead("数据与备份", "所有任务、处理历史、知识笔记与附件都保存在本机。加密备份使用你设置的密码加密，Loop 不会保存该密码。")}
+  return `${shellSettingsHead("数据与备份", "数据默认保存在本机。启用 Notion 同步后，任务、历史和笔记原文也会上传。Loop 不保存备份密码。")}
   <div class="set-stack">
+    ${typeof renderNotionSettings === "function" ? renderNotionSettings() : ""}
     ${shellSettingsGroup("data-summary", "数据概况", `
       <div class="data-usage-grid">
         <div class="data-stat"><div class="k">任务总数</div><div class="v">${state.tasks.length}</div><div class="sub">${state.tasks.filter(task => task.status === "active").length} 项进行中</div></div>
@@ -540,7 +541,7 @@ function shellSettingsUpdates() {
 const SHELL_HELP_TOPICS = [
   ["今日、任务库和分组有什么关系？", "任务库保存全部任务，分组用于按领域或项目归类。加入今日不会改变任务原本所属的分组。今日浮窗与主窗口的今日视图和速记保持联动。"],
   ["如何完整保留一个问题的排查与处理过程？", "在处理流中按阶段逐层拆分节点，为关键步骤记录验证结论并维护状态（未完成 / 待确认 / 已完成 / 自定义状态）。任务简报承载整体背景、进展与结论，知识笔记用于沉淀可复用的方案和对照表。"],
-  ["本地数据和知识笔记如何保证安全？", "任务、处理历史与知识笔记保存在本机。开启自动快照后，每日备份并按本地容量轮转。导出加密备份可携带任务、笔记与附件，恢复备份前会先保护当前工作区。"],
+  ["本地数据和知识笔记如何保证安全？", "任务、处理历史与知识笔记默认保存在本机。启用 Notion 后请检查目标页的共享权限。开启自动快照后，每日备份并按本地容量轮转。导出加密备份可携带任务、笔记与附件，恢复备份前会先保护当前工作区。"],
 ];
 let shellIssueDraftStatus = "";
 

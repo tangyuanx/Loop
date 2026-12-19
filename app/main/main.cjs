@@ -8,7 +8,7 @@
  *   - Manage application menu
  */
 
-const { app, BrowserWindow, WebContentsView, Menu, Notification, clipboard, dialog, globalShortcut, ipcMain, nativeImage, net, powerMonitor, screen, shell } = require("electron");
+const { app, BrowserWindow, WebContentsView, Menu, Notification, clipboard, dialog, globalShortcut, ipcMain, nativeImage, net, powerMonitor, safeStorage, screen, shell } = require("electron");
 const {registerKnowledgeResources}=require('./knowledge-resources.cjs');
 
 // Match the bundled Chinese outlines with grayscale coverage on Windows.
@@ -22,7 +22,9 @@ const os = require("node:os");
 const path = require("node:path");
 const { autoUpdater } = require("electron-updater");
 const { BugReportClientError, createBugReportClient } = require("./bug-report-client.cjs");
-const { dataFilePath, readTaskData, verifyTaskWorkspace, writeTaskData } = require("./storage.cjs");
+const { dataFilePath, normalizeTaskData, readTaskData, verifyTaskWorkspace, writeTaskData } = require("./storage.cjs");
+const { createNotionController } = require("./notion-sync/controller.cjs");
+const { oauthOrigin } = require("./notion-sync/oauth.cjs");
 const { assetSourcePaths, createKnowledgePathGate, deniedPathResult } = require("./knowledge-access.cjs");
 const dataMaintenance = require("./data-maintenance.cjs");
 const { registerTaskShare } = require("./task-share-service.cjs");
@@ -32,6 +34,7 @@ const { importDefaultExampleTask } = require("./default-task-seed.cjs");
 const { prepareManagedKnowledgeSave } = require("./task-share-first-save.cjs");
 const { atomicOutput, limits: taskShareLimits } = require("./task-share-archive.cjs");
 let taskStore;
+let notionSync;
 const {
   chooseKnowledgeDocument,
   readKnowledgeDocument,
@@ -303,10 +306,16 @@ function resetRecoveryShutdown() {
   recoveryShutdownWaitingFor = null;
 }
 
-function finishRecoveryShutdown() {
-  resetRecoveryShutdown();
-  isQuitting = true;
-  app.quit();
+async function finishRecoveryShutdown() {
+  clearTimeout(recoveryShutdownTimer);
+  recoveryShutdownTimer = null;
+  try {
+    await notionSync?.beforeQuit();
+  } finally {
+    resetRecoveryShutdown();
+    isQuitting = true;
+    app.quit();
+  }
 }
 
 function cancelRecoveryShutdown(window, message = "") {
@@ -540,7 +549,13 @@ function registerRecentlyDeletedRetention(retention) {
 
 function registerStorageHandlers() {
   taskStore = taskShareStore({ read: () => readTaskData(app.getPath("userData")),
-    write: data => writeTaskData(app.getPath("userData"), data), assertWritable: dataMaintenance.assertWritable });
+    write: data => writeTaskData(app.getPath("userData"), data), assertWritable: dataMaintenance.assertWritable,
+    cloud: {
+      normalize: normalizeTaskData,
+      preserveConflict: record => notionSync.preserveConflict(record),
+      changed: (before, after) => notionSync?.markDirty(before, after),
+    },
+  });
   const retention = createRecentlyDeletedRetention(app.getPath("userData"));
   registerRecentlyDeletedRetention(retention);
   registerTaskShare({ ipcMain, dialog, shell, app, getWindow: () => mainWindow, store: taskStore, exportDocument: exportTaskDocument });
@@ -963,6 +978,41 @@ function registerStorageHandlers() {
   });
 }
 
+function registerNotionSync(userDataPath) {
+  const settings = require("../../package.json");
+  const fixture = hiddenUiTest && /^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(process.env.LOOP_NOTION_TEST_API || "")
+    ? require("../../tests/fixtures/notion-safe-storage.cjs") : null;
+  const fixtureOrigin = fixture && process.env.LOOP_NOTION_TEST_OAUTH === "1" ? "https://notion-fixture.invalid" : "";
+  const origin = fixtureOrigin || oauthOrigin(app.isPackaged ? settings.notionOAuthOrigin : process.env.LOOP_NOTION_OAUTH_ORIGIN || settings.notionOAuthOrigin);
+  const fetchNotion = (url, options) => net.fetch(fixtureOrigin && url.startsWith(fixtureOrigin + "/oauth/notion/")
+    ? process.env.LOOP_NOTION_TEST_API + new URL(url).pathname : url, options);
+  const send = (channel, payload) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+  };
+  notionSync = createNotionController({
+    directory: path.join(userDataPath, "notion-sync"),
+    safeStorage: fixture || safeStorage,
+    oauthOrigin: origin,
+    openExternal: url => hiddenUiTest ? Promise.resolve() : shell.openExternal(url),
+    store: taskStore,
+    createSnapshot: () => automaticBackupController.createManual(),
+    normalize: normalizeTaskData,
+    canWrite: () => !workspaceProtection && !dataMaintenance.isActive(),
+    notify: value => send("notion-sync:status", value),
+    onPull: () => send("notion-sync:workspace"),
+    apiOptions: { fetch: fetchNotion,
+      ...(fixture ? { base: process.env.LOOP_NOTION_TEST_API, spacing: 0 } : {}) },
+  });
+  const initialized = workspaceProtection ? Promise.resolve() : notionSync.init();
+  ipcMain.handle("notion-sync:command", async (event, action, payload) => {
+    if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      return { actionError: "NOTION_REQUEST_INVALID" };
+    }
+    await initialized;
+    return notionSync.dispatch(action, payload);
+  });
+}
+
 function platformName(platform) {
   if (platform === "win32") return "Windows";
   if (platform === "darwin") return "macOS";
@@ -1280,6 +1330,7 @@ app.whenReady().then(async () => {
     }
   }
   registerStorageHandlers();
+  registerNotionSync(userDataPath);
   automaticBackupController = createAutomaticBackupController({
     userDataPath,
     appVersion: app.getVersion(),

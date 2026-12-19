@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { createHash, randomUUID } = require('node:crypto');
-const { launchRepository, task } = require('./electron-ui-helpers.cjs');
+const { launchRepository, resizeRepositoryWindow, task } = require('./electron-ui-helpers.cjs');
 const { readKnowledgeDocument } = require('../app/main/knowledge-file.cjs');
 const { readTaskData } = require('../app/main/storage.cjs');
 const { readTaskPackage } = require('../app/main/task-share-format.cjs');
@@ -197,11 +197,13 @@ async function main() {
     assert.equal((await readTaskData(profile)).tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(referenceId), false);
     await app.evaluate(() => { global.__membershipFailure = false; });
     await page.getByRole('menuitem', { name: '加入本任务', exact: true }).click();
-    await page.waitForFunction(() => localSaveOutcome === 'saved');
+    await page.waitForFunction(id => state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id)
+      && !knowledgeMembershipBusy.size && !saveInFlight && !pendingPayload && localSaveOutcome === 'saved', referenceId);
     assert.equal((await readTaskData(profile)).tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(referenceId), true);
     await openMenu();
     await page.getByRole('menuitem', { name: '移出本任务', exact: true }).click();
-    await page.waitForFunction(() => localSaveOutcome === 'saved');
+    await page.waitForFunction(id => !state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id)
+      && !knowledgeMembershipBusy.size && !saveInFlight && !pendingPayload && localSaveOutcome === 'saved', referenceId);
     await page.reload();
     await page.waitForFunction(() => typeof state !== 'undefined' && state.tasks.find(task => task.id === 'a')?.knowledgeNoteIds);
     await reopen();
@@ -216,17 +218,22 @@ async function main() {
 
     for (const theme of ['light', 'dark']) {
       await page.evaluate(theme => { state.theme = theme; state.fontScale = 'largest'; render(); }, theme);
-      await app.evaluate(({ BrowserWindow }) => {
-        BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(1024, 680);
-      });
+      await resizeRepositoryWindow(app, page, 1024, 680);
       await openShare();
       await page.locator('#task-share-adjust > summary').click();
       await page.locator('#task-share-references > summary').click();
       const input = page.locator('#task-share-reference-query');
-      const before = await input.evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el.parentElement).backgroundColor]);
+      await page.mouse.move(0, 0);
+      const backgrounds = () => input.evaluate(async el => {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        await Promise.allSettled(el.parentElement.getAnimations({ subtree: true }).map(animation => animation.finished));
+        return [getComputedStyle(el).backgroundColor, getComputedStyle(el.parentElement).backgroundColor];
+      });
+      const before = await backgrounds();
       await input.hover();
+      assert.deepEqual(await backgrounds(), before);
       await input.focus();
-      const after = await input.evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el.parentElement).backgroundColor]);
+      const after = await backgrounds();
       assert.deepEqual(after, before);
       assert.equal(after[0], 'rgba(0, 0, 0, 0)');
       assert.equal(await input.evaluate(el => getComputedStyle(el).borderWidth), '0px');
