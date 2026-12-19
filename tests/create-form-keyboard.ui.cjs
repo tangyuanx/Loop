@@ -5,7 +5,9 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
 
 (async () => {
   const run = await launchRepository({ taskGroups: [{ id: 'work', title: '工作组', order: 1 }], tasks: [task('original', {
-    nodes: [{ id: 'node', title: '已有处理节点', status: 'todo', children: [] }],
+    nodes: [{ id: 'parent', title: '折叠分支', status: 'todo', collapsed: true, children: [
+      { id: 'node', title: '已有处理节点', status: 'todo', children: [] },
+    ] }],
   })] }, 'create-form-keyboard');
   const { app, page, profile, errors } = run;
   const form = page.locator('#create-form');
@@ -58,12 +60,15 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     }, path.join(profile, 'task-data.json.tmp-'));
 
     const locate = page.locator('[data-action="open-flow-locator"]');
+    const hiddenNode = page.locator('.node-title[data-node-id="node"]');
+    assert.equal(await hiddenNode.isVisible(), false);
     await locate.click();
     const query = page.locator('#flow-locator-query');
     await query.fill('已有');
     await query.press('Enter');
     assert.equal(await page.evaluate(() => document.activeElement?.dataset.nodeId), 'node');
     await page.keyboard.press('Escape');
+    await hiddenNode.waitFor({ state: 'hidden' });
     assert.equal(await locate.evaluate(el => document.activeElement === el), true);
 
     const originalGroup = await page.evaluate(() => shellActiveTask().groupId);
