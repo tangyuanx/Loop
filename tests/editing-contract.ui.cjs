@@ -49,16 +49,18 @@ const {launchRepository,task} = require('./electron-ui-helpers.cjs');
     await restore();await rename.press('Escape');
     assert.equal(await p.locator('.node-title[data-node-id="n"]').innerText(),'节点原文');
 
-    // v0.2.21 presents legacy records in the inline conclusion. Keep the
-    // cancel/repaint contract on that real editor, without reviving the float.
+    // The inline conclusion reads legacy records and keeps edits as drafts until saved.
     await p.locator('.flow-row[data-node-id="n"] .node-conclusion-text').dblclick();
     const record=p.locator('[data-shell-node-conclusion]');
-    await record.fill('曾经自动保存的记录');
-    await p.waitForFunction(()=>findNode(shellActiveTask().nodes,'n').conclusion==='曾经自动保存的记录');
-    await p.evaluate(()=>render()); // reuse the same focused record and its session
+    assert.equal(await record.inputValue(),'记录原文');
+    await record.fill('尚未确认的记录');
+    assert.equal(await p.evaluate(()=>shellNodeConclusionValue(findNode(shellActiveTask().nodes,'n'))),'记录原文');
+    await p.evaluate(()=>render());
+    assert.equal(await record.inputValue(),'尚未确认的记录');
     await record.fill('重绘后的待保存记录');await record.press('Escape');
     await record.waitFor({state:'detached'});
     assert.equal(await p.evaluate(()=>findNode(shellActiveTask().nodes,'n').note),'记录原文');
+    assert.equal(await p.locator('.flow-row[data-node-id="n"] .node-conclusion-text').innerText(),'记录原文');
 
     // #91 evidence: root/child drafts must have exactly one title editor and
     // no simultaneous displayed title. No speculative CSS hiding is used.
