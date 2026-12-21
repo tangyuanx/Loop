@@ -29,8 +29,8 @@ const {launchRepository, task} = require('./electron-ui-helpers.cjs');
   };
   const waitSaved = input => p.waitForFunction(selector => !document.querySelector(selector)?.dataset.committing, input);
   try {
-    // Use the production title action and click its actual Save button.
-    await p.evaluate(() => action({action:'edit-node-title', nodeId:'node'},
+    // Use the production task title action and click its actual Save button.
+    await p.evaluate(() => action({action:'edit-task-title'},
       {currentTarget:document.querySelector('.node-title[data-node-id="node"]')}));
     const title = p.locator('#editable-title'), submit = p.locator('#title-form [type="submit"]');
     await title.fill('按钮保存后的节点标题');
@@ -45,14 +45,14 @@ const {launchRepository, task} = require('./electron-ui-helpers.cjs');
     assert.equal(await title.count(),1,'editor remains until persistence resolves');
     await title.fill('写入中继续修改的标题');
     await p.evaluate(() => document.querySelector('#title-form').requestSubmit());
-    assert.equal(await p.evaluate(() => findNode(shellActiveTask().nodes,'node').title),'按钮保存后的节点标题',
+    assert.equal(await p.evaluate(() => shellActiveTask().title),'按钮保存后的节点标题',
       'a repeated submit cannot start a second save while busy');
     await release(); await waitSaved('#editable-title');
     assert.equal(await title.inputValue(),'写入中继续修改的标题','new text is not closed by an old success');
     await submit.click(); await p.waitForFunction(() => !document.querySelector('#title-form'));
-    assert.equal(await p.evaluate(() => findNode(shellActiveTask().nodes,'node').title),'写入中继续修改的标题');
+    assert.equal(await p.evaluate(() => shellActiveTask().title),'写入中继续修改的标题');
 
-    await p.evaluate(() => action({action:'edit-node-title',nodeId:'node'},
+    await p.evaluate(() => action({action:'edit-task-title'},
       {currentTarget:document.querySelector('.node-title')}));
     await title.fill('旧弹窗完成写入'); await gate(); await submit.click();
     await p.evaluate(() => {
@@ -117,7 +117,7 @@ const {launchRepository, task} = require('./electron-ui-helpers.cjs');
 
     for (const theme of ['light','dark']) {
       await p.evaluate(theme => {state.theme=theme;render();}, theme);
-      await p.evaluate(() => action({action:'edit-node-title',nodeId:'node'},
+      await p.evaluate(() => action({action:'edit-task-title'},
         {currentTarget:document.querySelector('.node-title')}));
       await title.fill('主题验收：失败时保留编辑'); await fail(); await submit.click(); await waitSaved('#editable-title');
       const style = await title.evaluate(el => {

@@ -106,13 +106,13 @@ const node = (id, status, conclusion, children = []) => ({ id, title: id, status
     // Hidden-completed still preserves unfinished descendants and saves a pending record.
     await page.evaluate(() => { state.theme = 'light'; state.fontScale = 'large'; render(); });
     await page.evaluate(() => updateNodeNoteDraft('task', 'one', '切换完成前的记录'));
-    await (await openFlowOptions(page)).getByRole('button',{name:'隐藏已完成'}).click();
+    await (await openFlowOptions(page)).getByRole('button',{name:'待处理'}).click();
     await checkbox('one').click(); await settle();
     await row('one').waitFor({ state: 'detached' });
     assert.equal(await row('one').count(), 0);
     assert.equal((await model('one')).note, '切换完成前的记录');
     assert.equal((await model('one')).conclusion, '一行短结论。');
-    await page.getByRole('button', { name: '清除筛选' }).click(); await settle();
+    await (await openFlowOptions(page)).getByRole('button', { name: '全部', exact: true }).click(); await settle();
     await checkbox('one').click(); await settle();
     await row('one').locator('.node-status.todo').waitFor();
     await page.evaluate(() => flushSave());

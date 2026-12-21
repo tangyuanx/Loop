@@ -13,9 +13,9 @@ const {minimizeTaskInfo}=require('./workbench-helpers.cjs');
  const unique=async()=>{
   await editor.waitFor();
   assert.equal(await editor.count(),1);
-  assert.equal(await editor.getAttribute('placeholder'),'输入节点标题');
+  assert.equal(await editor.getAttribute('placeholder'),'写下这一步…');
   assert.equal(await p.locator('.node-draft .node-title,.node-draft .node-conclusion-text,.node-draft .node-status-chip').count(),0,'a new row never duplicates its title or uses the old status text badge');
-  assert.equal(await p.locator('.node-draft [role="img"][aria-label="未完成"] svg').count(),1);
+  assert.equal(await p.locator('.node-draft [role="img"][aria-label="未完成"] .st-dot').count(),1);
   assert.equal(await p.locator('.node-draft').innerText(),'','placeholder text belongs only to the native title field');
   assert.equal(await p.locator('.flow-row .node-title').evaluateAll(items=>items.some(el=>!el.textContent.trim())),false,'no inactive empty node is rendered alongside the draft');
  };
@@ -66,15 +66,15 @@ const {minimizeTaskInfo}=require('./workbench-helpers.cjs');
   await unique();assert.equal(await editor.getAttribute('aria-invalid'),'true');
   assert.equal(await editor.inputValue(),'保存失败后的标题');
   await p.evaluate(()=>{flushSave=__draftFlush;});
-  await editor.press('Enter');await editor.waitFor({state:'detached'});
+  await editor.press('ControlOrMeta+Enter');await editor.waitFor({state:'detached'});
 
   for(const theme of ['light','dark'])for(const size of ['current','largest']){
    await p.evaluate(({theme,size})=>{state.theme=theme;state.fontScale=size;render();},{theme,size});
    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/index.html')).setSize(1024,720));
    await add('add-root-node');await editor.hover();await editor.focus();await settle();
    await editor.evaluate(el=>Promise.allSettled(el.getAnimations().map(a=>a.finished)));
-   const style=await editor.evaluate(el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect(),badge=el.previousElementSibling.getBoundingClientRect();return{background:s.backgroundColor,border:s.borderBottomColor,outline:s.outlineStyle,shadow:s.boxShadow,fits:r.right<=innerWidth&&r.left>=badge.right+2,sameLine:Math.abs(r.top-badge.top)<12};});
-   assert.equal(style.outline,'none');assert.match(style.shadow,/0px 0px 0px 1px inset/);assert.match(style.shadow,/0px 0px 0px 3px/);assert.doesNotMatch(style.shadow,/0px -1px 0px 0px inset/);assert.ok(style.fits&&style.sameLine,JSON.stringify(style));
+   const style=await editor.evaluate(el=>{const s=getComputedStyle(el),r=el.getBoundingClientRect(),badge=el.closest('.flow-node-main').querySelector('.node-status-slot').getBoundingClientRect();return{background:s.backgroundColor,border:s.borderBottomColor,outline:s.outlineStyle,shadow:s.boxShadow,fits:r.right<=innerWidth&&r.left>=badge.right+2,sameLine:Math.abs(r.top-badge.top)<12};});
+   assert.equal(style.outline,'none');assert.equal(style.shadow,'none');assert.equal(style.background,'rgba(0, 0, 0, 0)');assert.ok(style.fits&&style.sameLine,JSON.stringify(style));
    const colors=(style.border+' '+style.shadow).match(/rgba?\([^)]*\)/g)||[];
    for(const color of colors){const [r,g,b]=color.match(/[\d.]+/g).map(Number);assert.ok(!(g>r+10&&g>b+10),'no green focus: '+color);}
    await shot(`node-draft-${theme}-${size}`);

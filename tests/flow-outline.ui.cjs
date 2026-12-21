@@ -108,8 +108,8 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     await fold.waitFor();await shot('outline-reading');
     // Filtering preserves ancestors and the actual data tree.
     const before=await page.evaluate(()=>structuredClone(shellActiveTask().nodes));
-    await (await openFlowOptions(page)).getByRole('button',{name:/^仅看待确认/}).click();assert.equal(await row('review').count(),1);assert.equal(await row('parent').count(),1);assert.equal(await row('blank').count(),0);
-    assert.deepEqual(await page.evaluate(()=>shellActiveTask().nodes),before);await (await openFlowOptions(page)).getByRole('button',{name:/^仅看待确认/}).click();
+    await (await openFlowOptions(page)).getByRole('button',{name:"仅待确认"}).click();assert.equal(await row('review').count(),1);assert.equal(await row('parent').count(),1);assert.equal(await row('blank').count(),0);
+    assert.deepEqual(await page.evaluate(()=>shellActiveTask().nodes),before);await (await openFlowOptions(page)).getByRole('button',{name:"全部"}).click();
     await page.evaluate(()=>flushSave());const disk=JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8'));
     assert.equal(await page.locator('.workspace-toast').filter({hasText:'可在节点右侧添加结论'}).count(),0);assert.equal(disk.tasks[0].nodes[0].children[1].status,'review');
     await page.reload();await page.locator('.flow-scroll').waitFor();assert.ok((await model('parent')).conclusion.includes('保存后的新内容'));assert.equal((await model('review')).status, 'review');assert.deepEqual(errors,[]);

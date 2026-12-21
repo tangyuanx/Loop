@@ -94,7 +94,7 @@ async function withinViewport(locator) {
   try {
     await page.locator('.task-select[data-task-id="reference"]').click();
     await page.locator('[data-brief21-toggle]').click();
-    assert.ok(await page.locator('.brief-missing-conclusion').isVisible());
+    assert.equal(await page.locator('.brief-preview, .brief-missing-conclusion').count(), 0);
     assert.equal(await page.locator('.brief21-meter').innerText(), '0/3');
     await pane('history').click();
     await page.getByText('暂无记录', { exact: true }).waitFor();
@@ -174,7 +174,8 @@ async function withinViewport(locator) {
     });
     await page.evaluate(() => { shellReviewOnly = true; render(); });
     assert.deepEqual(await page.locator('.flow-pane button').allTextContents(), ['添加节点']);
-    assert.equal(await page.locator('.flow-toolbar-add, .flow-filterbar').count(), 0);
+    assert.equal(await page.locator('.flow-toolbar-add').count(), 1);
+    assert.equal(await page.locator('.flow-filter-empty').count(), 0);
     assert.equal(await page.locator('.brief21-meter, .brief-missing-conclusion').count(), 0);
     await capture(run, 'minimal-empty-task-dark');
 

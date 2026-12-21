@@ -65,7 +65,7 @@ for (const width of [1280, 1024]) {
     const locate = async (id, value, keyboard = false) => {
       await open.click();
       await query.fill(value);
-      const result = page.locator(`.flow-locator .flow-result[data-node-id="${id}"]`);
+      const result = page.locator(`.flow-search .flow-result[data-node-id="${id}"]`);
       assert.equal(await result.count(), 1);
       if (keyboard) {
         await query.press('ArrowDown');
@@ -74,7 +74,7 @@ for (const width of [1280, 1024]) {
       } else {
         await result.click();
       }
-      await page.locator('.flow-locator').waitFor({ state: 'detached' });
+      await page.locator('.flow-search').waitFor({ state: 'hidden' });
       await settle();
       return measure(id);
     };
@@ -138,14 +138,13 @@ for (const width of [1280, 1024]) {
       assert.equal(taskReturn.scrollTop, 1332);
       console.log(JSON.stringify({ scenario: 'ordinary-continuity', ordinaryOpen, ordinarySwitch, ordinaryClose, taskReturn }));
 
-      await openFlowOptions(page);
-      await page.locator('[data-action="toggle-completed-nodes"]').click();
+      await (await openFlowOptions(page)).getByRole('button', { name: '待处理', exact: true }).click();
       await settle();
       await open.click();
       await query.fill('已完成的筛除项');
-      assert.equal(await page.locator('.flow-locator .flow-result').count(), 1);
+      assert.equal(await page.locator('.flow-search .flow-result').count(), 1);
       await query.press('Enter');
-      await page.locator('.flow-locator').waitFor({ state: 'detached' });
+      await page.locator('.flow-search').waitFor({ state: 'hidden' });
       assertLocated(await measure('done'), 'done');
       await page.locator('[data-action="exit-flow-reveal"]').click();
       assert.equal(await page.locator('.flow-row[data-node-id="done"]').count(), 0);

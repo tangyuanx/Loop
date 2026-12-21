@@ -40,6 +40,9 @@ process.env.LOOP_UI_TEST_HIDDEN = "1";
       const anchor = document.querySelector(".nav-bottom .sb-btn");
       const popRect = pop.getBoundingClientRect(), anchorRect = anchor.getBoundingClientRect();
       return Math.abs(anchorRect.top - popRect.bottom - 8) < 0.5 && Math.abs(anchorRect.left - popRect.left) < 0.5;
+    }).catch(async error => {
+      console.error("Save status popover geometry", { popup: await pop.boundingBox(), anchor: await anchor.boundingBox() });
+      throw error;
     });
     assert.equal(await pop.evaluate(el => el.style.top), "");
     assert.equal(await pop.evaluate(el => getComputedStyle(el).width), "316px");
@@ -85,25 +88,27 @@ process.env.LOOP_UI_TEST_HIDDEN = "1";
         brief21SetOpen("brief", false);
         render();
       }, theme);
-      const warning = page.locator(".brief-h .brief-missing-conclusion");
-      assert.equal(await warning.textContent(), "缺结论 · 去补写");
-      await shot(theme + "-brief-missing", page.locator(".brief-h"));
-      await warning.click();
+      const summary = page.locator(".brief-h .brief-preview");
+      assert.equal(await summary.textContent(), "背景");
+      await shot(theme + "-brief-background", page.locator(".brief-h"));
+      await summary.click();
+      assert.equal(await page.evaluate(() => document.activeElement?.dataset.k), "bg");
+      await conclusion.focus();
       assert.equal(await conclusion.evaluate(el => document.activeElement === el), true);
       await conclusion.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
       const focus = await conclusion.evaluate(el => {
         const style = getComputedStyle(el);
         const row = getComputedStyle(el.closest(".brief-row"));
         return { border: style.borderTopWidth, outline: style.outlineStyle, shadow: style.boxShadow,
-          background: style.backgroundColor, parentShadow: row.boxShadow };
+          background: style.backgroundColor, parentShadow: row.boxShadow,
+          surface: getComputedStyle(el.closest(".brief-content")).backgroundColor };
       });
       assert.equal(focus.border, "0px");
       assert.equal(focus.outline, "none");
       assert.equal(focus.parentShadow, "none");
-      assert.match(focus.shadow, /0px 0px 0px 1px inset/);
-      assert.match(focus.shadow, /0px 0px 0px 3px/);
-      assert.doesNotMatch(focus.shadow, /0px -1px 0px 0px inset/);
-      assert.equal(focus.background, theme === "light" ? "rgb(255, 255, 255)" : "rgba(255, 255, 255, 0.07)");
+      assert.equal(focus.shadow, "none");
+      assert.equal(focus.background, "rgba(0, 0, 0, 0)");
+      assert.equal(focus.surface, theme === "light" ? "rgba(19, 23, 31, 0.024)" : "rgba(255, 255, 255, 0.04)");
       await shot(theme + "-brief-focus", page.locator(".brief21-docked"));
       for (const key of ["Tab", "Enter", "Escape"]) {
         await conclusion.dispatchEvent("keydown", { key, shiftKey: key === "Tab", isComposing: true, keyCode: 229 });

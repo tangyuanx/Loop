@@ -59,7 +59,7 @@ async function removeNoteFromTask(page, id) {
   await page.getByRole('menuitem', { name: '移出本任务', exact: true }).click();
 }
 async function openFlowOptions(page){
-  await page.getByRole('button',{name:/^处理流选项/}).click();
-  return page.getByRole('dialog',{name:'处理流选项'});
+  await page.getByRole('button',{name:/^处理流视图/}).click();
+  return page.getByRole('dialog',{name:'处理流视图'});
 }
 module.exports={minimizeTaskInfo,mode,more,context,format,panels,width,showNoteDirectory,closeNoteDirectory,selectNote,removeNoteFromTask,openFlowOptions};

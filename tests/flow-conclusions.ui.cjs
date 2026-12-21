@@ -56,8 +56,8 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
     assert.equal(await page.locator('.node-conclusion-preview').count(), 2);
     await assertNoShortcuts();
     await title('regression').click();
-    await page.locator('[data-action="edit-node-conclusion"][data-node-id="regression"]').click();
-    assert.equal(await editor.getAttribute('placeholder'), '写下结论…');
+    await page.locator('.flow-row-actions [data-action="edit-node-conclusion"][data-node-id="regression"]').click();
+    assert.equal(await editor.getAttribute('placeholder'), '写结论…');
     assert.equal(await editor.getAttribute('aria-describedby'), null);
     assert.equal(await page.locator('.node-conclusion-keys').count(), 0);
     await assertNoShortcuts();
@@ -157,7 +157,7 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
     assert.equal(await value('reproduce'), savedConclusion);
     await page.locator('[data-action="open-flow-locator"]').click();
     await page.locator('#flow-locator-query').fill('可搜索且持久保存');
-    assert.equal(await page.locator('.flow-locator .flow-result[data-node-id="reproduce"]').count(), 1);
+    assert.equal(await page.locator('.flow-search .flow-result[data-node-id="reproduce"]').count(), 1);
     await page.keyboard.press('Escape');
     // Move a genuine subtree. Child records and conclusions stay attached.
     await title('trace').click();
@@ -246,7 +246,7 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
               || (look.boxShadow.match(/(?:rgba?|color)\([^)]*\)/g) || []).some(green);
           });
           return { background: style.backgroundColor, outline: style.outlineStyle, shadow: style.boxShadow,
-            rail: getComputedStyle(host).borderLeftWidth, focusWithin: host.matches(':focus-within'),
+            surface: getComputedStyle(host).backgroundColor, rail: getComputedStyle(host).borderLeftWidth, focusWithin: host.matches(':focus-within'),
             focusVisible: el.matches(':focus-visible'), hovered: el.matches(':hover'), visibleGreen };
         };
         const focused = read();
@@ -262,20 +262,18 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
       await title('long').press('n');
       const keyboard = await sampleFocus();
       for (const sample of [hovered.focused, hovered.blurred, keyboard.focused, keyboard.blurred]) {
-        assert.notEqual(sample.background, 'rgba(0, 0, 0, 0)');
+        assert.equal(sample.background, 'rgba(0, 0, 0, 0)');
+        assert.notEqual(sample.surface, sample.background);
         assert.equal(sample.outline, 'none');
-        assert.match(sample.shadow, /0px 0px 0px 1px inset/);
-        assert.doesNotMatch(sample.shadow, /0px -1px 0px 0px inset/);
-        assert.equal(sample.rail, '2px');
+        assert.equal(sample.shadow, 'none');
+        assert.equal(sample.rail, '0px');
         assert.equal(sample.visibleGreen, false);
       }
-      assert.match(keyboard.focused.shadow, /0px 0px 0px 3px/);
       assert.equal(hovered.focused.hovered, true);
       assert.equal(keyboard.blurred.hovered, false);
       assert.equal(keyboard.focused.focusVisible, true);
       assert.equal(keyboard.focused.focusWithin, true);
       assert.equal(keyboard.blurred.focusWithin, false);
-      assert.notEqual(keyboard.focused.shadow, keyboard.blurred.shadow, 'focus visibly changes the neutral ring');
       await editor.waitFor({ state: 'detached' });
     }
     await size(1024, 820);

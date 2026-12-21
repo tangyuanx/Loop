@@ -68,12 +68,15 @@ function brief21HasContent(task, filled = shellBriefFields(task).some(({ value }
     || knowledgeDocument.taskNoteIds(task, state.knowledgeDocuments).length);
 }
 
-function brief21FoldedPreview(task, hasContent = brief21HasContent(task)) {
-  if (!hasContent) return "";
-  const conclusion = String(task.conclusion || "").trim();
-  return conclusion
-    ? `<button class="brief-preview" type="button" data-act="focus-concl" title="点击展开并编辑结论"><b>结论</b>${esc(conclusion.split(/\r?\n/)[0])}</button>`
-    : `<button class="brief-missing-conclusion${task.status === "done" ? "" : " is-needed"}" type="button" data-act="focus-concl" title="点击展开并补充任务结论">${task.status === "done" ? "未填结论 · 补写" : "缺结论 · 去补写"}</button>`;
+function brief21FoldedPreview(task) {
+  const field = ["conclusion", "description", "hypothesis"].find(key => String(task[key] || "").trim());
+  if (!field) {
+    return task.status === "done"
+      ? '<button class="brief-missing-conclusion" type="button" data-brief-preview-field="conclusion">未填结论 · 补写</button>'
+      : "";
+  }
+  const line = String(task[field]).trim().split(/\r?\n/)[0];
+  return `<button class="brief-preview" type="button" data-brief-preview-field="${field}" title="展开任务简报">${field === "conclusion" ? "<b>结论</b>" : ""}${esc(line)}</button>`;
 }
 
 renderShellBrief = function brief21Brief(task, { dock = false } = {}) {
@@ -81,10 +84,11 @@ renderShellBrief = function brief21Brief(task, { dock = false } = {}) {
   const rows = fields.map(({ field, label, placeholder, value }) => `
     <div class="brief-row" data-brief-field="${field}" data-brief-filled="${value.trim() ? "1" : "0"}">
       <label for="brief21-${escAttr(task.id)}-${field}">${label}</label>
-      <textarea id="brief21-${escAttr(task.id)}-${field}" class="brief21-input" rows="1" wrap="soft"
+      <div class="brief-content"><textarea id="brief21-${escAttr(task.id)}-${field}" class="brief21-input" rows="1" wrap="soft"
         data-edit="brief" data-k="${{ description: "bg", hypothesis: "judge", conclusion: "concl" }[field]}"
         data-brief21-key="${escAttr(`${task.id}:${field}`)}" data-edit-key="${escAttr(`${task.id}:${field}`)}"
-        aria-label="${label}" placeholder="${placeholder}">${esc(value)}</textarea>
+        aria-label="${label}" placeholder="${placeholder}">
+${esc(value)}</textarea></div>
     </div>`).join("");
   if (!dock) return `<section class="brief" aria-label="任务简报">${rows}</section>`;
   const open = brief21Open(task.id);
@@ -95,7 +99,7 @@ renderShellBrief = function brief21Brief(task, { dock = false } = {}) {
     <div class="brief-h">
       <button id="brief21-flow-toggle" class="brief21-toggle" type="button" data-brief21-toggle aria-expanded="${Boolean(open)}" aria-controls="${rowsId}">${shellIcon("down")}<span>任务简报</span></button>
       ${open || hasContent ? `<span class="brief21-meter" title="背景、进展、结论的填写情况">${filled}/3</span>` : ""}
-      ${open ? "" : brief21FoldedPreview(task, hasContent)}
+      ${open ? "" : brief21FoldedPreview(task)}
       ${renderTaskPropertyDock(task)}
     </div>
     <div class="brief-rows" id="${rowsId}" ${open ? "" : "hidden"}>${rows}</div>
@@ -171,7 +175,7 @@ function brief21SetupFlowBrief() {
     live.classList.toggle("is-folded", !open);
     live.querySelector(".brief-rows").hidden = !open;
     live.querySelector(".brief21-toggle").setAttribute("aria-expanded", String(Boolean(open)));
-    const preview = live.querySelector('[data-act="focus-concl"]');
+    const preview = live.querySelector('[data-brief-preview-field]');
     const markup = open ? "" : brief21FoldedPreview(task);
     if (live.briefPreviewMarkup !== markup) {
       preview?.remove();
@@ -236,6 +240,32 @@ function brief21BeginEdit(key) {
   return true;
 }
 
+async function brief21Commit(input, finishFocus = false) {
+  const key = input.dataset.brief21Key;
+  const value = input.value;
+  const blur = () => {
+    if (finishFocus && document.activeElement === input) input.blur();
+  };
+  if (input.brief21Write) {
+    if (!finishFocus) return;
+    const submitted = input.brief21SubmittedValue;
+    if (!(await input.brief21Write) || !input.isConnected || input.value !== value) return;
+    if (submitted === value) blur();
+    else await brief21Commit(input, true);
+    return;
+  }
+  input.brief21SubmittedValue = value;
+  input.brief21Write = shellPersistInput(input, () => brief21Retain(input), () => {
+    brief21Flush(key);
+    blur();
+  }, { allowDetached: true });
+  try {
+    await input.brief21Write;
+  } finally {
+    input.brief21Write = null;
+  }
+}
+
 const brief21PriorRender = render;
 render = function brief21Render() {
   if (brief21OtherPane && (brief21OtherPane.pane !== state.taskPane || brief21OtherPane.taskId !== state.activeTaskId)) brief21OtherPane = null;
@@ -249,7 +279,9 @@ render = function brief21Render() {
   if (editing) brief21Retain(active);
   const continuing = cursor?.key.split(":")[0] === state.activeTaskId
     && brief21Open(state.activeTaskId) && !state.settingsOpen && !state.calendarOpen && !state.reviewOpen ? cursor?.key : null;
-  if (!desktopReminderGuardOpen()) [...BRIEF21_SESSIONS.keys()].filter(key => key !== continuing).forEach(brief21Flush);
+  if (editing && !continuing && !desktopReminderGuardOpen() && !active.composingFlowText) {
+    void brief21Commit(active);
+  }
   brief21Rendering = true;
   try { brief21PriorRender(); } finally { brief21Rendering = false; }
   brief21SetupFlowBrief();
@@ -271,6 +303,7 @@ window.addEventListener("focusin", (event) => {
   const el = event.target;
   if (!el.matches?.(".brief21-input")) return;
   const key = el.dataset.brief21Key;
+  if (bindRenderElement(el, "brief-composition")) shellBindFlowComposition(el);
   if (!BRIEF21_SESSIONS.has(key)) BRIEF21_SESSIONS.set(key, String(brief21TaskFor(key)?.[key.split(":")[1]] || ""));
 });
 
@@ -286,15 +319,18 @@ window.addEventListener("input", (event) => {
 window.addEventListener("focusout", (event) => {
   const el = event.target;
   if (!el.matches?.(".brief21-input")) return;
-  if (brief21Rendering || desktopReminderGuardOpen()) return;
+  if (brief21Rendering || el.composingFlowText || desktopReminderGuardOpen()) return;
+  const key = el.dataset.brief21Key;
   brief21Retain(el);
-  brief21Flush(el.dataset.brief21Key);
+  if (BRIEF21_SESSIONS.has(key) && BRIEF21_SESSIONS.get(key) !== el.value) {
+    void brief21Commit(el);
+  } else brief21Flush(key);
 });
 
 window.addEventListener("keydown", (event) => {
   const el = event.target;
   if (!el.matches?.(".brief21-input")) return;
-  if (event.isComposing || event.keyCode === 229) {
+  if (el.composingFlowText || event.isComposing || event.keyCode === 229) {
     event.stopImmediatePropagation();   // never let a commit shortcut cut composition
     return;
   }
@@ -314,10 +350,7 @@ window.addEventListener("keydown", (event) => {
       // The explicit finish shortcut must wait for the same real save result
       // as node title/conclusion/record editing. Autosave stays active while
       // waiting; newer input must keep its editing session open.
-      void shellPersistInput(el, () => brief21Retain(el), () => {
-        brief21Flush(el.dataset.brief21Key);
-        el.blur();
-      });
+      void brief21Commit(el, true);
       return;
     }
     if (el.dataset.committing) return;
@@ -331,18 +364,18 @@ window.addEventListener("keydown", (event) => {
 }, true);
 
 window.addEventListener("click", (event) => {
-  const toggle = event.target.closest?.('button[data-brief21-toggle], button[data-act="focus-concl"]');
+  const toggle = event.target.closest?.('button[data-brief21-toggle], button[data-brief-preview-field]');
   if (!toggle) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  const focusConclusion = toggle.dataset.act === "focus-concl";
-  brief21SetOpen(state.activeTaskId, focusConclusion || toggle.getAttribute("aria-expanded") !== "true");
+  const previewField = toggle.dataset.briefPreviewField;
+  brief21SetOpen(state.activeTaskId, Boolean(previewField) || toggle.getAttribute("aria-expanded") !== "true");
   // Folding only changes geometry. Keep the live brief and processing tree,
   // including native textarea undo and any open node record, in place.
   brief21SetupFlowBrief();
   brief21ResizeAll();
   if (typeof shellFitTaskInfoToFlow === "function") shellFitTaskInfoToFlow();
-  if (focusConclusion) brief21BeginEdit(`${state.activeTaskId}:conclusion`);
+  if (previewField) brief21BeginEdit(`${state.activeTaskId}:${previewField}`);
   else document.querySelector("#brief21-flow-toggle")?.focus({ preventScroll: true });
 }, true);
 

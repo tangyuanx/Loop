@@ -7456,6 +7456,14 @@ function bindTaskRepositoryRows(scope = document) {
         return;
       }
       if (element.dataset.context === "node") {
+        const status = event.target.closest(".node-status, .node-status-tag");
+        if (status) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeContextMenu(false);
+          shellStatusMenu(status, element.dataset.nodeId);
+          return;
+        }
         openNodeContextMenu(element.dataset.taskId, element.dataset.nodeId, event, element);
         return;
       }
@@ -8310,6 +8318,9 @@ function exitNodeDetail({ restoreFocus = false, refreshFlowPath = true } = {}) {
     row.classList.remove("selected");
     row.querySelector(".node-title")?.setAttribute("aria-pressed", "false");
   });
+  if (document.querySelector(`.flow-row[data-node-id="${CSS.escape(nodeId)}"] .is-placeholder`)) {
+    shellReplaceNodeConclusion(state.activeTaskId, nodeId);
+  }
   retainedRegionMarkup.delete("workspace");
   if (refreshFlowPath && typeof shellFlowNavigationRuntime !== "undefined") shellFlowNavigationRuntime?.refresh();
   if (restoreFocus) document.querySelector(`.node-title[data-node-id="${CSS.escape(nodeId)}"]`)?.focus({ preventScroll: true });
@@ -9086,7 +9097,7 @@ async function action(data, event = null) {
   // recognises is executed there and re-rendered, the legacy chain below
   // keeps handling the remaining project commands.
   if (typeof shellAction === "function" && await shellAction(data, event)) {
-    if (!["note-format", "note-heading", "clear-search", "toggle-nav", "toggle-task-list", "toggle-task-info", "open-command-palette", "open-dock-schedule", "open-dock-priority", "open-dock-marks", "edit-node-conclusion", "toggle-done-conclusion", "select-flow-node", "locate-flow-result", "exit-flow-reveal", "return-flow-completion", "cycle-node-status", "set-node-status", "undo-flow-status", "workspace-back", "workspace-forward"].includes(data.action)) render();
+    if (!["note-format", "note-heading", "clear-search", "toggle-nav", "toggle-task-list", "toggle-task-info", "open-command-palette", "open-dock-schedule", "open-dock-priority", "open-dock-marks", "edit-node-conclusion", "toggle-done-conclusion", "select-flow-node", "locate-flow-result", "open-flow-locator", "close-flow-locator", "clear-locator", "exit-flow-reveal", "next-flow-pending", "finish-flow-task", "return-flow-completion", "cycle-node-status", "set-node-status", "undo-flow-status", "workspace-back", "workspace-forward"].includes(data.action)) render();
     return;
   }
   state.contextMenu = null;
@@ -9578,7 +9589,9 @@ async function action(data, event = null) {
   }
   if (data.action === "toggle-node-done") toggleNodeDone(data.taskId, data.nodeId);
   if (data.action === "rename-context-node") {
-    shellTitleEditor(document.querySelector(`.node-title[data-node-id="${CSS.escape(data.nodeId)}"]`), data.nodeId);
+    closeContextMenu(false);
+    const title = document.querySelector(`.node-title[data-node-id="${CSS.escape(data.nodeId)}"]`);
+    if (title) shellStartNodeTitleEdit(title);
     return;
   }
   if (data.action === "toggle-node-collapse") toggleNodeCollapse(data.taskId, data.nodeId);
@@ -11863,6 +11876,8 @@ if (desktopKnowledgeRecovery?.onFlushAndQuit) {
     }
     try {
       workspaceRememberScroll();
+      if (shellNodeRenameDraft) await shellCommitNodeTitleEdit(shellNodeRenameDraft, false);
+      if (shellConclusionDraft) await shellFinishNodeConclusionEdit(true);
       await flushAllDataForTransfer();
       desktopKnowledgeRecovery.completeFlushAndQuit?.("saved", request);
     } catch (error) {

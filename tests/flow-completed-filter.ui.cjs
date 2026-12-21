@@ -21,7 +21,7 @@ const { openFlowOptions } = require('./workbench-helpers.cjs');
     const {app,page,errors}=run;
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(1280,820));
     const row = id => page.locator(`.flow-row[data-node-id="${id}"]`);
-    const toggle = page.locator('[data-action="toggle-completed-nodes"]');
+    const toggle = page.locator('[data-action="set-flow-mode"][data-value="pending"]');
     const progress = page.locator('.pane-tab[data-pane="flow"] .pane-count');
     await openFlowOptions(page);
     assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
@@ -38,7 +38,7 @@ const { openFlowOptions } = require('./workbench-helpers.cjs');
     assert.equal(await row('done-parent').count(), 0);
     assert.equal(await row('done-leaf').count(), 0);
     assert.equal(await row('todo-root').locator('button.collapse').count(), 0);
-    assert.equal(await page.locator('.flow-filter-count').textContent(), `显示 ${await page.locator('.flow-row[data-node-id]').count()}/37`);
+    assert.match(await page.locator('.flow-options-trigger').innerText(), /待处理/);
     assert.equal(await row('todo-child').count(), 1, 'unfinished children of collapsed completed parents stay visible');
     assert.equal(await row('blocked').count(), 1);
     assert.equal(await row('later').count(), 1);
@@ -46,14 +46,15 @@ const { openFlowOptions } = require('./workbench-helpers.cjs');
     assert.equal(await progress.textContent(), stats);
     assert.deepEqual(await page.evaluate(() => shellActiveTask().nodes), original, 'filtering never changes hierarchy, records or collapse state');
     await page.locator('[data-action="open-flow-locator"]').click();
-    assert.equal(await page.locator('.flow-locator [data-node-id="done-parent"]').count(), 1);
+    await page.locator('#flow-locator-query').fill('done-parent');
+    assert.equal(await page.locator('.flow-search [data-node-id="done-parent"]').count(), 1);
     await page.keyboard.press('Escape');
 
     // Completing a selected node saves its pending record and removes its inspector.
     await page.locator('.flow-row[data-node-id="todo-root"] .node-conclusion-text').dblclick();
     await page.locator('[data-shell-node-conclusion]').fill('完成前自动保存的记录');
     await page.evaluate(() => action({ action: 'set-node-status', nodeId: 'todo-root', status: 'done' }));
-    assert.equal(await row('todo-root').count(), 0);
+    await row('todo-root').waitFor({ state: 'detached' });
     assert.equal(await page.locator('.inspector').count(), 0);
     assert.equal(await page.evaluate(() => findNode(shellActiveTask().nodes, 'todo-root').conclusion), '完成前自动保存的记录');
 
@@ -61,7 +62,7 @@ const { openFlowOptions } = require('./workbench-helpers.cjs');
     await page.evaluate(()=>flushSave()); await page.reload(); await openFlowOptions(page);
     assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
     assert.equal(await row('done-parent').count(), 0);
-    await toggle.click();
+    await page.getByRole('dialog', { name: '处理流视图' }).getByRole('button', { name: '全部', exact: true }).click();
     assert.equal(await row('done-parent').count(), 1);
     assert.equal(await row('todo-child').count(), 0, 'show-all restores the original parent collapse');
     assert.equal(await row('todo-root').count(), 1);
@@ -77,10 +78,10 @@ const { openFlowOptions } = require('./workbench-helpers.cjs');
     assert.equal(viewport.top, Math.min(beforeClick, viewport.max), 'node selection keeps scroll position within the resized viewport');
     await page.evaluate(() => { state.activeTaskId = 'complete'; state.selectedNodeId = ''; render(); });
     assert.equal(await row('only-done').count(), 0);
-    assert.equal(await page.locator('.flow-filter-empty').innerText(), '所有节点均已完成，已隐藏');
+    assert.equal(await page.locator('.flow-filter-empty').innerText(), '没有待处理节点');
     await page.getByRole('button', { name: '新增节点', exact: true }).click();
     await page.locator('[data-shell-node-draft]').fill('新的未完成节点');
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('ControlOrMeta+Enter');
     assert.equal(await page.locator('.flow-row .node-title').innerText(), '新的未完成节点');
     assert.equal(await page.locator('.flow-filter-empty').count(), 0);
     for (const theme of ['light', 'dark']) {
@@ -92,18 +93,20 @@ const { openFlowOptions } = require('./workbench-helpers.cjs');
       await page.keyboard.press('Escape');
       await page.evaluate(() => { state.activeTaskId = 'task'; state.selectedNodeId = ''; render(); });
       await page.locator('.flow-scroll').evaluate(el => { el.scrollTop = 0; });
+      const expandAll = page.getByRole('button', { name: '展开全部', exact: true });
+      if (await expandAll.count()) await expandAll.click();
       await page.getByRole('button', { name: '折叠全部', exact: true }).click();
       assert.equal(await row('review-root').locator('.node-collapsed-review').textContent(), '含 1 待确认');
       const geometry = await page.evaluate(() => {
-        const bar = document.querySelector('.flow-filterbar').getBoundingClientRect();
+        const bar = document.querySelector('.flow-scroll').getBoundingClientRect();
         const rows = [...document.querySelectorAll('.flow-tree > .flow-item > .flow-row[data-node-id]')];
         return {
           lefts: rows.map(row => row.querySelector('.node-status').getBoundingClientRect().left),
-          folded: rows.filter(row => row.querySelector('.is-folded')).map(row => {
+          folded: rows.filter(row => row.querySelector('.is-folded') && row.getBoundingClientRect().top >= bar.top).map(row => {
             const button = row.querySelector('.is-folded'), box = button.getBoundingClientRect(), bounds = row.getBoundingClientRect();
-            return box.top >= Math.max(bar.bottom, bounds.top) && box.bottom <= bounds.bottom &&
+            return box.top >= Math.max(bar.top, bounds.top) && box.bottom <= bounds.bottom &&
               box.left >= bounds.left && box.right <= bounds.right &&
-              getComputedStyle(button).backgroundColor !== 'rgba(0, 0, 0, 0)';
+              getComputedStyle(button.querySelector('svg')).transform !== 'none';
           }),
         };
       });
@@ -112,20 +115,18 @@ const { openFlowOptions } = require('./workbench-helpers.cjs');
       const review = row('review-root');
       const unselected = await review.locator('.flow-node-main').evaluate(el => getComputedStyle(el).boxShadow);
       await review.locator('.node-title').click();
-      await page.waitForFunction(() => getComputedStyle(document.querySelector('.flow-row.review.selected .flow-node-main')).boxShadow.includes('inset'));
-      assert.notEqual(await review.locator('.flow-node-main').evaluate(el => getComputedStyle(el).boxShadow), unselected);
+      assert.equal(await review.locator('.flow-node-main').evaluate(el => getComputedStyle(el).boxShadow), unselected);
       await review.locator('.node-title').hover();
-      assert.equal(await review.locator('.node-gutter').evaluate(el => getComputedStyle(el).opacity), '1');
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.flow-row.review.selected .node-gutter')).opacity === '0.55');
       await review.locator('.node-gutter-zone').hover();
-      assert.equal(await review.locator('.node-gutter').evaluate(el => getComputedStyle(el).opacity), '0');
+      await page.waitForFunction(() => getComputedStyle(document.querySelector('.flow-row.review.selected .node-gutter')).opacity === '0');
       assert.equal(await review.locator('.flow-grip').evaluate(el => getComputedStyle(el).opacity), '1');
-      await (await openFlowOptions(page)).getByRole('button', { name: /^仅看待确认/ }).click();
-      assert.equal(await page.locator('.flow-filter-tag').count(), 2);
-      await page.getByRole('button', { name: '清除筛选' }).click();
-      assert.equal(await page.locator('.flow-filterbar').count(), 0);
-      assert.equal(await page.evaluate(() => localStorage.getItem(SHELL_HIDE_COMPLETED_KEY)), null);
+      await (await openFlowOptions(page)).getByRole('button', { name: '仅待确认' }).click();
+      assert.match(await page.locator('.flow-options-trigger').innerText(), /仅待确认/);
+      await (await openFlowOptions(page)).getByRole('button', { name: '全部', exact: true }).click();
+      assert.equal(await page.evaluate(() => localStorage.getItem(SHELL_HIDE_COMPLETED_KEY)), '0');
       if (theme === 'light') {
-        await (await openFlowOptions(page)).getByRole('button', { name: '隐藏已完成' }).click();
+        await (await openFlowOptions(page)).getByRole('button', { name: '待处理' }).click();
         await page.getByRole('button', { name: '展开全部', exact: true }).click();
       }
     }
