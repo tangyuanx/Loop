@@ -4103,6 +4103,7 @@ function markdownImages(value) {
 }
 
 let taskContextMenuReturnFocus = null;
+const nodeContextMenuDraftScroll = new WeakMap();
 
 window.addEventListener("pointerdown", (event) => {
   if (!state.contextMenu || event.button === 2 || event.target?.closest?.(".context-menu, [data-action='open-task-list-menu'], [data-manage24='group-menu']")) return;
@@ -4164,16 +4165,31 @@ function openNodeContextMenu(taskId, nodeId, event, row) {
   }
   const keyboard = event.type === "keydown";
   const rect = keyboard ? row.getBoundingClientRect() : null;
-  taskContextMenuReturnFocus = row.querySelector(".node-title") || row;
-  if (typeof shellCloseOverlay === "function") shellCloseOverlay({ restoreFocus: false });
-  state.contextMenu = {
+  const menu = {
     kind: "node", taskId, nodeId,
     x: keyboard ? rect.left + 32 : event.clientX,
     y: keyboard ? rect.bottom : event.clientY,
   };
-  // Right-click only mounts a menu; keep selection, record drafts and scroll.
-  syncContextMenuRoot();
-  if (keyboard) document.querySelector("#context-menu-root .context-menu button")?.focus({ preventScroll: true });
+  const open = () => {
+    taskContextMenuReturnFocus = row.querySelector(".node-title") || row;
+    if (typeof shellCloseOverlay === "function") shellCloseOverlay({ restoreFocus: false });
+    state.contextMenu = menu;
+    // Mount only the menu so the selection, editors and viewport stay in place.
+    syncContextMenuRoot();
+    if (keyboard) document.querySelector("#context-menu-root .context-menu button")?.focus({ preventScroll: true });
+  };
+  const scroll = nodeContextMenuDraftScroll.get(event);
+  if (!scroll) { open(); return; }
+  if (state.contextMenu) closeContextMenu();
+  const epoch = renderViewportEpoch;
+  const { scrollTop, scrollLeft } = scroll;
+  // The blank row's scroll clamp queues a scroll event before the next frame.
+  // Let it dispatch before mounting the menu, unless this click became stale.
+  requestAnimationFrame(() => {
+    if (epoch !== renderViewportEpoch || state.contextMenu || state.activeTaskId !== taskId || !row.isConnected
+      || row.closest(".flow-scroll") !== scroll || scroll.scrollTop !== scrollTop || scroll.scrollLeft !== scrollLeft) return;
+    open();
+  });
 }
 
 function renderContextMenu() {

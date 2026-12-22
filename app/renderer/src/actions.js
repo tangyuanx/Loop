@@ -4461,8 +4461,12 @@ function shellBindNodeDraft() {
       const input = document.querySelector("[data-shell-node-draft]");
       if (!state.focusNodeTitleId || !input || input.composingFlowText || input.value.trim() || desktopReminderControl(event.target)
         || event.target.closest?.("[data-shell-node-draft]")) return;
+      const scroll = event.type === "contextmenu"
+        ? event.target.closest?.('[data-context="node"]')?.closest(".flow-scroll") : null;
+      const previousTop = scroll && input.closest(".flow-scroll") === scroll ? scroll.scrollTop : null;
       // Keep the clicked control mounted so its action and focus still work.
       shellCancelNodeDraft({ renderView: false });
+      if (previousTop !== null && scroll.scrollTop < previousTop) nodeContextMenuDraftScroll.set(event, scroll);
     };
     document.addEventListener("click", dismissEmptyDraft, true);
     document.addEventListener("contextmenu", dismissEmptyDraft, true);
