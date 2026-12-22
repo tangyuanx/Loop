@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {launchRepository, task} = require('./electron-ui-helpers.cjs');
+const {openFlowOptions} = require('./workbench-helpers.cjs');
 
 const node = (id, title, order, status = 'done', children = []) => ({
   id, title, order, status, children, collapsed: children.length > 0,
@@ -33,6 +34,12 @@ const nodes = [
   const output = process.env.LOOP_REVIEW_OUTPUT;
   const dialog = p.locator('.journey17-ready');
   const primary = dialog.locator('.modal-f .primary');
+  const dock = p.locator('.flow-float-dock');
+  const flowScroll = p.locator('.flow-scroll');
+  const options = p.locator('.flow-options-trigger');
+  const row = id => flowScroll.locator(`.flow-row[data-node-id="${id}"]`);
+  const renderedIds = () => flowScroll.locator('.flow-row[data-node-id]').evaluateAll(rows => rows.map(row => row.dataset.nodeId));
+  const pendingIds = ['pending', 'second', 'third', 'more'];
   const ring = id => p.locator(`[data-complete-source="list"][data-task-id="${id}"]`);
   const complete = async id => {
     await p.locator(`[data-task-row="${id}"]`).hover();
@@ -70,9 +77,15 @@ const nodes = [
     });
     window.readinessObserver.observe(document.querySelector('#root'), {childList:true, subtree:true});
   });
-  const assertJump = async (id, screenshot) => {
+  const assertPendingScope = async expected => {
+    assert.equal(await options.getAttribute('aria-label'), '处理流视图 · 待处理');
+    assert.equal(await options.isDisabled(), true, 'completion checks lock the pending filter');
+    assert.equal(await dock.getByRole('status').innerText(), `完成检查 · 剩 ${expected.length} 项`);
+    assert.deepEqual(await renderedIds(), expected, 'the view renders only unfinished nodes, across the entire tree');
+  };
+  const assertJump = async (id, expected, screenshot) => {
     await dialog.waitFor({state:'detached'});
-    await p.locator(`.flow-row[data-node-id="${id}"].jump-flash`).waitFor();
+    await row(id).and(p.locator('.jump-flash')).waitFor();
     await p.waitForFunction(id => document.activeElement?.matches(`.node-title[data-node-id="${id}"]`),id);
     const readView = id => {
       const pane = document.querySelector('.flow-scroll');
@@ -95,9 +108,16 @@ const nodes = [
     if (screenshot) await shot(screenshot);
     const first = await p.evaluate(readView,id);
     await p.waitForTimeout(230);
-    assert.deepEqual(await p.evaluate(readView,id), first,'the row stays centered after deferred restores and branch transitions');
+    assert.deepEqual(await p.evaluate(readView,id), first,'the row position stays stable after deferred restores and branch transitions');
     assert.ok(first.visible, JSON.stringify(first));
-    assert.match(await p.locator('.flow-context [role="status"]').innerText(), /待处理/);
+    await assertPendingScope(expected);
+    assert.equal(await row(id).locator('.node-title').getAttribute('aria-pressed'), 'true');
+    if (id === 'pending' || id === 'second') {
+      const crumbs = p.locator('[data-flow-breadcrumb]');
+      assert.deepEqual(await crumbs.locator('[data-flow-nav-id]').evaluateAll(items => items.map(item => item.dataset.flowNavId)),
+        ['parent', 'inner', id]);
+      assert.equal(await crumbs.locator('[aria-current="location"]').getAttribute('data-flow-nav-id'), id);
+    }
     assert.deepEqual(await p.evaluate(() => ({
       task:state.activeTaskId, pane:state.taskPane, node:state.selectedNodeId,
       closed:!state.calendarOpen && !state.reviewOpen && !state.settingsOpen && !state.trashOpen,
@@ -168,7 +188,27 @@ const nodes = [
       await shot(theme+'-nodes');
       await watchJump();
       await primary.press('Enter');
-      await assertJump('pending',theme+'-node-destination');
+      await assertJump('pending', pendingIds, theme+'-node-destination');
+      const locate = p.getByRole('button', {name:'定位处理流节点', exact:true});
+      await locate.click();
+      await p.locator('#flow-locator-query').fill('复现并记录请求顺序');
+      const pendingView = () => p.evaluate(() => ({
+        selected: state.selectedNodeId, top: document.querySelector('.flow-scroll').scrollTop,
+      }));
+      const beforeReveal = await pendingView();
+      await p.locator('.flow-search .flow-result[data-node-id="done-child"]').click();
+      await p.waitForFunction(() => document.activeElement?.matches('.node-title[data-node-id="done-child"]'));
+      assert.equal(await row('done-child').isVisible(), true);
+      assert.equal(await dock.getByRole('status').filter({hasText:'临时查看 · 已完成'}).count(), 1);
+      await dock.getByRole('button', {name:'返回原视图', exact:true}).click();
+      await row('done-child').waitFor({state:'detached'});
+      await settle();
+      await assertPendingScope(pendingIds);
+      assert.deepEqual(await pendingView(), beforeReveal);
+      assert.equal(await locate.evaluate(el => el === document.activeElement), true);
+      await dock.getByRole('button', {name:'返回完成检查', exact:true}).click();
+      await assertDialog('还有 4 个未完成节点','强制完成','查看未完成节点');
+      await p.keyboard.press('Escape');
 
       await p.evaluate(() => {
         state.selectedNodeId='';
@@ -177,25 +217,56 @@ const nodes = [
         findNode(shellActiveTask().nodes,'inner').collapsed=true;
         render();
       });
+      const branchIds = await renderedIds();
+      assert.deepEqual(branchIds, ['focused']);
       await complete('blocked');
       await watchJump();
       await dialog.locator('[data-next-node="second"]').click();
-      await assertJump('second');
+      await assertJump('second', pendingIds);
       assert.equal(await p.evaluate(()=>state.flowFocusBranchNodeId),'focused','pending temporarily browses outside the focused branch');
+      await dock.getByRole('button', {name:'返回完成检查', exact:true}).click();
+      await assertDialog('还有 4 个未完成节点','强制完成','查看未完成节点');
+      await p.keyboard.press('Escape');
+      assert.deepEqual(await renderedIds(), branchIds, 'returning from completion restores the focused branch');
+      assert.equal(await options.isEnabled(), true);
+      assert.equal(await options.getAttribute('aria-label'), '处理流视图 · 全部');
 
       // Review filtering excludes the first todo node even when its review sibling is shown.
-      await p.evaluate(() => { shellReviewOnly=true; render(); });
+      await p.evaluate(() => { state.flowFocusBranchNodeId=''; render(); });
+      const views = await openFlowOptions(p);
+      await views.getByRole('button', {name:'仅待确认', exact:true}).click();
+      assert.equal(await row('pending').count(), 0);
+      assert.equal(await row('second').count(), 1);
       await complete('blocked');
       await watchJump();
       await primary.click();
-      await assertJump('pending');
+      await assertJump('pending', pendingIds);
       assert.equal(await p.evaluate(()=>shellReviewOnly),true);
-      for (const id of ['pending', 'second', 'third', 'more']) {
-        const button = p.locator(`.flow-row[data-node-id="${id}"] .node-status`);
-        await button.click();
+      await dock.getByRole('button', {name:'返回完成检查', exact:true}).click();
+      await assertDialog('还有 4 个未完成节点','强制完成','查看未完成节点');
+      assert.equal(await options.getAttribute('aria-label'), '处理流视图 · 仅待确认');
+      assert.equal(await options.isEnabled(), true);
+      assert.equal(await row('pending').count(), 0);
+      assert.equal(await row('second').count(), 1);
+      await primary.click();
+      await assertJump('pending', pendingIds);
+      for (const [index, id] of pendingIds.entries()) {
+        await row(id).locator('.node-status').click();
         await p.waitForFunction(id => !shellStatusSaving && findNode(shellActiveTask().nodes, id).status === 'done', id);
+        await row(id).waitFor({state:'detached'});
+        if (index + 1 < pendingIds.length) await assertPendingScope(pendingIds.slice(index + 1));
       }
-      await dialog.getByRole('button', { name: '完成任务' }).click();
+      assert.deepEqual(await renderedIds(), []);
+      assert.equal(await dock.getByRole('status').innerText(), '待处理已清零');
+      assert.equal(await p.evaluate(()=>shellActiveTask().status), 'active', 'clearing pending nodes does not complete the task');
+      if (theme === 'light') {
+        await dock.getByRole('button', {name:'完成任务', exact:true}).click();
+      } else {
+        await dock.getByRole('button', {name:'查看完成检查', exact:true}).click();
+        await dialog.getByRole('heading', {name:'完成检查', exact:true}).waitFor();
+        await assertFocus(primary);
+        await dialog.getByRole('button', {name:'完成任务', exact:true}).click();
+      }
       await p.waitForFunction(()=>state.tasks.find(t=>t.id==='blocked').status==='done' && !pendingTaskCompletions.size);
       if (usesThreePlaneLight) {
         const muted = 'rgb(93, 96, 106)';
@@ -240,7 +311,7 @@ const nodes = [
       },route);
       await watchJump();
       await primary.click();
-      await assertJump('pending');
+      await assertJump('pending', ['pending']);
     }
     await p.evaluate(()=>{ markNodeStatus('blocked','pending','done'); save(); render(); });
     await p.locator('.task-select[data-task-id="empty"]').click();
