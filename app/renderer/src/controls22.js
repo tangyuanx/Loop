@@ -11,12 +11,13 @@
 // CONTROL22_INLINE (documented where they are used).
 // ------------------------------------------------------------
 
-const CONTROL22_INLINE = [".node-title-input", ".widget-title-input", ".task-title", ".page-title", ".flow-title-input"];
+const CONTROL22_INLINE = [ ".widget-title-input", ".task-title", ".page-title", ".flow-title-input"];
 const CONTROL22_SKIP = [
   'input[type="hidden"]', 'input[type="checkbox"]', 'input[type="radio"]', 'input[type="range"]',
   'input[type="file"]', 'input[type="color"]', 'input[type="button"]', 'input[type="submit"]',
   'input[type="reset"]', 'input[type="image"]', ".brief21-input", "#knowledge-source", ".kn-find input", ".kn-table-cell-editor",
-  ".node-share-search-field input", ".node-conclusion-editor", ".manage24-title-input", ".pp-in",
+  ".node-share-search-field input", ".node-conclusion-editor", ".node-title-input", ".flow-table-editor", ".flow-search input",
+  ".manage24-title-input", ".pp-in",
   ".list-modal-field input", "#quickBody",
 ].join(",");
 const CONTROL22_CHECK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg>';

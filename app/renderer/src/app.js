@@ -4103,6 +4103,7 @@ function markdownImages(value) {
 }
 
 let taskContextMenuReturnFocus = null;
+const nodeContextMenuDraftScroll = new WeakMap();
 
 window.addEventListener("pointerdown", (event) => {
   if (!state.contextMenu || event.button === 2 || event.target?.closest?.(".context-menu, [data-action='open-task-list-menu'], [data-manage24='group-menu']")) return;
@@ -4164,16 +4165,31 @@ function openNodeContextMenu(taskId, nodeId, event, row) {
   }
   const keyboard = event.type === "keydown";
   const rect = keyboard ? row.getBoundingClientRect() : null;
-  taskContextMenuReturnFocus = row.querySelector(".node-title") || row;
-  if (typeof shellCloseOverlay === "function") shellCloseOverlay({ restoreFocus: false });
-  state.contextMenu = {
+  const menu = {
     kind: "node", taskId, nodeId,
     x: keyboard ? rect.left + 32 : event.clientX,
     y: keyboard ? rect.bottom : event.clientY,
   };
-  // Right-click only mounts a menu; keep selection, record drafts and scroll.
-  syncContextMenuRoot();
-  if (keyboard) document.querySelector("#context-menu-root .context-menu button")?.focus({ preventScroll: true });
+  const open = () => {
+    taskContextMenuReturnFocus = row.querySelector(".node-title") || row;
+    if (typeof shellCloseOverlay === "function") shellCloseOverlay({ restoreFocus: false });
+    state.contextMenu = menu;
+    // Mount only the menu so the selection, editors and viewport stay in place.
+    syncContextMenuRoot();
+    if (keyboard) document.querySelector("#context-menu-root .context-menu button")?.focus({ preventScroll: true });
+  };
+  const scroll = nodeContextMenuDraftScroll.get(event);
+  if (!scroll) { open(); return; }
+  if (state.contextMenu) closeContextMenu();
+  const epoch = renderViewportEpoch;
+  const { scrollTop, scrollLeft } = scroll;
+  // The blank row's scroll clamp queues a scroll event before the next frame.
+  // Let it dispatch before mounting the menu, unless this click became stale.
+  requestAnimationFrame(() => {
+    if (epoch !== renderViewportEpoch || state.contextMenu || state.activeTaskId !== taskId || !row.isConnected
+      || row.closest(".flow-scroll") !== scroll || scroll.scrollTop !== scrollTop || scroll.scrollLeft !== scrollLeft) return;
+    open();
+  });
 }
 
 function renderContextMenu() {
@@ -7050,7 +7066,7 @@ function bindFlowNodeDragAndDrop() {
   // Keep the gesture on the document so the second click survives that redraw.
   document.addEventListener("click", (event) => {
     if (event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && Date.now() >= suppressFlowNodeClickUntil
-        && !event.target.closest?.(".flow-pathbar, .flow-navigation-menu")) {
+        && !event.target.closest?.(".flow-pathbar, .flow-navigation-menu, [data-action='next-flow-pending']")) {
       const row = event.target.closest?.(".flow-row[data-node-id]");
       // Clear the selection in place so the destination still receives this click.
       if (row?.dataset.nodeId !== state.selectedNodeId || row?.dataset.taskId !== state.activeTaskId) exitNodeDetail();
@@ -7456,6 +7472,14 @@ function bindTaskRepositoryRows(scope = document) {
         return;
       }
       if (element.dataset.context === "node") {
+        const status = event.target.closest(".node-status, .node-status-tag");
+        if (status) {
+          event.preventDefault();
+          event.stopPropagation();
+          closeContextMenu(false);
+          shellStatusMenu(status, element.dataset.nodeId);
+          return;
+        }
         openNodeContextMenu(element.dataset.taskId, element.dataset.nodeId, event, element);
         return;
       }
@@ -8310,6 +8334,9 @@ function exitNodeDetail({ restoreFocus = false, refreshFlowPath = true } = {}) {
     row.classList.remove("selected");
     row.querySelector(".node-title")?.setAttribute("aria-pressed", "false");
   });
+  if (document.querySelector(`.flow-row[data-node-id="${CSS.escape(nodeId)}"] .is-placeholder`)) {
+    shellReplaceNodeConclusion(state.activeTaskId, nodeId);
+  }
   retainedRegionMarkup.delete("workspace");
   if (refreshFlowPath && typeof shellFlowNavigationRuntime !== "undefined") shellFlowNavigationRuntime?.refresh();
   if (restoreFocus) document.querySelector(`.node-title[data-node-id="${CSS.escape(nodeId)}"]`)?.focus({ preventScroll: true });
@@ -9086,7 +9113,7 @@ async function action(data, event = null) {
   // recognises is executed there and re-rendered, the legacy chain below
   // keeps handling the remaining project commands.
   if (typeof shellAction === "function" && await shellAction(data, event)) {
-    if (!["note-format", "note-heading", "clear-search", "toggle-nav", "toggle-task-list", "toggle-task-info", "open-command-palette", "open-dock-schedule", "open-dock-priority", "open-dock-marks", "edit-node-conclusion", "toggle-done-conclusion", "select-flow-node", "locate-flow-result", "exit-flow-reveal", "return-flow-completion", "cycle-node-status", "set-node-status", "undo-flow-status", "workspace-back", "workspace-forward"].includes(data.action)) render();
+    if (!["note-format", "note-heading", "clear-search", "toggle-nav", "toggle-task-list", "toggle-task-info", "open-command-palette", "open-dock-schedule", "open-dock-priority", "open-dock-marks", "edit-node-conclusion", "toggle-done-conclusion", "select-flow-node", "locate-flow-result", "open-flow-locator", "close-flow-locator", "clear-locator", "exit-flow-reveal", "next-flow-pending", "finish-flow-task", "return-flow-completion", "cycle-node-status", "set-node-status", "undo-flow-status", "workspace-back", "workspace-forward"].includes(data.action)) render();
     return;
   }
   state.contextMenu = null;
@@ -9578,7 +9605,9 @@ async function action(data, event = null) {
   }
   if (data.action === "toggle-node-done") toggleNodeDone(data.taskId, data.nodeId);
   if (data.action === "rename-context-node") {
-    shellTitleEditor(document.querySelector(`.node-title[data-node-id="${CSS.escape(data.nodeId)}"]`), data.nodeId);
+    closeContextMenu(false);
+    const title = document.querySelector(`.node-title[data-node-id="${CSS.escape(data.nodeId)}"]`);
+    if (title) shellStartNodeTitleEdit(title);
     return;
   }
   if (data.action === "toggle-node-collapse") toggleNodeCollapse(data.taskId, data.nodeId);
@@ -11863,6 +11892,8 @@ if (desktopKnowledgeRecovery?.onFlushAndQuit) {
     }
     try {
       workspaceRememberScroll();
+      if (shellNodeRenameDraft) await shellCommitNodeTitleEdit(shellNodeRenameDraft, false);
+      if (shellConclusionDraft) await shellFinishNodeConclusionEdit(true);
       await flushAllDataForTransfer();
       desktopKnowledgeRecovery.completeFlushAndQuit?.("saved", request);
     } catch (error) {

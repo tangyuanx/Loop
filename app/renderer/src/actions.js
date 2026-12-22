@@ -1473,7 +1473,9 @@ let shellLocatorQuery = "";
 
 function shellLocatorResults() {
   const task = shellActiveTask();
-  const list = LoopWorkspaceSession.searchFlowNodes(task?.nodes || [], shellLocatorQuery);
+  const query = shellLocatorQuery.trim().toLocaleLowerCase();
+  if (!query || !task) return "";
+  const list = LoopWorkspaceSession.searchFlowNodes(task.nodes, query, shellNodeStatusLabel);
   if (!list.length) {
     return `<div class="flow-locator-empty"><span>没有匹配节点</span><button class="text-button" type="button" data-action="clear-locator">清空</button></div>`;
   }
@@ -1484,37 +1486,58 @@ function shellLocatorResults() {
 }
 
 function shellFlowLocator(trigger) {
-  shellLocatorQuery = "";
-  const surface = shellMountSurface(
-    `<section class="surface-popover flow-locator" role="dialog" aria-modal="true" aria-label="定位处理流节点">${shellSurfaceHeader("定位节点")}
-      <label class="command-search flow-locator-field" for="flow-locator-query">${shellIcon("search")}
-        <span class="sr-only">搜索当前任务的节点与记录</span>
-        <input id="flow-locator-query" type="search" placeholder="搜索节点和结论" autocomplete="off" autofocus />
-      </label>
-      <div class="flow-locator-results" aria-live="polite">${shellLocatorResults()}</div>
-    </section>`,
-    trigger,
-    360,
-  );
-  const input = surface?.querySelector("#flow-locator-query");
+  if (!trigger || !shellActiveTask()) return;
+  shellFlowSearchTaskId = shellActiveTask().id;
+  const search = trigger.parentElement.querySelector(".flow-search");
+  search.hidden = false;
+  shellBindFlowLocator(search);
+  search.querySelector("input").focus({ preventScroll: true });
+}
+
+function shellCloseFlowLocator(restoreFocus = true) {
+  shellFlowSearchTaskId = shellLocatorQuery = "";
+  const search = document.querySelector(".flow-search");
+  if (!search) return;
+  search.hidden = true;
+  search.querySelector("input").value = "";
+  search.querySelector(".flow-locator-results").replaceChildren();
+  if (restoreFocus) search.parentElement.querySelector('[data-action="open-flow-locator"]')?.focus({ preventScroll: true });
+}
+
+function shellBindFlowLocator(search) {
+  if (!search || search.hidden || !bindRenderElement(search, "inline-flow-search")) return;
+  const input = search.querySelector("input");
+  const host = search.querySelector(".flow-locator-results");
   let composing = false;
   const refresh = () => {
     shellLocatorQuery = input.value;
-    const host = document.querySelector(".flow-locator-results");
-    if (host) host.innerHTML = shellLocatorResults();
+    host.innerHTML = shellLocatorResults();
   };
-  input?.addEventListener("compositionstart", () => { composing = true; });
-  input?.addEventListener("compositionend", () => { composing = false; refresh(); });
-  input?.addEventListener("input", () => { if (!composing) refresh(); });
-  input?.addEventListener("keydown", (event) => {
+  input.addEventListener("compositionstart", () => { composing = true; });
+  input.addEventListener("compositionend", () => { composing = false; refresh(); });
+  input.addEventListener("input", () => { if (!composing) refresh(); });
+  search.addEventListener("keydown", event => {
     if (composing || event.isComposing || event.keyCode === 229 || event.shiftKey) return;
-    if (event.key !== "ArrowDown" && event.key !== "Enter") return;
-    event.preventDefault();
-    event.stopPropagation();
-    const result = surface.querySelector(".flow-result, .flow-locator-empty button");
-    if (event.key === "Enter" && result?.matches(".flow-result")) result.click();
-    else result?.focus({ preventScroll: true });
+    const results = [...host.querySelectorAll(".flow-result")];
+    const index = results.indexOf(document.activeElement);
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      shellCloseFlowLocator();
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const next = event.key === "ArrowDown" ? results[index + 1] : results[index - 1];
+      (next || input).focus({ preventScroll: true });
+      next?.scrollIntoView({ block: "nearest" });
+    } else if (event.key === "Enter" && event.target === input && results.length) {
+      event.preventDefault();
+      results[0].click();
+    }
   });
+  search.addEventListener("focusout", event => {
+    if (event.relatedTarget && !search.contains(event.relatedTarget)) shellCloseFlowLocator(false);
+  });
+  refresh();
 }
 
 let shellFlowNavigationRuntime = null;
@@ -1528,7 +1551,7 @@ function shellPrepareFlowReveal(task, nodeId, returnView = null) {
   const hidden = !shellFlowNodeVisible(path.at(-1)) || path.slice(0, -1).some(shellFlowCollapsed);
   if (hidden || outside || shellFlowReveal?.returnView) {
     shellFlowReveal = {
-      taskId: task.id, outside,
+      taskId: task.id, nodeId, outside,
       path: new Set(path.map(node => node.id)),
       folds: new Map(path.slice(0, -1).map(node => [node.id, false])),
       returnView: shellFlowReveal?.returnView || returnView,
@@ -1556,6 +1579,7 @@ function shellNavigateFlowNode(task, nodeId, { temporary = false, bodyMatch = fa
   if (!path.length) return;
   const previous = temporary ? { nodeId: state.selectedNodeId, top: document.querySelector(".flow-scroll")?.scrollTop || 0 } : null;
   shellCloseOverlay({ restoreFocus: false });
+  shellCloseFlowLocator(false);
   shellFinishNodeConclusionEdit(true);
   if (temporary || shellFlowReveal?.returnView) {
     shellPrepareFlowReveal(task, nodeId, previous);
@@ -1570,7 +1594,7 @@ function shellNavigateFlowNode(task, nodeId, { temporary = false, bodyMatch = fa
   if (bodyMatch) shellExpandedConclusions.add(shellConclusionKey(task.id, nodeId));
   shellSelectFlowNode(nodeId);
   shellRenderFlowLocation();
-  shellFlowNavigationRuntime?.reveal(nodeId);
+  shellFlowNavigationRuntime?.reveal(nodeId, bodyMatch);
 }
 
 function shellStartPendingFlow(task, nodeId) {
@@ -1600,8 +1624,15 @@ let shellUndoFlowStatus = null;
 let shellStatusSaving = false;
 
 async function shellChangeFlowStatus(task, node, status, trigger) {
-  if (shellStatusSaving || node.status === status || dataProtectionMessage || dataTransferInProgress) return;
+  if (shellStatusSaving || shellFlowTransition?.taskId === task.id || node.status === status || dataProtectionMessage || dataTransferInProgress) return;
+  clearWorkspaceFeedback("flow-status");
   if (shellConclusionDraft?.nodeId === node.id) shellFinishNodeConclusionEdit(true);
+  const view = { pending: shellPendingFlow, reveal: shellFlowReveal, mode: shellFlowMode(), selected: state.selectedNodeId };
+  const parent = node.parentId && findNode(task.nodes, node.parentId);
+  const row = trigger?.closest(".flow-row") || document.querySelector(`.flow-row[data-node-id="${CSS.escape(node.id)}"]`);
+  const shouldLeave = row && status === "done" && view.mode !== "all" && !view.reveal
+    && (view.mode !== "review" || !node.children.some(shellFlowHasReview));
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const before = { status: node.status, completedAt: node.completedAt, statusChangedAt: node.statusChangedAt, updatedAt: node.updatedAt };
   const taskStamp = task.updatedAt;
   const clearedNextAction = status === "done" && task.nextActionNodeId === node.id;
@@ -1633,7 +1664,12 @@ async function shellChangeFlowStatus(task, node, status, trigger) {
     return;
   }
 
-  const pending = shellPendingFlow;
+  const { pending } = view;
+  if (status === "done" && parent && parent.status !== "done" && flatten(parent.children).every(child => child.status === "done")) {
+    shellFlowParentReady = { taskId: task.id, nodeId: parent.id };
+  } else if (shellFlowParentReady?.taskId === task.id && [node.id, parent?.id].includes(shellFlowParentReady.nodeId)) {
+    shellFlowParentReady = null;
+  }
   const undo = async () => {
     if (!current() || shellStatusSaving) return;
     shellStatusSaving = true;
@@ -1664,6 +1700,8 @@ async function shellChangeFlowStatus(task, node, status, trigger) {
       render();
       return;
     }
+    if (shellFlowTransition?.nodeId === node.id) shellFlowTransition = null;
+    if (shellFlowParentReady?.taskId === task.id && shellFlowParentReady.nodeId === parent?.id) shellFlowParentReady = null;
     clearWorkspaceFeedback("flow-status");
     if (state.activeTaskId === task.id && state.taskPane === "flow" && !shellIsWide()) {
       if (pending) shellPendingFlow = pending;
@@ -1671,24 +1709,43 @@ async function shellChangeFlowStatus(task, node, status, trigger) {
     } else render();
   };
 
-  if (pending?.taskId === task.id && state.activeTaskId === task.id && state.taskPane === "flow" && !shellIsWide() && status === "done") {
-    const next = LoopWorkspaceSession.nextPendingNode(shellNodeList(task), node.id);
-    shellFlowReveal = null;
-    if (next) shellNavigateFlowNode(task, next.id);
-    else shellReturnFlowCompletion(task, true);
-  } else {
-    const focusAt = document.activeElement;
-    const wasActive = state.activeTaskId === task.id && (focusAt === trigger || focusAt === document.body || focusAt?.closest(".flow-row")?.dataset.nodeId === node.id);
-    const nextId = shellAdjacentFlowNode(node.id, new Set([node.id]));
-    if (wasActive && !shellFlowNodeVisible(node) && state.selectedNodeId === node.id) shellSelectFlowNode(nextId);
-    render();
-    if (wasActive) {
-      const row = document.querySelector(`.flow-row[data-node-id="${CSS.escape(node.id)}"]`);
-      const statusButton = row?.querySelector(".node-status");
-      if (statusButton && (trigger?.matches(".node-status, .status-option") || focusAt === document.body)) statusButton.focus({ preventScroll: true });
-      if (!row) shellFocusFlowNode(nextId);
+  const advance = () => {
+    const ownsView = state.activeTaskId === task.id && state.taskPane === "flow" && shellPendingFlow === view.pending
+      && shellFlowReveal === view.reveal && shellFlowMode() === view.mode && state.selectedNodeId === view.selected;
+    if (!current() || !ownsView) {
+      if (state.activeTaskId === task.id && state.taskPane === "flow") render();
+      return;
     }
-  }
+    const focusAt = document.activeElement;
+    const focusInRow = focusAt === trigger || focusAt === document.body || focusAt?.closest(".flow-row")?.dataset.nodeId === node.id;
+    if (shouldLeave) {
+      const nextId = pending
+        ? LoopWorkspaceSession.nextPendingNode(flatten(task.nodes, sort), node.id)?.id
+        : shellAdjacentFlowNode(node.id, new Set([node.id]));
+      if (nextId && pending) { shellNavigateFlowNode(task, nextId); return; }
+      if (focusInRow || state.selectedNodeId === node.id || pending) shellSelectFlowNode(nextId || "");
+      render();
+      if (focusInRow || pending) {
+        if (nextId) shellFocusFlowNode(nextId, { reveal: true });
+        else (document.querySelector('[data-action="finish-flow-task"], [data-action="return-flow-completion"]') || document.querySelector('.flow-options-trigger'))?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    render();
+    if (focusInRow && (trigger?.matches(".node-status, .status-option, .node-status-tag") || focusAt === document.body)) {
+      document.querySelector(`.node-status[data-node-id="${CSS.escape(node.id)}"]`)?.focus({ preventScroll: true });
+    }
+  };
+
+  if (shouldLeave && !reduceMotion && !shellFlowTransition && state.activeTaskId === task.id && state.taskPane === "flow") {
+    const transition = shellFlowTransition = { taskId: task.id, nodeId: node.id };
+    row.classList.add("is-completing");
+    setTimeout(() => {
+      if (shellFlowTransition !== transition) return;
+      shellFlowTransition = null;
+      advance();
+    }, 550);
+  } else advance();
   if (current()) {
     showWorkspaceFeedback(`已标为${shellNodeStatusLabel(status)}`,
       '<button type="button" class="text-button" data-action="undo-flow-status">撤销</button>',
@@ -1699,6 +1756,7 @@ async function shellChangeFlowStatus(task, node, status, trigger) {
 
 function shellBindFlowNavigation() {
   const pane = document.querySelector(".flow-pane");
+  shellBindFlowLocator(document.querySelector(".flow-search"));
   if (pane && shellFlowNavigationRuntime?.pane === pane) {
     shellFlowNavigationRuntime.refresh();
     return;
@@ -1721,6 +1779,12 @@ function shellBindFlowNavigation() {
     const record = task();
     if (!pane.isConnected || !record) return;
     const view = shellFlowPathbarContent(record);
+    const oldScroll = scroll.scrollTop;
+    const oldHeight = bar.offsetHeight;
+    bar.hidden = !view.current;
+    if (previous && Boolean(previous.current) !== Boolean(view.current)) {
+      scroll.scrollTop = oldScroll + (bar.offsetHeight ? bar.offsetHeight + 6 : -oldHeight - 6);
+    }
     if (previous?.crumbs === view.crumbs && previous?.actions === view.actions) return;
     const active = document.activeElement;
     const menu = shellOverlay()?.querySelector(".flow-navigation-menu");
@@ -1759,7 +1823,9 @@ function shellBindFlowNavigation() {
 
   const navigate = id => {
     const record = task();
-    if (pane.isConnected && record) shellNavigateFlowNode(record, id);
+    if (!pane.isConnected || !record) return;
+    const node = findNode(record.nodes, id);
+    if (node) shellNavigateFlowNode(record, id, { temporary: !shellFlowNodeVisible(node) });
   };
 
   const openPath = trigger => {
@@ -1819,7 +1885,14 @@ function shellBindFlowNavigation() {
       }
     }
   }, { signal: controller.signal });
+  const dock = pane.querySelector(".flow-context");
+  const measureDock = () => {
+    if (dock) pane.style.setProperty("--flow-dock-clearance", `${Math.ceil(dock.getBoundingClientRect().height) + 24}px`);
+  };
+  const observer = dock && new ResizeObserver(measureDock);
+  if (dock) { measureDock(); observer.observe(dock); }
   shellFlowNavigationRuntime = { pane, navigate, reveal, refresh, destroy() {
+    observer?.disconnect();
     controller.abort();
     clearTimeout(flashTimer);
   } };
@@ -1836,16 +1909,12 @@ function shellOpenFlowOptions(trigger, task) {
     shellCloseOverlay();
     return;
   }
-  const nodes = shellNodeList(task);
-  const reviewCount = nodes.filter(node => node.status === "review").length;
-  const check = active => active ? shellIcon("check", "flow-option-check") : "";
-  const surface = shellMountSurface(`<section class="surface-popover flow-view-options" role="dialog" aria-label="处理流选项" data-light-dismiss>
-    <p class="compact-menu-label">处理流视图</p>
-    <button type="button" data-action="toggle-review-nodes" aria-pressed="${shellReviewOnly}"><span>仅看待确认 <small>${reviewCount}</small></span>${check(shellReviewOnly)}</button>
-    <button type="button" data-action="toggle-completed-nodes" aria-pressed="${shellHideCompletedNodes}"><span>隐藏已完成</span>${check(shellHideCompletedNodes)}</button>
-    <button type="button" data-action="reset-flow-filters">重置筛选</button>
+  const mode = shellFlowMode();
+  const options = [["all", "全部"], ["pending", "待处理"], ["review", "仅待确认"]];
+  const surface = shellMountSurface(`<section class="surface-popover flow-view-options" role="dialog" aria-label="处理流视图" data-light-dismiss>
+    ${options.map(([value, label]) => `<button type="button" data-action="set-flow-mode" data-value="${value}" aria-pressed="${mode === value}">${label}${mode === value ? shellIcon("check", "flow-option-check") : ""}</button>`).join("")}
     <button type="button" data-action="open-flow-status-history">节点状态记录</button>
-  </section>`, trigger, 184);
+  </section>`, trigger, 148);
   if (!surface) return;
   const right = trigger.getBoundingClientRect().right;
   surface.style.left = `${right - surface.offsetWidth}px`;
@@ -3344,12 +3413,13 @@ async function shellAction(data, event) {
       closeContextMenu();
       shellAdvancedListFilter(document.querySelector('[data-action="open-combined-filter"]'));
       return true;
-    case "reset-flow-filters":
-      shellReviewOnly = false;
-      shellHideCompletedNodes = false;
-      try { localStorage.removeItem(SHELL_HIDE_COMPLETED_KEY); } catch {}
+    case "set-flow-mode":
+      shellFinishNodeConclusionEdit(true);
+      shellReviewOnly = data.value === "review";
+      shellHideCompletedNodes = data.value === "pending";
+      try { localStorage.setItem(SHELL_HIDE_COMPLETED_KEY, shellHideCompletedNodes ? "1" : "0"); } catch {}
+      shellSelectFlowNode("");
       shellCloseOverlay();
-      if (trigger?.closest(".flow-filterbar")) document.querySelector(".flow-options-trigger")?.focus({ preventScroll: true });
       return true;
     case "set-all-nodes-collapsed":
       if (!task) return true;
@@ -3369,6 +3439,21 @@ async function shellAction(data, event) {
     case "exit-flow-reveal":
       shellExitFlowReveal();
       return true;
+    case "next-flow-pending": {
+      if (!task || !shellPendingFlow) return true;
+      const next = LoopWorkspaceSession.nextPendingNode(flatten(task.nodes, sort), state.selectedNodeId);
+      if (next) {
+        shellFlowReveal = null;
+        shellNavigateFlowNode(task, next.id);
+      }
+      return true;
+    }
+    case "dismiss-flow-parent":
+      shellFlowParentReady = null;
+      return true;
+    case "finish-flow-task":
+      if (task && shellPendingFlow?.taskId === task.id) await runTaskCompletion(task.id, { trigger, expectedDone: false });
+      return true;
     case "return-flow-completion":
       if (task) shellReturnFlowCompletion(task);
       return true;
@@ -3382,12 +3467,6 @@ async function shellAction(data, event) {
       if (node) await shellChangeFlowStatus(owner, node, LoopWorkspaceSession.quickNodeStatus(node.status), trigger);
       return true;
     }
-    case "toggle-review-nodes":
-      if (event?.target?.closest?.('.flow-view-options')) shellCloseOverlay();
-      shellFinishNodeConclusionEdit(true);
-      shellReviewOnly = !shellReviewOnly;
-      state.selectedNodeId = "";
-      return true;
     case "edit-node-conclusion":
       if (trigger?.closest?.("#overlay")) shellCloseOverlay({ restoreFocus: false });
       if (state.contextMenu?.kind === "node") closeContextMenu();
@@ -3438,11 +3517,6 @@ async function shellAction(data, event) {
       document.querySelector(`.flow-conclusion[data-conclusion-node="${CSS.escape(data.nodeId)}"] .nnote-bar [data-action="toggle-done-conclusion"], button.nnote-fold[data-conclusion-node="${CSS.escape(data.nodeId)}"]`)?.focus({ preventScroll: true });
       return true;
     }
-    case "toggle-completed-nodes":
-      if (event?.target?.closest?.('.flow-view-options')) shellCloseOverlay();
-      shellHideCompletedNodes = !shellHideCompletedNodes;
-      try { localStorage.setItem(SHELL_HIDE_COMPLETED_KEY, shellHideCompletedNodes ? "1" : "0"); } catch {}
-      return true;
     case "toggle-all-nodes":
       if (event?.target?.closest?.('.flow-view-options')) shellCloseOverlay();
       return false;
@@ -3553,9 +3627,12 @@ async function shellAction(data, event) {
     case "edit-task-title":
       shellTitleEditor(trigger, null);
       return true;
-    case "edit-node-title":
-      shellTitleEditor(trigger, data.nodeId);
+    case "edit-node-title": {
+      shellCloseOverlay({ restoreFocus: false });
+      const title = document.querySelector(`.node-title[data-node-id="${CSS.escape(data.nodeId)}"]`);
+      if (title) shellStartNodeTitleEdit(title);
       return true;
+    }
     case "open-node-status": {
       const anchor=document.querySelector(`.node-status[data-node-id="${CSS.escape(data.nodeId)}"]`)||trigger;
       state.contextMenu=null;syncContextMenuRoot();
@@ -3609,14 +3686,18 @@ async function shellAction(data, event) {
     case "open-flow-locator":
       shellFlowLocator(trigger);
       return true;
-    case "clear-locator":
-      shellLocatorQuery = "";
-      {
-        const host = document.querySelector(".flow-locator-results");
-        if (host) host.innerHTML = shellLocatorResults();
-        document.querySelector("#flow-locator-query")?.focus({ preventScroll: true });
+    case "close-flow-locator":
+      shellCloseFlowLocator();
+      return true;
+    case "clear-locator": {
+      const input = document.querySelector("#flow-locator-query");
+      if (input) {
+        input.value = "";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus({ preventScroll: true });
       }
       return true;
+    }
     case "toggle-node-reading":
       state.nodeDetailFullscreen = !state.nodeDetailFullscreen;
       return true;
@@ -3975,12 +4056,15 @@ async function shellAction(data, event) {
 // ------------------------------------------------------------
 
 function shellStartNodeTitleEdit(title) {
-  if (shellNodeRenameDraft) shellFinishNodeTitleEdit(true);
+  if (shellNodeRenameDraft?.nodeId === title.dataset.nodeId) return;
+  shellSuspendNodeTitleEdit();
   const task = state.tasks.find((item) => item.id === title.dataset.taskId);
   const node = task && findNode(task.nodes, title.dataset.nodeId);
   if (!node || !title.isConnected) return;
   shellSelectFlowNode(node.id);
-  shellNodeRenameDraft = { taskId: task.id, nodeId: node.id, original: node.title, value: node.title };
+  const key = shellConclusionKey(task.id, node.id);
+  shellNodeRenameDraft = shellTitleDrafts.get(key) || { taskId: task.id, nodeId: node.id, original: node.title, value: node.title };
+  shellTitleDrafts.set(key, shellNodeRenameDraft);
   title.outerHTML = renderShellNodeTitle(task, node);
   retainedRegionMarkup.delete("workspace");
   shellBindInlineNodeTitles();
@@ -3997,6 +4081,7 @@ function shellFinishNodeTitleEdit(commit, { restoreFocus = false } = {}) {
   const node = task && findNode(task.nodes, draft.nodeId);
   const next = (input?.value ?? draft.value).trim();
   shellNodeRenameDraft = null;
+  shellTitleDrafts.delete(shellConclusionKey(draft.taskId, draft.nodeId));
   // A failed/delayed explicit save may already have updated the in-memory
   // model. Cancel restores this session's own write, never an external edit.
   if (!commit && node && draft.submittedValue !== undefined && node.title === draft.submittedValue) {
@@ -4022,60 +4107,102 @@ function shellFinishNodeTitleEdit(commit, { restoreFocus = false } = {}) {
   retainedRegionMarkup.delete("workspace");
 }
 
-async function shellPersistInput(input,prepare,finish) {
-  if(input.dataset.committing)return false;
-  if(bindRenderElement(input,'persist-input-feedback'))input.addEventListener('input',()=>{
-    input.removeAttribute('aria-invalid');input.removeAttribute('title');
-    const feedback=document.getElementById(input.getAttribute('aria-describedby'));
-    if(feedback?.classList.contains('error'))feedback.textContent='';
+async function shellPersistInput(input, prepare, finish, { allowDetached = false } = {}) {
+  if (input.dataset.committing) return false;
+  if (bindRenderElement(input, "persist-input-feedback")) input.addEventListener("input", () => {
+    input.removeAttribute("aria-invalid");
+    input.removeAttribute("title");
+    const feedback = document.getElementById(input.getAttribute("aria-describedby"));
+    if (feedback?.classList.contains("error")) feedback.textContent = "";
   });
-  const value=input.value,focusAtStart=document.activeElement;input.dataset.committing='true';
-  try{
-    prepare?.();save();
-    if(!(await flushSave()))throw new Error('保存失败，请重试');
-    if(input.isConnected&&input.value===value)finish();
+  const value = input.value;
+  input.dataset.committing = "true";
+  try {
+    prepare?.();
+    save();
+    if (!(await flushSave())) throw new Error("保存失败，请重试");
+    if ((allowDetached || input.isConnected) && input.value === value) finish();
     return true;
-  }catch(error){if(input.isConnected){input.title=error.message;input.setAttribute('aria-invalid','true');
-    const feedback=document.getElementById(input.getAttribute('aria-describedby'));
-    if(feedback?.classList.contains('error'))feedback.textContent=error.message;
-    if(document.activeElement===focusAtStart||document.activeElement===input)input.focus({preventScroll:true});}return false;}
-  finally{delete input.dataset.committing;}
+  } catch (error) {
+    input.title = error.message;
+    input.setAttribute("aria-invalid", "true");
+    const feedback = document.getElementById(input.getAttribute("aria-describedby"));
+    if (feedback?.classList.contains("error")) feedback.textContent = error.message;
+    return false;
+  } finally {
+    delete input.dataset.committing;
+  }
 }
+
+function shellBindFlowComposition(input) {
+  input.addEventListener("compositionstart", () => { input.composingFlowText = true; });
+  input.addEventListener("compositionend", () => { input.composingFlowText = false; });
+}
+
+function shellCommitNodeTitleEdit(draft, restoreFocus) {
+  const input = draft.editor;
+  const value = draft.value.trim();
+  const task = state.tasks.find(item => item.id === draft.taskId);
+  const node = task && findNode(task.nodes, draft.nodeId);
+  if (!node || !input || !value || input.composingFlowText) return;
+  const key = shellConclusionKey(task.id, node.id);
+  return shellPersistInput(input, () => {
+    if (node.title !== value) {
+      node.title = value;
+      draft.submittedValue = value;
+      node.updatedAt = task.updatedAt = now();
+    }
+  }, () => {
+    if (shellNodeRenameDraft === draft) shellFinishNodeTitleEdit(true, { restoreFocus: restoreFocus && document.activeElement === input });
+    else shellTitleDrafts.delete(key);
+  }, { allowDetached: true });
+}
+
+function shellSuspendNodeTitleEdit() {
+  const draft = shellNodeRenameDraft;
+  if (!draft) return;
+  shellCommitNodeTitleEdit(draft, false);
+  if (!draft.value.trim()) shellTitleDrafts.delete(shellConclusionKey(draft.taskId, draft.nodeId));
+  shellNodeRenameDraft = null;
+  const row = draft.editor?.closest(".flow-row");
+  const task = state.tasks.find(item => item.id === draft.taskId);
+  const node = task && findNode(task.nodes, draft.nodeId);
+  if (row?.isConnected && node) {
+    draft.editor.outerHTML = renderShellNodeTitle(task, node);
+    retainedRegionMarkup.delete("workspace");
+    bindTaskRepositoryRows(row);
+  }
+}
+
 function shellBindInlineNodeTitles() {
-  document.querySelectorAll("[data-shell-node-rename]").forEach((input) => {
-    if (!bindRenderElement(input, "inline-node-title")) return;
-    input.addEventListener("input", () => {
-      if (shellNodeRenameDraft?.nodeId === input.dataset.nodeId) shellNodeRenameDraft.value = input.value;
-      input.removeAttribute("aria-invalid");
-      input.removeAttribute("title");
-    });
-    input.addEventListener("keydown", (event) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (!["Enter", "Escape"].includes(event.key)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (event.key === "Enter" && !input.value.trim()) {
-        input.setAttribute("aria-invalid", "true");
-        input.title = "节点标题不能为空";
-        return;
-      }
-      if(event.key==='Escape')shellFinishNodeTitleEdit(false,{restoreFocus:true});
-      else void shellPersistInput(input,()=>{
-        const task=state.tasks.find(t=>t.id===input.dataset.taskId),node=task&&findNode(task.nodes,input.dataset.nodeId);
-        if(node){node.title=input.value.trim();shellNodeRenameDraft.submittedValue=node.title;node.updatedAt=task.updatedAt=now();}
-      },()=>shellFinishNodeTitleEdit(true,{restoreFocus:true}));
-    });
-    input.addEventListener("blur", () => {
-      if (!desktopReminderGuardOpen() && !input.dataset.committing && input.isConnected && shellNodeRenameDraft?.nodeId === input.dataset.nodeId
-        && !shellNodeRenameDraft.rendering) {
-        if (!input.value.trim()) { shellFinishNodeTitleEdit(false); return; }
-        const draft = shellNodeRenameDraft;
-        void shellPersistInput(input, () => {
-          const task=state.tasks.find(t=>t.id===draft.taskId),node=task&&findNode(task.nodes,draft.nodeId);
-          if(node){node.title=input.value.trim();draft.submittedValue=node.title;node.updatedAt=task.updatedAt=now();}
-        }, () => { if (shellNodeRenameDraft === draft) shellFinishNodeTitleEdit(true); });
-      }
-    });
+  let input = document.querySelector("[data-shell-node-rename]");
+  const draft = shellNodeRenameDraft;
+  if (!input || !draft) return;
+  if (draft.editor && draft.editor !== input) {
+    input.replaceWith(draft.editor);
+    input = draft.editor;
+  }
+  draft.editor = input;
+  if (!bindRenderElement(input, "inline-node-title")) return;
+  shellBindFlowComposition(input);
+  shellBindTextareaHistory(input, () => { draft.value = input.value; }, () => {
+    if (!desktopReminderGuardOpen() && input.isConnected && shellNodeRenameDraft === draft && !draft.rendering) {
+      if (!input.value.trim() && !input.dataset.committing) shellFinishNodeTitleEdit(false);
+      else shellCommitNodeTitleEdit(draft, false);
+    }
+  });
+  input.addEventListener("keydown", event => {
+    if (input.composingFlowText || event.isComposing || event.keyCode === 229) return;
+    if (event.key !== "Escape" && !(event.key === "Enter" && !event.shiftKey)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (input.dataset.committing) return;
+    if (event.key === "Escape") shellFinishNodeTitleEdit(false, { restoreFocus: true });
+    else if (input.value.trim()) shellCommitNodeTitleEdit(draft, true);
+    else {
+      input.setAttribute("aria-invalid", "true");
+      input.title = "节点标题不能为空";
+    }
   });
 }
 
@@ -4122,7 +4249,7 @@ function shellEditFlowTableCell(cell) {
   const value = (row.values[index] || "").replace(/<br\s*\/?\s*>/gi, "\n");
   const selector = `[data-conclusion-node="${CSS.escape(node.id)}"] [data-flow-table-line="${line}"][data-flow-table-column="${column}"]`;
   const input = document.createElement("textarea");
-  input.className = "flow-table-editor control22-inline";
+  input.className = "flow-table-editor";
   input.rows = 1;
   input.value = value;
   input.setAttribute("aria-label", "编辑结论表格单元格");
@@ -4207,37 +4334,78 @@ function shellReplaceNodeConclusion(taskId, nodeId) {
 function shellStartNodeConclusionEdit(taskId, nodeId) {
   if (shellConclusionDraft?.taskId === taskId && shellConclusionDraft.nodeId === nodeId) return;
   closeContextMenu(false);
-  shellFinishNodeConclusionEdit(true);
+  shellSuspendNodeConclusionEdit();
   const task = state.tasks.find(item => item.id === taskId);
   const node = task && findNode(task.nodes, nodeId);
   if (!node || taskId !== state.activeTaskId) return;
   shellSelectFlowNode(nodeId);
   if (node.status === "done") shellExpandedConclusions.add(shellConclusionKey(taskId, nodeId));
-  shellConclusionDraft = { taskId, nodeId, original: node.conclusion || "", originalNote: node.note || "", value: shellNodeConclusionValue(node) };
+  const key = shellConclusionKey(taskId, nodeId);
+  shellConclusionDraft = shellConclusionDrafts.get(key) || {
+    taskId, nodeId, original: node.conclusion || "", originalNote: node.note || "",
+    baseline: shellNodeConclusionValue(node), value: shellNodeConclusionValue(node),
+  };
+  shellConclusionDrafts.set(key, shellConclusionDraft);
   shellReplaceNodeConclusion(taskId, nodeId);
   const editor = shellConclusionDraft.editor;
   editor?.focus({ preventScroll: true });
-  editor?.setSelectionRange(editor.value.length, editor.value.length);
+  if (editor && !shellConclusionDraft.reopened) editor.setSelectionRange(editor.value.length, editor.value.length);
+  shellConclusionDraft.reopened = true;
 }
 
 function shellFinishNodeConclusionEdit(commit, { restoreFocus = false } = {}) {
   const draft = shellConclusionDraft;
   if (!draft) return;
-  shellConclusionDraft = null;
+  if (commit) return shellCommitNodeConclusion(draft, restoreFocus);
+  if (draft.editor?.dataset.committing) return;
   const task = state.tasks.find(item => item.id === draft.taskId);
   const node = task && findNode(task.nodes, draft.nodeId);
   if (draft.written !== undefined && node?.conclusion === draft.written && !node.note) {
-    if (commit) shellReportConclusionSave(task, node, draft.written, draft.original, draft.originalNote);
-    else {
-      node.conclusion = draft.original;
-      node.note = draft.originalNote;
-      node.updatedAt = task.updatedAt = now();
-      save();
-    }
+    node.conclusion = draft.original;
+    node.note = draft.originalNote;
+    node.updatedAt = task.updatedAt = now();
+    save();
   }
-  shellReplaceNodeConclusion(draft.taskId, draft.nodeId);
-  if (restoreFocus && draft.taskId === state.activeTaskId) shellFocusFlowNode(draft.nodeId);
+  shellCloseNodeConclusionDraft(draft, restoreFocus);
+}
 
+function shellCloseNodeConclusionDraft(draft, restoreFocus) {
+  shellConclusionDrafts.delete(shellConclusionKey(draft.taskId, draft.nodeId));
+  if (shellConclusionDraft === draft) {
+    shellConclusionDraft = null;
+    shellReplaceNodeConclusion(draft.taskId, draft.nodeId);
+    if (restoreFocus && draft.taskId === state.activeTaskId) shellFocusFlowNode(draft.nodeId);
+  }
+}
+
+function shellSuspendNodeConclusionEdit() {
+  const draft = shellConclusionDraft;
+  if (!draft) return;
+  shellCommitNodeConclusion(draft, false);
+  if (shellConclusionDraft !== draft) return;
+  shellConclusionDraft = null;
+  shellReplaceNodeConclusion(draft.taskId, draft.nodeId);
+}
+
+function shellCommitNodeConclusion(draft, restoreFocus) {
+  const task = state.tasks.find(item => item.id === draft.taskId);
+  const node = task && findNode(task.nodes, draft.nodeId);
+  const editor = draft.editor;
+  if (!node || !editor || editor.composingFlowText) return;
+  if (draft.value === draft.baseline && draft.written === undefined) {
+    shellCloseNodeConclusionDraft(draft, restoreFocus);
+    return;
+  }
+  const keepsCRLF = draft.baseline.includes("\r\n") && !/(?<!\r)\n/.test(draft.baseline);
+  const value = keepsCRLF ? draft.value.replace(/\r?\n/g, "\r\n") : draft.value;
+  return shellPersistInput(editor, () => {
+    node.conclusion = draft.written = value;
+    node.note = "";
+    node.updatedAt = task.updatedAt = now();
+  }, () => {
+    shellCloseNodeConclusionDraft(draft, restoreFocus && document.activeElement === editor);
+    shellReportConclusionSave(task, node, value, draft.original, draft.originalNote);
+  }, { allowDetached: true });
 }
 
 function shellReportConclusionSave(task, node, value, original, originalNote) {
@@ -4262,35 +4430,27 @@ function shellBindNodeConclusions() {
   let editor = document.querySelector("[data-shell-node-conclusion]");
   const draft = shellConclusionDraft;
   if (!editor || !draft) return;
-  if (draft.rendering && draft.editor && editor !== draft.editor) {
+  if (draft.editor && editor !== draft.editor) {
     editor.replaceWith(draft.editor);
     editor = draft.editor;
   }
   draft.editor = editor;
   if (!bindRenderElement(editor, "node-conclusion-editor")) return;
+  shellBindFlowComposition(editor);
+  for (const event of ["compositionstart", "compositionend"]) editor.addEventListener(event, shellSyncConclusionLayout);
   shellBindTextareaHistory(editor, () => {
-    const task = state.tasks.find(item => item.id === draft.taskId);
-    const node = task && findNode(task.nodes, draft.nodeId);
-    if (!node || shellConclusionDraft !== draft) return;
     draft.value = editor.value;
-    if (node.conclusion !== editor.value || node.note) {
-      node.conclusion = draft.written = editor.value;
-      node.note = "";
-      state.uiPreferences.nodeConclusionHintSeen = true;
-      node.updatedAt = task.updatedAt = now();
-      save();
-    }
     shellSyncConclusionLayout();
   }, () => {
-    if (!desktopReminderGuardOpen() && !editor.dataset.committing && shellConclusionDraft === draft && editor.isConnected && !draft.rendering) shellFinishNodeConclusionEdit(true);
+    if (!desktopReminderGuardOpen() && shellConclusionDraft === draft && editor.isConnected && !draft.rendering) shellFinishNodeConclusionEdit(true);
   });
   editor.addEventListener("keydown", event => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key !== "Escape" && !(event.key === "Enter" && (!event.shiftKey || event.ctrlKey || event.metaKey))) return;
+    if (editor.composingFlowText || event.isComposing || event.keyCode === 229) return;
+    if (event.key !== "Escape" && !(event.key === "Enter" && !event.shiftKey)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if(event.key==='Escape')shellFinishNodeConclusionEdit(false,{restoreFocus:true});
-    else void shellPersistInput(editor,null,()=>shellFinishNodeConclusionEdit(true,{restoreFocus:true}));
+    if (editor.dataset.committing) return;
+    shellFinishNodeConclusionEdit(event.key === "Enter", { restoreFocus: true });
   });
 }
 
@@ -4299,34 +4459,56 @@ function shellBindNodeDraft() {
     document.__loopNodeDraftDismissBound = true;
     const dismissEmptyDraft = (event) => {
       const input = document.querySelector("[data-shell-node-draft]");
-      if (!state.focusNodeTitleId || !input || input.value.trim() || desktopReminderControl(event.target)
+      if (!state.focusNodeTitleId || !input || input.composingFlowText || input.value.trim() || desktopReminderControl(event.target)
         || event.target.closest?.("[data-shell-node-draft]")) return;
+      const scroll = event.type === "contextmenu"
+        ? event.target.closest?.('[data-context="node"]')?.closest(".flow-scroll") : null;
+      const previousTop = scroll && input.closest(".flow-scroll") === scroll ? scroll.scrollTop : null;
       // Keep the clicked control mounted so its action and focus still work.
       shellCancelNodeDraft({ renderView: false });
+      if (previousTop !== null && scroll.scrollTop < previousTop) nodeContextMenuDraftScroll.set(event, scroll);
     };
     document.addEventListener("click", dismissEmptyDraft, true);
     document.addEventListener("contextmenu", dismissEmptyDraft, true);
     window.addEventListener("blur", () => {
       const input = document.querySelector("[data-shell-node-draft]");
-      if (input && !input.value.trim()) shellCancelNodeDraft({ renderView: false });
+      if (input && !input.composingFlowText && !input.value.trim()) shellCancelNodeDraft({ renderView: false });
     });
   }
   document.querySelectorAll("[data-shell-node-draft]").forEach((input) => {
     if (!bindRenderElement(input, "shell-node-draft")) return;
     const taskId = shellActiveTask()?.id;
     const nodeId = state.focusNodeTitleId;
+    shellBindFlowComposition(input);
     input.addEventListener("input", () => {
       const task = state.tasks.find(item => item.id === taskId);
       const node = task && findNode(task.nodes, nodeId);
       if (node && state.focusNodeTitleId === nodeId) node.title = input.value;
     });
-    input.addEventListener("keydown", (event) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Enter") {
+    input.addEventListener("keydown", event => {
+      if (input.composingFlowText || event.isComposing || event.keyCode === 229) return;
+      if (input.dataset.committing) {
+        if (event.key === "Enter" && !event.shiftKey) event.preventDefault();
+        return;
+      }
+      if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
         event.stopImmediatePropagation();
         if (!input.value.trim()) { shellCancelNodeDraft({ restoreFocus: true }); return; }
-        void shellPersistInput(input,null,()=>shellCommitNodeDraft(taskId,nodeId));
+        const keepAdding = !event.ctrlKey && !event.metaKey;
+        void shellPersistInput(input, null, () => shellCommitNodeDraft(taskId, nodeId, { keepAdding }));
+      } else if (event.key === "Tab") {
+        const task = state.tasks.find(item => item.id === taskId);
+        const { parent, siblings, index } = shellNodeSiblings(task, nodeId);
+        const target = event.shiftKey ? parent : siblings[index - 1];
+        if (!target) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!moveFlowNode(taskId, nodeId, target.id, event.shiftKey ? "after" : "inside")) return;
+        const { selectionStart, selectionEnd, selectionDirection } = input;
+        render();
+        const editor = document.querySelector("[data-shell-node-draft]");
+        editor?.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
       } else if (event.key === "Escape" || (event.key === "Backspace" && !input.value)) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -4335,7 +4517,7 @@ function shellBindNodeDraft() {
     });
     input.addEventListener("blur", () => {
       window.setTimeout(() => {
-        if (desktopReminderGuardOpen() || !input.isConnected || input.dataset.committing || document.activeElement === input) return;
+        if (desktopReminderGuardOpen() || input.composingFlowText || !input.isConnected || input.dataset.committing || document.activeElement === input) return;
         if (state.focusNodeTitleId !== nodeId || shellActiveTask()?.id !== taskId) return;
         if (!input.value.trim()) { shellCancelNodeDraft({ renderView: false }); return; }
         void shellPersistInput(input,null,()=>shellCommitNodeDraft(taskId,nodeId));
@@ -4344,7 +4526,7 @@ function shellBindNodeDraft() {
   });
 }
 
-function shellCommitNodeDraft(taskId = shellActiveTask()?.id, nodeId = state.focusNodeTitleId) {
+function shellCommitNodeDraft(taskId = shellActiveTask()?.id, nodeId = state.focusNodeTitleId, { keepAdding = false } = {}) {
   const task = shellActiveTask();
   if (task?.id !== taskId || state.focusNodeTitleId !== nodeId) return;
   const node = shellNodeList(task).find((item) => item.id === nodeId);
@@ -4356,10 +4538,11 @@ function shellCommitNodeDraft(taskId = shellActiveTask()?.id, nodeId = state.foc
   state.focusNodeTitleId = "";
   shellReviewOnly = false;
   const restoreFocus = document.activeElement?.matches("[data-shell-node-draft]");
-  if (restoreFocus) shellSelectFlowNode(nodeId);
+  if (keepAdding && restoreFocus) addSiblingNode(taskId, nodeId);
+  else if (restoreFocus) shellSelectFlowNode(nodeId);
   save();
   render();
-  if (restoreFocus) shellFocusFlowNode(nodeId);
+  if (!keepAdding && restoreFocus) shellFocusFlowNode(nodeId);
 }
 
 function shellCancelNodeDraft({ renderView = true, restoreFocus = false, previousOnly = false } = {}) {
@@ -4763,7 +4946,6 @@ function shellBindOverlay() {
   shellBindOverlayDelegation();
   shellBindOverlayDismissal();
   shellBindNodeDraft();
-  shellBindInlineNodeTitles();
   shellBindNodeConclusions();
   shellBindBriefDrafts();
   shellBindNodeRecord();

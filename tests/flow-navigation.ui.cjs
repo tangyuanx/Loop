@@ -30,7 +30,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
   };
   const go=async id=>{
     await title(id).click();
-    await p.waitForFunction(id=>document.querySelector('[data-flow-breadcrumb]')?.dataset.currentNode===id,id);
+    await p.waitForFunction(id=>state.selectedNodeId===id,id);
   };
   const shot=async name=>{if(process.env.LOOP_REVIEW_OUTPUT){await fs.mkdir(process.env.LOOP_REVIEW_OUTPUT,{recursive:true});await p.screenshot({path:path.join(process.env.LOOP_REVIEW_OUTPUT,name+'.png')});}};
   try{
@@ -43,11 +43,10 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     const optionsButton=p.locator('[data-action="open-flow-options"]');
     const progress=p.locator('.pane-tab[data-pane="flow"] .pane-count');
     const tools=p.locator('.flow-toolbar .flow-tools');
-    assert.equal(await nav.isVisible(),true);
+    assert.equal(await nav.isVisible(),false);
     assert.equal(await progress.isVisible(),true);
-    assert.match(await nav.innerText(),/全部节点.*2\/1023 完成/s);
-    assert.match(await nav.innerText(),/1 待确认/);
-    assert.deepEqual(await tools.locator('button').evaluateAll(buttons=>buttons.map(button=>button.dataset.action)),['open-flow-locator','open-flow-options','set-all-nodes-collapsed','set-all-nodes-collapsed','add-root-node']);
+    assert.equal(await progress.innerText(),'2/1023');
+    assert.deepEqual(await tools.locator(':scope > button').evaluateAll(buttons=>buttons.map(button=>button.dataset.action)),['open-flow-options','open-flow-locator','set-all-nodes-collapsed','add-root-node']);
     assert.equal(await p.locator('.flow-line-number').count(),0);
     const checkPinned=async()=>{
       const geometry=await p.evaluate(()=>{
@@ -59,14 +58,15 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
       assert.equal(geometry.position,'sticky');
       assert.ok(geometry.top>=geometry.bottom-0.5 && Math.abs(geometry.top-geometry.scrollTop)<1,JSON.stringify(geometry));
     };
-    await checkPinned();
     const original=await p.evaluate(()=>structuredClone(shellActiveTask().nodes));
-    await bar.getByRole('button',{name:'定位待确认'}).click();
+    await p.locator('[data-action="open-flow-locator"]').click();
+    await p.locator('#flow-locator-query').fill('待确认');
+    await p.locator('#flow-locator-query').press('Enter');
     await p.waitForFunction(()=>state.selectedNodeId==='review-child');
     assert.equal(await row('review-child').evaluate(el=>el.classList.contains('jump-flash')),true);
     await checkPinned();
     await bar.getByRole('button',{name:'全部',exact:true}).click();
-    assert.match(await nav.innerText(),/全部节点/);
+    assert.equal(await nav.isVisible(),false);
 
     const conclusion=row('long').locator('.node-conclusion-preview');
     assert.equal(await conclusion.innerText(),long);
@@ -111,7 +111,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await editor.fill(long+'\n未提交的草稿');
     await p.evaluate(()=>{globalThis.__flowEditor=document.querySelector('[data-shell-node-conclusion]');globalThis.__flowTree=document.querySelector('.flow-tree');document.querySelector('.flow-scroll').scrollTop=2500;});
     await settle();
-    await checkPinned();
+    assert.equal(await nav.isVisible(),false);
     assert.equal(await p.evaluate(()=>document.querySelector('.flow-tree')===__flowTree&&document.querySelector('[data-shell-node-conclusion]')===__flowEditor),true);
     assert.equal(await editor.inputValue(),long+'\n未提交的草稿');
     await editor.press('Escape'); await editor.waitFor({state:'detached'});
@@ -123,7 +123,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await p.evaluate(()=>{globalThis.__selectionTree=document.querySelector('.flow-tree');globalThis.__selectionTop=document.querySelector('.flow-scroll').scrollTop;});
     await title('bulk-401').evaluate(el=>el.click());
     assert.ok(await p.evaluate(()=>document.querySelector('.flow-tree')===__selectionTree&&document.querySelector('.flow-scroll').scrollTop===__selectionTop));
-    assert.equal(await nav.getAttribute('data-current-node'),'bulk-401');
+    assert.equal(await p.evaluate(() => state.selectedNodeId),'bulk-401');
 
     await title('b-child').dblclick();
     const rename=p.locator('[data-shell-node-rename]');await rename.fill('改名后的子节点');await rename.press('Enter');await rename.waitFor({state:'detached'});
@@ -142,7 +142,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await draft.fill('键盘新建的下级');
     await draft.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
     assert.equal(await draft.count(), 1);
-    await draft.press('Shift+Enter'); await draft.waitFor({ state: 'detached' });
+    await draft.press('ControlOrMeta+Enter'); await draft.waitFor({ state: 'detached' });
     assert.equal(await p.evaluate(() => shellNodeList(shellActiveTask()).length), nodeCount);
     assert.equal(await p.evaluate(id => findNode(shellActiveTask().nodes, id).parentId, created), 'branch-b');
     assert.equal(await title(created).getAttribute('aria-pressed'), 'true');
@@ -180,15 +180,15 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await p.evaluate(id => { shellActiveTask().nodes = removeNode(shellActiveTask().nodes, id); render(); }, created);
 
     // Hidden completed ancestors are navigable without deleting their history.
-    await (await openFlowOptions(p)).getByRole('button',{name:'隐藏已完成'}).click();await go('unfinished-child');
-    assert.equal(await p.getByRole('button',{name:/处理流选项.*隐藏已完成/}).getAttribute('data-filter-active'),'');
+    await (await openFlowOptions(p)).getByRole('button',{name:'待处理'}).click();await go('unfinished-child');
+    assert.equal(await p.getByRole('button',{name:/处理流视图.*待处理/}).isVisible(),true);
     assert.match(await nav.innerText(),/done-parent/);
     await nav.locator('[data-flow-nav-id="done-parent"]').click();await settle();
     await row('done-parent').waitFor();
     assert.equal(await p.evaluate(()=>findNode(shellActiveTask().nodes,'done-parent').status),'done');
 
-    await (await openFlowOptions(p)).getByRole('button',{name:'隐藏已完成'}).click();
-    await (await openFlowOptions(p)).getByRole('button',{name:/^仅看待确认/}).click();
+    await p.locator('[data-action="exit-flow-reveal"]').click();
+    await (await openFlowOptions(p)).getByRole('button',{name:'仅待确认'}).click();
     // Keep review content above and below the target so the path is visible and can reach the reading line.
     await p.evaluate(()=>{
       const nodes=shellActiveTask().nodes;
@@ -200,15 +200,15 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await go('review-child');
     await nav.locator('[data-flow-nav-id="review-parent"]').click();
     await p.waitForFunction(()=>document.activeElement?.dataset.nodeId==='review-parent');
-    const reviewFilter=(await openFlowOptions(p)).getByRole('button',{name:/^仅看待确认/});
+    const reviewFilter=(await openFlowOptions(p)).getByRole('button',{name:'仅待确认'});
     assert.equal(await reviewFilter.getAttribute('aria-pressed'),'true','showing a completed ancestor preserves an unrelated review filter');
-    await reviewFilter.click();
-    assert.equal(await p.getByRole('button',{name:'处理流选项',exact:true}).getAttribute('data-filter-active'),null);
+    await p.getByRole('dialog',{name:'处理流视图'}).getByRole('button',{name:'全部',exact:true}).click();
+    assert.equal(await p.getByRole('button',{name:'处理流视图 · 全部',exact:true}).isVisible(),true);
     const statusAction=(await openFlowOptions(p)).getByRole('button',{name:'节点状态记录'});
     await statusAction.focus();
     await p.keyboard.press('Enter');
     await p.getByRole('dialog',{name:'节点状态记录'}).waitFor();
-    assert.equal(await p.getByRole('dialog',{name:'处理流选项'}).count(),0);
+    assert.equal(await p.getByRole('dialog',{name:'处理流视图'}).count(),0);
     assert.ok(await p.locator('.flow-status-history .task-history-item').count()>1000);
     assert.match(await p.locator('.flow-status-history').innerText(),/已完成/);
     await p.keyboard.press('Escape');await p.waitForFunction(()=>!shellOverlayIsOpen());
@@ -253,10 +253,9 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     const firstDraft=p.locator('[data-shell-node-draft]');
     assert.equal(await bar.count(),0,'an unsaved first node leaves the path bar hidden');
     await firstDraft.fill('新的起点');
-    await firstDraft.press('Enter');
-    await bar.waitFor();
-    await nav.getByRole('button',{name:/新的起点/}).waitFor();
-    assert.ok(await nav.getAttribute('data-current-node'));
+    await firstDraft.press('ControlOrMeta+Enter');
+    await p.getByRole('button',{name:'新的起点',exact:true}).waitFor();
+    assert.equal(await bar.isVisible(),false);
     assert.deepEqual(errors,[]);
     console.log('PASS flow navigation: full conclusions; scroll paths/keyboard/overflow; live edits/tree changes; filtered ancestors; state records; draft and viewport continuity; 16 levels/1000 nodes; light/dark/minimum width/large type.');
   }catch(error){await shot('failure');throw error;}finally{await h.close();}

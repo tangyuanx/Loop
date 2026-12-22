@@ -50,13 +50,15 @@ async function verifySelection(page, dpr, theme) {
 
   for (const selector of selectionLabels) await page.locator(selector).waitFor();
   const styles = await page.evaluate(async (selectionLabels) => {
-    const rows = Array.from(document.querySelectorAll('.navigation .nav-button.active, .task-item.selected, .flow-row.selected'));
-    await Promise.all(rows.flatMap(row => row.getAnimations().map(animation => animation.finished)));
-    const marker = getComputedStyle(document.querySelector('.flow-row.selected'), '::before');
+    const flowRow = document.querySelector('.flow-row.selected');
+    const paintedSurfaces = Array.from(document.querySelectorAll(
+      '.navigation .nav-button.active, .task-item.selected, .flow-row.selected > .flow-node-main'));
+    await Promise.all(paintedSurfaces.flatMap(surface => surface.getAnimations().map(animation => animation.finished)));
     const labels = [...selectionLabels, '.nav-section-heading'];
     return {
-      fills: rows.map(row => getComputedStyle(row).backgroundColor),
-      marker: { display: marker.display, width: parseFloat(marker.width), left: marker.left },
+      fills: paintedSurfaces.map(surface => getComputedStyle(surface).backgroundColor),
+      flowRowFill: getComputedStyle(flowRow).backgroundColor,
+      flowMarker: getComputedStyle(flowRow, '::before').content,
       dpr: devicePixelRatio,
       density: document.documentElement.dataset.density,
       labels: labels.map(selector => {
@@ -68,10 +70,8 @@ async function verifySelection(page, dpr, theme) {
   assert.equal(styles.dpr, dpr);
   assert.equal(styles.density, 'standard');
   for (const fill of styles.fills) assert.notEqual(fill, 'rgba(0, 0, 0, 0)');
-  assert.equal(styles.marker.display, 'block');
-  assert.equal(styles.marker.left, '0px');
-  // Blink reports layout widths in 1/64 CSS-pixel increments.
-  assert.ok(Math.abs(styles.marker.width - Math.round(3 * dpr) / dpr) <= 1 / 64, `${dpr}x: ${JSON.stringify(styles.marker)}`);
+  assert.equal(styles.flowRowFill, 'rgba(0, 0, 0, 0)', 'the selected node paints only its content surface');
+  assert.equal(styles.flowMarker, 'none', 'selection leaves the flow gutter clear');
   for (const label of styles.labels) {
     assert.match(label.font, /Loop Windows Latin.*Loop Windows CJK/);
     assert.ok(Number(label.weight) < 650, `${label.selector} stays in the regular Windows font range`);

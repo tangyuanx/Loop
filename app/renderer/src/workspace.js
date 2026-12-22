@@ -19,6 +19,8 @@ const SHELL_PRIORITY_FILTER_LABELS = { all: "全部优先级", high: "高优先"
 const SHELL_DEADLINE_SCOPE_LABELS = { all: "全部截止", today: "今天截止", week: "本周截止", overdue: "逾期" };
 let shellNodeRenameDraft = null;
 let shellConclusionDraft = null;
+const shellConclusionDrafts = new Map();
+const shellTitleDrafts = new Map();
 let shellFlowSelectionOnly = false;
 let shellLocatingFlowNode = false;
 const shellExpandedConclusions = new Set();
@@ -32,11 +34,19 @@ try { shellHideCompletedNodes = localStorage.getItem(SHELL_HIDE_COMPLETED_KEY) =
 
 let shellFlowReveal = null;
 let shellPendingFlow = null;
+let shellFlowTransition = null;
+let shellFlowParentReady = null;
+let shellFlowSearchTaskId = "";
+
+function shellFlowMode() {
+  return shellPendingFlow || shellHideCompletedNodes ? "pending" : shellReviewOnly ? "review" : "all";
+}
 
 function shellFlowNodeVisible(node) {
-  if (shellFlowReveal?.path.has(node.id) || node.id === state.focusNodeTitleId) return true;
-  if (shellPendingFlow) return node.status !== "done";
-  return (!shellHideCompletedNodes || node.status !== "done") && (!shellReviewOnly || shellFlowHasReview(node));
+  if (shellFlowReveal?.path.has(node.id) || node.id === state.focusNodeTitleId
+    || (shellFlowTransition?.taskId === node.taskId && shellFlowTransition.nodeId === node.id)) return true;
+  if (shellFlowMode() === "pending") return node.status !== "done";
+  return !shellReviewOnly || shellFlowHasReview(node);
 }
 
 function shellFlowHasReview(node) {
@@ -232,7 +242,7 @@ function shellFormatNodePath(path) {
 
 function renderShellNodeDraft(task, depth = 0) {
   const parentId = state.focusNodeTitleId ? shellParentIdOf(task, state.focusNodeTitleId) : null;
-  return `<li class="flow-item node-draft" style="${shellFlowIndentStyle(depth)}"><div class="flow-row adding"><div class="flow-node-main"><span class="node-gutter-zone"></span><span class="collapse empty" aria-hidden="true"></span><span class="node-status-slot"><span class="node-status todo" role="img" aria-label="未完成">${briefFieldIcon('circle')}</span></span><textarea class="node-title-input" id="node-title-draft" rows="1" aria-label="${parentId ? "子节点标题" : "节点标题"}" placeholder="输入节点标题" maxlength="160" autocomplete="off" data-shell-node-draft="1" data-node-id="${escAttr(state.focusNodeTitleId)}">${esc(shellNodeTitle(task,state.focusNodeTitleId))}</textarea></div></div></li>`;
+  return `<li class="flow-item node-draft" style="${shellFlowIndentStyle(depth)}"><div class="flow-row adding"><div class="flow-node-main"><span class="collapse empty" aria-hidden="true"></span><span class="node-status-slot"><span class="node-status todo" role="img" aria-label="未完成"><span class="st-dot"></span></span></span><span class="flow-title-edit"><textarea class="node-title-input" id="node-title-draft" rows="1" aria-label="${parentId ? "子节点标题" : "节点标题"}" placeholder="写下这一步…" maxlength="160" autocomplete="off" data-shell-node-draft="1" data-node-id="${escAttr(state.focusNodeTitleId)}">${esc(shellNodeTitle(task, state.focusNodeTitleId))}</textarea></span></div></div></li>`;
 }
 
 function shellNodeTitle(task, nodeId) {
@@ -289,13 +299,16 @@ function renderShellNodeConclusion(task, node) {
   const host = `data-conclusion-node="${escAttr(node.id)}"`;
   const draft = shellConclusionDraft;
   if (draft?.taskId === task.id && draft.nodeId === node.id) {
-    return `<div class="flow-conclusion editing" ${host}><textarea class="node-conclusion-editor" data-shell-node-conclusion ${attrs} rows="1" placeholder="写下结论…" aria-label="节点结论：${escAttr(node.title)}">${esc(draft.value)}</textarea></div>`;
+    return `<div class="flow-conclusion editing" ${host}><pre class="flow-source-preview" aria-hidden="true" hidden></pre><textarea class="node-conclusion-editor" data-shell-node-conclusion ${attrs} rows="1" placeholder="写结论…" aria-label="节点结论：${escAttr(node.title)}">
+${esc(draft.value)}</textarea></div>`;
   }
   const value = shellNodeConclusionValue(node);
-  if (!value.trim()) return `<div class="flow-conclusion is-empty" ${host}></div>`;
+  if (!value.trim()) return node.id === state.selectedNodeId
+    ? `<button class="flow-conclusion is-placeholder" ${host} type="button" data-action="edit-node-conclusion" ${attrs}>写结论…</button>`
+    : `<div class="flow-conclusion is-empty" ${host}></div>`;
   const done = node.status === "done";
   if (done && !shellExpandedConclusions.has(shellConclusionKey(task.id, node.id))) {
-    return `<button class="flow-conclusion nnote-fold" ${host} type="button" data-action="toggle-done-conclusion" ${attrs} aria-expanded="false" title="点击展开完整结论"><span class="nf-lbl">结论</span><span class="nf-txt">${esc(noteSummary(value))}</span><span class="nf-act">展开</span></button>`;
+    return `<button class="flow-conclusion nnote-fold" ${host} type="button" data-action="toggle-done-conclusion" ${attrs} aria-expanded="false" title="点击展开完整结论"><span class="nf-txt">${esc(noteSummary(value))}</span></button>`;
   }
   const rendered = typeof renderMarkdown === "function" ? renderMarkdown(value, { editableTableCells: true }) : esc(value);
   return `<div class="flow-conclusion" ${host}>
@@ -306,13 +319,24 @@ function renderShellNodeConclusion(task, node) {
 
 function shellSyncConclusionLayout() {
   const editor = document.querySelector("[data-shell-node-conclusion]");
-  if (editor) {
-    editor.style.overflowY = "hidden";
-    editor.style.height = "auto";
-    const height = editor.value ? editor.scrollHeight : parseFloat(getComputedStyle(editor).lineHeight) || 22;
-    const style = getComputedStyle(editor);
-    editor.style.height = `${Math.max(22, Math.ceil(height + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth)))}px`;
+  if (!editor) return;
+  const host = editor.parentElement;
+  const preview = host.querySelector(".flow-source-preview");
+  const lines = editor.value.split("\n");
+  const separator = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+  const fence = /^\s{0,3}(?:```|~~~)/;
+  const structured = lines.some(line => separator.test(line) || fence.test(line));
+  const highlight = structured && !editor.composingFlowText;
+  host.classList.toggle("is-mono", structured);
+  host.classList.toggle("has-source-preview", highlight);
+  preview.hidden = !highlight;
+  if (highlight && preview.source !== editor.value) {
+    preview.source = editor.value;
+    preview.innerHTML = lines.map(line => separator.test(line) || fence.test(line)
+      ? `<span>${esc(line)}</span>` : esc(line).replace(/\|/g, "<span>|</span>")).join("\n") + "\u200b";
   }
+  editor.style.height = "auto";
+  editor.style.height = `${editor.scrollHeight}px`;
 }
 
 function renderShellFlowNode(task, node, depth = 0, path = "") {
@@ -336,9 +360,9 @@ function renderShellFlowNode(task, node, depth = 0, path = "") {
   const statusClass = customState ? `${node.status} custom-status` : node.status;
   const statusStyle = customState ? ` style="--node-custom-color:${escAttr(customState.color)}"` : "";
   const statusTag = node.status === "review"
-    ? '<span class="node-status-tag is-review" aria-hidden="true">待确认</span>'
+    ? `<button class="node-status-tag is-review" type="button" data-action="open-node-status" data-node-id="${escAttr(node.id)}" aria-haspopup="menu">待确认</button>`
     : customState
-      ? `<span class="node-status-tag is-custom" style="--node-custom-color:${escAttr(customState.color)}" aria-hidden="true">${esc(customState.name)}</span>`
+      ? `<button class="node-status-tag is-custom" type="button" data-action="open-node-status" data-node-id="${escAttr(node.id)}" style="--node-custom-color:${escAttr(customState.color)}" aria-haspopup="menu">${esc(customState.name)}</button>`
       : "";
   const collapsedSummary = displayCollapsed && hasChildren
     ? (() => {
@@ -350,7 +374,7 @@ function renderShellFlowNode(task, node, depth = 0, path = "") {
     : "";
   const gutterText = shellFormatNodePath(path);
   const gutterCompact = gutterText !== path;
-  const body = `<div class="flow-row ${statusClass} ${hasChildren ? "is-parent" : ""} ${selected ? "selected" : ""} ${shellExpandedTitles.has(key) ? "expanded-title" : ""}" data-context="node" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" data-flow-drag-source data-flow-drag-target>
+  const body = `<div class="flow-row ${statusClass} ${hasChildren ? "is-parent" : ""} ${selected ? "selected" : ""} ${shellFlowTransition?.taskId === task.id && shellFlowTransition.nodeId === node.id ? "is-completing" : ""} ${shellExpandedTitles.has(key) ? "expanded-title" : ""}" data-context="node" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" data-flow-drag-source data-flow-drag-target>
     <div class="flow-node-main">
       <span class="node-gutter-zone" title="拖动调整节点位置（层级 ${escAttr(path)}）" aria-hidden="true">
         <span class="node-gutter${gutterCompact ? " is-compact" : ""}">${esc(gutterText)}</span>
@@ -360,7 +384,7 @@ function renderShellFlowNode(task, node, depth = 0, path = "") {
         ? `<button class="collapse${displayCollapsed ? " is-folded" : ""}" type="button" data-action="toggle-node-collapse" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" aria-label="${displayCollapsed ? "展开" : "收起"} ${escAttr(node.title)}" aria-expanded="${!displayCollapsed}">${shellIcon("down")}</button>`
         : '<span class="collapse empty" aria-hidden="true"></span>'}
       <span class="node-status-slot"><button class="node-status ${statusClass}"${statusStyle} type="button" data-action="cycle-node-status" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" title="${escAttr(shellNodeStatusLabel(node.status))} · 点击切换为${escAttr(shellNodeStatusLabel(LoopWorkspaceSession.quickNodeStatus(node.status)))}" aria-label="${escAttr(shellNodeStatusButtonLabel(node))}"><span class="st-dot" aria-hidden="true">${node.status === "done" ? shellIcon("check") : ""}</span></button></span>
-      ${renderShellNodeTitle(task, node, selected)}
+      <span class="flow-title-column">${renderShellNodeTitle(task, node, selected)}</span>
       ${collapsedSummary}${statusTag}
       ${task.nextActionNodeId === node.id && node.status !== "done" ? '<span class="node-next-action">下一步</span>' : ""}
       <div class="flow-row-actions">
@@ -404,16 +428,8 @@ function shellFlowPathbarContent(task) {
   const focused = shellPendingFlow || shellFlowReveal?.outside ? "" : state.flowFocusBranchNodeId;
   const selected = state.selectedNodeId || focused;
   const trail = shellNumberedNodePath(task, selected);
-  if (!trail.length) {
-    const nodes = shellNodeList(task);
-    const done = nodes.filter(node => node.status === "done").length;
-    const review = nodes.filter(node => node.status === "review").length;
-    return {
-      current: "",
-      crumbs: `<span>全部节点</span><span aria-hidden="true">·</span><span class="fp-num">${done}/${nodes.length} 完成</span>
-        ${review ? `<span aria-hidden="true">·</span><span class="fp-review">${review} 待确认</span>` : ""}`,
-      actions: review && !scopeLocked ? '<button class="fp-act" type="button" data-flow-path-action="review">定位待确认</button>' : "",
-    };
+  if (!trail.length || (trail.length === 1 && !focused)) {
+    return { current: "", crumbs: "", actions: "" };
   }
   const shown = trail.length > 3 ? [trail[0], null, ...trail.slice(-2)] : trail;
   const last = trail.at(-1);
@@ -435,7 +451,7 @@ function shellFlowPathbarContent(task) {
 
 function renderShellFlowPathbar(task) {
   const { current, crumbs, actions } = shellFlowPathbarContent(task);
-  return `<div id="flowPathbar" class="flow-pathbar">
+  return `<div id="flowPathbar" class="flow-pathbar" ${current ? "" : "hidden"}>
     <nav class="flow-breadcrumb fp-crumbs" aria-label="当前节点层级" data-flow-breadcrumb data-current-node="${escAttr(current)}">${crumbs}</nav>
     <div class="fp-acts">${actions}</div>
   </div>`;
@@ -444,54 +460,59 @@ function renderShellFlowPathbar(task) {
 function renderShellFlow(task) {
   const list = shellNodeList(task);
   const scopeLocked = Boolean(shellPendingFlow || shellFlowReveal?.returnView);
-  const filters = shellPendingFlow ? [] : [shellReviewOnly && "仅待确认", shellHideCompletedNodes && "隐藏已完成"].filter(Boolean);
-  const optionsLabel = filters.length ? `处理流选项（${filters.join("、")}）` : "处理流选项";
+  const mode = shellFlowMode();
+  const modeName = { all: "全部", pending: "待处理", review: "仅待确认" }[mode];
   // The first draft is a temporary node. Keep the empty entry mounted beneath
   // it so cancelling a blank draft in place can reveal the same entry again.
   const empty = !list.length || (list.length === 1 && list[0].id === state.focusNodeTitleId);
   const branch = !shellPendingFlow && !shellFlowReveal?.outside && shellNumberedNodePath(task, state.flowFocusBranchNodeId).at(-1);
   const roots = branch ? [branch.node] : sort(task.nodes || []);
   const scoped = branch ? flatten(roots) : list;
-  const addButton = `<button class="add-node" type="button" data-action="add-root-node" data-task-id="${escAttr(task.id)}">${shellIcon("plus")}添加节点</button>`;
+  const addButton = `<button class="add-node" type="button" data-action="add-root-node" data-task-id="${escAttr(task.id)}">${shellIcon("plus")}<span>添加节点</span></button>`;
   const maxDepth = shellFlowDepth(roots);
   const branches = scoped.filter(node => shellFlowNodeVisible(node) && node.children?.some(shellFlowBranchVisible) && node.id !== state.focusNodeTitleId);
-  const countVisible = nodes => nodes.reduce((count, node) => {
-    const visible = shellFlowNodeVisible(node);
-    return count + Number(visible) + (!visible || !shellFlowCollapsed(node) ? countVisible(node.children || []) : 0);
-  }, 0);
-  const filterBar = !empty && filters.length ? `<div class="flow-filterbar">
-    <span class="flow-filter-tags">${filters.map(label => `<span class="flow-filter-tag${label === "仅待确认" ? " review" : ""}">${label === "隐藏已完成" ? "已隐藏完成" : label}</span>`).join("")}</span>
-    <span class="flow-filter-count">显示 ${countVisible(roots)}/${scoped.length}</span>
-    ${scopeLocked ? "" : '<button type="button" data-action="reset-flow-filters">清除筛选</button>'}
-  </div>` : "";
-  const flowContext = shellPendingFlow
-    ? `<div class="flow-filterbar flow-context"><span role="status">待处理 ${taskCompletionState(task).remaining.length} 项</span><button type="button" data-action="return-flow-completion">返回完成检查</button></div>`
-    : shellFlowReveal?.returnView
-      ? '<div class="flow-filterbar flow-context"><span role="status">临时查看搜索结果</span><button type="button" data-action="exit-flow-reveal">退出临时查看</button></div>' : "";
-  const toolbar = empty ? "" : `<div class="flow-toolbar">
+  const pendingCount = shellPendingFlow ? taskCompletionState(task).remaining.length : 0;
+  const parent = shellFlowParentReady?.taskId === task.id && findNode(task.nodes, shellFlowParentReady.nodeId);
+  const revealTarget = shellFlowReveal?.returnView && findNode(task.nodes, shellFlowReveal.nodeId);
+  const flowContext = [
+    revealTarget ? `<span role="status">临时查看 · ${esc(shellNodeStatusLabel(revealTarget.status))}</span><button type="button" data-action="exit-flow-reveal">返回原视图</button>` : "",
+    shellPendingFlow ? (pendingCount
+      ? `<span role="status">完成检查 · 剩 ${pendingCount} 项</span><button type="button" data-action="next-flow-pending">下一项</button><button type="button" data-action="return-flow-completion">返回完成检查</button>`
+      : `<span role="status">待处理已清零</span>${task.conclusion.trim() ? '<button type="button" data-action="finish-flow-task">完成任务</button>' : ""}<button type="button" data-action="return-flow-completion">查看完成检查</button>`) : "",
+    parent && parent.status !== "done" && !pendingCount && !revealTarget
+      ? `<span role="status">「${esc(parent.title)}」的子项已完成</span><button type="button" data-action="cycle-node-status" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(parent.id)}">完成父节点</button><button type="button" data-action="dismiss-flow-parent" aria-label="忽略提示">${shellIcon("close")}</button>` : "",
+  ].filter(Boolean).join("");
+  const searchOpen = shellFlowSearchTaskId === task.id;
+  const canFold = branches.length && !scopeLocked && mode !== "review";
+  const expand = branches.some(node => node.collapsed);
+  const foldLabel = expand ? "展开全部" : "折叠全部";
+  const toolbar = `<div class="flow-toolbar">
       <div class="flow-tools">
-        <button class="icon-button" type="button" data-action="open-flow-locator" aria-label="定位处理流节点" title="定位节点" aria-haspopup="dialog">${shellIcon("search")}</button>
-        <button class="icon-button flow-options-trigger" type="button" data-action="open-flow-options" aria-haspopup="dialog" aria-expanded="false" aria-label="${escAttr(optionsLabel)}" title="${escAttr(optionsLabel)}" ${filters.length ? 'data-filter-active' : ''} ${scopeLocked ? "disabled" : ""}>${shellIcon("filter")}</button>
-        <button class="icon-button" type="button" data-action="set-all-nodes-collapsed" data-value="false" aria-label="展开全部" title="展开全部" ${branches.some(node => node.collapsed) && !scopeLocked && !shellReviewOnly ? "" : "disabled"}>${shellIcon("expandBranches")}</button>
-        <button class="icon-button" type="button" data-action="set-all-nodes-collapsed" data-value="true" aria-label="折叠全部" title="折叠全部" ${branches.some(node => !node.collapsed) && !scopeLocked && !shellReviewOnly ? "" : "disabled"}>${shellIcon("collapseBranches")}</button>
-        <button class="icon-button flow-toolbar-add" type="button" data-action="add-root-node" data-task-id="${escAttr(task.id)}" aria-label="新增节点" title="新增节点">${shellIcon("plus")}<span>节点</span></button>
+        <button class="icon-button flow-options-trigger" type="button" data-action="open-flow-options" aria-haspopup="dialog" aria-expanded="false" aria-label="处理流视图 · ${modeName}" ${scopeLocked ? "disabled" : ""}><span>${modeName}</span>${shellIcon("down")}</button>
+        <button class="icon-button" type="button" data-action="open-flow-locator" aria-label="定位处理流节点" title="定位节点">${shellIcon("search")}</button>
+        <div class="flow-search" role="search" ${searchOpen ? "" : "hidden"}>
+          <label for="flow-locator-query">${shellIcon("search")}<input id="flow-locator-query" type="search" aria-label="搜索当前任务的节点与记录" placeholder="搜索节点和结论" autocomplete="off" value="${escAttr(searchOpen ? shellLocatorQuery : "")}"></label>
+          <button class="icon-button" type="button" data-action="close-flow-locator" aria-label="关闭搜索">${shellIcon("close")}</button>
+          <div class="flow-locator-results" aria-live="polite"></div>
+        </div>
+        ${branches.length ? `<button class="icon-button" type="button" data-action="set-all-nodes-collapsed" data-value="${!expand}" aria-label="${foldLabel}" title="${foldLabel}" ${canFold ? "" : "disabled"}>${shellIcon(expand ? "expandBranches" : "collapseBranches")}</button>` : ""}
+        <button class="icon-button flow-toolbar-add" type="button" data-action="add-root-node" data-task-id="${escAttr(task.id)}" aria-label="新增节点" title="新增节点">${shellIcon("plus")}</button>
       </div>
     </div>`;
   const content = `<section class="flow-pane${empty ? " flow-empty" : ""}" aria-label="层级处理流">
     <div class="flow-scroll" data-context="flow-root" data-task-id="${escAttr(task.id)}" data-processing-flow-scroll data-processing-flow-view="${escAttr(processingFlowViewKey(task))}">
       ${empty ? "" : renderShellFlowPathbar(task)}
       <div class="flow-outline${maxDepth === 0 ? " flow-flat" : ""}" style="--flow-depth:${maxDepth};${shellFlowIndentStyle(maxDepth)};--flow-title-track:${state.flowWidths.title}fr;--flow-note-track:${state.flowWidths.note}fr">
-      ${flowContext}
-      ${filterBar}
       <ol class="flow-tree">
         ${roots.map((node, idx) => renderShellFlowNode(task, node, 0, branch?.number || String(idx + 1))).join("")}
       </ol>
       ${!empty && !shellPendingFlow && shellReviewOnly && !scoped.some(node => node.status === "review") ? '<p class="flow-filter-empty" role="status">没有待确认的节点</p>' : ""}
       ${empty ? `<div class="flow-start">${addButton}</div>` : ""}
-      ${!shellPendingFlow && !shellReviewOnly && shellHideCompletedNodes && scoped.length && scoped.every((node) => !shellFlowNodeVisible(node)) ? '<p class="flow-filter-empty" role="status">所有节点均已完成，已隐藏</p>' : ""}
+      ${!shellPendingFlow && !shellReviewOnly && shellHideCompletedNodes && scoped.length && scoped.every((node) => !shellFlowNodeVisible(node)) ? '<p class="flow-filter-empty" role="status">没有待处理节点</p>' : ""}
       ${empty ? "" : addButton}
       </div>
     </div>
+    ${flowContext ? `<div class="flow-float-dock"><div class="flow-context">${flowContext}</div></div>` : ""}
     </section>`;
   return { toolbar, content };
 }
@@ -646,7 +667,8 @@ function shellBeforeRender() {
   const task = shellActiveTask();
   const visibleNodeId = state.selectedNodeId || state.focusNodeTitleId;
   if (shellFlowReveal && (shellFlowReveal.taskId !== task?.id || state.taskPane !== "flow")) shellFlowReveal = null;
-  if (shellPendingFlow && (shellPendingFlow.taskId !== task?.id || state.taskPane !== "flow" || shellIsWide())) {
+  if (shellFlowSearchTaskId && (shellFlowSearchTaskId !== task?.id || state.taskPane !== "flow")) shellCloseFlowLocator(false);
+  if (shellPendingFlow && (shellPendingFlow.taskId !== task?.id || state.taskPane !== "flow" || shellIsWide() || (task.status === "done" && !pendingTaskCompletions.has(task.id)))) {
     shellPendingFlow = null;
   }
   if (!shellFlowReveal && !shellPendingFlow && state.flowFocusBranchNodeId && (task?.id !== shellLastFlowTaskId || !task
@@ -668,7 +690,7 @@ function shellBeforeRender() {
   if (shellConclusionDraft) {
     const draftNode = task?.id === shellConclusionDraft.taskId && findNode(task.nodes, shellConclusionDraft.nodeId);
     if (!draftNode || state.taskPane !== "flow" || draftNode.id !== state.selectedNodeId || !shellFlowNodeVisible(draftNode)) {
-      shellFinishNodeConclusionEdit(true);
+      shellSuspendNodeConclusionEdit();
     } else {
       shellConclusionDraft.rendering = true;
       const editor = shellConclusionDraft.editor;
@@ -682,9 +704,13 @@ function shellBeforeRender() {
     state.nodeDetailFullscreen = false;
   }
   if (shellNodeRenameDraft && (shellNodeRenameDraft.taskId !== task?.id || state.taskPane !== "flow")) {
-    shellFinishNodeTitleEdit(true);
+    shellSuspendNodeTitleEdit();
   }
-  if (shellNodeRenameDraft) shellNodeRenameDraft.rendering = true;
+  if (shellNodeRenameDraft) {
+    const draft = shellNodeRenameDraft;
+    draft.rendering = true;
+    draft.hadFocus = draft.editor && document.activeElement === draft.editor;
+  }
   const changed = task?.id !== shellLastFlowTaskId || state.selectedNodeId !== shellLastFlowNodeId;
   if (task && state.selectedNodeId && !shellFlowReveal && !shellPendingFlow && !shellRestoringFlowView && (changed || shellLocatingFlowNode)) {
     shellNodePath(task, state.selectedNodeId).slice(0, -1).forEach((node) => { node.collapsed = false; });
@@ -765,7 +791,7 @@ function shellAfterRender() {
     const draft = shellConclusionDraft;
     const fresh = document.querySelector("[data-shell-node-conclusion]");
     if (fresh && draft.editor && fresh !== draft.editor) fresh.replaceWith(draft.editor);
-    if (!fresh) shellFinishNodeConclusionEdit(true);
+    if (!fresh) shellSuspendNodeConclusionEdit();
     else {
       if (draft.cursor) {
         draft.editor.focus({ preventScroll: true });
@@ -775,6 +801,7 @@ function shellAfterRender() {
       draft.rendering = false;
     }
   }
+  shellBindInlineNodeTitles();
   shellBindFlowConclusionTables();
   shellSyncConclusionLayout();
   const outline = document.querySelector(".flow-outline");
@@ -823,7 +850,11 @@ function shellAfterRender() {
   }
   shellLastFlowTaskId = task?.id || null;
   shellLastFlowNodeId = state.selectedNodeId;
-  if (shellNodeRenameDraft) shellNodeRenameDraft.rendering = false;
+  if (shellNodeRenameDraft) {
+    const draft = shellNodeRenameDraft;
+    if (draft.hadFocus && document.activeElement !== draft.editor) draft.editor.focus({ preventScroll: true });
+    draft.rendering = false;
+  }
 }
 
 function shellVisibleFlowTitles() {
@@ -839,12 +870,16 @@ function shellSelectFlowNode(nodeId) {
   state.selectedNodeId = nodeId;
   shellFlowSelectionOnly = Boolean(nodeId);
   document.querySelectorAll(".flow-row.selected").forEach(row => {
+    if (row.dataset.nodeId === nodeId) return;
     row.classList.remove("selected");
     row.querySelector(".node-title")?.setAttribute("aria-pressed", "false");
+    if (row.querySelector(".is-placeholder")) shellReplaceNodeConclusion(row.dataset.taskId, row.dataset.nodeId);
   });
   const title = document.querySelector(`.flow-scroll .node-title[data-node-id="${CSS.escape(nodeId)}"]`);
   title?.setAttribute("aria-pressed", "true");
-  title?.closest(".flow-row")?.classList.add("selected");
+  const row = title?.closest(".flow-row");
+  row?.classList.add("selected");
+  if (row?.querySelector(".flow-conclusion.is-empty")) shellReplaceNodeConclusion(row.dataset.taskId, nodeId);
   shellFlowNavigationRuntime?.refresh();
   return title;
 }
@@ -897,6 +932,7 @@ function shellBindFlowKeyboard() {
     if (event.altKey && !vertical) return;
     const arrow = vertical || key === "arrowleft" || key === "arrowright";
     if (!arrow && key !== " " && (nodeId !== state.selectedNodeId || !["enter", "tab", "e", "f2", "n", "backspace", "delete"].includes(key))) return;
+    if (key === "backspace" && findNode(task.nodes, nodeId)?.title.trim()) return;
     if (event.altKey && nodeId !== state.selectedNodeId) return;
     if (key === "tab") {
       const { index, parent } = shellNodeSiblings(task, nodeId);

@@ -57,7 +57,7 @@ function shellCommandActions(owner) {
     items.push(
       ["review-nodes", shellReviewOnly ? "显示全部处理流节点" : "仅看待确认节点", owner.title, "filter", inTask(() => {
         state.taskPane = "flow";
-        void action({ action: "toggle-review-nodes" });
+        void action({ action: "set-flow-mode", value: shellReviewOnly ? "all" : "review" });
       })],
       ["new-note", "在当前任务新建知识笔记", owner.title, "note", inTask(() => void knowledgeCreate())],
       ["note-mode", mode === "source" ? "切回知识笔记富文本模式" : "切换知识笔记源码模式", owner.title, "note", inTask(() => {

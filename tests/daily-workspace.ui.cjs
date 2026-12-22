@@ -76,8 +76,7 @@ for (const theme of ['light', 'dark']) {
       await page.getByRole('menuitemradio', { name: /待确认/ }).click();
       await page.waitForFunction(() => !shellStatusSaving && findNode(shellActiveTask().nodes, 'first').status === 'review');
 
-      await openFlowOptions(page);
-      await action(page, 'toggle-completed-nodes').click();
+      await (await openFlowOptions(page)).getByRole('button', { name: '待处理', exact: true }).click();
       const flow = page.locator('.flow-scroll');
       const initialTop = await flow.evaluate(el => el.scrollTop);
       await action(page, 'open-flow-locator').click();
@@ -109,22 +108,22 @@ for (const theme of ['light', 'dark']) {
       const dialog = page.locator('.journey17-ready');
       await dialog.getByRole('button', { name: '查看未完成节点' }).click();
       await selected(page, 'flow', 'flow', 'first');
-      assert.equal(await page.locator('.flow-context [role="status"]').textContent(), '待处理 2 项');
+      assert.equal(await page.locator('.flow-context [role="status"]').textContent(), '完成检查 · 剩 2 项');
       await status(page, 'first').click();
       await selected(page, 'flow', 'flow', 'second');
-      assert.equal(await page.locator('.flow-context [role="status"]').textContent(), '待处理 1 项');
+      assert.equal(await page.locator('.flow-context [role="status"]').textContent(), '完成检查 · 剩 1 项');
       await page.waitForFunction(() => document.activeElement?.dataset.nodeId === 'second');
       await row(page, 'second').locator('.node-title').press('Space');
-      await dialog.getByRole('button', { name: '完成任务' }).waitFor();
+      await action(page, 'finish-flow-task').waitFor();
       assert.equal(await page.evaluate(() => shellActiveTask().status), 'active');
       if (theme === 'light') {
-        await dialog.getByRole('button', { name: '撤销上一次节点状态' }).click();
+        await action(page, 'undo-flow-status').click();
         await selected(page, 'flow', 'flow', 'second');
         await dialog.waitFor({ state: 'detached' });
         assert.equal(await page.evaluate(() => findNode(shellActiveTask().nodes, 'second').status), 'review');
         await status(page, 'second').click();
       }
-      await dialog.getByRole('button', { name: '完成任务' }).click();
+      await action(page, 'finish-flow-task').click();
       await page.waitForFunction(() => state.tasks.find(task => task.id === 'flow').status === 'done');
       assert.deepEqual(run.errors, []);
     } finally {

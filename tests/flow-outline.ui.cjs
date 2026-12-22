@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const {launchRepository, task} = require('./electron-ui-helpers.cjs');
+const {launchRepository, resizeRepositoryWindow, task} = require('./electron-ui-helpers.cjs');
 const {minimizeTaskInfo,openFlowOptions} = require('./workbench-helpers.cjs');
 const longTitle = '已完成的长标题：保留父子关系、配置字段、解析过程和验证结果。'.repeat(7);
 const oldNote = '旧浮窗中的完整记录。\n\n第二段证据与验证过程必须保留。';
@@ -19,19 +19,25 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
   const {app,page,errors,profile}=run;
   const title=id=>page.locator(`.node-title[data-node-id="${id}"]`);
   const row=id=>page.locator(`.flow-row[data-node-id="${id}"]`);
+  const scroll=page.locator('.flow-scroll');
   const text=id=>row(id).locator('.node-conclusion-text');
   const field=page.locator('[data-shell-node-conclusion]');
   const model=id=>page.evaluate(id=>structuredClone(findNode(shellActiveTask().nodes,id)),id);
   const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-  const selectNodeMenuItem=async (id,name)=>{
+  const openNodeMenu=async (id)=>{
     const target=title(id);
-    await target.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
+    await target.evaluate(el=>el.scrollIntoView({block:'nearest',behavior:'instant'}));
     // Let hover-driven layout and the resulting scroll settle before a
     // menu that dismisses itself on scrolling is opened.
     await target.hover();
     await settle();
     await target.click({button:'right'});
-    await page.getByRole('menuitem',{name,exact:true}).click();
+    return page.locator('.node-context-menu');
+  };
+  const selectNodeMenuItem=async (menu,id,name)=>{
+    const item=menu.getByRole('menuitem',{name,exact:true});
+    assert.equal(await item.getAttribute('data-node-id'),id);
+    await item.click();
   };
   const saveEnter=async locator=>{await locator.press('Enter');await locator.waitFor({state:'detached'});};
   const shot=async name=>{if(process.env.LOOP_REVIEW_OUTPUT){await fs.mkdir(process.env.LOOP_REVIEW_OUTPUT,{recursive:true});await page.screenshot({path:path.join(process.env.LOOP_REVIEW_OUTPUT,name+'.png')});}};
@@ -46,7 +52,12 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     await page.getByRole('button',{name:'首次新建',exact:true}).waitFor();
     assert.equal(await page.getByText(conclusionHint,{exact:true}).count(),0);
     await page.evaluate(()=>flushSave());await page.reload();await page.locator('.flow-scroll').waitFor();await minimizeTaskInfo(page);
-    await page.locator('.add-node').click();await page.locator('[data-shell-node-draft]').fill('第二次新建');await page.locator('[data-shell-node-draft]').press('Enter');
+    await page.locator('.add-node').click();
+    const singleDraft=page.locator('[data-shell-node-draft]');
+    await singleDraft.fill('第二次新建');
+    await singleDraft.press('ControlOrMeta+Enter');
+    await singleDraft.waitFor({state:'detached'});
+    await page.getByRole('button',{name:'第二次新建',exact:true}).waitFor();
     assert.equal(await page.getByText(conclusionHint,{exact:true}).count(),0);
     assert.equal(await page.locator('.flow-row .node-add,.flow-node-actions,.flow-column-head,.conclusion-expand').count(),0);
     assert.equal(await row('blank').locator('.node-conclusion-text').count(),0);
@@ -73,11 +84,44 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     await expectStatus('review', 'review');
     await title('parent').click();assert.equal(await page.locator('.node-record-window').count(),0);
     // Right-click creation delegates to the production hierarchy code.
-    await selectNodeMenuItem('blank','添加子节点');
-    await page.locator('[data-shell-node-draft]').fill('真实子节点');await page.locator('[data-shell-node-draft]').press('Enter');
-    assert.equal((await model('blank')).children[0].title,'真实子节点');
-    await selectNodeMenuItem('blank','添加结论');await field.fill('右键添加的结论');await saveEnter(field);
+    const compactSize=await resizeRepositoryWindow(app,page,1280,680);
+    assert.deepEqual(compactSize.viewport,[1280,680]);
+    await selectNodeMenuItem(await openNodeMenu('blank'),'blank','添加子节点');
+    const childDraft=page.locator('[data-shell-node-draft]');
+    await childDraft.fill('真实子节点');
+    const childId=await childDraft.getAttribute('data-node-id');
+    await childDraft.press('Enter');
+    await title(childId).waitFor();
+    await page.waitForFunction(id=>{
+      const next=document.querySelector('[data-shell-node-draft]');
+      return next && next.dataset.nodeId!==id && next.value==='';
+    },childId);
+    const child=(await model('blank')).children[0];
+    assert.equal(child.title,'真实子节点');
+    assert.equal(await title(child.id).innerText(),'真实子节点');
+    const draftScrollTop=await scroll.evaluate(el=>{
+      el.scrollTop=el.scrollHeight;
+      return el.scrollTop;
+    });
+    const conclusionMenu=await openNodeMenu('blank');
+    await conclusionMenu.waitFor();
+    await childDraft.waitFor({state:'detached'});
+    const settledScrollTop=await scroll.evaluate(el=>el.scrollTop);
+    assert.ok(settledScrollTop<draftScrollTop,'dismissing the blank draft clamps the viewport scroll position');
+    assert.equal(await conclusionMenu.getAttribute('aria-label'),'没有结论的节点的操作');
+    await selectNodeMenuItem(conclusionMenu,'blank','添加结论');
+    await field.fill('右键添加的结论');await saveEnter(field);
     assert.equal((await model('blank')).conclusion,'右键添加的结论');
+    const scrollMenu=await openNodeMenu('blank');
+    await scrollMenu.waitFor();
+    const scrollTop=await scroll.evaluate(el=>el.scrollTop);
+    const bounds=await scroll.boundingBox();
+    await page.mouse.move(bounds.x+5,bounds.y+bounds.height/2);
+    await page.mouse.wheel(0,scrollTop>0 ? -180 : 180);
+    await page.waitForFunction(top=>document.querySelector('.flow-scroll').scrollTop!==top,scrollTop);
+    await scrollMenu.waitFor({state:'detached'});
+    console.log('Compact viewport:',compactSize,'draft scroll clamp:',draftScrollTop,'→',settledScrollTop,'then ordinary wheel dismissed the next menu');
+    await resizeRepositoryWindow(app,page,1280,900);
     // Legacy records are visible, editable and cancel restores both fields.
     await text('parent').dblclick({delay:70});assert.ok((await field.inputValue()).includes(oldNote));
     const original=await model('parent');await field.fill('不保存的结论');await field.press('Escape');assert.deepEqual(await model('parent'),{...original,updatedAt:(await model('parent')).updatedAt});
@@ -108,11 +152,16 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     await fold.waitFor();await shot('outline-reading');
     // Filtering preserves ancestors and the actual data tree.
     const before=await page.evaluate(()=>structuredClone(shellActiveTask().nodes));
-    await (await openFlowOptions(page)).getByRole('button',{name:/^仅看待确认/}).click();assert.equal(await row('review').count(),1);assert.equal(await row('parent').count(),1);assert.equal(await row('blank').count(),0);
-    assert.deepEqual(await page.evaluate(()=>shellActiveTask().nodes),before);await (await openFlowOptions(page)).getByRole('button',{name:/^仅看待确认/}).click();
+    await (await openFlowOptions(page)).getByRole('button',{name:"仅待确认"}).click();assert.equal(await row('review').count(),1);assert.equal(await row('parent').count(),1);assert.equal(await row('blank').count(),0);
+    assert.deepEqual(await page.evaluate(()=>shellActiveTask().nodes),before);await (await openFlowOptions(page)).getByRole('button',{name:"全部"}).click();
     await page.evaluate(()=>flushSave());const disk=JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8'));
     assert.equal(await page.locator('.workspace-toast').filter({hasText:'可在节点右侧添加结论'}).count(),0);assert.equal(disk.tasks[0].nodes[0].children[1].status,'review');
-    await page.reload();await page.locator('.flow-scroll').waitFor();assert.ok((await model('parent')).conclusion.includes('保存后的新内容'));assert.equal((await model('review')).status, 'review');assert.deepEqual(errors,[]);
+    await page.reload();await page.locator('.flow-scroll').waitFor();assert.ok((await model('parent')).conclusion.includes('保存后的新内容'));assert.equal((await model('review')).status, 'review');
+    const reloadedParent=await model('blank');
+    assert.equal(reloadedParent.children[0].id,child.id);
+    assert.equal(reloadedParent.children[0].title,'真实子节点');
+    assert.equal(reloadedParent.conclusion,'右键添加的结论');
+    assert.deepEqual(errors,[]);
     console.log('PASS: compact outline, completion toggle, persistent review from the status menu, legacy records, no first-node hint, real children, double-click editors, save/cancel, automatic height, light/dark focus and completed single-line/hover/pinned reading.');
   } catch(error){await shot('outline-failure');throw error;} finally {await run.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

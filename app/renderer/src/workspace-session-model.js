@@ -71,14 +71,14 @@
     };
   }
 
-  function searchFlowNodes(nodes, query) {
+  function searchFlowNodes(nodes, query, statusLabel = () => "") {
     const keyword = query.trim().toLocaleLowerCase();
     const matches = [];
     const visit = (items, parent, level) => {
       for (const node of items) {
         const inTitle = node.title.toLocaleLowerCase().includes(keyword);
         const inBody = !inTitle && `${node.note || ""} ${node.conclusion || ""}`.toLocaleLowerCase().includes(keyword);
-        if (inTitle || inBody) matches.push({ node, parent, level, bodyMatch: inBody });
+        if (inTitle || inBody || statusLabel(node.status).toLocaleLowerCase().includes(keyword)) matches.push({ node, parent, level, bodyMatch: inBody });
         visit(node.children || [], node, level + 1);
       }
     };
