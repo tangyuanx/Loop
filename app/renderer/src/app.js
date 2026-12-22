@@ -7050,7 +7050,7 @@ function bindFlowNodeDragAndDrop() {
   // Keep the gesture on the document so the second click survives that redraw.
   document.addEventListener("click", (event) => {
     if (event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && Date.now() >= suppressFlowNodeClickUntil
-        && !event.target.closest?.(".flow-pathbar, .flow-navigation-menu")) {
+        && !event.target.closest?.(".flow-pathbar, .flow-navigation-menu, [data-action='next-flow-pending']")) {
       const row = event.target.closest?.(".flow-row[data-node-id]");
       // Clear the selection in place so the destination still receives this click.
       if (row?.dataset.nodeId !== state.selectedNodeId || row?.dataset.taskId !== state.activeTaskId) exitNodeDetail();

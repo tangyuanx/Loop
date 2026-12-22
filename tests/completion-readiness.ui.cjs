@@ -224,6 +224,11 @@ const nodes = [
       await dialog.locator('[data-next-node="second"]').click();
       await assertJump('second', pendingIds);
       assert.equal(await p.evaluate(()=>state.flowFocusBranchNodeId),'focused','pending temporarily browses outside the focused branch');
+      const next = dock.getByRole('button', {name:'下一项', exact:true});
+      for (const id of ['third', 'more', 'pending']) {
+        await next.click();
+        await assertJump(id, pendingIds);
+      }
       await dock.getByRole('button', {name:'返回完成检查', exact:true}).click();
       await assertDialog('还有 4 个未完成节点','强制完成','查看未完成节点');
       await p.keyboard.press('Escape');
@@ -251,6 +256,11 @@ const nodes = [
       await primary.click();
       await assertJump('pending', pendingIds);
       for (const [index, id] of pendingIds.entries()) {
+        if (index === pendingIds.length - 1) {
+          await next.click();
+          await assertPendingScope([id]);
+          assert.equal(await row(id).locator('.node-title').getAttribute('aria-pressed'), 'true', 'the sole remaining node stays selected');
+        }
         await row(id).locator('.node-status').click();
         await p.waitForFunction(id => !shellStatusSaving && findNode(shellActiveTask().nodes, id).status === 'done', id);
         await row(id).waitFor({state:'detached'});
@@ -329,7 +339,7 @@ const nodes = [
     if (process.env.LOOP_UI_TEST_HIDDEN === '1') assert.equal(await app.evaluate(({BrowserWindow}) =>
       BrowserWindow.getAllWindows().every(window=>!window.isVisible() && !window.isFocused())),true);
     assert.deepEqual(errors,[]);
-    console.log('PASS all three readiness dialogs in light/dark, focus return, sorted cross-workspace jumps, stable scroll, no floating record, undo and persistence.');
+    console.log('PASS all three readiness dialogs in light/dark, pending scope, next and wrap, temporary reveal and return, cross-workspace focus, stable scroll, undo and persistence.');
   } catch(error) {
     console.error('Readiness diagnostic:',await p.evaluate(()=>({task:state.activeTaskId,selectedNode:state.selectedNodeId,
       active:document.activeElement?.outerHTML.slice(0,500),overlay:document.querySelector('#overlay')?.innerHTML.slice(0,1000)})));
