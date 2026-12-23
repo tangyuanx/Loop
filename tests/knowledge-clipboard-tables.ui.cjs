@@ -105,7 +105,8 @@ async function main() {
       BrowserWindow.getAllWindows().forEach(checkShow);
       app.on('browser-window-created', (_event, window) => checkShow(window));
     });
-    await openWorkbenchNote(page, 'clipboard-fixture');
+    await openWorkbenchNote(page, 'clipboard-fixture', { preserveDocumentFocus: true });
+    assert.equal(await page.evaluate(() => document.hasFocus()), false, 'the clipboard fixtures start without document focus');
     await page.waitForFunction(() => !!knowledgeCurrentEntry()?.tiptap);
     const execute = (kind, params) => page.evaluate(({ kind, params }) => {
       const editor = knowledgeCurrentEntry();

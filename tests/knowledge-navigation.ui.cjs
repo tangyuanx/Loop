@@ -21,20 +21,22 @@ async function run() {
   const url = `http://127.0.0.1:${server.address().port}/page`;
   const sourceKey = 'note:source';
   const webKey = 'web:' + url;
-  const source = '# 来源笔记\n\n' + paragraphs('来源') + '[打开B](./B.md)\n\n[打开网页](' + url + ')\n\n[[note:third|内部笔记C]]\n\n[缺失文件](./missing.md)\n\n[回到标题](#来源笔记)\n\n' + paragraphs('末尾');
-  const b = '# 笔记B\n\n' + paragraphs('B') + '[打开C](./C.md)\n\n' + paragraphs('B末尾');
-  const c = '# 笔记C\n\n' + paragraphs('C');
+  const source = '# 来源笔记\n\n' + paragraphs('来源') + '[打开B](./reference/B.md)\n\n[打开网页](' + url + ')\n\n[[note:third|内部笔记C]]\n\n[缺失文件](./missing.md)\n\n[回到标题](#来源笔记)\n\n' + paragraphs('末尾');
+  const b = '# 笔记B\n\nLOCAL_CHAIN_B_ONLY\n\n' + paragraphs('B') + '[打开C](./C.md)\n\n' + paragraphs('B末尾');
+  const c = '# 笔记C\n\nLOCAL_CHAIN_C_ONLY\n\n' + paragraphs('C');
+  const reference = path.join(directory, 'reference');
   let h;
   try {
-    for (const [name, text] of [['source.md', source], ['B.md', b], ['C.md', c], ['unlisted.md', '未授权本机内容']]) {
-      await fs.writeFile(path.join(directory, name), text);
-    }
+    await fs.mkdir(reference);
+    await fs.writeFile(path.join(directory, 'source.md'), source);
+    for (const [name, text] of [['B.md', b], ['C.md', c], ['unlisted.md', '未授权本机内容']])
+      await fs.writeFile(path.join(reference, name), text);
     const metadata = await readKnowledgeDocument(path.join(directory, 'source.md'));
     assert.equal(metadata.success, true);
     h = await launchRepository({
       activeTaskId: 'source',
       tasks: [task('source', { notes: source, knowledgeNote: { noteId: 'source', title: '来源笔记', documentState: 'SAVED', ...metadata } })],
-      knowledgeDocuments: [{ id: 'third', title: '内部笔记C', notes: c, knowledgeNote: { noteId: 'third', title: '内部笔记C', documentState: 'DRAFT' } }],
+      knowledgeDocuments: [{ id: 'third', title: '内部笔记C', notes: '# 内部笔记C\n\n' + paragraphs('托管笔记'), knowledgeNote: { noteId: 'third', title: '内部笔记C', documentState: 'DRAFT' } }],
     }, 'knowledge-navigation');
 
     const { app, page } = h;
@@ -81,8 +83,8 @@ async function run() {
     });
     const openSource = async () => { await openWorkbenchNote(page, 'source'); await record(); await settle(); };
     const follow = href => page.evaluate(href => knowledgeOpenRelative(href, knowledgeActiveDocument()), href);
-    const openB = async () => {
-      await follow('./B.md');
+    const openB = async (openLink = () => follow('./reference/B.md')) => {
+      await openLink();
       await canvas.getByRole('heading', { name: 'B.md', exact: true }).waitFor();
       await canvas.locator('.resource-local-editor .kn-reading').getByText('笔记B', { exact: true }).waitFor();
       assert.equal(await canvas.getByRole('button', { name: '编辑原文件', exact: true }).count(), 1);
@@ -133,7 +135,12 @@ async function run() {
 
     await check('local Markdown follows a chained relative link and returns to the actual opener', async () => {
       await openSource();
-      const bKey = await openB();
+      await page.evaluate(() => knowledgeSetMode('preview'));
+      const firstLink = canvas.getByRole('link', { name: '打开B', exact: true });
+      await firstLink.scrollIntoViewIfNeeded();
+      const sourceScroll = await body.evaluate(element => element.scrollTop);
+      assert.ok(sourceScroll > 0);
+      const bKey = await openB(() => firstLink.click());
       const link = canvas.getByRole('link', { name: '打开C', exact: true });
       await link.scrollIntoViewIfNeeded();
       const expected = await localScroll.evaluate(element => element.scrollTop);
@@ -150,6 +157,8 @@ async function run() {
       assert.ok(Math.abs(await localScroll.evaluate(element => element.scrollTop) - expected) < 3);
       await back();
       await active(sourceKey);
+      await settle();
+      assert.ok(Math.abs(await body.evaluate(element => element.scrollTop) - sourceScroll) < 3);
       const denied = await page.evaluate(async ({ bKey, cKey }) => {
         const resources = window.personalTaskTrack.knowledgeResources;
         return {
@@ -233,10 +242,11 @@ async function run() {
       assert.equal((await position()).head, 0);
     });
 
-    assert.equal(await fs.readFile(path.join(directory, 'B.md'), 'utf8'), b);
-    assert.equal(await fs.readFile(path.join(directory, 'C.md'), 'utf8'), c);
+    assert.equal(await fs.readFile(path.join(reference, 'B.md'), 'utf8'), b);
+    assert.equal(await fs.readFile(path.join(reference, 'C.md'), 'utf8'), c);
     const stored = await page.evaluate(async () => window.personalTaskTrack.storage.read());
     assert.deepEqual(stored.knowledgeDocuments.map(note => note.id), ['third'], 'relative files remain out of the task store');
+    assert.doesNotMatch(JSON.stringify(stored), /LOCAL_CHAIN_[BC]_ONLY|local_[a-f0-9-]{36}/);
     assert.deepEqual(h.errors, []);
     if (failures.length) throw new AggregateError(failures, 'Knowledge workbench navigation failed');
   } finally {

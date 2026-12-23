@@ -111,8 +111,11 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     const privateFile = path.join(directory, "workbench-local-only.txt");
     const privateText = "Local file only " + prefix;
     await fs.writeFile(privateFile, privateText);
-    const privateEntry = await createWorkbenchFiles(profileA).approve(privateFile);
-    assert.equal(privateEntry.success, true);
+    const privateSource = path.join(directory, "workbench-local-source.md");
+    const privateSourceText = "# Local references " + prefix + "\n\n[本机资料](./workbench-local-only.txt)";
+    await fs.writeFile(privateSource, privateSourceText);
+    const privateSourceEntry = await createWorkbenchFiles(profileA).approve(privateSource);
+    assert.equal(privateSourceEntry.success, true);
     a = await launchRepository({ onboardingSeeded: true,
       tasks: [task(anchor, { title: original, knowledgeNoteIds: [second, first] }),
         task(peer, { title: original + " peer", knowledgeNoteIds: [second] })],
@@ -140,11 +143,19 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     assert.equal(note.knowledgeNote.filePath, null);
 
     onPhase("cached knowledge editor accepts cloud revision and local-only references stay on client A");
-    await a.page.evaluate(async ({ id, taskId }) => {
+    await a.page.evaluate(async id => {
       openResourceWorkbench(id, { independent: true });
       await loadWorkbenchResource(id);
+    }, privateSourceEntry.id);
+    await a.page.getByRole("link", { name: "本机资料", exact: true }).click();
+    await a.page.locator(".resource-code").getByText(privateText, { exact: true }).waitFor();
+    const privateId = await a.page.evaluate(async taskId => {
+      const id = resourceWorkbench.active;
       await toggleResourceMembership(id, taskId);
-    }, { id: privateEntry.id, taskId: anchor });
+      return id;
+    }, anchor);
+    assert.match(privateId, /^local_/);
+    assert.notEqual(privateId, privateSourceEntry.id);
     await b.page.evaluate(id => openResourceWorkbench(resourceNoteKey(id), { independent: true }), second);
     await wait(b, id => knowledgeCurrentEntry(id)?.root.isConnected, second);
     await b.page.evaluate(id => {
@@ -176,7 +187,8 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     assert.equal(refreshed.body, cloudBody);
     assert.equal(refreshed.disk.knowledgeDocuments.find(note => note.id === second).notes, cloudBody);
     const synced = JSON.stringify(refreshed.disk);
-    for (const marker of [privateText, privateFile, privateEntry.id]) assert.ok(!synced.includes(marker));
+    for (const marker of [privateText, privateFile, privateId, privateSourceText.split("\n")[0], privateSource, privateSourceEntry.id])
+      assert.ok(!synced.includes(marker));
     await a.page.evaluate(() => { state.knowledgeOpen = false; render(); });
     await b.page.evaluate(() => { state.knowledgeOpen = false; render(); });
 

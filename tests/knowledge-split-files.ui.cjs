@@ -9,7 +9,7 @@ const out=path.resolve(process.env.LOOP_SPLIT_FILES_QA_DIR||'.local-review/memo-
  const {app,page}=run,report={checks:[]},check=s=>{report.checks.push(s);console.log('PASS '+s);};
  const pane=id=>page.locator(`.knowledge-pane[data-task-id="${id}"]`);
  try{
- await page.locator('[data-pane="notes"]').click();await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);await wb.mode(page,'source');
+ await wb.openLegacyTaskNotes(page);await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);await wb.mode(page,'source');
  await resizeRepositoryWindow(app,page,1024,820);
  const directory=await wb.showNoteDirectory(page);
  await directory.locator('[data-kn-document="right"]').click({button:'right'});

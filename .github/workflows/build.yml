@@ -87,7 +87,10 @@ jobs:
           npm run test:ui:node-interactions
           npm run test:ui:flow-filter
           npm run test:ui:task-closure
-          npm run test:ui:stage-e
+      - name: Verify templates and native note reference selection
+        env:
+          LOOP_UI_TEST_HIDDEN: '0'
+        run: npm run test:ui:stage-e
       - name: Verify memo improvements
         timeout-minutes: 8
         run: npm run test:ui:memo

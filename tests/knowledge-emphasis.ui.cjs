@@ -199,6 +199,7 @@ async function run() {
     assert.equal(saved, `***${sample}***${ending}${media.replace('task-image:emphasis-image', /\.\/attachments\/asset-[a-f\d]+\.png/.exec(saved)?.[0])}`);
     assert.equal((await readTaskData(profile)).tasks[0].notes, await markdown());
     await page.reload();
+    await wb.openLegacyTaskNotes(page);
     await page.waitForFunction(() => knowledgeCurrentEntry()?.tiptap.view.dom.isConnected);
     await wb.mode(page, 'preview');
     const combined = page.locator('.kn-rendered :is(strong em, em strong)').filter({ hasText: sample });

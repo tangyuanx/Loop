@@ -22,8 +22,12 @@ test('node states and shared resource preference survive desktop normalization w
 });
 
 const { EventEmitter } = require("node:events");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { registerKnowledgeResources } = require("../app/main/knowledge-resources.cjs");
+const { createWorkbenchFiles } = require("../app/main/workbench-files.cjs");
 
 function nativeResourceFixture(t, options = {}) {
   const handlers = new Map();
@@ -57,9 +61,41 @@ function nativeResourceFixture(t, options = {}) {
   });
   t.after(() => server.closeAll());
   const sender = { sender: webContents, senderFrame: webContents.mainFrame };
-  const invoke = (name, payload) => handlers.get("knowledge-resource:" + name)(sender, payload);
+  const invoke = (name, payload, event = sender) => handlers.get("knowledge-resource:" + name)(event, payload);
   return { invoke, children, loads, notifications };
 }
+
+test("opening a local relative link requires a live approved Markdown source and a persisted link", async t => {
+  const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "loop-resource-link-")));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const reference = path.join(directory, "references");
+  await fs.mkdir(reference);
+  const source = path.join(reference, "source.md");
+  const target = path.join(reference, "target.md");
+  await fs.writeFile(source, "[Open](./target.md)\n\n`[Not a link](./other.md)`");
+  await fs.writeFile(target, "# Fixture target");
+  await fs.writeFile(path.join(reference, "other.md"), "# Unlisted fixture");
+  const registry = createWorkbenchFiles(directory);
+  const approved = await registry.approve(source);
+  const { invoke } = nativeResourceFixture(t, { userData: directory });
+  const open = (href, id = approved.id) => invoke("open-local-link", { id, href });
+  const rejectedFrame = await invoke("open-local-link", { id: approved.id, href: "./target.md" }, { sender: {}, senderFrame: {} });
+  assert.equal(rejectedFrame.success, false);
+  assert.match(rejectedFrame.message, /来源无效/);
+  assert.equal((await open("./other.md")).success, false);
+  assert.equal((await open("./target.md", "local_missing")).success, false);
+  const opened = await open("./target.md");
+  assert.equal(opened.success, true);
+  assert.equal(opened.title, "target.md");
+  assert.equal(opened.content, "# Fixture target");
+  assert.equal(opened.filePath, undefined);
+  const denied = await invoke("save-local", { id: opened.id, content: "Changed", expected: opened.lastSavedHash });
+  assert.equal(denied.code, "EDIT_REQUIRED");
+  await fs.writeFile(source, "The link was removed on disk.");
+  assert.equal((await open("./target.md")).success, false);
+  assert.deepEqual((await invoke("list-local")).items.map(item => item.title), ["source.md", "target.md"]);
+  assert.equal(await fs.readFile(target, "utf8"), "# Fixture target");
+});
 
 test("native resource LRU preserves covered panes and restores the latest accepted URL", async t => {
   const { invoke, children, loads, notifications } = nativeResourceFixture(t, { maxNativeViews: 3 });

@@ -10,7 +10,7 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
  const settle=()=>page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
  const pane=side=>page.locator(`[data-kn-side="${side}"]`),entry=(id,fn)=>page.evaluate(({id,fn})=>Function('entry','return ('+fn+')(entry)')(knowledgeCurrentEntry(id)),{id,fn:String(fn)});
  try{
- await page.locator('[data-pane="notes"]').click();await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);await wb.mode(page,'source');
+ await wb.openLegacyTaskNotes(page);await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);await wb.mode(page,'source');
  await resizeRepositoryWindow(app,page,1024,820);
  const directory=await wb.showNoteDirectory(page);
  assert.equal(await directory.evaluate(el=>getComputedStyle(el).position),'absolute','the directory floats above the narrow collection');
@@ -135,7 +135,8 @@ const report={checks:[],errors:[],limitations:['native Windows','physical cross-
  await wb.showNoteDirectory(page);await page.locator('[data-kn-document="right"]').click({button:'right'});await page.getByRole('menuitem',{name:'在右侧分屏对比',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('.knowledge-pane').length===2);
  await page.evaluate(async()=>{captureMountedMilkdownDrafts();flushNodeNoteDrafts({persist:true});save();await flushSave();});
  const disk=JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8'));assert.ok(disk.knowledgeWorkspace.splitsByTask.owner);assert.ok(disk.tasks[0].notes.startsWith('LEFT-EDIT '));
- await page.reload();await page.waitForFunction(()=>knowledgeSplitLayout()&&knowledgeCurrentEntry('owner')?.view&&knowledgeCurrentEntry('right')?.view);assert.equal(await page.locator('.knowledge-pane').count(),2);
+ await page.reload();await page.waitForFunction(()=>workspaceLoaded);await wb.openLegacyTaskNotes(page);
+ await page.waitForFunction(()=>knowledgeSplitLayout()&&knowledgeCurrentEntry('owner')?.view&&knowledgeCurrentEntry('right')?.view);assert.equal(await page.locator('.knowledge-pane').count(),2);
  await wb.minimizeTaskInfo(page);await page.locator('.kn-temp-bar [data-kn-detach="right"]').click();
  await page.locator('[data-knowledge-close] [data-kn-close-choice="keep"]').click();
  await page.waitForFunction(()=>!document.querySelector('.kn-split'));assert.equal(await page.evaluate(()=>knowledgeActiveDocument().id),'owner');

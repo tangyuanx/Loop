@@ -6,9 +6,10 @@ const { pathToFileURL } = require('node:url');
 const { launchRepository, resizeRepositoryWindow, task } = require('./electron-ui-helpers.cjs');
 const { readKnowledgeDocument } = require('../app/main/knowledge-file.cjs');
 const { readTaskData } = require('../app/main/storage.cjs');
-const { selectNote } = require('./workbench-helpers.cjs');
+const { openLegacyTaskNotes, selectNote } = require('./workbench-helpers.cjs');
 
-process.env.LOOP_UI_TEST_HIDDEN = '1';
+const isolatedNativeRunner = process.env.GITHUB_ACTIONS === 'true' && process.env.LOOP_UI_TEST_HIDDEN === '0';
+process.env.LOOP_UI_TEST_HIDDEN = isolatedNativeRunner ? '0' : '1';
 
 const title = '任务模板验证并检查标题在窄窗完整提示'.repeat(8);
 const group = '超长分组名称在窄窗保留完整提示'.repeat(9);
@@ -20,7 +21,6 @@ const content = `# 引用检查\n\n![失效图片](attachments/removed.png)\n\n[
 const select = (page, attr, value) => page.locator(`[${attr}="${value}"]`);
 const action = (page, value) => select(page, 'data-action', value);
 const bulk = (page, value) => select(page, 'data-bulk-action', value);
-const notes = page => page.locator('[data-action="switch-task-pane"][data-pane="notes"]');
 
 async function assertFocused(locator) {
   await locator.page().waitForFunction(el => document.activeElement === el, await locator.elementHandle());
@@ -210,7 +210,7 @@ async function main() {
     assert.equal(created.nodes[0].children[0].parentId, created.nodes[0].id);
 
     await page.locator('[data-task-row="a"] .task-select').click();
-    await notes(page).click();
+    await openLegacyTaskNotes(page);
     const shared = page.locator('.knowledge-pane[data-task-id="shared"]');
     const more = shared.locator('[data-wb-action="more"]');
     const openLinks = async () => {
@@ -226,7 +226,7 @@ async function main() {
     await openLinks();
     await select(page, 'data-kn-jump-task', 'b').click();
     await page.waitForFunction(() => state.activeTaskId === 'b' && state.taskPane === 'flow');
-    await notes(page).click();
+    await openLegacyTaskNotes(page);
     await openLinks();
     const unlink = select(page, 'data-kn-unlink-task', 'b');
     await unlink.click();
@@ -274,7 +274,7 @@ async function main() {
     assert.match((await readTaskData(profile)).knowledgeDocuments[0].notes, /!\[失效图片\]\(task-image:/);
 
     await page.locator('[data-task-row="a"] .task-select').click();
-    if (!await shared.isVisible()) await notes(page).click();
+    if (!await shared.isVisible()) await openLegacyTaskNotes(page);
     await selectNote(page, 'unavailable');
     const gone = page.locator('.knowledge-pane[data-task-id="unavailable"]');
     await gone.getByText('找不到关联文件，当前笔记内容仍保留。').waitFor();

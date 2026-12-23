@@ -206,6 +206,7 @@ async function main() {
       && !knowledgeMembershipBusy.size && !saveInFlight && !pendingPayload && localSaveOutcome === 'saved', referenceId);
     await page.reload();
     await page.waitForFunction(() => typeof state !== 'undefined' && state.tasks.find(task => task.id === 'a')?.knowledgeNoteIds);
+    await wb.openLegacyTaskNotes(page);
     await reopen();
     assert.equal(await page.evaluate(id => state.tasks.find(task => task.id === 'a').knowledgeNoteIds.includes(id), referenceId), false);
     assert.equal(await page.evaluate(() => knowledgeSaveDirectory(knowledgeActiveDocument())), referenceDirectory, 'a reference keeps the original owning task directory');

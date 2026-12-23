@@ -53,23 +53,26 @@ async function selectNote(page, id) {
   const directory = await showNoteDirectory(page);
   await directory.locator(`[data-kn-document="${id}"]`).click();
 }
-async function openWorkbenchNote(page, id) {
+async function openWorkbenchNote(page, id, { preserveDocumentFocus = false } = {}) {
+  const activate = target => preserveDocumentFocus ? target.evaluate(button => button.click()) : target.click();
   const workbench = page.getByRole('region', { name: '知识笔记工作台', exact: true });
-  if (!await workbench.isVisible()) await page.locator('.navigation [data-resource-action="enter"]').click();
+  if (!await workbench.isVisible()) await activate(page.locator('.navigation [data-resource-action="enter"]'));
   await workbench.waitFor();
   const tab = workbench.locator(`[data-resource-tab="note:${id}"]`);
   if (await tab.count()) {
-    await tab.click();
+    await activate(tab);
   } else {
     const index = workbench.getByRole('complementary', { name: '资料索引' });
-    if (!await index.isVisible()) await workbench.getByRole('button', { name: '资料索引', exact: true }).click();
-    await index.locator(`[data-resource-index-results] [data-key="note:${id}"]`).click();
+    if (!await index.isVisible()) await activate(workbench.getByRole('button', { name: '资料索引', exact: true }));
+    await activate(index.locator(`[data-resource-index-results] [data-key="note:${id}"]`));
   }
   await page.waitForFunction(id => resourceWorkbench.active === 'note:' + id && knowledgeCurrentEntry(id)?.root.isConnected, id);
 }
 // These compatibility suites still exercise the old file-binding or directory
 // surfaces reached when restoring an existing task note session.
 async function openLegacyTaskNotes(page) {
+  const workbench = page.getByRole('region', { name: '知识笔记工作台', exact: true });
+  if (await workbench.isVisible()) await page.locator('.navigation').getByRole('button', { name: '任务', exact: true }).click();
   await page.evaluate(() => action({ action: 'switch-task-pane', pane: 'notes' }));
   await page.locator('.task-work-main .knowledge-pane, .kn-collection .knowledge-pane').first().waitFor();
 }
