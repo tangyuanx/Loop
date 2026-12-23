@@ -6,6 +6,7 @@ const path = require('node:path');
 
 const os = require('node:os');
 const { launchRepository, task } = require('./electron-ui-helpers.cjs');
+const { openWorkbenchNote } = require('./workbench-helpers.cjs');
 const { readKnowledgeDocument } = require('../app/main/knowledge-file.cjs');
 
 // Synthetic clipboard payloads modeled on supported HTML and text formats.
@@ -104,10 +105,7 @@ async function main() {
       BrowserWindow.getAllWindows().forEach(checkShow);
       app.on('browser-window-created', (_event, window) => checkShow(window));
     });
-    await page.evaluate(() => {
-      const target = document.querySelector('[data-pane=notes]');
-      if (target) target.dispatchEvent(new MouseEvent('click', { bubbles:true, cancelable:true }));
-    });
+    await openWorkbenchNote(page, 'clipboard-fixture');
     await page.waitForFunction(() => !!knowledgeCurrentEntry()?.tiptap);
     const execute = (kind, params) => page.evaluate(({ kind, params }) => {
       const editor = knowledgeCurrentEntry();

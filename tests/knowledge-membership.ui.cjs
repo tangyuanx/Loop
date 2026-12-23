@@ -71,7 +71,7 @@ async function main() {
   };
   const editorFor = id => page.locator(`.knowledge-pane[data-task-id="${id}"] .kn-tiptap-content`);
   try {
-    await page.locator('[data-pane="notes"]').click();
+    await wb.openLegacyTaskNotes(page);
     await editorFor('a').waitFor();
     await openShare();
     assert.match(await page.locator('#task-share-summary').textContent(), /2 篇任务笔记/);

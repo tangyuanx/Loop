@@ -1,7 +1,7 @@
 const wb=require('./workbench-helpers.cjs');
 /* Real Electron and production storage, with isolated synthetic notes. */
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os');
-const {_electron}=require('../tools/guarded-electron.cjs');
+const { launchRepository } = require('./electron-ui-helpers.cjs');
 const {readTaskData,writeTaskData}=require('../app/main/storage.cjs');
 const {readKnowledgeDocument}=require('../app/main/knowledge-file.cjs');
 const source=path.resolve(__dirname,'..'),results=[],errors=[];
@@ -45,16 +45,16 @@ async function test(id,fn){try{await fn();results.push({id,status:'PASS'});}catc
   ['a','行内查找与跳转',original],['b','第二篇笔记','# 第二篇\n\n独立内容与独立查找。\n'],
   ['saved','保存状态验收',saved,{...disk,filePath:bound,documentState:'SAVED',dirty:false}]
  ].map(([id,title,notes,note])=>({id,title,notes,nodes:[],createdAt:stamp,updatedAt:stamp,knowledgeNote:{noteId:'search-'+id,title,documentState:'DRAFT',...note}}))});
- const env={...process.env,LOOP_USER_DATA_DIR:profile};delete env.ELECTRON_RUN_AS_NODE;
- app=await _electron.launch({executablePath:process.env.LOOP_APP_EXECUTABLE||require('electron'),args:process.env.LOOP_APP_EXECUTABLE?[]:(process.env.LOOP_NO_SANDBOX?['--no-sandbox',source]:[source]),cwd:source,env});
+ const launched = await launchRepository(null, 'knowledge-search', process.env.LOOP_APP_EXECUTABLE,
+   process.env.LOOP_NO_SANDBOX ? ['--no-sandbox'] : [], { profile });
+ ({ app, page } = launched);
  try{
   const runtime=await app.evaluate(async({app})=>{await app.whenReady();return {version:app.getVersion(),appPath:app.getAppPath(),userData:app.getPath('userData')};});
   assert.equal(runtime.version,require('../package.json').version);assert.equal(path.resolve(runtime.userData),profile);
   if(process.env.LOOP_APP_EXECUTABLE)assert.ok(runtime.appPath.endsWith('app.asar'));else assert.equal(runtime.appPath,source);
   await fs.writeFile(path.join(out,'runtime.json'),JSON.stringify(runtime,null,2));
-  for(let i=0;i<150;i++){page=app.windows().find(p=>p.url().endsWith('/app/renderer/index.html'));if(page)break;await new Promise(r=>setTimeout(r,80));}
   page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(10000);
-  await page.locator('[data-task-row=a] .task-select').click();await page.locator('[data-pane=notes]').click();await page.waitForFunction(()=>knowledgeCurrentEntry()?.find);
+  await page.locator('[data-task-row=a] .task-select').click();await wb.openLegacyTaskNotes(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.find);
   const input=page.locator('.kn-find [name=search]'),count=page.locator('.kn-find-count');
   const openFind=async()=>{await wb.minimizeTaskInfo(page);if(!await input.isVisible())await page.locator('[data-kn-action=find]').click();};
   await test('S01-one-inline-entry-and-live-matches',async()=>{

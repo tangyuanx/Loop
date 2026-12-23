@@ -41,10 +41,35 @@ module.exports=async({page,reset,source,cases,mod,redoKey=process.platform==='da
   });
   assert.equal(quiet.initial.anchor>quiet.initial.head,reverse,`${theme} ${format} selection direction`);
   assert.ok(quiet.frames.length>=2&&quiet.frames.every(f=>f.rect&&Math.abs(f.rect.left-target.wordLeft)<=1&&Math.abs(f.rect.top-target.top)<=1&&f.unchanged&&JSON.stringify(f.selection)===JSON.stringify(quiet.initial)&&f.backgrounds.some(b=>b.width>0&&b.height>0&&b.color&&b.color!=='rgba(0, 0, 0, 0)'&&b.color!=='transparent')),JSON.stringify({theme,format,reverse,quiet}));
-  await page.keyboard.press(reverse?'Delete':'Backspace');assert.equal(await source(),expected,JSON.stringify({theme,format,reverse}));
+  await page.keyboard.press(reverse?'Delete':'Backspace');
+  const after = await source();
+  if (after !== expected) {
+   const editor = await page.evaluate(() => {
+    const { view } = knowledgeCurrentEntry().tiptap;
+    return { modelText: view.state.doc.child(1).textContent, domText: view.dom.children[1].textContent,
+     caret: view.state.selection.toJSON() };
+   });
+   assert.equal(after,expected,JSON.stringify({theme,format,reverse,editor}));
+  }
   await page.keyboard.press(mod+'+z');assert.equal(await source(),original);await page.keyboard.press(redoKey);assert.equal(await source(),expected);
   cases.push({label:theme+' '+format+' '+(reverse?'reverse/Delete':'forward/Backspace')+' stable geometry and no residual syntax',quiet});
  }
+ // Text input across a decorated wiki link must replace exactly the selection
+ // as well. Include whitespace after the selection and verify the Undo mark.
+ await reset('start\n\nplain [[word]]  keep [legal]\n\nend');
+ await page.locator('.kn-tiptap-content [data-edit-wiki]').evaluate(link => {
+  const entry = knowledgeCurrentEntry(), { view } = entry.tiptap;
+  const from = view.posAtDOM(link.parentElement, 0);
+  const to = view.posAtDOM(link, link.childNodes.length);
+  entry.restoreSelection({ start: from, end: to, mode: 'edit' });
+ });
+ const editAt = await page.evaluate(() => knowledgeCurrentEntry().tiptap.state.selection.from);
+ await page.keyboard.insertText('new');
+ assert.equal(await source(),'start\n\nnew  keep [legal]\n\nend');
+ assert.equal(await page.evaluate(() => knowledgeCurrentEntry().tiptap.state.selection.head), editAt + 3);
+ await page.keyboard.press(mod+'+z');
+ assert.equal(await source(),'start\n\nplain [[word]]  keep [legal]\n\nend');
+ cases.push('wiki replacement preserves range, whitespace, caret and Undo');
  // A partial selection must leave the enclosing link and its unselected
  // characters intact. Source mode keeps literal Markdown deletion semantics.
  await reset('before [word](https://example.com) after [legal]');

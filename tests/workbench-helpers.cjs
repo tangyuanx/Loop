@@ -53,6 +53,26 @@ async function selectNote(page, id) {
   const directory = await showNoteDirectory(page);
   await directory.locator(`[data-kn-document="${id}"]`).click();
 }
+async function openWorkbenchNote(page, id) {
+  const workbench = page.getByRole('region', { name: '知识笔记工作台', exact: true });
+  if (!await workbench.isVisible()) await page.locator('.navigation [data-resource-action="enter"]').click();
+  await workbench.waitFor();
+  const tab = workbench.locator(`[data-resource-tab="note:${id}"]`);
+  if (await tab.count()) {
+    await tab.click();
+  } else {
+    const index = workbench.getByRole('complementary', { name: '资料索引' });
+    if (!await index.isVisible()) await workbench.getByRole('button', { name: '资料索引', exact: true }).click();
+    await index.locator(`[data-resource-index-results] [data-key="note:${id}"]`).click();
+  }
+  await page.waitForFunction(id => resourceWorkbench.active === 'note:' + id && knowledgeCurrentEntry(id)?.root.isConnected, id);
+}
+// These compatibility suites still exercise the old file-binding or directory
+// surfaces reached when restoring an existing task note session.
+async function openLegacyTaskNotes(page) {
+  await page.evaluate(() => action({ action: 'switch-task-pane', pane: 'notes' }));
+  await page.locator('.task-work-main .knowledge-pane, .kn-collection .knowledge-pane').first().waitFor();
+}
 async function removeNoteFromTask(page, id) {
   const directory = await showNoteDirectory(page);
   await directory.locator(`[data-kn-document="${id}"]`).click({ button: 'right' });
@@ -62,4 +82,4 @@ async function openFlowOptions(page){
   await page.getByRole('button',{name:/^处理流视图/}).click();
   return page.getByRole('dialog',{name:'处理流视图'});
 }
-module.exports={minimizeTaskInfo,mode,more,context,format,panels,width,showNoteDirectory,closeNoteDirectory,selectNote,removeNoteFromTask,openFlowOptions};
+module.exports={minimizeTaskInfo,mode,more,context,format,panels,width,showNoteDirectory,closeNoteDirectory,selectNote,openWorkbenchNote,openLegacyTaskNotes,removeNoteFromTask,openFlowOptions};

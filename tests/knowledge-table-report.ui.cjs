@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { launchRepository, resizeRepositoryWindow, task } = require('./electron-ui-helpers.cjs');
+const { openWorkbenchNote } = require('./workbench-helpers.cjs');
 const { readKnowledgeDocument } = require('../app/main/knowledge-file.cjs');
 const { readTaskData } = require('../app/main/storage.cjs');
 
@@ -80,7 +81,7 @@ async function main() {
     const windowGeometry = await resizeRepositoryWindow(app, page, 1280, 820);
     assert.equal(windowGeometry.nativeSize[0], 1280, JSON.stringify(windowGeometry));
     assert.ok(windowGeometry.viewport[0] >= 1024, JSON.stringify(windowGeometry));
-    await page.locator('[data-pane=notes]').click();
+    await openWorkbenchNote(page, 'tables');
     const editorField = page.locator('.kn-tiptap-content');
     const tables = editorField.locator('table');
     const menu = page.locator('.kn-tiptap-cell-menu');

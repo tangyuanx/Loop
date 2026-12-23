@@ -82,7 +82,7 @@ async function main() {
     };
 
     await size(1280, 820);
-    await page.locator('[data-pane="notes"]').click();
+    await wb.openLegacyTaskNotes(page);
     await wb.mode(page, 'source');
     await pane.locator('.kn-tiptap-source .cm-content').waitFor();
     await wb.panels(page);

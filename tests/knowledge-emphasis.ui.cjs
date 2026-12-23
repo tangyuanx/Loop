@@ -104,7 +104,7 @@ async function run() {
   }
 
   try {
-    await page.locator('[data-pane="notes"]').click();
+    await wb.openLegacyTaskNotes(page);
     await wb.mode(page, 'edit');
     await editor.waitFor();
     for (const [action, format] of Object.entries(figures)) {
