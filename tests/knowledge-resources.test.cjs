@@ -20,3 +20,96 @@ test('node states and shared resource preference survive desktop normalization w
  assert.equal(data.tasks[0].nodes[0].status,'custom_wait');assert.equal(data.nodeStates[0].name,'等待中');assert.equal(data.knowledgeWorkspace.resourceOpenMode,'external');
  assert.equal(normalizeTaskData({}).knowledgeWorkspace.resourceOpenMode,'internal');
 });
+
+const { EventEmitter } = require("node:events");
+const { setTimeout: delay } = require("node:timers/promises");
+const { registerKnowledgeResources } = require("../app/main/knowledge-resources.cjs");
+
+function nativeResourceFixture(t, options = {}) {
+  const handlers = new Map();
+  const notifications = [];
+  const children = new Set();
+  const loads = [];
+  const partition = {
+    setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, on() {},
+  };
+  const webContents = { mainFrame: {}, send(_channel, state) { notifications.push(state); } };
+  const win = Object.assign(new EventEmitter(), {
+    webContents, isDestroyed: () => false, getContentBounds: () => ({ width: 800, height: 600 }),
+    contentView: { addChildView: view => children.add(view), removeChildView: view => children.delete(view) },
+  });
+  class View {
+    constructor() {
+      this.webContents = Object.assign(new EventEmitter(), {
+        session: partition, isDestroyed: () => this.destroyed === true,
+        close: () => { this.destroyed = true; },
+        navigationHistory: { canGoBack: () => false, canGoForward: () => false },
+        setWindowOpenHandler() {},
+        loadURL: href => { loads.push({ view: this, href }); return Promise.resolve(); },
+      });
+    }
+    setVisible(visible) { this.visible = visible; }
+    setBounds(bounds) { this.bounds = bounds; }
+  }
+  const server = registerKnowledgeResources({
+    ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
+    WebContentsView: View, getWindow: () => win, userData: "/fixture", session: { fromPartition: () => partition }, ...options,
+  });
+  t.after(() => server.closeAll());
+  const sender = { sender: webContents, senderFrame: webContents.mainFrame };
+  const invoke = (name, payload) => handlers.get("knowledge-resource:" + name)(sender, payload);
+  return { invoke, children, loads, notifications };
+}
+
+test("native resource LRU preserves covered panes and restores the latest accepted URL", async t => {
+  const { invoke, children, loads, notifications } = nativeResourceFixture(t, { maxNativeViews: 3 });
+  const open = name => invoke("open", { href: "https://example.invalid/" + name });
+  const bounds = { x: 0, y: 0, width: 300, height: 300 };
+  const first = await open("first");
+  const second = await open("second");
+  const third = await open("third");
+  const [firstView, secondView, thirdView] = [...children];
+  await invoke("show", { views: [{ id: first.id, bounds }, { id: second.id }] });
+  assert.equal(firstView.visible, true);
+  assert.equal(secondView.visible, false);
+  thirdView.webContents.emit("did-navigate", {}, "https://example.invalid/after-redirect", 200);
+  thirdView.webContents.emit("did-navigate", {}, "https://name:secret@example.invalid/invalid", 200);
+  await open("fourth");
+  assert.equal(children.size, 3);
+  assert.equal(children.has(thirdView), false);
+  assert.equal(children.has(firstView), true);
+  assert.equal(children.has(secondView), true);
+  assert.equal(notifications.findLast(change => change.id === third.id).status, "sleeping");
+  const count = notifications.length;
+  thirdView.webContents.emit("did-finish-load");
+  thirdView.webContents.emit("did-navigate", {}, "https://example.invalid/obsolete", 200);
+  assert.equal(notifications.length, count);
+  await invoke("show", { id: third.id, bounds });
+  assert.equal(loads.at(-1).href, "https://example.invalid/after-redirect");
+  assert.equal(loads.at(-1).view.visible, true);
+  await invoke("close", { id: third.id });
+  assert.equal(children.has(loads.at(-1).view), false);
+  await invoke("show", { id: third.id, bounds });
+  assert.equal(loads.at(-1).href, "https://example.invalid/after-redirect");
+  assert.equal(children.has(loads.at(-1).view), false, "a closed resource cannot mount again");
+});
+
+test("idle native views expire while an obscured active view remains mounted", async t => {
+  const { invoke, children, loads, notifications } = nativeResourceFixture(t, { nativeViewIdleMs: 30 });
+  const first = await invoke("open", { href: "https://example.invalid/first" });
+  const second = await invoke("open", { href: "https://example.invalid/second" });
+  const [firstView, secondView] = [...children];
+  await invoke("show", { id: first.id });
+  await delay(55);
+  assert.deepEqual([...children], [firstView]);
+  assert.equal(notifications.findLast(change => change.id === second.id).status, "sleeping");
+  assert.equal(firstView.visible, false);
+  await invoke("show", { id: first.id, bounds: { x: 0, y: 0, width: 100, height: 100 } });
+  assert.equal(firstView.visible, true);
+  assert.equal(loads.length, 2, "closing a transient cover does not reload the page");
+  await invoke("show", { id: second.id, bounds: { x: 0, y: 0, width: 100, height: 100 } });
+  assert.equal(loads.length, 3);
+  assert.notEqual(loads.at(-1).view, secondView);
+  await delay(55);
+  assert.deepEqual([...children], [loads.at(-1).view]);
+});

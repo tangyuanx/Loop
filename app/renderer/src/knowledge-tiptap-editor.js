@@ -674,6 +674,26 @@ export class TiptapKnowledgeEditor {
       extensions: knowledgeExtensions(options, safeURL, this.savedReferences),
       content: markdownToTiptapHTML(this.originalMarkdown),
       editorProps: {
+        decorations: state => {
+          if (!this.options.onOpenLink) return null;
+          if (this.wikiDecorations?.doc === state.doc) return this.wikiDecorations.set;
+          const ranges = [];
+          state.doc.descendants((node, pos) => {
+            if (!node.isTextblock || node.type.spec.code) return;
+            const text = node.textBetween(0, node.content.size, '\n', '\n');
+            for (const link of this.core.links(text)) {
+              const from = pos + 1 + link.from;
+              if (state.doc.nodeAt(from)?.marks.some(mark => mark.type.name === 'code')) continue;
+              ranges.push(Decoration.inline(from, pos + 1 + link.to, {
+                class: 'kn-edit-wiki', 'data-edit-wiki': link.target, 'data-wiki-anchor': link.anchor || '',
+              }));
+            }
+            return false;
+          });
+          const set = DecorationSet.create(state.doc, ranges);
+          this.wikiDecorations = { doc: state.doc, set };
+          return set;
+        },
         attributes: { class: 'kn-tiptap-content', role: 'textbox', 'aria-multiline': 'true', 'aria-label': '编辑笔记', 'data-enhanced': 'true' },
         handleKeyDown: (view, event) => this.finishTableOnEnter(view, event) ||
           this.copySelectedImage(event) || richSelectionKeys(view, event),
@@ -683,7 +703,13 @@ export class TiptapKnowledgeEditor {
         handleDOMEvents: {
           keydown: (_view, event) => event.key === 'Enter' &&
             (event.isComposing || event.keyCode === 229 || this.composing),
-          mousedown: (_view, event) => this.preserveContextSelection(event),
+          mousedown: (_view, event) => {
+            if (event.button === 0 && !event.shiftKey && !this.composing && event.target.closest?.('[data-edit-wiki]')) {
+              event.preventDefault();
+              return true;
+            }
+            return this.preserveContextSelection(event);
+          },
           compositionstart: () => { this.ime = true; return false; },
           compositionend: () => { this.finishComposition(); return false; },
           paste: (view, event) => this.transferImages(event, event.clipboardData) || pasteTableContent(view, event),
@@ -758,6 +784,17 @@ export class TiptapKnowledgeEditor {
     this.root.addEventListener('focusin', () => this.queueToolbar(), { signal });
     this.root.addEventListener('focusout', () => this.queueToolbar(), { signal });
     this.root.addEventListener('click', event => this.handleLinkClick(event), { signal });
+    this.root.addEventListener('pointermove', event => {
+      if (this.mode !== 'edit' || this.inlineTools?.contains(event.target)) return;
+      const hovered = event.target.closest?.('[data-edit-wiki]') || null;
+      if (hovered === this.hoveredWiki) return;
+      this.hoveredWiki = hovered;
+      this.queueToolbar();
+    }, { signal });
+    this.root.addEventListener('pointerleave', () => {
+      this.hoveredWiki = null;
+      this.queueToolbar();
+    }, { signal });
     this.root.addEventListener('contextmenu', event => this.handleContextMenu(event), { signal, capture: true });
     window.addEventListener('scroll', () => this.queueToolbar(), { signal, capture: true, passive: true });
     window.addEventListener('resize', () => this.queueToolbar(), { signal });
@@ -1001,6 +1038,12 @@ export class TiptapKnowledgeEditor {
         return;
       }
     } else if (this.mode !== 'edit' || !this.editHost.contains(event.target)) return;
+    const decorated = this.mode === 'edit' && event.target.closest('[data-edit-wiki]');
+    if (decorated && !event.shiftKey && !this.composing) {
+      event.preventDefault();
+      this.options.onOpenLink?.({ target: decorated.dataset.editWiki, anchor: decorated.dataset.wikiAnchor });
+      return;
+    }
     if (this.mode === 'edit' && (event.metaKey || event.ctrlKey)) {
       const hit = this.tiptap.view.posAtCoords({ left: event.clientX, top: event.clientY });
       const wiki = hit && this.wikiAt(hit.pos);
@@ -1838,18 +1881,21 @@ export class TiptapKnowledgeEditor {
     if (!toolbar) return;
     const { state, view } = this.tiptap;
     const { selection } = state;
-    if (this.mode !== 'edit' || this.composing || !this.root.isConnected || !this.root.contains(document.activeElement)
-      || !(selection instanceof TextSelection) || selection.$from.parent.type.spec.code || isInTable(state)) {
+    const hovered = this.hoveredWiki?.isConnected ? this.hoveredWiki : null;
+    if (this.mode !== 'edit' || this.composing || !this.root.isConnected || (!hovered && !this.root.contains(document.activeElement))
+      || !(selection instanceof TextSelection) || (!hovered && (selection.$from.parent.type.spec.code || isInTable(state)))) {
       toolbar.hidden = true;
       return;
     }
     const before = selection.$from.parent.textBetween(0, selection.$from.parentOffset);
     const slash = selection.empty && /(?:^|\s)\/([^\s/]{0,24})$/u.exec(before);
     const link = selection.empty && !slash ? this.selectedLink() : null;
-    const kind = slash ? 'slash' : link ? 'link' : selection.empty ? '' : 'selection';
+    const wiki = selection.empty && !slash && (hovered
+      ? { target: hovered.dataset.editWiki, anchor: hovered.dataset.wikiAnchor } : this.wikiAt(selection.from));
+    const kind = slash ? 'slash' : wiki ? 'wiki' : link ? 'link' : selection.empty ? '' : 'selection';
     if (!kind) { this.dismissedInlineTools = ''; toolbar.hidden = true; return; }
     const formats = this.getFormatState();
-    const key = JSON.stringify([kind, selection.from, selection.to, slash?.[1], link?.href, formats]);
+    const key = JSON.stringify([kind, selection.from, selection.to, slash?.[1], link?.href, wiki?.target, wiki?.anchor, formats]);
     if (this.dismissedInlineTools === key) return;
     if (this.inlineToolsKey !== key) {
       this.inlineToolsKey = key;
@@ -1866,6 +1912,7 @@ export class TiptapKnowledgeEditor {
         format('标题', 'heading', 2), format('项目列表', 'bullet'), format('编号列表', 'ordered'),
         format('待办清单', 'task'), format('引用', 'quote'), format('代码块', 'code'), format('表格', 'table', { rows: 3, cols: 3 }),
       ].filter(([label, , command]) => [label, command].some(value => value.includes(slash[1].toLowerCase())))
+        : kind === 'wiki' ? [[`打开笔记 · ${wiki.target}`, () => this.options.onOpenLink?.(wiki)]]
         : kind === 'link' ? [
           ['打开链接', () => this.openMarkdownLink(link.href)], ['编辑链接', button => this.options.onEditLink?.(button)],
           ['移除链接', () => { this.tiptap.chain().extendMarkRange('link').unsetLink().focus().run(); }],
@@ -1883,8 +1930,9 @@ export class TiptapKnowledgeEditor {
     if (!toolbar.childElementCount) { toolbar.hidden = true; return; }
     const pane = viewportScroll(this.root).getBoundingClientRect();
     const root = this.root.getBoundingClientRect();
-    const start = view.coordsAtPos(selection.from);
-    const end = view.coordsAtPos(selection.to);
+    const hoveredRect = wiki && hovered?.getBoundingClientRect();
+    const start = hoveredRect || view.coordsAtPos(selection.from);
+    const end = hoveredRect || view.coordsAtPos(selection.to);
     const top = Math.max(0, pane.top) + 6;
     const bottom = Math.min(window.innerHeight, pane.bottom) - 6;
     const left = Math.max(0, pane.left) + 6;

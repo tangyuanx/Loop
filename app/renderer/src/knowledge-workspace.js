@@ -415,9 +415,9 @@ function knowledgeScheduleResourceView() {
     knowledgeResourceFrame=0;const bridge=window.personalTaskTrack?.knowledgeResources;if(!bridge)return;
     if(document.querySelector('[data-resource-workbench]'))return;
     const item=knowledgeActiveResource(),viewport=document.querySelector('.kn-resource-viewport');
-    const obscured=Boolean(document.querySelector('#overlay > *,#context-menu-root > *'));
-    const bounds=viewport?.getBoundingClientRect(),visible=item&&['web','pdf'].includes(item.kind)&&!obscured&&bounds?.width>0&&bounds?.height>0;
-    const payload=visible?{id:item.id,bounds:{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height}}:{};
+    const obscured=Boolean(document.querySelector('#overlay > *,#context-menu-root > *,#notion-popover:popover-open'));
+    const bounds=viewport?.getBoundingClientRect(),active=item&&['web','pdf'].includes(item.kind)&&bounds?.width>0&&bounds?.height>0;
+    const payload=active?{id:item.id,...(!obscured?{bounds:{x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height}}:{})}:{};
     const key=JSON.stringify(payload);if(key===knowledgeResourcePlacement)return;knowledgeResourcePlacement=key;
     void bridge.show(payload).catch(()=>{});
   });
@@ -1379,9 +1379,8 @@ function knowledgeReceiptState(task) {
   if (!note.filePath && (pendingPayload || saveInFlight)) return {text:'正在保留草稿…',state:'pending'};
   return {text:note.filePath ? '已保存到文件' : '草稿已保留 · 尚未保存为文件',state:note.filePath?'saved':'draft'};
 }
-function knowledgeUpdateChrome(task) {
-  updateWorkspaceSaveStatus();
-  const pane = knowledgePane(task?.id);
+function knowledgeUpdateChrome(task, { pane = knowledgePane(task?.id), refreshWorkspace = true } = {}) {
+  if (refreshWorkspace) updateWorkspaceSaveStatus();
   if (!pane || pane.dataset.taskId !== task?.id) return;
   const metadata = pane.querySelector("[data-kn-status-meta]");
   if (metadata) {
@@ -1762,12 +1761,13 @@ async function knowledgeCreate(title='',origin=knowledgeAllDocuments().find(t=>t
   let attempts=0;const focus=()=>{if(knowledgeActiveDocument()?.id!==task.id)return;const editor=knowledgeCurrentEntry(task.id);if(editor)editor.view.focus();else if(attempts++<60)requestAnimationFrame(focus);};requestAnimationFrame(focus);return task;
 }
 function knowledgeShowSwitcher(trigger, candidates = null, anchor = '') {
-  const owner = activeTask();
-  if (!owner) return;
+  const workbench = resourceWorkbenchVisible();
+  const owner = workbench ? null : activeTask();
+  if (!owner && !workbench && !candidates) return;
   const side = trigger?.dataset.knSwitcherSide || '';
   const returnFocus = trigger?.hasAttribute('data-kn-switcher-side')
     ? `[data-kn-switcher-side="${side}"]`
-    : '.knowledge-pane [data-wb-action="more"]';
+    : workbench ? '[data-resource-action="note-menu"]' : '.knowledge-pane [data-wb-action="more"]';
   const origin = trigger?.isConnected ? trigger : document.querySelector(returnFocus);
   if (shellOverlay()?.querySelector('.kn-quick-switch')?.dataset.returnFocus === returnFocus) {
     shellCloseOverlay();
@@ -1793,25 +1793,27 @@ function knowledgeShowSwitcher(trigger, candidates = null, anchor = '') {
     } else input.removeAttribute('aria-activedescendant');
   };
   const choose = note => {
-    if (!note || state.activeTaskId !== owner.id) return;
-    const split = side && knowledgeSplitLayout(owner);
+    if (!note || owner && state.activeTaskId !== owner.id) return;
+    const split = owner && side && knowledgeSplitLayout(owner);
     if (split && !split[side + 'Tabs'].includes(note.id)) knowledgeSplitOpen(note.id, side);
     else knowledgeAttach(note, anchor);
-    document.querySelector(returnFocus)?.focus({ preventScroll: true });
+    if (!workbench) document.querySelector(returnFocus)?.focus({ preventScroll: true });
   };
   const refresh = (preferCurrent = false) => {
-    const collection = knowledgeCollection(owner);
+    const collection = owner ? knowledgeCollection(owner) : { owned: [], temporary: [], ordered: knowledgeNotes() };
     const owned = collection.owned, all = candidates || collection.ordered;
     const matches = all.filter(note => knowledgeMatches(note, input.value));
     const groups = [matches.filter(note => owned.includes(note)), matches.filter(note => !owned.includes(note))];
     notes = groups.flat();
-    const active = side ? knowledgeSplitLayout(owner)?.[side + 'Id'] : knowledgeActiveDocument(owner)?.id;
+    const active = side ? knowledgeSplitLayout(owner)?.[side + 'Id'] : (workbench ? resourceWorkbenchNote() : knowledgeActiveDocument(owner))?.id;
     selected = preferCurrent ? Math.max(0, notes.findIndex(note => note.id === active)) : 0;
-    list.innerHTML = groups.map((group, index) => group.length ? `<div role="group" aria-label="${index ? '临时打开' : '本任务笔记'}">
-      <div class="kn-directory-section" aria-hidden="true">${index ? (candidates ? '其他笔记' : '临时打开') : '本任务笔记'} <small>${group.length}</small></div>
+    const detail = note => candidates ? knowledgeText(note).split(/\r?\n/).find(line => line.trim() && !/^\s*#/.test(line))?.trim().slice(0, 85)
+      || knowledgeDetail(note) : "";
+    list.innerHTML = groups.map((group, index) => group.length ? `<div role="group" aria-label="${!owner ? '匹配的笔记' : index ? '临时打开' : '本任务笔记'}">
+      <div class="kn-directory-section" aria-hidden="true">${!owner ? '匹配的笔记' : index ? (candidates ? '其他笔记' : '临时打开') : '本任务笔记'} <small>${group.length}</small></div>
       ${group.map(note => `<div class="kn-quick-row" data-current="${note.id === active}"><button type="button" id="kn-option-${notes.indexOf(note)}" role="option" aria-selected="false" tabindex="-1" data-kn-switch="${escAttr(note.id)}" data-kn-title="${escAttr(note.id)}">
-        ${shellIcon(index ? 'folder' : 'note')}${renderKnowledgeName(note)}${renderKnowledgeDirty(note)}</button><div class="kn-row-actions">
-        ${index ? `${renderKnowledgeMembership(owner, note, true, '加入', 'class="kn-join"')}${collection.temporary.includes(note) ? renderKnowledgeClose(note, shellIcon('close')) : ''}`
+        ${shellIcon(index ? 'folder' : 'note')}${renderKnowledgeName(note)}${candidates ? `<small class="kn-switcher-detail">${esc(detail(note))}</small>` : ''}${renderKnowledgeDirty(note)}</button><div class="kn-row-actions">
+        ${!owner ? '' : index ? `${renderKnowledgeMembership(owner, note, true, '加入', 'class="kn-join"')}${collection.temporary.includes(note) ? renderKnowledgeClose(note, shellIcon('close')) : ''}`
           : renderKnowledgeMembership(owner, note, false, shellIcon('close'), 'class="kn-transparent-button" aria-label="移出本任务" title="移出本任务"')}
         </div></div>`).join('')}</div>` : '').join('') || '<p class="kn-quick-empty">没有匹配的笔记</p>';
     surface.querySelector('[data-kn-results]').textContent = notes.length;

@@ -340,6 +340,7 @@ function renderShellTopbar(task = shellActiveTask()) {
         ${!shellIsWide() ? renderShellTaskListToggle(false) : ""}
         ${route === "tasks" && state.globalListReturn ? `<button class="text-button" type="button" data-action="return-global-page">返回${state.globalListReturn.route === "calendar" ? "日历" : "回顾"}</button>${shellIcon("chevron")}` : ""}
         ${workspaceTask ? `<span class="shell-task-path" aria-label="任务分组：${escAttr(groupTitle)}" title="${escAttr(groupTitle)}"><span class="shell-group-context">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span></span><span class="topbar-focus-title">${shellIcon("chevron")}${renderShellTaskTitle(workspaceTask, "topbar")}</span>` : `<b>${esc(crumb)}</b>`}
+        ${route === "knowledge" && typeof renderResourceReturnCapsule === "function" ? renderResourceReturnCapsule() : ""}
       </div>
       <div class="shell-actions">
         <div class="workspace-navigation" role="group" aria-label="浏览历史">
@@ -476,6 +477,7 @@ function shellTaskRowMeta(task) {
       const label = rd ? `${rd.getMonth() + 1}/${String(rd.getDate()).padStart(2, "0")} 完成` : `${shellDisplayDate(task.resolvedAt)} 完成`;
       parts.push(`<span class="task-meta-due">${esc(label)}</span>`);
     }
+    if (task.conclusion?.trim()) parts.push(`<span class="task-meta-concl">${esc(task.conclusion.trim())}</span>`);
     return parts.length ? `<span class="task-row-sub">${parts.join("")}</span>` : "";
   }
   if (state.activeGroupId === ALL_TASKS_GROUP_ID || shellRoute() === "today") {

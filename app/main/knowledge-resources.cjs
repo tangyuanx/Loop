@@ -11,6 +11,8 @@ const {createKnowledgeFileWatcher}=require('./knowledge-watcher.cjs');
 
 const WEB_PARTITION = "persist:loop-reference-web";
 const PDF_PARTITION = "persist:loop-local-pdf";
+const MAX_NATIVE_VIEWS = 4;
+const NATIVE_VIEW_IDLE_MS = 60_000;
 
 function destinations(content) {
   return markdown.scan(content).filter(ref => ref.kind === 'link' && !ref.image && !ref.definition && ref.destination)
@@ -80,8 +82,12 @@ function resolveResource(href,sourcePath='',platform=process.platform){
   return {kind,filePath,anchor,key:platform==='win32'?filePath.toLowerCase():filePath,title:pathApi.basename(filePath),canExternal:externalTypes.has(ext)};
 }
 
-function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWindow,readData,gate,userData,session: electronSession,hidden=false}){
+function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWindow,readData,gate,userData,session: electronSession,hidden=false,
+  maxNativeViews=MAX_NATIVE_VIEWS,nativeViewIdleMs=NATIVE_VIEW_IDLE_MS}){
   const entries=new Map(),sessions=new WeakSet(),backWindows=new WeakSet();
+  let protectedViews = new Set();
+  let nativeViewClock = 0;
+  let nativeViewTimer;
   const local=createWorkbenchFiles(userData);
   const fileWatcher=createKnowledgeFileWatcher({fileReader:readWorkbenchFile,onChange(change){
     const win=getWindow();
@@ -98,7 +104,43 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
     bindWindow(win);
     return win;};
   const notify=item=>{const win=getWindow();if(win&&!win.isDestroyed())win.webContents.send('knowledge-resource:changed',viewState(item));};
-  const close=item=>{if(item?.view){const win=getWindow();if(win&&!win.isDestroyed())win.contentView.removeChildView(item.view);if(!item.view.webContents.isDestroyed())item.view.webContents.close();}entries.delete(item?.id);};
+  function releaseView(item) {
+    const view = item.view;
+    if (!view) return;
+    const win = item.window;
+    item.view = null;
+    item.window = null;
+    if (win && !win.isDestroyed()) win.contentView.removeChildView(view);
+    if (!view.webContents.isDestroyed()) view.webContents.close();
+  }
+  function close(item) {
+    if (!item) return;
+    entries.delete(item.id);
+    protectedViews.delete(item.id);
+    releaseView(item);
+  }
+  function pruneNativeViews() {
+    clearTimeout(nativeViewTimer);
+    nativeViewTimer = null;
+    const live = [...entries.values()].filter(item => item.view);
+    const idle = live.filter(item => !protectedViews.has(item.id)).sort((a, b) => a.lastUsed - b.lastUsed);
+    const now = Date.now();
+    let count = live.length;
+    let nextRelease = Infinity;
+    for (const item of idle) {
+      const deadline = item.idleSince + nativeViewIdleMs;
+      if (count > maxNativeViews || deadline <= now) {
+        releaseView(item);
+        if (item.status !== 'failed') item.status = 'sleeping';
+        notify(item);
+        count--;
+      } else nextRelease = Math.min(nextRelease, deadline);
+    }
+    if (Number.isFinite(nextRelease)) {
+      nativeViewTimer = setTimeout(pruneNativeViews, Math.max(1, nextRelease - now));
+      nativeViewTimer.unref?.();
+    }
+  }
   const external=async item=>{
     if(hidden)return {success:false,message:'后台测试模式不打开系统应用。'};
     if(item.kind==='web'||item.kind==='mail'){await shell.openExternal(item.url);return {success:true,external:true};}
@@ -199,6 +241,10 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
       // persisted note also proves this exact destination is an actual link.
       if(item.kind!=='web'&&item.kind!=='mail')throw new Error('LOCAL');
       if(item.kind==='mail'||payload?.external)return await external(item);
+      if(typeof payload?.workbenchKey==='string'&&payload.workbenchKey.startsWith('web:')){
+        const original=resolveResource(payload.workbenchKey.slice(4));
+        if(original.kind==='web')item.key='workbench:'+original.key;
+      }
       return await open(item,win);
     }catch(error){
       if(error.message!=='LOCAL'&&!/先保存当前笔记/.test(error.message))return {success:false,message:error.message};
@@ -226,61 +272,102 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
   async function open(resource,win){
     let item=[...entries.values()].find(entry=>entry.key===resource.key);
     if(item)return snapshot(item);
-    if(entries.size>=32)throw new Error('已打开32个资源，请先关闭一些页签');
     item={...resource,id:'resource_'+crypto.randomUUID(),status:'ready'};entries.set(item.id,item);
-    if(['web','pdf'].includes(item.kind)){
-      // Electron 41+ hosts the PDF viewer in an extension frame. On the
-      // supported runtime it needs an on-disk session to load the extension.
-      // Its local partition has neither reference-web cookies nor network I/O.
-      const previewSession = item.kind === 'web' ? electronSession.fromPartition(WEB_PARTITION)
-        : electronSession.fromPartition(PDF_PARTITION, { cache: false });
-      const view=new WebContentsView({webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,
-        session:previewSession,plugins:item.kind==='pdf',webSecurity:true,
-        ...(hidden?{backgroundThrottling:false}:{})}});item.view=view;item.status='loading';
-      view.setVisible(false);win.contentView.addChildView(view);
-      const contents=view.webContents,session=contents.session;
-      if(!sessions.has(session)){
-        sessions.add(session);
-        session.setPermissionRequestHandler((_c,_p,done)=>done(false));
-        session.setPermissionCheckHandler(()=>false);
-        session.on('will-download',event=>event.preventDefault());
-        if(item.kind==='pdf')session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_request,done)=>done({cancel:true}));
-      }
-      const allowed=url=>item.kind==='web'?/^https?:\/\//i.test(url):url.split('#')[0]===pathToFileURL(item.filePath).href;
-      contents.on('will-navigate',(event,url)=>{if(!allowed(url))event.preventDefault();});
-      contents.on('will-frame-navigate',(event, details)=>{
-        if(item.kind==='web'&&!allowed(details?.url||event.url||''))event.preventDefault();
-      });
-      contents.on('will-redirect',(event,url)=>{if(!allowed(url))event.preventDefault();});
-      contents.setWindowOpenHandler(({url})=>{if(/^https?:\/\//i.test(url))win.webContents.send('knowledge-resource:new-link',{href:url,resourceId:item.id});return {action:'deny'};});
-      contents.on('page-title-updated',(_event,title)=>{item.title=String(title||item.title).slice(0,160);notify(item);});
-      if(item.kind==='web'){
-        contents.on('did-navigate',(_event,url)=>{item.url=url;notify(item);});
-        contents.on('did-navigate-in-page',(_event,url,main)=>{if(main){item.url=url;notify(item);}});
-      }
-      contents.on('before-input-event',(event,input)=>{
-        if(input.type!=='keyDown'||!(input.meta||input.control)||input.shift||input.alt)return;
-        const key=input.key.toLowerCase();
-        if(['[',']'].includes(key)){
-          event.preventDefault();win.webContents.send('knowledge-resource:navigate-back',key===']'?1:-1);
-        }else if(['k','o'].includes(key)){
-          event.preventDefault();win.webContents.send('knowledge-resource:shortcut',key);
-        }else if(item.local&&item.kind==='pdf'&&['s','p'].includes(key))event.preventDefault();
-      });
-      if(item.kind==='web')contents.on('did-finish-load',()=>{item.status='ready';notify(item);});
-      else contents.on('did-frame-finish-load',()=>{
-        const frames=contents.mainFrame.framesInSubtree;
-        if(frames.some(frame=>frame.url.startsWith('chrome-extension:'))&&frames.slice(1).some(frame=>frame.url.startsWith('file:'))){
-          item.status='ready';notify(item);
-        }
-      });
-      contents.on('did-fail-load',(_event,code,description,_url,isMain)=>{if(code===-3||!isMain)return;item.status='failed';item.message=description;view.setVisible(false);notify(item);});
-      contents.on('render-process-gone',()=>{item.status='failed';item.message='预览已停止，请重新打开或使用系统应用';notify(item);});
-      const target=item.kind==='web'?item.url:pathToFileURL(item.filePath).href+
-        (item.local?'#toolbar=0&navpanes=0&view=FitH':item.anchor?'#'+encodeURIComponent(item.anchor):'');
-      void contents.loadURL(target).catch(error=>{item.status='failed';item.message=error.message;notify(item);});
+    if(['web','pdf'].includes(item.kind)) {
+      try { mountView(item, win); }
+      catch (error) { close(item); throw error; }
     }
     return snapshot(item);
+  }
+  function mountView(item, win) {
+    if (item.view || !['web', 'pdf'].includes(item.kind)) return;
+    item.lastUsed = ++nativeViewClock;
+    item.idleSince = Date.now();
+    // Electron 41+ hosts the PDF viewer in an extension frame. On the
+    // supported runtime it needs an on-disk session to load the extension.
+    // Its local partition has neither reference-web cookies nor network I/O.
+    const previewSession = item.kind === 'web' ? electronSession.fromPartition(WEB_PARTITION)
+      : electronSession.fromPartition(PDF_PARTITION, { cache: false });
+    const view=new WebContentsView({webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,
+      session:previewSession,plugins:item.kind==='pdf',webSecurity:true,
+      ...(hidden?{backgroundThrottling:false}:{})}});
+    item.view=view;item.window=win;item.status='loading';item.message='';
+    view.setVisible(false);win.contentView.addChildView(view);
+    const contents=view.webContents,session=contents.session;
+    const current = () => entries.get(item.id) === item && item.view === view && !contents.isDestroyed();
+    if(!sessions.has(session)){
+      sessions.add(session);
+      session.setPermissionRequestHandler((_c,_p,done)=>done(false));
+      session.setPermissionCheckHandler(()=>false);
+      session.on('will-download',event=>event.preventDefault());
+      if(item.kind==='pdf')session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_request,done)=>done({cancel:true}));
+    }
+    const allowed=url=>{
+      if (item.kind==='pdf') return String(url||'').split('#')[0]===pathToFileURL(item.filePath).href;
+      try { return resolveResource(url).kind === 'web'; } catch { return false; }
+    };
+    contents.on('will-navigate',(event,url)=>{if(!allowed(url))event.preventDefault();});
+    contents.on('will-frame-navigate',(event, details)=>{
+      if(item.kind==='web'&&!allowed(details?.url||event.url||''))event.preventDefault();
+    });
+    contents.on('will-redirect',(event,url)=>{if(!allowed(url))event.preventDefault();});
+    contents.setWindowOpenHandler(({url})=>{
+      if(current()&&!win.isDestroyed()&&/^https?:\/\//i.test(url)&& (item.kind!=='web'||allowed(url)))
+        win.webContents.send('knowledge-resource:new-link',{href:url,resourceId:item.id});
+      return {action:'deny'};
+    });
+    contents.on('page-title-updated',(_event,title)=>{if(current()){item.title=String(title||item.title).slice(0,160);notify(item);}});
+    if(item.kind==='web'){
+      contents.on('did-start-navigation',(details,url,isInPlace,isMainFrame)=>{
+        if(!current()||!(details.isMainFrame??isMainFrame)||(details.isSameDocument??isInPlace)||!allowed(details.url||url))return;
+        if(item.status==='failed'){item.status='loading';item.message='';notify(item);}
+      });
+      contents.on('did-navigate',(_event,url,code)=>{
+        if(!current()||!allowed(url))return;
+        item.url=url;
+        if([401,403,407].includes(code)){
+          item.status='failed';item.message='站点限制了访问或登录。';view.setVisible(false);
+        }
+        notify(item);
+      });
+      contents.on('did-navigate-in-page',(_event,url,main)=>{if(current()&&main&&allowed(url)){item.url=url;notify(item);}});
+      contents.on('login',(event,_details,_authInfo,callback)=>{
+        event.preventDefault();callback();
+        if(current()){
+          item.status='failed';item.message='此站点需要登录。';view.setVisible(false);notify(item);
+        }
+      });
+    }
+    contents.on('before-input-event',(event,input)=>{
+      if(!current()||win.isDestroyed()||input.type!=='keyDown'||!(input.meta||input.control)||input.shift||input.alt)return;
+      const key=input.key.toLowerCase();
+      if(['[',']'].includes(key)){
+        event.preventDefault();win.webContents.send('knowledge-resource:navigate-back',key===']'?1:-1);
+      }else if(['k','o'].includes(key)){
+        event.preventDefault();win.webContents.send('knowledge-resource:shortcut',key);
+      }else if(item.local&&item.kind==='pdf'&&['s','p'].includes(key))event.preventDefault();
+    });
+    if(item.kind==='web')contents.on('did-finish-load',()=>{if(current()&&item.status!=='failed'){item.status='ready';notify(item);}});
+    else contents.on('did-frame-finish-load',()=>{
+      if(!current())return;
+      const frames=contents.mainFrame.framesInSubtree;
+      if(frames.some(frame=>frame.url.startsWith('chrome-extension:'))&&frames.slice(1).some(frame=>frame.url.startsWith('file:'))){
+        item.status='ready';notify(item);
+      }
+    });
+    contents.on('did-fail-load',(_event,code,description,url,isMain)=>{
+      if(!current()||code===-3||!isMain)return;
+      if(item.kind==='web'&&allowed(url))item.url=url;
+      item.status='failed';item.message=description;view.setVisible(false);notify(item);
+    });
+    contents.on('render-process-gone',()=>{if(current()){item.status='failed';item.message='预览已停止，请重新打开或使用系统应用';view.setVisible(false);notify(item);}});
+    const target=item.kind==='web'?item.url:pathToFileURL(item.filePath).href+
+      (item.local?'#toolbar=0&navpanes=0&view=FitH':item.anchor?'#'+encodeURIComponent(item.anchor):'');
+    void contents.loadURL(target).catch(error=>{
+      if(current()&&error.code!=='ERR_ABORTED'){item.status='failed';item.message=error.message;view.setVisible(false);notify(item);}
+    });
+    notify(item);
+    pruneNativeViews();
   }
   function viewState(item){
     const history=item.view?.webContents.navigationHistory;
@@ -288,9 +375,18 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
       canBack:Boolean(history?.canGoBack()),canForward:Boolean(history?.canGoForward())};
   }
   function snapshot(item){return {...viewState(item),success:true,key:item.key,kind:item.kind,url:item.url||item.filePath,content:item.content||'',canExternal:item.kind==='web'||item.canExternal};}
-  localHandler('web-command',async(_win,{id,action,href})=>{
+  localHandler('web-command',async(win,{id,action,href})=>{
     const item=entries.get(id);
     if(item?.kind!=='web')throw new Error('网页尚未打开。');
+    if(!item.view){
+      if(action==='go'){
+        const target=resolveResource(href);
+        if(target.kind!=='web')throw new Error('请输入网页地址。');
+        item.url=target.url;
+      }
+      mountView(item,win);
+      return snapshot(item);
+    }
     const contents=item.view.webContents;
     if(action==='back'&&contents.navigationHistory.canGoBack())contents.navigationHistory.goBack();
     if(action==='forward'&&contents.navigationHistory.canGoForward())contents.navigationHistory.goForward();
@@ -300,20 +396,37 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
     if(action==='go'){
       const target=resolveResource(href);
       if(target.kind!=='web')throw new Error('请输入网页地址。');
+      item.url=target.url;
       item.status='loading';notify(item);
       await contents.loadURL(target.url);
     }
     return snapshot(item);
   });
   ipcMain.handle('knowledge-resource:show',(event,payload)=>{
-    const win=owner(event);for(const item of entries.values())item.view?.setVisible(false);
-    const item=entries.get(payload?.id),r=payload?.bounds;if(!item?.view||item.status==='failed'||!r)return {success:true};
-    const size=win.getContentBounds(),x=Math.max(0,Math.round(Number(r.x)||0)),y=Math.max(0,Math.round(Number(r.y)||0));
-    const width=Math.max(0,Math.min(size.width-x,Math.round(Number(r.width)||0))),height=Math.max(0,Math.min(size.height-y,Math.round(Number(r.height)||0)));
-    item.view.setBounds({x,y,width,height});item.view.setVisible(width>0&&height>0);return {success:true};
+    const win=owner(event);
+    const placements = new Map((Array.isArray(payload?.views) ? payload.views.slice(0, 2) : [payload])
+      .filter(entry => entries.has(entry?.id)).map(({ id, bounds }) => [id, bounds]));
+    const previouslyProtected = protectedViews;
+    protectedViews = new Set(placements.keys());
+    const size = win.getContentBounds();
+    for (const item of entries.values()) {
+      if (protectedViews.has(item.id)) {
+        item.lastUsed = ++nativeViewClock;
+        if (item.status === 'sleeping') mountView(item, win);
+      } else if (previouslyProtected.has(item.id)) item.idleSince = Date.now();
+      if (!item.view) continue;
+      const r = placements.get(item.id);
+      if (!r || item.status === 'failed') { item.view.setVisible(false); continue; }
+      const x=Math.max(0,Math.round(Number(r.x)||0)),y=Math.max(0,Math.round(Number(r.y)||0));
+      const width=Math.max(0,Math.min(size.width-x,Math.round(Number(r.width)||0))),height=Math.max(0,Math.min(size.height-y,Math.round(Number(r.height)||0)));
+      item.view.setBounds({x,y,width,height});
+      item.view.setVisible(width>0&&height>0);
+    }
+    pruneNativeViews();
+    return {success:true};
   });
   ipcMain.handle('knowledge-resource:external',async(event,payload)=>{try{owner(event);const item=entries.get(payload?.id);if(!item)throw new Error('页签已关闭');return await external(item);}catch(error){return {success:false,message:error.message};}});
   ipcMain.handle('knowledge-resource:close',(event,payload)=>{owner(event);close(entries.get(payload?.id));return {success:true};});
-  return {bindWindow,closeAll(){for(const item of [...entries.values()])close(item);fileWatcher.closeAll();local.reset();}};
+  return {bindWindow,closeAll(){clearTimeout(nativeViewTimer);for(const item of [...entries.values()])close(item);fileWatcher.closeAll();local.reset();}};
 }
 module.exports={destinations,resolveResource,missingReferences,registerKnowledgeResources};

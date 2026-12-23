@@ -415,6 +415,7 @@ let saveInFlightPromise = null;
 let localSaveOutcome = "ready";
 let localSavedAt = 0;
 let localSaveError = "";
+let persistedKnowledgeReceipts = new Map();
 let taskDragState = null;
 let flowNodeDragState = null;
 let suppressTaskClickUntil = 0;
@@ -1936,6 +1937,7 @@ async function loadAppData() {
       taskShareRevision = stored?.shareRevision ?? 0;
       localSavedAt = stored ? Date.parse(stored.updatedAt) || 0 : 0;
       const tasks = stored && Array.isArray(stored.tasks) ? normalizeTasks(stored.tasks, stored.knowledgeDocuments) : [];
+      persistedKnowledgeReceipts = knowledgeReceiptSnapshot(stored);
       const nodeStates = LoopNodeStates.normalizeDefinitions(stored?.nodeStates);
       const taskGroups = normalizeTaskGroups(stored ? stored.taskGroups : [defaultTaskGroup], tasks);
       const activeGroupId = stored && Object.hasOwn(stored, "activeGroupId")
@@ -2174,11 +2176,28 @@ function updateWorkspaceFeedback({ fade = false } = {}) {
 function updateLocalSaveReceipt() {
   if (typeof refreshNotionLocalSave === "function") refreshNotionLocalSave();
   if (typeof updateWorkspaceSaveStatus === "function") updateWorkspaceSaveStatus();
-  if (state.taskPane === "notes" && typeof knowledgeUpdateChrome === "function") {
-    const task = state.tasks.find(item => item.id === state.activeTaskId);
-    if (task) knowledgeUpdateChrome(task);
+  if (typeof knowledgeUpdateChrome === "function") {
+    for (const pane of document.querySelectorAll(".knowledge-pane[data-task-id]")) {
+      const note = knowledgeFindDocument(pane.dataset.taskId);
+      if (note) knowledgeUpdateChrome(note, { pane, refreshWorkspace: false });
+    }
   }
   updateWorkspaceFeedback();
+}
+
+function knowledgeReceiptValue(record, notes = record.notes) {
+  const metadata = record.knowledgeNote || {};
+  return {
+    notes: notes || "",
+    attributes: JSON.stringify([record.title || "", metadata.title || "",
+      metadata.tableColumnWidths || [], metadata.tableRowHeights || [], metadata.aliases || []]),
+  };
+}
+
+function knowledgeReceiptSnapshot(payload) {
+  return new Map([...(payload?.tasks || []), ...(payload?.knowledgeDocuments || [])]
+    .filter(record => record.knowledgeNote && !record.knowledgeNote.isDeleted)
+    .map(record => [record.id, knowledgeReceiptValue(record)]));
 }
 
 /**
@@ -2265,6 +2284,7 @@ function save() {
       localStorage.setItem(INSTALLATION_ID_KEY, state.installationId);
       localStorage.setItem(WORK_NAVIGATION_KEY, JSON.stringify(state.workNavigation));
       localStorage.setItem(RECENTLY_DELETED_KEY, JSON.stringify(state.recentlyDeleted));
+      persistedKnowledgeReceipts = knowledgeReceiptSnapshot(payload);
       localSaveOutcome = "saved";
       localSavedAt = Date.now();
       localSaveError = "";
@@ -2398,11 +2418,13 @@ async function flushSave({ newTask = null, nextTaskTemplates = null } = {}) {
     updateLocalSaveReceipt();
     return true;
   }
+  const submittedKnowledge = knowledgeReceiptSnapshot(storedPayload);
   saveInFlight = true;
   updateLocalSaveReceipt();
   saveInFlightPromise = (async () => {
     try {
-      await desktopStorage.write(storedPayload, taskShareRevision);
+      const persisted = await desktopStorage.write(storedPayload, taskShareRevision);
+      persistedKnowledgeReceipts = Array.isArray(persisted?.tasks) ? knowledgeReceiptSnapshot(persisted) : submittedKnowledge;
       localSavedAt = Date.now();
       localSaveError = "";
       lastWrittenPayloadFingerprint = payloadFingerprintValue;

@@ -369,6 +369,7 @@ async function applyNotionWorkspace() {
     state.taskGroups = normalizeTaskGroups(data.taskGroups, state.tasks);
     state.activeGroupId = normalizeActiveGroupId(state.activeGroupId, state.taskGroups);
     state.knowledgeDocuments = documents;
+    persistedKnowledgeReceipts = knowledgeReceiptSnapshot(data);
     state.knowledgeWorkspace = knowledgeDocument.normalizeWorkspace(state.knowledgeWorkspace, state.tasks, state.knowledgeDocuments);
     state.recentlyDeleted = normalizeRecentlyDeleted(data.recentlyDeleted);
     state.activeTaskId = state.tasks.some(task => task.id === state.activeTaskId) ? state.activeTaskId : tasksInActiveGroup()[0]?.id || "";

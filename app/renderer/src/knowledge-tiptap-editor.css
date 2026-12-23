@@ -332,3 +332,16 @@
   background: transparent;
 }
 .kn-inline-tools button:is(:hover, [aria-pressed="true"]) { background: var(--hover); }
+.kn-edit-wiki {
+  color: var(--accent-position);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 2px;
+}
+.kn-inline-tools[data-kind="wiki"] button {
+  min-width: 0;
+  max-width: min(240px, 55vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

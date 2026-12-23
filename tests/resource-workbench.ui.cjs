@@ -31,6 +31,7 @@ const flowTask = task("workbench-task", {
   description: "处理流简报在对照阅读中保持展开。",
   nodes: [{ id: "first-node", title: "核对项目资料", note: "真实节点草稿", status: "todo", children: [] }],
 });
+const completedTask = task("workbench-completed", { title: "已交付例项", status: "done", conclusion: "保留任务列表的结论" });
 
 async function run() {
   process.env.LOOP_UI_TEST_HIDDEN = "1";
@@ -47,7 +48,7 @@ async function run() {
   const [md, yaml, pdfItem, picture] = await Promise.all([markdown, code, pdf, image].map(file => registry.approve(file)));
   for (const item of [md, yaml, pdfItem, picture]) assert.equal(item.success, true, item.message);
   const server = http.createServer((request, response) => {
-    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" });
+    response.writeHead(request.url === "/restricted" ? 403 : 200, { "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" });
     response.end(`<!doctype html><meta charset="utf-8"><title>参考网页 ${request.url}</title>
       <main style="font:20px system-ui;padding:18px"><h1>项目参考网页</h1><p>独立预览 ${request.url}</p><a href="/second">下一页</a></main>
       <script>document.cookie="loop-fixture=ready; path=/"; window.runtime = [typeof require, typeof process, typeof window.personalTaskTrack];</script>`);
@@ -138,6 +139,8 @@ async function run() {
     await page.waitForFunction(() => resourceWorkbenchNote()?.notes.includes("第一段正式笔记"));
     await page.locator("[data-resource-title]").fill("研发笔记 · 主文档");
     await page.locator("[data-resource-title]").press("Enter");
+    const receipt = key => page.locator(`.knowledge-pane[data-task-id="${key.slice(5)}"] [data-resource-note-status]`);
+    await receipt(noteKey).getByText("已保存在 Loop", { exact: true }).waitFor();
     await click("source");
     await page.locator(".resource-reader .cm-content").filter({ visible: true }).waitFor();
     await click("source");
@@ -154,6 +157,7 @@ async function run() {
       const pane = toolbar.closest(".knowledge-body").getBoundingClientRect();
       return bounds.left >= pane.left && bounds.right <= pane.right && bounds.top >= pane.top && bounds.bottom <= pane.bottom;
     }), true);
+    await shot("light-1280-selection");
     await selectionTools.getByRole("button", { name: "粗体" }).click();
     assert.equal(await page.evaluate(() => knowledgeCurrentEntry().mode), "edit");
     assert.match(await page.evaluate(() => knowledgeCurrentEntry().getMarkdown()), /\*\*第一段\*\*/);
@@ -161,6 +165,7 @@ async function run() {
     await noteContent().press("Enter");
     await page.keyboard.insertText("/quote");
     await page.locator('.kn-inline-tools[data-kind="slash"]').getByRole("button", { name: "引用" }).waitFor();
+    await shot("light-1280-slash");
     await noteContent().press("Enter");
     assert.equal(await noteContent().locator("blockquote").count(), 1);
     await noteContent().press("ControlOrMeta+z");
@@ -185,6 +190,14 @@ async function run() {
     await fs.writeFile(markdown, original);
     await page.getByText("原文件已变化，本机草稿已保留。").waitFor();
     assert.equal(await page.locator('[data-resource-action="file-save"]').isDisabled(), true);
+    await page.getByRole("button", { name: "另存为托管副本" }).click();
+    await noteContent().getByText("本机冲突草稿").waitFor();
+    const draftCopy = await page.evaluate(() => resourceWorkbenchNote());
+    assert.match(draftCopy.notes, /本机冲突草稿/);
+    assert.equal(draftCopy.knowledgeNote.filePath, null);
+    assert.deepEqual(await fs.readFile(markdown), Buffer.from(original));
+    assert.match(await page.evaluate(key => resourceDrafts.get(key)?.content, md.id), /本机冲突草稿/);
+    await open(md.id);
     await click("recover-draft");
     await click("recover-draft-confirm");
     await edit.getByText("本机冲突草稿").waitFor();
@@ -193,6 +206,16 @@ async function run() {
     await page.waitForFunction(() => resourceViews.get(resourceWorkbench.active)?.content.includes("本机冲突草稿"));
     assert.match(await fs.readFile(markdown, "utf8"), /^\ufeff# 本机冲突草稿\r\n$/);
     await click("file-lock");
+    // Empty is still a real edited draft and must win over the original.
+    await click("unlock");
+    await edit.fill("");
+    await page.waitForFunction(key => resourceDrafts.get(key)?.content === "", md.id);
+    await click("import");
+    assert.equal(await page.evaluate(() => resourceWorkbenchNote()?.notes), "");
+    assert.match(await fs.readFile(markdown, "utf8"), /本机冲突草稿/);
+    await open(md.id);
+    await page.evaluate(key => clearResourceDraft(key), md.id);
+    await click("file-lock");
     await open(yaml.id);
     await page.locator(".resource-code").filter({ hasText: "<script>literal</script>" }).waitFor();
     await shot("light-1280-code");
@@ -200,6 +223,110 @@ async function run() {
     await noteContent().locator("pre").filter({ hasText: "mode: offline" }).waitFor();
     assert.equal(await fs.readFile(code, "utf8"), "mode: offline\npath: <script>literal</script>\n");
     assert.equal(await page.evaluate(() => resourceWorkbenchNote()?.knowledgeNote.filePath), null);
+    const wiki = await page.evaluate(() => {
+      const target = knowledgeAddDocument("直达目标", "## 定位章节\n\n唯一目标正文。", null);
+      const first = knowledgeAddDocument("同名目的", "## 定位章节\n\n第一份同名笔记。", null);
+      const second = knowledgeAddDocument("同名目的", "## 定位章节\n\n第二份同名笔记。", null);
+      const origin = knowledgeAddDocument("双链复核", "编辑起点。 [[直达目标#定位章节|唯一链接]] 和 [[同名目的#定位章节|同名链接]]", null);
+      openResourceWorkbench(resourceNoteKey(origin.id));
+      return { origin: resourceNoteKey(origin.id), target: resourceNoteKey(target.id), first: resourceNoteKey(first.id), second: resourceNoteKey(second.id) };
+    });
+    const direct = page.locator('.kn-edit-wiki[data-edit-wiki="直达目标"]');
+    await direct.waitFor();
+    const selectOrigin = () => page.evaluate(() => {
+      const editor = knowledgeCurrentEntry();
+      editor.setSelection({ start: 1, end: 5 });
+      editor.focusEditingSurface();
+    });
+    await selectOrigin();
+    await direct.hover();
+    // Move only a caret into the token to expose the compact open action.
+    await page.evaluate(() => {
+      const editor = knowledgeCurrentEntry();
+      const position = editor.tiptap.view.posAtDOM(document.querySelector(".kn-edit-wiki"), 0);
+      editor.setSelection({ start: position + 1, end: position + 1 });
+    });
+    await page.getByRole("toolbar", { name: "正文编辑工具" }).getByRole("button", { name: /打开笔记/ }).waitFor();
+    await shot("light-1280-wiki");
+    await selectOrigin();
+    await direct.click();
+    await page.waitForFunction(key => resourceWorkbench.active === key, wiki.target);
+    await open(wiki.origin);
+    await page.waitForFunction(() => knowledgeCurrentEntry()?.selectedText() === "编辑起点");
+    const ambiguous = page.locator('.kn-edit-wiki[data-edit-wiki="同名目的"]');
+    await ambiguous.click();
+    const switcher = page.getByRole("dialog", { name: "切换笔记" });
+    assert.equal(await page.evaluate(() => state.tasks.length), 0);
+    assert.equal(await switcher.getByRole("option").count(), 2);
+    await switcher.locator(`[data-kn-switch="${wiki.second.slice(5)}"]`).click();
+    await page.waitForFunction(key => resourceWorkbench.active === key, wiki.second);
+    await click("note-menu");
+    await page.getByRole("menuitem", { name: "大纲" }).click();
+    await page.getByRole("navigation", { name: "笔记大纲" }).waitFor();
+    await shot("light-1280-outline");
+    await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor();
+
+    await page.evaluate(() => flushSave());
+    await app.evaluate(({ app }) => {
+      const fs = process.mainModule.require("node:fs/promises");
+      const prefix = app.getPath("userData") + "/task-data.json.tmp-";
+      const realOpen = fs.open;
+      globalThis.reviewWriteState = { mode: "block", blocked: 0, release: null, restore: () => { fs.open = realOpen; } };
+      fs.open = async function(file, ...args) {
+        const state = globalThis.reviewWriteState;
+        if (String(file).startsWith(prefix)) {
+          if (state.mode === "fail") throw Object.assign(new Error("workbench receipt test"), { code: "ENOSPC" });
+          if (state.mode === "block") {
+            state.blocked++;
+            await new Promise(resolve => { state.release = resolve; });
+          }
+        }
+        return realOpen.call(this, file, ...args);
+      };
+    });
+    const waitForWrite = async count => {
+      for (let i = 0; i < 100; i++) {
+        if (await app.evaluate(() => reviewWriteState.blocked) >= count) return;
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      assert.fail("expected a real task store write");
+    };
+    const firstEditor = page.locator(`.knowledge-pane[data-task-id="${wiki.first.slice(5)}"] .kn-tiptap-content`);
+    const secondEditor = page.locator(`.knowledge-pane[data-task-id="${wiki.second.slice(5)}"] .kn-tiptap-content`);
+    const flushNoteDrafts = () => page.evaluate(() => {
+      captureMountedMilkdownDrafts();
+      flushNodeNoteDrafts({ persist: true });
+      void flushSave();
+    });
+    try {
+      await page.evaluate(({ first, second }) => {
+        resourceWorkbench.companion = first;
+        openResourceWorkbench(second);
+      }, wiki);
+      await firstEditor.fill("并发写入甲");
+      await flushNoteDrafts();
+      await waitForWrite(1);
+      await secondEditor.fill("并发写入乙");
+      await flushNoteDrafts();
+      await app.evaluate(() => reviewWriteState.release());
+      await waitForWrite(2);
+      await receipt(wiki.first).getByText("已保存在 Loop", { exact: true }).waitFor();
+      assert.notEqual(await receipt(wiki.second).innerText(), "已保存在 Loop");
+      await app.evaluate(() => { reviewWriteState.mode = "normal"; reviewWriteState.release(); });
+      await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor();
+      await app.evaluate(() => { reviewWriteState.mode = "fail"; });
+      await secondEditor.fill("失败但仍在本页");
+      await flushNoteDrafts();
+      await receipt(wiki.second).getByText("本地保存失败 · 当前内容仍在本页", { exact: true }).waitFor();
+      assert.equal(await receipt(wiki.first).innerText(), "已保存在 Loop");
+      assert.match(await secondEditor.innerText(), /失败但仍在本页/);
+      await app.evaluate(() => { reviewWriteState.mode = "normal"; });
+      await page.evaluate(() => flushSave());
+      await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor();
+      await click("exit-dual");
+    } finally {
+      await app.evaluate(() => { reviewWriteState.mode = "normal"; reviewWriteState.release?.(); reviewWriteState.restore(); });
+    }
     await open(pdfItem.id);
     await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
     await shot("light-1280-pdf");
@@ -215,11 +342,13 @@ async function run() {
     await click("favorite");
     const viewInfo = () => app.evaluate(async ({ BrowserWindow }) => {
       const win = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith("/app/renderer/index.html"));
-      const view = win.contentView.children.find(view => view.webContents?.getURL().startsWith("http://127.0.0.1"));
+      const views = win.contentView.children.filter(view => view.webContents?.getURL().startsWith("http://127.0.0.1"));
+      const view = views.find(view => view.getVisible()) || views[0];
       return { visible: view?.getVisible(), bounds: view?.getBounds(),
-        info: await view?.webContents.executeJavaScript("window.runtime"), url: view?.webContents.getURL() };
+        info: await view?.webContents.executeJavaScript("window.runtime"), url: view?.webContents.getURL(),
+        rendererId: view?.webContents.id, count: win.contentView.children.filter(child => child.webContents).length };
     });
-    await page.waitForFunction(() => Boolean(JSON.parse(resourceViewPayload || "{}").id));
+    await page.waitForFunction(() => Boolean(JSON.parse(resourceViewPayload || "{}").bounds));
     let native = await viewInfo();
     assert.deepEqual(native.info, ["undefined", "undefined", "undefined"]);
     assert.ok(native.visible && native.bounds.width > 190 && native.bounds.height > 230);
@@ -231,15 +360,59 @@ async function run() {
     await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.url.endsWith("/first"));
     await page.keyboard.press("Control+k");
     await page.getByRole("dialog", { name: "全局搜索与命令" }).waitFor();
-    await page.waitForFunction(() => resourceViewPayload === "{}");
+    await page.waitForFunction(() => {
+      const placement = JSON.parse(resourceViewPayload || "{}");
+      return placement.id && !placement.bounds;
+    });
     assert.equal((await viewInfo()).visible, false);
+    await shot("light-1280-command-cover");
     await page.keyboard.press("Escape");
-    await page.evaluate(flow => {
-      state.tasks = normalizeTasks([flow], state.knowledgeDocuments);
+    await page.waitForFunction(() => Boolean(JSON.parse(resourceViewPayload || "{}").bounds));
+    assert.equal((await viewInfo()).rendererId, native.rendererId);
+    // A disconnected fixture normally opens authorization from the sidebar.
+    // Invoke the production status popover directly without starting OAuth.
+    await page.evaluate(() => openNotionPopover(document.querySelector("#notion-side")));
+    await page.locator("#notion-popover:popover-open").waitFor();
+    await page.waitForFunction(() => {
+      const placement = JSON.parse(resourceViewPayload || "{}");
+      return placement.id && !placement.bounds;
+    });
+    assert.equal((await viewInfo()).visible, false);
+    await shot("light-1280-notion-cover");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => Boolean(JSON.parse(resourceViewPayload || "{}").bounds));
+    assert.equal((await viewInfo()).rendererId, native.rendererId);
+    await page.locator("[data-resource-address] input").fill(url.replace("/first", "/second"));
+    await page.locator("[data-resource-address] input").press("Enter");
+    await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.url.endsWith("/second"));
+    for (let index = 0; index < 5; index++) {
+      await page.evaluate(href => openWorkbenchWeb(href), url.replace("/first", `/lru-${index}`));
+      await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
+      await page.waitForFunction(() => Boolean(JSON.parse(resourceViewPayload || "{}").bounds));
+      assert.ok((await viewInfo()).count <= 4);
+    }
+    await page.waitForFunction(key => resourceDescriptor(key)?.status === "sleeping", webKey);
+    assert.ok(await page.locator(`[data-resource-tab="${webKey}"]`).count());
+    await open(webKey);
+    await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
+    await page.waitForFunction(() => Boolean(JSON.parse(resourceViewPayload || "{}").bounds));
+    const restoredWeb = await viewInfo();
+    assert.notEqual(restoredWeb.rendererId, native.rendererId);
+    assert.ok(restoredWeb.url.endsWith("/second"));
+    await page.evaluate(href => openWorkbenchWeb(href), url.replace("/first", "/restricted"));
+    const fallback = page.locator(".resource-native-error");
+    await fallback.getByRole("button", { name: "在系统浏览器中打开" }).waitFor();
+    assert.match(await fallback.innerText(), /限制了访问或登录/);
+    await shot("light-1280-web-restricted");
+    await open(webKey);
+    await page.evaluate(({ flow, completed }) => {
+      state.tasks = normalizeTasks([flow, completed], state.knowledgeDocuments);
       state.activeTaskId = flow.id;
+      state.taskFilter = "all";
       state.knowledgeOpen = false;
       render();
-    }, flowTask);
+    }, { flow: flowTask, completed: completedTask });
+    assert.equal(await page.locator('[data-task-row="workbench-completed"] .task-meta-concl').innerText(), completedTask.conclusion);
     await page.evaluate(() => shellNavigateFlowNode(shellActiveTask(), "first-node"));
     await page.getByText("核对项目资料", { exact: true }).first().waitFor();
     await click("task-panel");
@@ -254,6 +427,7 @@ async function run() {
     assert.equal(await page.evaluate(() => resourceLinkedTasks(resourceWorkbench.active)[0]?.id), flowTask.id);
     await click("expand");
     await page.getByRole("button", { name: "返回任务 · 交付处理流" }).waitFor();
+    assert.equal(await page.locator('.topbar [data-resource-action="return"]').count(), 1);
     await page.keyboard.press("Control+[");
     await page.locator(".task-resource-split").waitFor();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
@@ -263,12 +437,43 @@ async function run() {
     assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
     await page.evaluate(() => window.personalTaskTrack.storage.read()).then(data => {
       const encoded = JSON.stringify(data);
-      for (const token of [markdown, "LOCAL_WORKBENCH_PRIVATE_4091", "本机冲突草稿", md.id, webKey]) assert.ok(!encoded.includes(token), token);
+      for (const token of [markdown, "LOCAL_WORKBENCH_PRIVATE_4091", md.id, webKey]) assert.ok(!encoded.includes(token), token);
+      assert.deepEqual(data.knowledgeDocuments.filter(note => note.notes.includes("本机冲突草稿")).map(note => note.id), [draftCopy.id]);
     });
     await page.evaluate(() => { enterResourceWorkbench(); render(); });
     for (const [theme, width, height] of [["light", 1280, 820], ["dark", 1280, 820], ["light", 1024, 720], ["dark", 1024, 720]]) {
       await layout(width, height);
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
+      assert.equal(await page.locator(".resource-index").isVisible(), width > 1120);
+      if (width <= 1120) {
+        await click("index");
+        await page.locator(".resource-index").waitFor();
+      }
+      const indexPanel = page.locator(".resource-index");
+      await indexPanel.getByRole("button", { name: "文件", exact: true }).click();
+      await indexPanel.getByRole("searchbox", { name: "筛选资料" }).fill("配置");
+      assert.equal(await indexPanel.locator(".resource-index-row").count(), 1);
+      assert.match(await indexPanel.locator(".resource-index-row").innerText(), /配置.yaml/);
+      await indexPanel.getByRole("searchbox", { name: "筛选资料" }).clear();
+      await indexPanel.getByRole("button", { name: "收藏", exact: true }).click();
+      assert.equal(await indexPanel.locator(".resource-index-row").count(), 1);
+      await indexPanel.getByRole("button", { name: "最近", exact: true }).click();
+      await indexPanel.getByRole("button", { name: "打开", exact: true }).click();
+      await page.getByRole("menuitem", { name: "打开本地文件…" }).waitFor();
+      await page.keyboard.press("Escape");
+      const strip = page.locator(".resource-tabstrip");
+      assert.equal(await strip.evaluate(element => getComputedStyle(element).scrollbarWidth), "none");
+      assert.ok(await strip.evaluate(element => {
+        element.scrollLeft = 0;
+        element.dispatchEvent(new WheelEvent("wheel", { deltaY: 240, cancelable: true }));
+        return element.scrollLeft > 0;
+      }));
+      await strip.getByRole("tab", { selected: true }).press("End");
+      assert.equal(await page.evaluate(() => resourceWorkbench.active), await page.evaluate(() => resourceWorkbench.tabs.at(-1)));
+      if (width <= 1120) {
+        await click("index");
+        await indexPanel.waitFor({ state: "detached" });
+      }
       for (const [kind, key] of [["start", "start"], ["note", noteKey], ["local-read", md.id],
         ["code", yaml.id], ["pdf", pdfItem.id], ["web-note", webKey]]) {
         if (kind === "web-note") {
@@ -286,6 +491,8 @@ async function run() {
         await shot(`${theme}-${width}-${kind}`);
       }
       await open(md.id);
+      if (await page.locator('[data-resource-action="exit-dual"]').count()) await click("exit-dual");
+      assert.equal(await page.locator(".resource-dual").count(), 0);
       await click("unlock");
       await page.locator(".resource-local-editor .kn-tiptap-content").filter({ visible: true }).waitFor();
       await shot(`${theme}-${width}-local-edit`);
