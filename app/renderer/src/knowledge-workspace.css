@@ -707,6 +707,18 @@ body .knowledge-membership-error { color: var(--orange); }
   border-bottom: 1px solid var(--resource-line);
 }
 .resource-tabbar .icon-button { flex: none; width: 27px; height: 27px; }
+.resource-exit-split {
+  flex: none;
+  min-height: 27px;
+  padding-inline: 8px;
+  border: 1px solid var(--resource-line);
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  white-space: nowrap;
+  font-size: var(--type-12);
+}
+.resource-exit-split:hover { background: var(--resource-subtle); }
 .resource-tabstrip {
   position: relative;
   display: flex;
@@ -965,8 +977,9 @@ body .resource-workbench input.resource-doc-title { min-height: 32px; padding: 1
   width: min(220px, 65%);
   max-height: 62vh;
   margin: 0 9px;
-  z-index: 3;
-  background: var(--paper, var(--bg));
+  z-index: 9;
+  background: var(--workspace-canvas);
+  mask-image: none;
   border: 1px solid var(--resource-line);
   border-radius: 7px;
 }

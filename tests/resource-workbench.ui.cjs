@@ -65,6 +65,27 @@ async function run() {
     const open = key => page.evaluate(key => openResourceWorkbench(key), key);
     const layout = (width, height) => resizeRepositoryWindow(app, page, width, height);
     const noteContent = () => page.locator(".resource-reader .kn-tiptap-content");
+    const exitSplit = page.getByRole("button", { name: "退出分屏", exact: true });
+    const openOutline = async () => {
+      await click("note-menu");
+      await page.getByRole("menuitem", { name: "大纲" }).click();
+      const outline = page.getByRole("navigation", { name: "笔记大纲" });
+      const chapter = outline.getByRole("button", { name: "定位章节", exact: true });
+      await chapter.click();
+      await page.waitForFunction(() => document.querySelector(".kn-outline-link.is-active")?.textContent === "定位章节");
+      const panelColor = await outline.evaluate(navigation => {
+        const panel = navigation.closest(".kn-side-panel");
+        const bounds = panel.getBoundingClientRect();
+        const line = panel.closest(".knowledge-body").querySelector(".resource-doc-head").getBoundingClientRect().bottom - 0.5;
+        return {
+          background: getComputedStyle(panel).backgroundColor,
+          coversHeader: line > bounds.top && line < bounds.bottom &&
+            panel.contains(document.elementFromPoint(bounds.left + 10, line)),
+        };
+      });
+      assert.match(panelColor.background, /^rgb\(/, "the outline uses the opaque theme surface");
+      assert.equal(panelColor.coversHeader, true, "the outline covers the document header divider");
+    };
     const neutralField = async field => {
       const appearance = () => field.evaluate(input => [input, input.parentElement].map(element => {
         const css = getComputedStyle(element);
@@ -260,10 +281,10 @@ async function run() {
     assert.equal(await switcher.getByRole("option").count(), 2);
     await switcher.locator(`[data-kn-switch="${wiki.second.slice(5)}"]`).click();
     await page.waitForFunction(key => resourceWorkbench.active === key, wiki.second);
-    await click("note-menu");
-    await page.getByRole("menuitem", { name: "大纲" }).click();
-    await page.getByRole("navigation", { name: "笔记大纲" }).waitFor();
+    await openOutline();
     await shot("light-1280-outline");
+    await page.getByRole("button", { name: "关闭大纲" }).click();
+    await page.getByRole("navigation", { name: "笔记大纲" }).waitFor({ state: "detached" });
     await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor();
 
     await page.evaluate(() => flushSave());
@@ -405,6 +426,57 @@ async function run() {
     assert.match(await fallback.innerText(), /限制了访问或登录/);
     await shot("light-1280-web-restricted");
     await open(webKey);
+
+    // Start from a real split. The + control must dismiss the companion by itself.
+    const splitTabs = await page.evaluate(() => [...resourceWorkbench.tabs]);
+    const canvas = page.locator(".resource-canvas");
+    const splitNote = canvas.locator(".kn-tiptap-content");
+    await splitNote.waitFor();
+    assert.equal(await canvas.locator(":scope > .resource-reader").count(), 2);
+    const noteScroll = canvas.locator("[data-knowledge-scroll]");
+    const retainedParagraph = "离开分屏时应保留的笔记草稿";
+    const originalNote = await page.evaluate(() => knowledgeCurrentEntry().getMarkdown());
+    const savedScroll = await noteScroll.evaluate((body, message) => {
+      const editor = knowledgeCurrentEntry();
+      editor.tiptap.commands.insertContentAt(editor.tiptap.state.doc.content.size,
+        Array.from({ length: 45 }, (_, index) => ({ type: "paragraph", content: [{ type: "text", text: message + index }] })));
+      body.scrollTop = 310;
+      return body.scrollTop;
+    }, retainedParagraph);
+    assert.ok(savedScroll > 0);
+    await click("new-tab");
+    await page.getByRole("heading", { name: "打开资料" }).waitFor();
+    assert.equal(await canvas.locator(":scope > .resource-reader").count(), 1, "opening + from split gives the start page the entire canvas");
+    assert.equal(await page.evaluate(() => resourceWorkbench.companion), "");
+    const startLayout = await canvas.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      const surface = element.querySelector(".resource-start");
+      const scroll = surface.getBoundingClientRect();
+      const content = surface.querySelector(".resource-start-inner").getBoundingClientRect();
+      return { canvasWidth: bounds.width, startWidth: scroll.width,
+        centerOffset: content.left + content.width / 2 - scroll.left - surface.clientWidth / 2 };
+    });
+    assert.equal(startLayout.canvasWidth, startLayout.startWidth);
+    assert.ok(Math.abs(startLayout.centerOffset) < 2, JSON.stringify(startLayout));
+    await page.locator("[data-resource-omni]").fill("配置.yaml");
+    await page.locator("[data-resource-results] .resource-index-row").getByText("配置.yaml", { exact: true }).click();
+    await canvas.locator(".resource-code").waitFor();
+    assert.equal(await splitNote.count(), 0, "opening a resource from the start page does not revive the old companion");
+    assert.deepEqual(await page.evaluate(() => [...resourceWorkbench.tabs]), splitTabs.includes("start") ? splitTabs : [...splitTabs, "start"]);
+    await page.locator(`[data-resource-tab="${noteKey}"]`).click();
+    await splitNote.getByText(retainedParagraph + "0", { exact: true }).waitFor({ state: "attached" });
+    await page.waitForFunction(top => document.querySelector(".resource-canvas [data-knowledge-scroll]")?.scrollTop === top, savedScroll)
+      .catch(async error => {
+        const actual = await noteScroll.evaluate(body => ({ scroll: body.scrollTop, cached: cachedKnowledgePanes.get(body.closest(".knowledge-pane").dataset.taskId)?.scrollTop }));
+        throw new Error(`Expected the original scroll ${savedScroll}, found ${JSON.stringify(actual)}`, { cause: error });
+      });
+    await page.evaluate(() => knowledgeCurrentEntry().tiptap.commands.undo());
+    await page.waitForFunction(markdown => knowledgeCurrentEntry()?.getMarkdown() === markdown, originalNote);
+    await click("note-menu");
+    await click("companion");
+    await open(webKey);
+    await canvas.locator(".kn-tiptap-content").waitFor();
+
     await page.evaluate(({ flow, completed }) => {
       state.tasks = normalizeTasks([flow, completed], state.knowledgeDocuments);
       state.activeTaskId = flow.id;
@@ -419,6 +491,10 @@ async function run() {
     await page.locator(".task-resource-split").waitFor();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
     assert.equal(await page.evaluate(() => state.taskListCollapsed), true);
+    await click("new-tab");
+    await page.locator(".task-resource-split").getByRole("heading", { name: "打开资料" }).waitFor();
+    assert.equal(await page.evaluate(() => resourceWorkbench.companion), noteKey);
+    assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
     await open(webKey);
     await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
     await shot("light-1280-task-split");
@@ -441,6 +517,8 @@ async function run() {
       assert.deepEqual(data.knowledgeDocuments.filter(note => note.notes.includes("本机冲突草稿")).map(note => note.id), [draftCopy.id]);
     });
     await page.evaluate(() => { enterResourceWorkbench(); render(); });
+    await exitSplit.click();
+    assert.equal(await canvas.locator(":scope > .resource-reader").count(), 1);
     for (const [theme, width, height] of [["light", 1280, 820], ["dark", 1280, 820], ["light", 1024, 720], ["dark", 1024, 720]]) {
       await layout(width, height);
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
@@ -485,13 +563,34 @@ async function run() {
         }
         await open(key);
         if (kind === "pdf" || kind === "web-note") await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
-        if (kind === "web-note") await page.locator(".resource-dual .kn-tiptap-content").waitFor();
+        if (kind === "web-note") await splitNote.waitFor();
+        assert.equal(await canvas.locator(":scope > .resource-reader").count(), kind === "web-note" ? 2 : 1);
+        if (kind === "local-read") await page.locator(".resource-local-editor .kn-reading").waitFor();
         if (kind === "start") await neutralField(page.locator("[data-resource-omni]"));
         if (kind === "note") await neutralField(page.locator("[data-resource-title]"));
         await shot(`${theme}-${width}-${kind}`);
+        if (kind === "web-note") {
+          const openTabs = await page.evaluate(() => [...resourceWorkbench.tabs]);
+          assert.equal(await exitSplit.innerText(), "退出分屏");
+          assert.equal(await exitSplit.evaluate(button => {
+            const rect = button.getBoundingClientRect();
+            const bar = button.closest(".resource-tabbar").getBoundingClientRect();
+            return rect.width > 0 && rect.right <= bar.right &&
+              button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+          }), true);
+          await exitSplit.click();
+          assert.equal(await canvas.locator(":scope > .resource-reader").count(), 1);
+          assert.deepEqual(await page.evaluate(() => [...resourceWorkbench.tabs]), openTabs, "explicit exit leaves both tabs open");
+          assert.equal(await page.evaluate(() => resourceWorkbench.active), webKey);
+        }
+      }
+      if (theme === "dark" && width === 1024) {
+        await open(wiki.target);
+        await openOutline();
+        await shot("dark-1024-outline");
+        await page.getByRole("button", { name: "关闭大纲" }).click();
       }
       await open(md.id);
-      if (await page.locator('[data-resource-action="exit-dual"]').count()) await click("exit-dual");
       assert.equal(await page.locator(".resource-dual").count(), 0);
       await click("unlock");
       await page.locator(".resource-local-editor .kn-tiptap-content").filter({ visible: true }).waitFor();

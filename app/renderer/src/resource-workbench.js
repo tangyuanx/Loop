@@ -340,7 +340,7 @@ function renderResourceWorkbench({ split = false } = {}) {
       <div class="resource-tabstrip" role="tablist" aria-label="资料页签">${tabs}</div>
       <button type="button" class="icon-button resource-tab-add" data-resource-action="new-tab" title="新建笔记或打开资料" aria-label="新建笔记或打开资料">${shellIcon("plus")}</button>
       <button type="button" class="icon-button" data-resource-action="${split ? "expand" : "canvas"}" title="${split ? "全宽打开" : "显示或收起画布"}" aria-label="${split ? "全宽打开" : "显示或收起画布"}" aria-pressed="${resourceWorkbench.canvas}">${shellIcon("expandRecord")}</button>
-      ${other ? `<button type="button" class="icon-button" data-resource-action="exit-dual" aria-label="退出分屏" title="退出分屏">${shellIcon("close")}</button>` : ""}
+      ${other ? '<button type="button" class="resource-exit-split" data-resource-action="exit-dual">退出分屏</button>' : ""}
       ${split ? `<button type="button" class="icon-button" data-resource-action="task-panel" aria-label="关闭任务资料">${shellIcon("close")}</button>` : ""}
     </header>
     <div class="resource-workbench-body">${index}
@@ -826,6 +826,7 @@ async function resourceClick(command, button) {
     case "enter": enterResourceWorkbench(); render(); break;
     case "open": openResourceWorkbench(key); break;
     case "new-tab":
+      if (state.knowledgeOpen) resourceWorkbench.companion = "";
       resourceWorkOmni = "";
       resourceAddressMode = false;
       openResourceWorkbench(startResourceKey, { focus: true });

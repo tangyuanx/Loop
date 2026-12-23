@@ -2346,20 +2346,22 @@ document.addEventListener('click',event=>{
     retainedRegionMarkup.delete('workspace');
     return;
   }
-  const task=knowledgeActiveDocument();if(!task)return;
+  const closingPanel = (action === 'panels' || action === 'backlinks') && button.closest('.kn-side-panel');
+  const task = closingPanel ? knowledgeFindDocument(closingPanel.closest('.knowledge-pane')?.dataset.taskId) : knowledgeActiveDocument();
+  if (!task) return;
   if(button.closest('.kn-insert-menu'))shellCloseOverlay({restoreFocus:false});
   if(action==='insert-menu')knowledgeInsertMenu(button);
   if(action==='insert-format')shellApplyNoteFormat(button.dataset.knFormat);
   if(action==='panels'||action==='backlinks'){
-    const closing=button.closest('.kn-side-panel');
-    const view = knowledgeDirectoryView(activeTask());
+    const owner = activeTask();
+    const view = owner ? knowledgeDirectoryView(owner) : null;
     if(action==='panels'){
       const visible = knowledgePane(task.id)?.querySelector('.kn-outline')?.getClientRects().length;
       if(visible){knowledgePanels.delete(task.id);knowledgeOutlineClosed.add(task.id);}
-      else{knowledgePanels.add(task.id);knowledgeOutlineClosed.delete(task.id);view.compactPanel='outline';}
+      else{knowledgePanels.add(task.id);knowledgeOutlineClosed.delete(task.id);if(view)view.compactPanel='outline';}
     }else if(knowledgePane(task.id)?.querySelector('.kn-backlinks')?.getClientRects().length)knowledgeBacklinkPanels.delete(task.id);
-    else{knowledgeBacklinkPanels.add(task.id);view.compactPanel='outline';}
-    shellCloseOverlay();knowledgeRefreshPanels(task);if(closing)knowledgePane(task.id)?.querySelector('[data-wb-action="more"]')?.focus({preventScroll:true});
+    else{knowledgeBacklinkPanels.add(task.id);if(view)view.compactPanel='outline';}
+    shellCloseOverlay();knowledgeRefreshPanels(task);if(closingPanel)knowledgePane(task.id)?.querySelector('[data-wb-action="more"]')?.focus({preventScroll:true});
   }
   if(action==='copy-path') {
     const paneId = button.closest('[data-kn-status-meta]')?.closest('.knowledge-pane')?.dataset.taskId;

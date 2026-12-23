@@ -2828,7 +2828,7 @@ function render() {
   }
   // The root was just rewritten, so any previously resolved container is stale.
   clearRenderScrollCache();
-  restoreCachedKnowledgePane(task);
+  knowledgePaneViewports.unshift(...restoreCachedKnowledgePane(task));
   bind();
   knowledgeBindDraftPrompt();
   syncContextMenuRoot();
@@ -8668,15 +8668,28 @@ function discardMountedKnowledgeEditor(taskId) {
 }
 
 function restoreCachedKnowledgePane(task) {
-  if (state.taskPane !== 'notes' && !document.querySelector("[data-resource-workbench]")) return;
+  const workbenchViewports = [];
+  if (state.taskPane !== 'notes' && !document.querySelector("[data-resource-workbench]")) return workbenchViewports;
   for (const pane of document.querySelectorAll('.task-knowledge-pane[data-task-id]')) {
     const cached = cachedKnowledgePanes.get(pane.dataset.taskId), host = pane.querySelector('.milkdown-editor-host');
     if (!cached || !host || host === cached.host) continue;
     host.replaceWith(cached.host);
     const body = pane.querySelector('[data-knowledge-scroll]');
-    if (body) { body.scrollTop = cached.scrollTop; body.scrollLeft = cached.scrollLeft; }
+    if (!body) continue;
+    body.scrollTop = cached.scrollTop;
+    body.scrollLeft = cached.scrollLeft;
+    if (!pane.closest("[data-resource-workbench]")) continue;
+    const selector = `.knowledge-pane[data-task-id="${CSS.escape(pane.dataset.taskId)}"] [data-knowledge-scroll]`;
+    const viewKey = body.dataset.knowledgeView;
+    // A returning tab may have been absent from the old DOM. Restore its
+    // cached scroll after workbench binding and editor layout have settled.
+    workbenchViewports.push([selector, {
+      revision: renderViewportEpoch, datasetKey: "knowledgeView", previousViewKey: viewKey, nextViewKey: viewKey,
+      top: cached.scrollTop, left: cached.scrollLeft,
+    }]);
   }
   cachedKnowledgePane = null;
+  return workbenchViewports;
 }
 
 function captureMountedMilkdownDrafts() {
