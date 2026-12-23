@@ -306,8 +306,10 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     assert.deepEqual(a.errors, []);
     assert.deepEqual(b.errors, []);
   } finally {
-    await Promise.allSettled([a?.close(), b?.close()]);
+    const closed = await Promise.allSettled([a?.close(), b?.close()]);
     await fs.rm(directory, { recursive: true, force: true });
+    const closeErrors = closed.filter(result => result.status === "rejected").map(result => result.reason);
+    if (closeErrors.length) throw new AggregateError(closeErrors, "Could not close isolated Notion clients");
   }
 }
 

@@ -63,6 +63,63 @@ test('approved desktop launch preserves options and result; startup failure paus
   await assert.rejects(unrelated.launch({}),/invalid argument/); assert.equal(pause,null);
 });
 
+test('hidden launch rejects a missing flag, non-isolated profile or packaged executable before reaching Electron', async t => {
+  const cwd = path.resolve(__dirname, '..');
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'loop-hidden-guard-'));
+  t.after(() => fs.rm(profile, { recursive:true, force:true }));
+  const executablePath = path.join(cwd, 'development-electron');
+  const env = { LOOP_UI_TEST_HIDDEN:'1', LOOP_USER_DATA_DIR:profile };
+  const options = { cwd, env, executablePath, args:[cwd, '--loop-ui-test-hidden'] };
+  let launches = 0;
+  const electron = createGuardedElectron({
+    environment: { LOOP_UI_TEST_HIDDEN:'1' }, developmentExecutable: () => executablePath,
+    check: () => {}, launch: () => { launches++; },
+  });
+  for (const invalid of [
+    { ...options, args:[cwd] },
+    { ...options, args:[profile, cwd, '--loop-ui-test-hidden'] },
+    { ...options, env:{ ...env, LOOP_UI_TEST_HIDDEN:'0' } },
+    { ...options, env:{ ...env, LOOP_USER_DATA_DIR:'relative-profile' } },
+    { ...options, env:{ ...env, LOOP_USER_DATA_DIR:cwd } },
+    { ...options, executablePath:path.join(cwd, 'installed-loop') },
+  ]) {
+    await assert.rejects(electron.launch(invalid), { code:'LOOP_HIDDEN_LAUNCH_INVALID' });
+  }
+  assert.equal(launches, 0);
+});
+
+test('hidden launches use separate complete window audits on restart, without loading Electron', async t => {
+  const cwd = path.resolve(__dirname, '..');
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'loop-hidden-audit-'));
+  t.after(() => fs.rm(profile, { recursive:true, force:true }));
+  const executablePath = path.join(cwd, 'development-electron');
+  const options = { cwd, executablePath, args:[cwd, '--loop-ui-test-hidden'],
+    env:{ LOOP_UI_TEST_HIDDEN:'1', LOOP_USER_DATA_DIR:profile } };
+  const files = [];
+  const electron = createGuardedElectron({
+    check: () => {}, developmentExecutable: () => executablePath, environment: {},
+    launch: async ({ args, env }) => {
+      assert.ok(args.includes('--loop-ui-test-hidden'));
+      assert.equal(env.LOOP_UI_TEST_HIDDEN, '1');
+      files.push(env.LOOP_UI_WINDOW_AUDIT);
+      assert.equal(path.dirname(files.at(-1)), await fs.realpath(profile));
+      const events = [{ type:'created', id:1, visible:false, focused:false }];
+      if (files.length === 2) events.push({ type:'show', id:1, visible:true, focused:false });
+      return { async close() {
+        await fs.writeFile(env.LOOP_UI_WINDOW_AUDIT, events.map(event => JSON.stringify(event)).join('\n'));
+      } };
+    },
+  });
+  await (await electron.launch(options)).close();
+  await assert.rejects((await electron.launch(options)).close(), /window audit failed/);
+  const updaterFixture = path.join(cwd, 'tests', 'fixtures', 'updater-ui-main.cjs');
+  const fixtureOptions = { ...options, args:[updaterFixture, '--loop-ui-test-hidden'],
+    env:{ LOOP_USER_DATA_DIR:profile } };
+  await (await electron.launch(fixtureOptions)).close();
+  assert.notEqual(files[0], files[1]);
+  assert.equal(new Set(files).size, 3);
+});
+
 test('npm and review retry entry points fail safely inside Seatbelt without starting Electron', {skip:process.platform!=='darwin'}, () => {
   const {spawnSync}=require('node:child_process');
   for (const args of [['tools/launch-electron.cjs','--version'],['tools/review-editing-stage1.cjs','--retry-desktop-startup']]) {
