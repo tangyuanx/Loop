@@ -301,3 +301,34 @@
 :root[data-theme="dark"] .kn-tiptap-table-toolbar {
   box-shadow: 0 2px 8px rgb(0 0 0 / 40%);
 }
+
+.kn-inline-tools {
+  position: absolute;
+  z-index: 4;
+  width: max-content;
+  max-height: 190px;
+  overflow: auto;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border-float);
+  border-radius: 7px;
+  color: var(--text);
+  background: var(--surface-raised);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+}
+.kn-inline-tools[hidden] { display: none; }
+.kn-inline-tools[data-kind="slash"] { flex-direction: column; min-width: 116px; }
+.kn-inline-tools button {
+  flex: none;
+  min-height: var(--kn-toolbar-button-size);
+  padding: 2px 7px;
+  text-align: left;
+  white-space: nowrap;
+  font: var(--type-12)/1.4 var(--sans);
+  border: 0;
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+}
+.kn-inline-tools button:is(:hover, [aria-pressed="true"]) { background: var(--hover); }

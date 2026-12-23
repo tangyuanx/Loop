@@ -192,11 +192,9 @@ function renderShellTabs(task, flowToolbar = "") {
   const nodes = shellNodeList(task);
   const total = nodes.length;
   const doneCount = shellCountDoneNodes(task);
-  const noteCount = knowledgeTaskNotes(task).length;
   const historyCount = Array.isArray(task.history) ? task.history.length : 0;
   const panes = [
     ["flow", "处理流", total ? `${doneCount}/${total}` : "0"],
-    ["notes", "知识笔记", String(noteCount)],
     ["history", "处理历史", historyCount ? String(historyCount) : ""],
   ];
   return `<div class="tabs-bar ${typeof brief21Open === "function" && !brief21Open(task.id) ? "compact-top" : ""}">
@@ -1645,7 +1643,8 @@ function renderShellWorkspace(task, visibleTaskCount) {
   if (shellTaskIsNote(task)) return renderShellQuickWorkspace(task);
   const pane = state.taskPane === "notes" ? "notes" : state.taskPane === "history" ? "history" : "flow";
   const flow = pane === "flow" ? renderShellFlow(task) : null;
-  return `<section class="task-work-area ${shellTaskInfoCollapsed.has(task.id) ? "task-info-collapsed" : ""}">
+  const resources = typeof resourceSplitTaskId !== "undefined" && resourceSplitTaskId === task.id;
+  return `<section class="task-work-area ${shellTaskInfoCollapsed.has(task.id) ? "task-info-collapsed" : ""}${resources ? " task-resource-split" : ""}">
       <div class="task-work-main">
         ${renderShellWorkspaceHead(task)}
         ${renderShellTabs(task, flow?.toolbar)}
@@ -1653,7 +1652,7 @@ function renderShellWorkspace(task, visibleTaskCount) {
           ${flow ? flow.content : pane === "notes" ? renderShellNotes(task) : renderShellHistory(task)}
         </div>
       </div>
-      ${renderShellTaskInfo(task)}
+      ${resources ? renderResourceWorkbench({ split: true }) : renderShellTaskInfo(task)}
     </section>`;
 }
 

@@ -383,13 +383,16 @@ async function knowledgeCloseResource(resourceId) {
 async function knowledgeOpenResource(href,origin=knowledgeActiveDocument(),{external=false,internal=false}={}) {
   if (String(href).startsWith('loop-asset:') && typeof openTaskShareAsset === 'function') return openTaskShareAsset(href, origin?.id);
   const bridge=window.personalTaskTrack?.knowledgeResources;if(!bridge){shellToast('请在 Loop 桌面应用中打开资源链接');return;}
+  const inWorkbench = resourceWorkbenchVisible();
+  if (inWorkbench && resourceWebAddress(href)) return openWorkbenchWeb(href, { external });
   const ownerId=state.activeTaskId,epoch=knowledgeResourceEpoch,pending=ownerId+'\n'+href;if(knowledgeResourcePending.has(pending))return;
   const source=knowledgeCapturePosition();
   knowledgeResourcePending.add(pending);
   try{
     captureMountedMilkdownDrafts();flushNodeNoteDrafts({persist:true});save();if(!(await flushSave()))throw new Error('来源笔记未能保存，请重试');
-    const result=await bridge.open({href,noteId:origin?.id,external:external||(!internal&&state.knowledgeWorkspace.resourceOpenMode==='external')});
+    const result=await bridge.open({href,noteId:origin?.id,workbench:inWorkbench,external:external||(!inWorkbench&&!internal&&state.knowledgeWorkspace.resourceOpenMode==='external')});
     if(!result?.success)throw new Error(result?.message||'资源打开失败');if(result.external)return;
+    if(result.local){handleWorkbenchLocal(result);return;}
     if(result.kind==='markdown'){
       let note=knowledgeAllDocuments().find(n=>!n.knowledgeNote?.isDeleted&&n.knowledgeNote?.filePath&&knowledgeDocument.canonicalFilePath(n.knowledgeNote.filePath,desktopPlatform)===knowledgeDocument.canonicalFilePath(result.filePath,desktopPlatform));
       if(!note){const stamp=now(),noteId=id('document');note={id:noteId,title:result.title.replace(/\.md(?:own)?$/i,''),notes:result.content,creatorTaskId:'',createdAt:stamp,updatedAt:stamp,knowledgeNote:knowledgeDocument.markDocumentSaved(knowledgeDocument.createKnowledgeNoteMetadata({taskId:noteId,title:result.title,createdAt:stamp}),result)};if(result.readOnly||result.unsupportedEncoding)note.knowledgeNote=knowledgeDocument.markDocumentReadOnly(note.knowledgeNote);state.knowledgeDocuments.push(note);rememberKnowledgeAssetFiles(result.assetFiles,note.knowledgeNote.noteId);await syncKnowledgeFileWatcher(note);}
@@ -406,9 +409,11 @@ async function knowledgeOpenResource(href,origin=knowledgeActiveDocument(),{exte
   finally{knowledgeResourcePending.delete(pending);}
 }
 function knowledgeScheduleResourceView() {
+  if (document.querySelector('[data-resource-workbench]')) return;
   if(knowledgeResourceFrame)return;
   knowledgeResourceFrame=requestAnimationFrame(()=>{
     knowledgeResourceFrame=0;const bridge=window.personalTaskTrack?.knowledgeResources;if(!bridge)return;
+    if(document.querySelector('[data-resource-workbench]'))return;
     const item=knowledgeActiveResource(),viewport=document.querySelector('.kn-resource-viewport');
     const obscured=Boolean(document.querySelector('#overlay > *,#context-menu-root > *'));
     const bounds=viewport?.getBoundingClientRect(),visible=item&&['web','pdf'].includes(item.kind)&&!obscured&&bounds?.width>0&&bounds?.height>0;
@@ -418,6 +423,7 @@ function knowledgeScheduleResourceView() {
   });
 }
 function knowledgeBindResources() {
+  if (document.querySelector('[data-resource-workbench]')) return;
   const surface=document.querySelector('.knowledge-note-surface'),item=knowledgeActiveResource();
   surface?.parentElement.querySelector('[data-kn-status-meta]')?.toggleAttribute('hidden', Boolean(item));
   for(const el of surface?.querySelectorAll(':scope > .knowledge-body,:scope > .knowledge-note-actions,:scope > .kn-save-feedback,:scope > .kn-empty-document')||[])el.toggleAttribute('hidden',Boolean(item));
@@ -447,8 +453,10 @@ window.personalTaskTrack?.knowledgeResources?.onChange(change=>{
   document.querySelectorAll('[data-kn-resource]').forEach(button=>{const item=(knowledgeResourceTabs.get(state.activeTaskId)||[]).find(item=>item.id===button.dataset.knResource);if(item)button.querySelector('span').textContent=item.title;});
   knowledgeBindResources();
 });
-window.personalTaskTrack?.knowledgeResources?.onNewLink(event=>void knowledgeOpenResource(event.href));
-window.personalTaskTrack?.knowledgeResources?.onNavigateBack?.(()=>knowledgeGoBack());
+window.personalTaskTrack?.knowledgeResources?.onNewLink(event=>{
+  if(resourceWorkbenchVisible())openWorkbenchWeb(event.href);else void knowledgeOpenResource(event.href);
+});
+window.personalTaskTrack?.knowledgeResources?.onNavigateBack?.(direction=>workspaceMove(direction || -1));
 window.addEventListener('mouseup',event=>{if(event.button===3&&state.taskPane==='notes'){event.preventDefault();event.stopImmediatePropagation();knowledgeGoBack();}},true);
 window.addEventListener('auxclick',event=>{if(event.button===3&&state.taskPane==='notes')event.preventDefault();},true);
 window.addEventListener('keydown',event=>{if(event.key==='BrowserBack'&&state.taskPane==='notes'){event.preventDefault();event.stopImmediatePropagation();knowledgeGoBack();}},true);
@@ -1030,6 +1038,20 @@ function knowledgeStep(direction, trigger) {
 }
 
 function knowledgeAttach(note,anchor='',source=null,diskFile=null) {
+  if (resourceWorkbenchVisible() && note) {
+    openResourceWorkbench(resourceNoteKey(note.id));
+    if (anchor) {
+      let frames = 0;
+      const locate = () => {
+        if (resourceWorkbenchNote() !== note) return;
+        const editor = knowledgeCurrentEntry(note.id);
+        if (editor?.root.isConnected) editor.locateAnchor(anchor);
+        else if (frames++ < 60) requestAnimationFrame(locate);
+      };
+      requestAnimationFrame(locate);
+    }
+    return;
+  }
   const task=state.tasks.find(t=>t.id===state.activeTaskId);if(!task||!note)return;
   if(note.knowledgeNote?.isDeleted)return;
   knowledgePresentedConflicts.delete(note);
@@ -1239,37 +1261,7 @@ function knowledgeRejoinTaskNote(task) {
   task.notes=note.notes;task.knowledgeNote=note.knowledgeNote;
   state.knowledgeDocuments=state.knowledgeDocuments.filter(candidate=>candidate!==note);
 }
-let knowledgeFilePickerOpen = false;
-async function knowledgeOpenFile() {
-  const owner = activeTask();
-  if (!owner || !desktopKnowledgeFile?.choose || knowledgeFilePickerOpen) return;
-  knowledgeFilePickerOpen = true;
-  let result;
-  try {
-    result = await desktopKnowledgeFile.choose({ boundPaths: [] });
-  } catch {
-    showWorkspaceError('打开文件失败，请重试。');
-    return;
-  } finally {
-    knowledgeFilePickerOpen = false;
-  }
-  if (result?.canceled) return;
-  if(!result?.success){showWorkspaceError(result?.message||'打开文件失败，请重试。');return;}
-  const canonical=path=>knowledgeDocument.canonicalFilePath(path,desktopPlatform);
-  let note=knowledgeAllDocuments().find(n=>!n.knowledgeNote.isDeleted&&n.knowledgeNote.filePath&&canonical(n.knowledgeNote.filePath)===canonical(result.filePath));
-  if(!note){
-    const stamp=now(),documentId=id('document'),title=result.filePath.split(/[\\/]/).at(-1).replace(/\.md$/i,'');
-    note={id:documentId,title,creatorTaskId:'',notes:result.content,createdAt:stamp,updatedAt:stamp,knowledgeNote:knowledgeDocument.markDocumentSaved(knowledgeDocument.createKnowledgeNoteMetadata({taskId:documentId,title,createdAt:stamp}),result)};
-    if(result.readOnly)note.knowledgeNote=knowledgeDocument.markDocumentReadOnly(note.knowledgeNote);
-    state.knowledgeDocuments.push(note);rememberKnowledgeAssetFiles(result.assetFiles,note.knowledgeNote.noteId);rememberKnowledgeAssetDiagnostics(note.knowledgeNote.noteId,result);
-    await syncKnowledgeFileWatcher(note);
-  }
-  if(owner.id===state.activeTaskId)knowledgeAttach(note,'',knowledgeCapturePosition(),result);
-  else {
-    await handleKnowledgeFileChange({...result,type:'external-changed',noteId:note.knowledgeNote.noteId});
-    const session=state.knowledgeWorkspace;session.tabsByTask[owner.id]=knowledgeDocument.normalizeNoteLinks([...(session.tabsByTask[owner.id]||[]),note.id]);session.recentIds=[note.id,...session.recentIds.filter(id=>id!==note.id)].slice(0,40);session.lastByTask[owner.id]=note.id;save();
-  }
-}
+function knowledgeOpenFile() { return chooseWorkbenchFile(); }
 function knowledgeDetail(task) {
   const note=task.knowledgeNote,updated=note.updatedAt||task.updatedAt;
   const location=note.filePath?.replace(/\\/g,'/').split('/').at(-1)||'Loop 草稿';
@@ -1280,6 +1272,8 @@ function knowledgeRendererForTask(task) { return LoopKnowledgeEditor.createRende
 function knowledgeEditorOptions(task) {
   const noteId = LoopKnowledgeCore.noteId(task);
   return { noteId, getNotes: knowledgeNotes, getCurrentNote: () => knowledgeAllDocuments().find(t => t.id === task.id),
+    inlineTools: true,
+    onEditLink: trigger => shellKnowledgeLink(trigger),
     getContent: knowledgeText, noteDetail: knowledgeDetail,
     autoSpacing: () => state.uiPreferences.knowledgeAutoSpacing,
     resolveImage: (_id, source) => {
@@ -1348,6 +1342,12 @@ function knowledgeEditorOptions(task) {
 function knowledgeSetMode(mode,taskId=knowledgeActiveDocument()?.id) {
   if(!['edit','source','preview'].includes(mode))return;
   captureMountedMilkdownDrafts(); flushNodeNoteDrafts({persist:true});
+  if (resourceWorkbenchVisible()) {
+    resourceModes.set(resourceNoteKey(taskId), mode);
+    knowledgeCurrentEntry(taskId)?.setMode(mode);
+    render();
+    return;
+  }
   const split=knowledgeSplitLayout(),side=split&&split.leftId===taskId?'left':split&&split.rightId===taskId?'right':'';
   if(side)split[side+'Mode']=mode;else applySetting('knowledge-mode', mode);
   save(); render();
@@ -1408,6 +1408,8 @@ function knowledgeUpdateChrome(task) {
     if (button.classList.contains('kn-doc-switcher')) button.setAttribute('aria-label', '切换笔记：' + knowledgeDisplayName(task).name);
   }
   const receipt = knowledgeReceipt(task), target = pane.querySelector('[data-kn-receipt]');
+  const localStatus = pane.querySelector('[data-resource-note-status]');
+  if (localStatus) localStatus.textContent = resourceNoteSaveLabel(task);
   if (target) {target.textContent = receipt.text;target.dataset.state=receipt.state;target.title=knowledgeSaveStatus(task)?.error||receipt.text;target.hidden=receipt.state!=='conflict' && (receipt.state!=='failed' || (localSaveOutcome==='failed' && !knowledgeSaveStatus(task)?.error && !state.knowledgeFileIssues?.[task.knowledgeNote.noteId]));}
   const saveButton = pane.querySelector('[data-note-save]');
   if (saveButton) {saveButton.hidden=receipt.state==='saved';saveButton.disabled=knowledgeFileWriteBusy.has(task.id); saveButton.innerHTML=shellIcon('check')+(knowledgeFileWriteBusy.has(task.id)?'保存中…':'保存到文件');}
@@ -1615,7 +1617,7 @@ function knowledgeBindOutlineDivider(body, aside, noteId) {
 }
 
 function knowledgeOutlineOpen(task, pane = knowledgePane(task.id), headings = LoopKnowledgeCore.headings(knowledgeText(task))) {
-  return knowledgePanels.has(task.id) || (headings.length>0 && !pane?.closest('.kn-split') && !knowledgeOutlineClosed.has(task.id));
+  return knowledgePanels.has(task.id) || (headings.length>0 && !pane?.closest('.kn-split, [data-resource-workbench]') && !knowledgeOutlineClosed.has(task.id));
 }
 function knowledgeRefreshPanels(task) {
   const pane=knowledgePane(task?.id),body=pane?.querySelector('.knowledge-body');
@@ -2439,7 +2441,8 @@ function knowledgeQueueConflictPrompt() {
   if (knowledgeConflictFrame) return;
   knowledgeConflictFrame = requestAnimationFrame(() => {
     knowledgeConflictFrame = 0;
-    if (state.taskPane !== 'notes' || state.knowledgeDraftPrompt || shellOverlayIsOpen() || knowledgeActiveResource()) return;
+    const workbench = resourceWorkbenchVisible();
+    if ((!workbench && state.taskPane !== 'notes') || state.knowledgeDraftPrompt || shellOverlayIsOpen() || (!workbench && knowledgeActiveResource())) return;
     const active = knowledgeActiveDocument();
     const visible = [...document.querySelectorAll('.knowledge-pane[data-task-id]')];
     const notes = [active, ...visible.map(pane => knowledgeFindDocument(pane.dataset.taskId))];

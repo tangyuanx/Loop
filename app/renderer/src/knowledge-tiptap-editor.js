@@ -619,7 +619,7 @@ function imageFromMarkdown(markdown, schema) {
 }
 
 function viewportScroll(root) {
-  return root.closest('.knowledge-body') || document.scrollingElement;
+  return root.closest('.knowledge-body, .resource-file-scroll') || document.scrollingElement;
 }
 
 const renderedColumnWidths = table => Array.from(table?.querySelectorAll(':scope > colgroup > col') ?? [],
@@ -647,6 +647,7 @@ export class TiptapKnowledgeEditor {
     this.readHost.tabIndex = 0;
     this.readHost.setAttribute('aria-label', '阅读笔记');
     this.toolbar = this.createTableToolbar();
+    this.inlineTools = options.inlineTools ? this.surface('div', 'kn-inline-tools') : null;
     this.rowResizer = this.createRowResizer();
     this.imageResizer = this.surface('button', 'kn-image-resize');
     this.imageResizer.type = 'button';
@@ -659,6 +660,13 @@ export class TiptapKnowledgeEditor {
     this.tableSaveStatus.setAttribute('role', 'status');
     this.root.replaceChildren(this.editHost, this.sourceHost, this.readHost, this.toolbar, this.rowResizer,
       this.imageResizer, this.status, this.tableSaveStatus);
+    if (this.inlineTools) {
+      this.inlineTools.setAttribute('role', 'toolbar');
+      this.inlineTools.setAttribute('aria-label', '正文编辑工具');
+      this.inlineTools.hidden = true;
+      this.inlineTools.addEventListener('mousedown', event => event.preventDefault());
+      this.root.append(this.inlineTools);
+    }
 
     this.tiptap = new Editor({
       element: this.editHost,
@@ -746,6 +754,9 @@ export class TiptapKnowledgeEditor {
     this.root.addEventListener('load', () => this.queueToolbar(), { signal, capture: true });
     this.root.addEventListener('keydown', event => this.linkShortcut(event), { signal, capture: true });
     this.root.addEventListener('keydown', event => this.shortcuts(event), { signal });
+    this.root.addEventListener('keydown', event => this.inlineToolsShortcut(event), { signal, capture: true });
+    this.root.addEventListener('focusin', () => this.queueToolbar(), { signal });
+    this.root.addEventListener('focusout', () => this.queueToolbar(), { signal });
     this.root.addEventListener('click', event => this.handleLinkClick(event), { signal });
     this.root.addEventListener('contextmenu', event => this.handleContextMenu(event), { signal, capture: true });
     window.addEventListener('scroll', () => this.queueToolbar(), { signal, capture: true, passive: true });
@@ -912,6 +923,8 @@ export class TiptapKnowledgeEditor {
 
   setMode(mode = 'edit') {
     if (!modes.includes(mode)) mode = 'edit';
+    if (this.options.allowEditing?.() === false) mode = 'preview';
+    if (mode === 'edit' && this.options.sourceOnly?.()) mode = 'source';
     if (this.composing) { this.requestedMode = mode; return; }
     if (this.destroyed) return;
     this.find?.attach();
@@ -988,6 +1001,15 @@ export class TiptapKnowledgeEditor {
         return;
       }
     } else if (this.mode !== 'edit' || !this.editHost.contains(event.target)) return;
+    if (this.mode === 'edit' && (event.metaKey || event.ctrlKey)) {
+      const hit = this.tiptap.view.posAtCoords({ left: event.clientX, top: event.clientY });
+      const wiki = hit && this.wikiAt(hit.pos);
+      if (wiki) {
+        event.preventDefault();
+        this.options.onOpenLink?.(wiki);
+        return;
+      }
+    }
     const link = event.target.closest('a[href]');
     if (!link) return;
     event.preventDefault();
@@ -1029,11 +1051,12 @@ export class TiptapKnowledgeEditor {
     if (!surface?.contains(event.target)) return;
     const { doc, schema, selection } = this.tiptap.state;
     const pos = selection.empty ? selection.head : selection.from;
+    const wiki = this.mode === 'edit' && selection instanceof TextSelection ? this.wikiAt(pos) : null;
     const link = this.mode === 'edit' && selection instanceof TextSelection
       ? schema.marks.link.isInSet(doc.resolve(pos).nodeAfter?.marks ?? [])
       : null;
     // Keep the existing intra-cell line break when there is no link to open.
-    if (this.mode === 'edit' && !link && isInTable(this.tiptap.state)) return;
+    if (this.mode === 'edit' && !link && !wiki && isInTable(this.tiptap.state)) return;
     event.preventDefault();
     event.stopPropagation();
     if (this.mode === 'source') {
@@ -1041,7 +1064,15 @@ export class TiptapKnowledgeEditor {
       const link = this.sourceLinkAt(selection.empty ? selection.head : selection.from + 1);
       if (link?.wiki) this.options.onOpenLink?.(link.wiki);
       else if (link) this.openMarkdownLink(link.url);
-    } else if (link) this.openMarkdownLink(link.attrs.href);
+    } else if (wiki) this.options.onOpenLink?.(wiki);
+    else if (link) this.openMarkdownLink(link.attrs.href);
+  }
+
+  wikiAt(pos) {
+    const selection = this.tiptap.state.doc.resolve(pos);
+    if (!selection.parent.isTextblock || selection.parent.type.spec.code) return null;
+    const text = selection.parent.textBetween(0, selection.parent.content.size, '\n', '\n');
+    return this.core.links(text).find(link => link.from <= selection.parentOffset && selection.parentOffset < link.to) || null;
   }
 
   finishTableOnEnter(view, event) {
@@ -1777,8 +1808,95 @@ export class TiptapKnowledgeEditor {
       this.toolbarFrame = 0;
       this.updateTableLayout();
       this.updateToolbar();
+      this.updateInlineTools();
       this.positionImageResizer();
     });
+  }
+
+  inlineToolsShortcut(event) {
+    const tools = this.inlineTools;
+    if (!tools || tools.hidden || this.composing || event.isComposing) return;
+    if (event.key === 'Escape') {
+      this.dismissedInlineTools = this.inlineToolsKey;
+      tools.hidden = true;
+      return;
+    }
+    if (tools.dataset.kind !== 'slash' || !['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
+    const buttons = [...tools.querySelectorAll('button')];
+    if (!buttons.length) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const index = buttons.findIndex(button => button.getAttribute('aria-pressed') === 'true');
+    if (event.key === 'Enter') { buttons[Math.max(0, index)].click(); return; }
+    const next = (index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length;
+    buttons.forEach((button, position) => button.setAttribute('aria-pressed', String(position === next)));
+    buttons[next].scrollIntoView({ block: 'nearest' });
+  }
+
+  updateInlineTools() {
+    const toolbar = this.inlineTools;
+    if (!toolbar) return;
+    const { state, view } = this.tiptap;
+    const { selection } = state;
+    if (this.mode !== 'edit' || this.composing || !this.root.isConnected || !this.root.contains(document.activeElement)
+      || !(selection instanceof TextSelection) || selection.$from.parent.type.spec.code || isInTable(state)) {
+      toolbar.hidden = true;
+      return;
+    }
+    const before = selection.$from.parent.textBetween(0, selection.$from.parentOffset);
+    const slash = selection.empty && /(?:^|\s)\/([^\s/]{0,24})$/u.exec(before);
+    const link = selection.empty && !slash ? this.selectedLink() : null;
+    const kind = slash ? 'slash' : link ? 'link' : selection.empty ? '' : 'selection';
+    if (!kind) { this.dismissedInlineTools = ''; toolbar.hidden = true; return; }
+    const formats = this.getFormatState();
+    const key = JSON.stringify([kind, selection.from, selection.to, slash?.[1], link?.href, formats]);
+    if (this.dismissedInlineTools === key) return;
+    if (this.inlineToolsKey !== key) {
+      this.inlineToolsKey = key;
+      toolbar.dataset.kind = kind;
+      const format = (label, action, value) => [label, () => {
+        if (slash) {
+          const from = this.tiptap.state.selection.from;
+          this.tiptap.commands.deleteRange({ from: from - slash[1].length - 1, to: from });
+        }
+        this.format(action, value);
+        this.focusEditingSurface();
+      }, action];
+      const items = kind === 'slash' ? [
+        format('标题', 'heading', 2), format('项目列表', 'bullet'), format('编号列表', 'ordered'),
+        format('待办清单', 'task'), format('引用', 'quote'), format('代码块', 'code'), format('表格', 'table', { rows: 3, cols: 3 }),
+      ].filter(([label, , command]) => [label, command].some(value => value.includes(slash[1].toLowerCase())))
+        : kind === 'link' ? [
+          ['打开链接', () => this.openMarkdownLink(link.href)], ['编辑链接', button => this.options.onEditLink?.(button)],
+          ['移除链接', () => { this.tiptap.chain().extendMarkRange('link').unsetLink().focus().run(); }],
+        ] : [format('粗体', 'bold'), format('斜体', 'italic'), format('行内代码', 'inline'), format('高亮', 'highlight'),
+          ['链接', button => this.options.onEditLink?.(button)]];
+      toolbar.replaceChildren(...items.map(([label, run, mark], index) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        if (kind === 'slash' || mark) button.setAttribute('aria-pressed', String(kind === 'slash' ? index === 0 : Boolean(formats[mark])));
+        button.addEventListener('click', () => run(button));
+        return button;
+      }));
+    }
+    if (!toolbar.childElementCount) { toolbar.hidden = true; return; }
+    const pane = viewportScroll(this.root).getBoundingClientRect();
+    const root = this.root.getBoundingClientRect();
+    const start = view.coordsAtPos(selection.from);
+    const end = view.coordsAtPos(selection.to);
+    const top = Math.max(0, pane.top) + 6;
+    const bottom = Math.min(window.innerHeight, pane.bottom) - 6;
+    const left = Math.max(0, pane.left) + 6;
+    const right = Math.min(window.innerWidth, pane.right) - 6;
+    toolbar.hidden = false;
+    toolbar.style.maxWidth = Math.max(0, right - left) + 'px';
+    const { offsetWidth: width, offsetHeight: height } = toolbar;
+    if (end.bottom < top || start.top > bottom || bottom - top < height) { toolbar.hidden = true; return; }
+    const above = start.top - height - 6;
+    const preferred = kind !== 'slash' && above >= top ? above : end.bottom + 6;
+    toolbar.style.left = Math.min(Math.max(left, start.left), right - width) - root.left + 'px';
+    toolbar.style.top = Math.min(Math.max(top, preferred), bottom - height) - root.top + 'px';
   }
 
   updateTableLayout() {

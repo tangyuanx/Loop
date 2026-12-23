@@ -1,4 +1,23 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
+
+const localDropListeners = new Set();
+window.addEventListener("dragover", event => {
+  if (event.isTrusted && event.dataTransfer.types.includes("Files")) event.preventDefault();
+}, true);
+window.addEventListener("drop", event => {
+  if (!event.isTrusted || !event.dataTransfer.files.length) return;
+  const files = Array.from(event.dataTransfer.files);
+  const writingImage = event.target.closest?.(":is(.milkdown-editor-host, .resource-local-editor) .tiptap[contenteditable='true']")
+    && files.every(file => file.type.startsWith("image/"));
+  if (writingImage) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const paths = files.map(file => webUtils.getPathForFile(file)).filter(Boolean);
+  if (!paths.length) return;
+  ipcRenderer.invoke("knowledge-resource:dropped-local", { paths }).then(result => {
+    for (const callback of localDropListeners) callback(result);
+  }).catch(() => {});
+}, true);
 
 const WORK_RHYTHM_PASSWORD = "20000911";
 
@@ -88,6 +107,20 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
     show: payload=>ipcRenderer.invoke('knowledge-resource:show',payload),
     external: payload=>ipcRenderer.invoke('knowledge-resource:external',payload),
     close: payload=>ipcRenderer.invoke('knowledge-resource:close',payload),
+    chooseLocal: ()=>ipcRenderer.invoke('knowledge-resource:choose-local'),
+    listLocal: ()=>ipcRenderer.invoke('knowledge-resource:list-local'),
+    readLocal: id=>ipcRenderer.invoke('knowledge-resource:read-local',{id}),
+    unlockLocal: id=>ipcRenderer.invoke('knowledge-resource:unlock-local',{id}),
+    lockLocal: id=>ipcRenderer.invoke('knowledge-resource:lock-local',{id}),
+    saveLocal: payload=>ipcRenderer.invoke('knowledge-resource:save-local',payload),
+    webCommand: payload=>ipcRenderer.invoke('knowledge-resource:web-command',payload),
+    clearWebData: ()=>ipcRenderer.invoke('knowledge-resource:clear-web-data'),
+    onLocalChange: callback=>subscribe('knowledge-resource:local-changed',callback),
+    onShortcut: callback=>subscribe('knowledge-resource:shortcut',callback),
+    onLocalDrop: callback=>{
+      localDropListeners.add(callback);
+      return () => localDropListeners.delete(callback);
+    },
     onChange: callback=>subscribe('knowledge-resource:changed',callback),
     onNewLink: callback=>subscribe('knowledge-resource:new-link',callback),
     onNavigateBack: callback=>subscribe('knowledge-resource:navigate-back',callback),

@@ -162,6 +162,7 @@ function renderNotionNavigation() {
 }
 
 function refreshNotionSurfaces() {
+  for (const status of document.querySelectorAll?.("[data-resource-note-sync]") || []) status.textContent = "Notion " + notionLabel();
   const label = document.querySelector("[data-notion-side-label]");
   if (label) {
     label.textContent = notionLabels[notionStatus.status] || notionLabels.disconnected;
@@ -352,17 +353,22 @@ async function applyNotionWorkspace() {
   if (focusIsEditing() || document.querySelector("#create-form")) return;
   notionWorkspaceApplying = true;
   try {
+    captureMountedMilkdownDrafts();
+    flushNodeNoteDrafts({ persist: true });
     if (!await flushSave()) return;
     const fingerprint = lastWrittenPayloadFingerprint;
     const data = await desktopStorage.read();
-    if (!data?.tasks || pendingPayload || saveInFlight || focusIsEditing()
+    if (!data?.tasks || pendingPayload || saveInFlight || nodeNoteDrafts.size || focusIsEditing()
       || fingerprint !== lastWrittenPayloadFingerprint || taskShareCommitBusy) return;
     const watches = new Set(knowledgeAllDocuments().filter(item => item.knowledgeNote?.filePath).map(item => item.knowledgeNote.noteId || item.id));
-    state.tasks = normalizeTasks(data.tasks, data.knowledgeDocuments);
+    const tasks = normalizeTasks(data.tasks, data.knowledgeDocuments);
+    const documents = knowledgeDocument.normalizeDocuments(data.knowledgeDocuments, tasks);
+    invalidateCloudReplacedEditors([...tasks, ...documents]);
+    state.tasks = tasks;
     state.nodeStates = LoopNodeStates.normalizeDefinitions(data.nodeStates);
     state.taskGroups = normalizeTaskGroups(data.taskGroups, state.tasks);
     state.activeGroupId = normalizeActiveGroupId(state.activeGroupId, state.taskGroups);
-    state.knowledgeDocuments = knowledgeDocument.normalizeDocuments(data.knowledgeDocuments, state.tasks);
+    state.knowledgeDocuments = documents;
     state.knowledgeWorkspace = knowledgeDocument.normalizeWorkspace(state.knowledgeWorkspace, state.tasks, state.knowledgeDocuments);
     state.recentlyDeleted = normalizeRecentlyDeleted(data.recentlyDeleted);
     state.activeTaskId = state.tasks.some(task => task.id === state.activeTaskId) ? state.activeTaskId : tasksInActiveGroup()[0]?.id || "";
@@ -376,6 +382,33 @@ async function applyNotionWorkspace() {
   } finally {
     notionWorkspaceApplying = false;
     refreshNotionSurfaces();
+  }
+}
+
+function invalidateCloudReplacedEditors(documents) {
+  const before = new Map(knowledgeAllDocuments().map(note => [note.id, note]));
+  const after = new Map(documents.map(note => [note.id, note]));
+  const changed = (old, incoming) => !incoming || old?.notes !== incoming.notes
+    || JSON.stringify(old?.knowledgeNote) !== JSON.stringify(incoming.knowledgeNote);
+  for (const [noteId, old] of before) {
+    if (!changed(old, after.get(noteId))) continue;
+    retainedRegionMarkup.delete("workspace");
+    discardMountedKnowledgeEditor(noteId);
+    clearTimeout(knowledgeAutosaveTimers.get(noteId));
+    knowledgeAutosaveTimers.delete(noteId);
+    knowledgeSaveResults.delete(noteId);
+  }
+  for (const [key, entry] of [...milkdownEditors, ...pendingMilkdownMounts]) {
+    const { taskId, nodeId } = entry.host.dataset;
+    if (!nodeId) continue;
+    const old = findNode(before.get(taskId)?.nodes || [], nodeId);
+    const incoming = findNode(after.get(taskId)?.nodes || [], nodeId);
+    if (incoming && old?.note === incoming.note) continue;
+    retainedRegionMarkup.delete("workspace");
+    entry.invalidated = true;
+    entry.host.remove();
+    entry.instance?.destroy?.().catch?.(() => {});
+    milkdownEditors.delete(key);
   }
 }
 

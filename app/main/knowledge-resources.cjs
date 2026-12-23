@@ -6,6 +6,11 @@ const markdown=require('../renderer/src/task-share-markdown.js');
 const {managedAsset}=require('./task-share-assets.cjs');
 const {imageDataUrl,mimeForExtension}=require('./image-store.cjs');
 const {readKnowledgeDocument}=require('./knowledge-file.cjs');
+const {createWorkbenchFiles, readWorkbenchFile, extensions}=require('./workbench-files.cjs');
+const {createKnowledgeFileWatcher}=require('./knowledge-watcher.cjs');
+
+const WEB_PARTITION = "persist:loop-reference-web";
+const PDF_PARTITION = "persist:loop-local-pdf";
 
 function destinations(content) {
   return markdown.scan(content).filter(ref => ref.kind === 'link' && !ref.image && !ref.definition && ref.destination)
@@ -51,7 +56,11 @@ async function missingReferences(origin, data, userData, { stat = fs.stat, findA
 }
 function resolveResource(href,sourcePath='',platform=process.platform){
   const raw=String(href||'').trim();if(!raw||/[\u0000-\u001f\u007f]/.test(raw))throw new Error('链接地址无效');
-  if(/^https?:\/\//i.test(raw)){const url=new URL(raw);return {kind:'web',url:url.href,key:url.href,title:url.hostname};}
+  if(/^https?:\/\//i.test(raw)){
+    const url=new URL(raw);
+    if(url.username||url.password)throw new Error('网址不能包含登录凭据');
+    return {kind:'web',url:url.href,key:url.href,title:url.hostname};
+  }
   if(/^mailto:/i.test(raw))return {kind:'mail',url:raw,key:raw,title:raw};
   if(/^[a-z][a-z0-9+.-]*:/i.test(raw)&&!/^file:/i.test(raw)&&! /^[a-z]:[\\/]/i.test(raw))throw new Error('不支持此链接协议');
   const split=raw.indexOf('#'),encoded=split<0?raw:raw.slice(0,split),anchor=split<0?'':decodeURIComponent(raw.slice(split+1));
@@ -71,19 +80,81 @@ function resolveResource(href,sourcePath='',platform=process.platform){
   return {kind,filePath,anchor,key:platform==='win32'?filePath.toLowerCase():filePath,title:pathApi.basename(filePath),canExternal:externalTypes.has(ext)};
 }
 
-function registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell,dialog,getWindow,readData,gate,userData}){
+function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWindow,readData,gate,userData,session: electronSession,hidden=false}){
   const entries=new Map(),sessions=new WeakSet(),backWindows=new WeakSet();
-  const bindWindow=win=>{if(!win||backWindows.has(win))return;backWindows.add(win);win.on('app-command',(event,command)=>{if(command==='browser-backward'){event.preventDefault();win.webContents.send('knowledge-resource:navigate-back');}});};
+  const local=createWorkbenchFiles(userData);
+  const fileWatcher=createKnowledgeFileWatcher({fileReader:readWorkbenchFile,onChange(change){
+    const win=getWindow();
+    if(win&&!win.isDestroyed()){
+      const {filePath,...result}=change;
+      win.webContents.send('knowledge-resource:local-changed',result);
+    }
+  }});
+  const bindWindow=win=>{if(!win||backWindows.has(win))return;backWindows.add(win);win.on('app-command',(event,command)=>{
+    if(!['browser-backward','browser-forward'].includes(command))return;
+    event.preventDefault();win.webContents.send('knowledge-resource:navigate-back', command==='browser-forward'?1:-1);
+  });};
   const owner=event=>{const win=getWindow();if(!win||win.isDestroyed()||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame)throw new Error('资源请求来源无效');
     bindWindow(win);
     return win;};
-  const notify=item=>{const win=getWindow();if(win&&!win.isDestroyed())win.webContents.send('knowledge-resource:changed',{id:item.id,title:item.title,url:item.url,status:item.status,message:item.message});};
+  const notify=item=>{const win=getWindow();if(win&&!win.isDestroyed())win.webContents.send('knowledge-resource:changed',viewState(item));};
   const close=item=>{if(item?.view){const win=getWindow();if(win&&!win.isDestroyed())win.contentView.removeChildView(item.view);if(!item.view.webContents.isDestroyed())item.view.webContents.close();}entries.delete(item?.id);};
   const external=async item=>{
+    if(hidden)return {success:false,message:'后台测试模式不打开系统应用。'};
     if(item.kind==='web'||item.kind==='mail'){await shell.openExternal(item.url);return {success:true,external:true};}
     if(!item.canExternal)throw new Error('此类文件仅支持只读预览，不能作为程序或脚本运行');
     const error=await shell.openPath(item.filePath);if(error)throw new Error(error);return {success:true,external:true};
   };
+  async function openLocal(result, win) {
+    if (!result.success) return result;
+    const entry = await local.entryFor(result.id);
+    if (result.kind === "pdf") {
+      const view = await open({ ...result, key: result.id, filePath: entry.filePath, canExternal: true }, win);
+      return { ...result, viewId: view.id, status: view.status };
+    }
+    fileWatcher.watch({ noteId: result.id, filePath: entry.filePath, ...result }, { emitBaseline: false });
+    return result;
+  }
+  function localHandler(action, callback) {
+    ipcMain.handle('knowledge-resource:'+action,async(event,payload)=>{
+      try { return await callback(owner(event),payload||{}); }
+      catch(error) { return {success:false,message:error.message}; }
+    });
+  }
+  localHandler('choose-local',async(win)=>{
+    if(hidden)return {canceled:true};
+    const selection=await dialog.showOpenDialog(win,{title:'打开本地资料',properties:['openFile'],
+      filters:[{name:'资料文件',extensions}]});
+    if(selection.canceled||!selection.filePaths?.[0])return {canceled:true};
+    return openLocal(await local.approve(selection.filePaths[0]),win);
+  });
+  localHandler('dropped-local',async(win,{paths})=>{
+    if(!Array.isArray(paths)||paths.length>16||!paths.every(value=>typeof value==='string'&&path.isAbsolute(value)))
+      throw new Error('拖入的文件无效。');
+    return Promise.all(paths.map(async filePath=>{
+      try{return await openLocal(await local.approve(filePath),win);}
+      catch(error){return {success:false,message:error.message};}
+    }));
+  });
+  localHandler('list-local',async()=>({success:true,items:await local.list()}));
+  localHandler('read-local',async(win,{id})=>openLocal(await local.open(id),win));
+  localHandler('unlock-local',async(_win,{id})=>local.unlock(id));
+  localHandler('lock-local',async(_win,{id})=>{
+    local.lock(id);fileWatcher.unwatch(id);return {success:true};
+  });
+  localHandler('save-local',async(_win,{id,content,expected})=>{
+    const result=await local.save(id,content,expected);
+    if(result.success)fileWatcher.updateBaseline(id,result,{emitBaseline:false});
+    return result;
+  });
+  localHandler('clear-web-data',async()=>{
+    for(const item of [...entries.values()])if(item.kind==='web')close(item);
+    const web=electronSession.fromPartition(WEB_PARTITION);
+    await web.clearStorageData();
+    await web.clearCache();
+    await web.closeAllConnections();
+    return {success:true};
+  });
   async function originFor(event, noteId) {
     const win = owner(event);
     const data = await readData();
@@ -98,6 +169,7 @@ function registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell
   });
   ipcMain.handle('knowledge-resource:choose-replacement', async (event, { noteId, href, image } = {}) => {
     const { win, data, origin } = await originFor(event, noteId);
+    if (hidden) return { canceled: true };
     if (!origin || !(await missingReferences(origin, data, userData)).some(ref => ref.href === href && ref.image === image)) {
       return { success: false, message: '引用已变更，请重新检查。' };
     }
@@ -137,6 +209,7 @@ function registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell
         if(!destinations(origin.notes).some(href=>{try{return resolveResource(href,sourcePath).key===item.key;}catch{return false;}}))throw new Error('此文件不是来源笔记中的有效链接');
         const stat=await fs.stat(item.filePath);if(!stat.isFile())throw new Error('目标不是文件');
         if(payload.external&&item.canExternal)return await external(item);
+        if(payload.workbench)return await openLocal(await local.approve(item.filePath),win);
         if(item.kind==='markdown'){
           gate.approve(item.filePath);const result=await readKnowledgeDocument(item.filePath);if(!result.success)return result;
           return {...result,kind:'markdown',anchor:item.anchor,title:item.title,key:item.key};
@@ -156,24 +229,82 @@ function registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell
     if(entries.size>=32)throw new Error('已打开32个资源，请先关闭一些页签');
     item={...resource,id:'resource_'+crypto.randomUUID(),status:'ready'};entries.set(item.id,item);
     if(['web','pdf'].includes(item.kind)){
-      const view=new WebContentsView({webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,partition:'loop-resource-content',webSecurity:true}});item.view=view;item.status='loading';
+      // Electron 41+ hosts the PDF viewer in an extension frame. On the
+      // supported runtime it needs an on-disk session to load the extension.
+      // Its local partition has neither reference-web cookies nor network I/O.
+      const previewSession = item.kind === 'web' ? electronSession.fromPartition(WEB_PARTITION)
+        : electronSession.fromPartition(PDF_PARTITION, { cache: false });
+      const view=new WebContentsView({webPreferences:{nodeIntegration:false,contextIsolation:true,sandbox:true,
+        session:previewSession,plugins:item.kind==='pdf',webSecurity:true,
+        ...(hidden?{backgroundThrottling:false}:{})}});item.view=view;item.status='loading';
       view.setVisible(false);win.contentView.addChildView(view);
       const contents=view.webContents,session=contents.session;
-      if(!sessions.has(session)){sessions.add(session);session.setPermissionRequestHandler((_c,_p,done)=>done(false));session.setPermissionCheckHandler(()=>false);session.on('will-download',event=>event.preventDefault());}
+      if(!sessions.has(session)){
+        sessions.add(session);
+        session.setPermissionRequestHandler((_c,_p,done)=>done(false));
+        session.setPermissionCheckHandler(()=>false);
+        session.on('will-download',event=>event.preventDefault());
+        if(item.kind==='pdf')session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_request,done)=>done({cancel:true}));
+      }
       const allowed=url=>item.kind==='web'?/^https?:\/\//i.test(url):url.split('#')[0]===pathToFileURL(item.filePath).href;
       contents.on('will-navigate',(event,url)=>{if(!allowed(url))event.preventDefault();});
+      contents.on('will-frame-navigate',(event, details)=>{
+        if(item.kind==='web'&&!allowed(details?.url||event.url||''))event.preventDefault();
+      });
       contents.on('will-redirect',(event,url)=>{if(!allowed(url))event.preventDefault();});
       contents.setWindowOpenHandler(({url})=>{if(/^https?:\/\//i.test(url))win.webContents.send('knowledge-resource:new-link',{href:url,resourceId:item.id});return {action:'deny'};});
       contents.on('page-title-updated',(_event,title)=>{item.title=String(title||item.title).slice(0,160);notify(item);});
-      contents.on('did-navigate',(_event,url)=>{item.url=url;notify(item);});
-      contents.on('did-finish-load',()=>{item.status='ready';notify(item);});
+      if(item.kind==='web'){
+        contents.on('did-navigate',(_event,url)=>{item.url=url;notify(item);});
+        contents.on('did-navigate-in-page',(_event,url,main)=>{if(main){item.url=url;notify(item);}});
+      }
+      contents.on('before-input-event',(event,input)=>{
+        if(input.type!=='keyDown'||!(input.meta||input.control)||input.shift||input.alt)return;
+        const key=input.key.toLowerCase();
+        if(['[',']'].includes(key)){
+          event.preventDefault();win.webContents.send('knowledge-resource:navigate-back',key===']'?1:-1);
+        }else if(['k','o'].includes(key)){
+          event.preventDefault();win.webContents.send('knowledge-resource:shortcut',key);
+        }else if(item.local&&item.kind==='pdf'&&['s','p'].includes(key))event.preventDefault();
+      });
+      if(item.kind==='web')contents.on('did-finish-load',()=>{item.status='ready';notify(item);});
+      else contents.on('did-frame-finish-load',()=>{
+        const frames=contents.mainFrame.framesInSubtree;
+        if(frames.some(frame=>frame.url.startsWith('chrome-extension:'))&&frames.slice(1).some(frame=>frame.url.startsWith('file:'))){
+          item.status='ready';notify(item);
+        }
+      });
       contents.on('did-fail-load',(_event,code,description,_url,isMain)=>{if(code===-3||!isMain)return;item.status='failed';item.message=description;view.setVisible(false);notify(item);});
       contents.on('render-process-gone',()=>{item.status='failed';item.message='预览已停止，请重新打开或使用系统应用';notify(item);});
-      void contents.loadURL(item.kind==='web'?item.url:pathToFileURL(item.filePath).href+(item.anchor?'#'+encodeURIComponent(item.anchor):'')).catch(error=>{item.status='failed';item.message=error.message;notify(item);});
+      const target=item.kind==='web'?item.url:pathToFileURL(item.filePath).href+
+        (item.local?'#toolbar=0&navpanes=0&view=FitH':item.anchor?'#'+encodeURIComponent(item.anchor):'');
+      void contents.loadURL(target).catch(error=>{item.status='failed';item.message=error.message;notify(item);});
     }
     return snapshot(item);
   }
-  function snapshot(item){return {success:true,id:item.id,key:item.key,kind:item.kind,title:item.title,url:item.url||item.filePath,content:item.content||'',status:item.status,canExternal:item.kind==='web'||item.canExternal};}
+  function viewState(item){
+    const history=item.view?.webContents.navigationHistory;
+    return {id:item.id,title:item.title,url:item.url,status:item.status,message:item.message,
+      canBack:Boolean(history?.canGoBack()),canForward:Boolean(history?.canGoForward())};
+  }
+  function snapshot(item){return {...viewState(item),success:true,key:item.key,kind:item.kind,url:item.url||item.filePath,content:item.content||'',canExternal:item.kind==='web'||item.canExternal};}
+  localHandler('web-command',async(_win,{id,action,href})=>{
+    const item=entries.get(id);
+    if(item?.kind!=='web')throw new Error('网页尚未打开。');
+    const contents=item.view.webContents;
+    if(action==='back'&&contents.navigationHistory.canGoBack())contents.navigationHistory.goBack();
+    if(action==='forward'&&contents.navigationHistory.canGoForward())contents.navigationHistory.goForward();
+    if(action==='reload'){
+      item.status='loading';notify(item);contents.reload();
+    }
+    if(action==='go'){
+      const target=resolveResource(href);
+      if(target.kind!=='web')throw new Error('请输入网页地址。');
+      item.status='loading';notify(item);
+      await contents.loadURL(target.url);
+    }
+    return snapshot(item);
+  });
   ipcMain.handle('knowledge-resource:show',(event,payload)=>{
     const win=owner(event);for(const item of entries.values())item.view?.setVisible(false);
     const item=entries.get(payload?.id),r=payload?.bounds;if(!item?.view||item.status==='failed'||!r)return {success:true};
@@ -183,6 +314,6 @@ function registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell
   });
   ipcMain.handle('knowledge-resource:external',async(event,payload)=>{try{owner(event);const item=entries.get(payload?.id);if(!item)throw new Error('页签已关闭');return await external(item);}catch(error){return {success:false,message:error.message};}});
   ipcMain.handle('knowledge-resource:close',(event,payload)=>{owner(event);close(entries.get(payload?.id));return {success:true};});
-  return {bindWindow,closeAll(){for(const item of [...entries.values()])close(item);}};
+  return {bindWindow,closeAll(){for(const item of [...entries.values()])close(item);fileWatcher.closeAll();local.reset();}};
 }
 module.exports={destinations,resolveResource,missingReferences,registerKnowledgeResources};

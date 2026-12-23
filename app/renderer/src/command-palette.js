@@ -1,6 +1,6 @@
 const shellCommandScopes = [
   ["all", "全部"], ["task", "任务"], ["node", "节点与结论"],
-  ["note", "知识笔记"], ["quick", "速记"], ["cmd", "命令"],
+  ["note", "知识笔记"], ["resource", "文件与网页"], ["quick", "速记"], ["cmd", "命令"],
 ];
 const shellCommandPrefixes = { ">": ["cmd", "命令模式"], "#": ["node", "节点与结论"], "@": ["note", "知识笔记"] };
 const SHELL_RECENT_JUMPS_KEY = "loop-command-recent-jumps";
@@ -17,6 +17,8 @@ function shellCommandActions(owner) {
   };
   const focused = state.taskFocus || Workbench.focus;
   const items = [
+    ["open-file", "打开本地文件", "打开 Markdown、文本、PDF 或图片", "folder", () => void chooseWorkbenchFile()],
+    ["create-note", "新建知识笔记", "新建 Loop 托管笔记", "note", () => createWorkbenchNote()],
     ["create", "新建任务或速记", "打开统一新建窗口", "plus", run("add-task")],
     ["widget", todayWidgetWindowState.visible ? "隐藏今日浮窗" : "打开今日浮窗", "显示或收起桌面今日清单", "widget", run("toggle-today-widget-visibility")],
     ["theme", "切换明暗主题", "切换浅色与深色外观", "moon", run("toggle-theme")],
@@ -42,14 +44,20 @@ function shellCommandActions(owner) {
   if (window.personalTaskTrack?.taskShare?.importDefaultExample) {
     items.push(["example", "载入经典示例任务（#127）", "导入完整示例，含 20 节点与 4 篇知识笔记", "note", run("import-default-example")]);
   }
+  const currentNote = resourceWorkbenchVisible() ? resourceWorkbenchNote() : null;
+  if (currentNote) {
+    const mode = shellKnowledgeMode(currentNote.id);
+    const split = Boolean(resourceWorkbench.companion);
+    const beside = resourceWorkbench.tabs.map(resourceNote).find(note => note && note.id !== currentNote.id);
+    items.push(["note-mode", mode === "source" ? "切回知识笔记富文本模式" : "切换知识笔记源码模式", currentNote.title, "note",
+      () => knowledgeSetMode(mode === "source" ? "edit" : "source", currentNote.id)]);
+    if (split || beside) items.push(["note-split", split ? "合并知识笔记为单栏" : "开启知识笔记双栏分屏", currentNote.title, "panel", () => {
+      resourceWorkbench.companion = split ? "" : resourceNoteKey(beside.id);
+      saveResourceWorkbench();
+      render();
+    }]);
+  }
   if (owner) {
-    const session = state.knowledgeWorkspace;
-    const notes = knowledgeDocument.normalizeNoteLinks([
-      ...(session.tabsByTask[owner.id] || []),
-      ...knowledgeDocument.taskNoteIds(owner, state.knowledgeDocuments),
-    ]).map(knowledgeFindDocument).filter(note => note && !note.knowledgeNote?.isDeleted);
-    const split = knowledgeSplitLayout(owner);
-    const mode = split ? split[split.active + "Mode"] : shellKnowledgeMode();
     const inTask = (callback) => () => {
       if (shellIsWide() || shellActiveTask()?.id !== owner.id) shellCommandRevealTask(owner);
       callback();
@@ -59,24 +67,8 @@ function shellCommandActions(owner) {
         state.taskPane = "flow";
         void action({ action: "set-flow-mode", value: shellReviewOnly ? "all" : "review" });
       })],
-      ["new-note", "在当前任务新建知识笔记", owner.title, "note", inTask(() => void knowledgeCreate())],
-      ["note-mode", mode === "source" ? "切回知识笔记富文本模式" : "切换知识笔记源码模式", owner.title, "note", inTask(() => {
-        state.taskPane = "notes";
-        knowledgeSetMode(mode === "source" ? "edit" : "source", knowledgeActiveDocument(owner)?.id);
-      })],
+      ["new-note", "在当前任务新建知识笔记", owner.title, "note", inTask(() => createWorkbenchNote("", { owner }))],
     );
-    if (split || notes.length > 1) {
-      items.push(["note-split", split ? "合并知识笔记为单栏" : "开启知识笔记双栏分屏", owner.title, "panel", inTask(() => {
-        state.taskPane = "notes";
-        const current = knowledgeActiveDocument(owner);
-        if (knowledgeSplitLayout(owner)) knowledgeMergeSplit();
-        else {
-          if (!current || !notes.some(note => note.id === current.id)) knowledgeAttach(notes[0]);
-          const target = notes.find(note => note.id !== knowledgeActiveDocument(owner)?.id);
-          if (target) knowledgeSplitOpen(target.id);
-        }
-      })]);
-    }
   }
   return items.map(([id, title, description, icon, run]) => ({
     type: "cmd", key: id, title, description, icon, run, context: [description],
@@ -85,7 +77,7 @@ function shellCommandActions(owner) {
 }
 
 function shellCommandEntries() {
-  const entries = { task: [], node: [], note: [], quick: [], cmd: shellCommandActions(shellActiveTask()) };
+  const entries = { task: [], node: [], note: [], resource: [], quick: [], cmd: shellCommandActions(shellActiveTask()) };
   const tasks = state.tasks.slice().sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
   const memberships = new Map();
   const documents = new Map();
@@ -151,9 +143,8 @@ function shellCommandEntries() {
     .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
   for (const note of notes) {
     const member = memberships.get(note.id);
-    if (!member && !recent.has(note.id)) continue;
+    if (!member && !recent.has(note.id) && !state.knowledgeDocuments.includes(note)) continue;
     const owner = member || shellActiveTask() || documents.get(note.creatorTaskId) || defaultOwner;
-    if (!owner) continue;
     const file = note.knowledgeNote.filePath;
     const name = knowledgeDisplayName(note);
     const title = name.name + name.extension;
@@ -163,9 +154,15 @@ function shellCommandEntries() {
       type: "note", key: note.id, task: owner, note, title, body, icon: "note",
       kind: !member && file ? "本地最近笔记" : "知识笔记",
       description: [member?.title, knowledgeRelativePath(note)].filter(Boolean).join(" · "),
-      meta: [member?.title || (!member && file ? "最近打开" : owner.title)].filter(Boolean),
+      meta: [member?.title || (!member && file ? "最近打开" : owner?.title)].filter(Boolean),
       context: [fileName, knowledgeDisplayName(note, false).name, knowledgeRelativePath(note)], badge: !member && file ? "本地最近" : "Markdown",
     });
+  }
+  for (const item of resourceCatalog()) {
+    if (!item.local && !(item.kind === "web" && item.favorite)) continue;
+    const kind = item.local ? "本地文件" : "网页收藏";
+    entries.resource.push({ type: "resource", key: item.key, title: item.title, kind,
+      description: kind, meta: [], icon: item.local ? "folder" : "link", context: [item.url || ""], webUrl: item.url });
   }
   return entries;
 }
@@ -234,6 +231,7 @@ function shellCommandPresentation(entry, pattern) {
 }
 
 function shellCommandRevealTask(task, { nodeId = "", keepToday = false, keepReminderScope = false } = {}) {
+  state.knowledgeOpen = false;
   knowledgeCapturePosition();
   captureMountedMilkdownDrafts();
   flushNodeNoteDrafts({ persist: true });
@@ -261,15 +259,17 @@ function shellCommandJump(entry, query) {
     void entry.run();
     return;
   }
-  if (!state.tasks.includes(entry.task) || (entry.note && !knowledgeHasDocument(entry.note))) return;
+  if (entry.type === "note" ? !knowledgeHasDocument(entry.note) : entry.type !== "resource" && !state.tasks.includes(entry.task)) return;
   shellRecentJumps = LoopWorkspaceSession.normalizeRecentJumps([entry, ...shellRecentJumps]);
   workspaceWriteLocal(SHELL_RECENT_JUMPS_KEY, shellRecentJumps);
 
-  shellCommandRevealTask(entry.task, { nodeId: entry.node?.id, keepToday: entry.type === "task" });
+  if (entry.type === "resource") { openResourceWorkbench(entry.key, { independent: true }); return; }
   if (entry.type === "note") {
-    knowledgeOpenFromPalette(entry.note, query, entry.bodyMatch);
+    openResourceWorkbench(resourceNoteKey(entry.note.id), { independent: true });
+    if (query && entry.bodyMatch) resourceLocateNoteMatch(entry.note.id, query);
     return;
   }
+  shellCommandRevealTask(entry.task, { nodeId: entry.node?.id, keepToday: entry.type === "task" });
   if (entry.type === "quick") state.quickInboxOpen = true;
   if (entry.type === "node") {
     const { node, task } = entry;
@@ -402,13 +402,20 @@ function shellOpenCommandPalette(trigger) {
     }
 
     const sections = [];
+    const address = activeScope === "all" ? resourceWebAddress(query) : "";
+    if (address) sections.push(["网页地址", [{
+      type: "cmd", key: address, title: address, meta: [], kind: "网页", icon: "link",
+      description: "Enter 在工作台打开 · Shift+Enter 在系统浏览器打开",
+      run: () => openWorkbenchWeb(address),
+    }]]);
     if (!query && activeScope === "all") {
       const recent = shellRecentJumps.map(({ type, key }) => entries[type].find(entry => entry.key === key)).filter(Boolean);
+      sections.push(["打开或新建", buckets.cmd.slice(0, 2)]);
       sections.push(["最近访问", recent]);
       sections.push(["任务", buckets.task.slice(0, 4)], ["待确认与含结论节点", buckets.node.filter(entry => entry.featured).slice(0, 4)],
-        ["知识笔记", buckets.note.slice(0, 3)], ["常用命令", buckets.cmd.slice(0, 5)]);
+        ["知识笔记", buckets.note.slice(0, 3)], ["常用命令", buckets.cmd.slice(2, 7)]);
     } else {
-      const limits = { task: 5, node: 6, note: 5, quick: 3, cmd: 5 };
+      const limits = { task: 5, node: 6, note: 5, resource: 5, quick: 3, cmd: 5 };
       for (const [key, label] of shellCommandScopes.slice(1)) {
         if (activeScope === "all" || activeScope === key) sections.push([label, buckets[key].slice(0, activeScope === "all" ? limits[key] : undefined)]);
       }
@@ -459,6 +466,12 @@ function shellOpenCommandPalette(trigger) {
       select((selected + (event.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);
     } else if (event.key === "Enter" && event.target === input) {
       event.preventDefault();
+      const url = resourceWebAddress(input.value) || (event.shiftKey ? rows[selected]?.webUrl : null);
+      if (url && !event.repeat) {
+        shellCloseOverlay({ restoreFocus: false });
+        void openWorkbenchWeb(url, { external: event.shiftKey });
+        return;
+      }
       if (!event.repeat) commit(selected);
     }
   });

@@ -12,6 +12,7 @@ const workspaceScrollSelectors = {
 let workspaceSessionPosition;
 let workspaceSessionRestoring = false;
 let workspaceSessionScrollFrame = 0;
+const workspaceFocusByPosition = new WeakMap();
 
 function workspaceReadLocal(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
@@ -34,6 +35,9 @@ function workspaceLocation() {
     pane,
     nodeId: state.selectedNodeId,
     noteId: pane === "notes" ? state.knowledgeWorkspace.activeId : "",
+    resourceKey: typeof resourceWorkbenchVisible === "function" && resourceWorkbenchVisible() ? resourceWorkbench.active : "",
+    resourceSplit: typeof resourceSplitTaskId !== "undefined" && resourceSplitTaskId === task?.id,
+    listCollapsed: state.taskListCollapsed,
     month: route === "calendar" ? state.calendarMonth : "",
     date: route === "calendar" ? state.calendarSelectedDate : "",
   });
@@ -51,6 +55,14 @@ function workspaceRememberScroll() {
   for (const key of Object.keys(workspaceScrollSelectors)) {
     workspaceSessionPosition.scroll[key] = workspaceScrollElement(key, workspaceSessionPosition)?.scrollTop || 0;
   }
+  const focused = document.activeElement;
+  const host = focused?.closest(".milkdown-editor-host");
+  const editor = host && milkdownEditors.get(noteDraftKey(host.dataset.taskId, host.dataset.nodeId || ""))?.instance;
+  const reference = shellFocusReference(focused);
+  if (editor || reference?.selector) workspaceFocusByPosition.set(workspaceSessionPosition, {
+    selector: reference?.selector, editor: editor?.captureNavigationState?.(), taskId: host?.dataset.taskId, nodeId: host?.dataset.nodeId,
+  });
+  workspaceSessionPosition.listCollapsed = state.taskListCollapsed;
   workspaceWriteLocal(workspaceSessionKey, workspaceSessionPosition);
 }
 
@@ -66,6 +78,7 @@ function workspaceObserveLocation() {
 }
 
 function workspacePositionAvailable(position) {
+  if (position.route === "knowledge") return !position.resourceKey || Boolean(resourceDescriptor(position.resourceKey));
   if (!position.taskId || ["calendar", "review"].includes(position.route)) return true;
   const task = state.tasks.find(item => item.id === position.taskId);
   if (!task || (position.nodeId && !findNode(task.nodes, position.nodeId))) return false;
@@ -81,6 +94,10 @@ function workspaceApplyPosition(position) {
   state.reviewOpen = route === "review";
   state.settingsOpen = route === "settings";
   state.trashOpen = route === "trash";
+  state.knowledgeOpen = route === "knowledge";
+  resourceSplitTaskId = position.resourceSplit ? taskId : "";
+  state.taskListCollapsed = position.listCollapsed === true;
+  if (position.resourceKey && resourceDescriptor(position.resourceKey)) resourceRememberTab(position.resourceKey);
   state.globalListReturn = null;
   state.taskFilter = route === "today" ? "today" : taskFilter === "today" ? "all" : taskFilter;
   state.activeGroupId = groupId === UNGROUPED_TASKS_GROUP_ID || state.taskGroups.some(group => group.id === groupId) ? groupId : ALL_TASKS_GROUP_ID;
@@ -135,6 +152,31 @@ function workspaceRestoreScroll(position) {
   requestAnimationFrame(() => requestAnimationFrame(restore));
 }
 
+function workspaceRestoreTarget(position) {
+  workspaceSessionPosition = position;
+  workspaceRestoreScroll(position);
+  const saved = workspaceFocusByPosition.get(position);
+  const revision = renderViewportEpoch;
+  let attempts = 0;
+  const focus = () => {
+    if (revision !== renderViewportEpoch || workspaceSessionPosition !== position) return;
+    if (saved?.taskId) {
+      const editor = milkdownEditors.get(noteDraftKey(saved.taskId, saved.nodeId || ""))?.instance;
+      if (editor?.root?.isConnected) {
+        editor.restoreNavigationState?.(saved.editor);
+        editor.view.focus();
+        return;
+      }
+      if (attempts++ < 60) { requestAnimationFrame(focus); return; }
+    }
+    const target = saved?.selector && document.querySelector(saved.selector);
+    if (target?.getClientRects().length) target.focus({ preventScroll: true });
+    else if (position.nodeId && !state.knowledgeOpen) shellFocusFlowNode(position.nodeId);
+    else document.querySelector("[data-resource-tab][aria-selected='true']")?.focus({ preventScroll: true });
+  };
+  requestAnimationFrame(() => requestAnimationFrame(focus));
+}
+
 function workspaceUpdateNavigationButtons() {
   for (const [action, direction] of [["workspace-back", -1], ["workspace-forward", 1]]) {
     const button = document.querySelector(`[data-action="${action}"]`);
@@ -156,8 +198,7 @@ function workspaceMove(direction) {
   try {
     workspaceApplyPosition(position);
     render();
-    workspaceSessionPosition = position;
-    workspaceRestoreScroll(position);
+    workspaceRestoreTarget(position);
     workspaceWriteLocal(workspaceSessionKey, position);
     workspaceUpdateNavigationButtons();
   } finally {
@@ -170,6 +211,17 @@ function workspaceStartSession() {
   if (!position) {
     render();
     return;
+  }
+  if (position.pane === "notes" && typeof resourceWorkbench !== "undefined" && !resourceWorkbench.tabs.length) {
+    const session = state.knowledgeWorkspace;
+    const tabs = (session.tabsByTask[position.taskId] || session.openIds).map(resourceNoteKey).filter(resourceNote);
+    resourceWorkbench.tabs = tabs;
+    resourceWorkbench.recent = session.recentIds.map(resourceNoteKey).filter(resourceNote);
+    position.resourceKey = resourceNoteKey(position.noteId);
+    position.route = "knowledge";
+    position.noteId = "";
+    position.pane = "flow";
+    saveResourceWorkbench();
   }
   workspaceSessionRestoring = true;
   try {
@@ -199,12 +251,12 @@ document.addEventListener("scroll", event => {
 }, true);
 window.addEventListener("pagehide", workspaceRememberScroll);
 window.addEventListener("keydown", event => {
-  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.shiftKey || event.ctrlKey) return;
-  const mac = event.metaKey && !event.altKey;
-  const alt = event.altKey && !event.metaKey;
-  const direction = mac && event.key === "[" || alt && event.key === "ArrowLeft" ? -1
-    : mac && event.key === "]" || alt && event.key === "ArrowRight" ? 1 : 0;
-  if (!direction || event.target?.closest?.("input, textarea, select, [contenteditable]")) return;
+  if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.shiftKey) return;
+  const command = (event.metaKey || event.ctrlKey) && !event.altKey;
+  const alt = event.altKey && !event.metaKey && !event.ctrlKey;
+  const direction = command && event.key === "[" || alt && event.key === "ArrowLeft" ? -1
+    : command && event.key === "]" || alt && event.key === "ArrowRight" ? 1 : 0;
+  if (!direction || alt && event.target?.closest?.("input, textarea, select, [contenteditable]")) return;
   event.preventDefault();
   event.stopImmediatePropagation();
   if (!event.repeat) workspaceMove(direction);

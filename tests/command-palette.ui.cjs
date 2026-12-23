@@ -163,9 +163,10 @@ const { launchRepository, resizeRepositoryWindow, task } = require("./electron-u
     await enter(">切回知识笔记富文本");
     await page.waitForFunction(() => knowledgeCurrentEntry()?.mode === "edit");
     await enter(">开启知识笔记双栏");
-    await page.locator(".kn-split").waitFor();
+    await page.locator(".resource-dual").waitFor();
+    assert.equal(await page.locator(".resource-dual .knowledge-pane").count(), 2);
     await enter(">合并知识笔记");
-    await page.locator(".kn-split").waitFor({ state: "detached" });
+    await page.locator(".resource-dual").waitFor({ state: "detached" });
 
     await page.keyboard.press(shortcut);
     await palette.locator('[data-scope="quick"]').click();

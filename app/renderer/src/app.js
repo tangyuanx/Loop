@@ -334,6 +334,7 @@ let state = {
   calendarMonth: "",
   calendarSelectedDate: "",
   taskPane: "flow",
+  knowledgeOpen: false,
   nodeDetailFullscreen: false,
   searchOpen: false,
   focusTaskTitleId: "",
@@ -704,6 +705,7 @@ function knowledgeAllDocuments() { return [...state.tasks,...(state.knowledgeDoc
 function knowledgeHasDocument(note) { return knowledgeAllDocuments().includes(note); }
 function knowledgeFindDocument(noteId) { return knowledgeAllDocuments().find(note=>note.id===noteId); }
 function knowledgeActiveDocument(task=state.tasks.find(t=>t.id===state.activeTaskId)) {
+  if (!arguments.length && typeof resourceWorkbenchVisible === "function" && resourceWorkbenchVisible()) return resourceWorkbenchNote();
   if(!task)return null;
   if(!state.tasks.includes(task)||task.id!==state.activeTaskId)return task;
   const session=state.knowledgeWorkspace;
@@ -2687,6 +2689,7 @@ function render() {
   const trashFocus = typeof recovery26CaptureView === "function" ? recovery26CaptureView() : null;
   const settingsFocus = typeof shellSettingsCaptureView === "function" ? shellSettingsCaptureView() : null;
   if (protectedWorkspaceAtStartup) return renderProtectedWorkspace();
+  if (typeof captureWorkbenchFileScroll === "function") captureWorkbenchFileScroll();
   const viewportRevision = ++renderViewportEpoch;
   const locatingFlowNode = shellLocatingFlowNode;
   clearFilteredTasksCache();
@@ -2754,7 +2757,7 @@ function render() {
   const topbarMarkup = renderShellTopbar(task);
   const visibleTasks = shellWide ? [] : filteredTasks();
   const listMarkup = shellWide ? "" : renderShellTaskList(visibleTasks);
-  const workspaceBody = state.trashOpen ? renderShellTrash() : state.calendarOpen ? renderShellCalendar() : state.reviewOpen ? renderShellReview() : state.settingsOpen ? renderShellSettings() : renderShellWorkspace(task, visibleTasks.length);
+  const workspaceBody = state.trashOpen ? renderShellTrash() : state.calendarOpen ? renderShellCalendar() : state.reviewOpen ? renderShellReview() : state.settingsOpen ? renderShellSettings() : state.knowledgeOpen ? renderResourceWorkbench() : renderShellWorkspace(task, visibleTasks.length);
   const workspaceMarkup = `<section data-region="workspace" class="workspace ${shellWide ? "workspace-wide" : ""}${!shellWide && task && state.taskPane === "notes" && !shellTaskIsNote(task) ? " knowledge-workspace" : ""}" data-task-id="${escAttr(task?.id || "")}" aria-label="${shellWide ? "全屏页面" : "任务工作台"}">
     <div data-workspace-save-alert></div>
     ${workspaceBody}
@@ -2810,6 +2813,7 @@ function render() {
   if (typeof shellAfterRender === "function") shellAfterRender();
   if (typeof shellBindFlowKeyboard === "function") shellBindFlowKeyboard();
   if (typeof shellBindKnowledge === "function") shellBindKnowledge();
+  if (typeof bindResourceWorkbench === "function") bindResourceWorkbench();
   if (typeof shellBindListResizer === "function") shellBindListResizer();
   if (typeof shellBindCreateDialog === "function") shellBindCreateDialog();
   if (typeof shellBindJourneyReceipt === "function") shellBindJourneyReceipt();
@@ -7066,7 +7070,7 @@ function bindFlowNodeDragAndDrop() {
   // Keep the gesture on the document so the second click survives that redraw.
   document.addEventListener("click", (event) => {
     if (event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && Date.now() >= suppressFlowNodeClickUntil
-        && !event.target.closest?.(".flow-pathbar, .flow-navigation-menu, [data-action='next-flow-pending']")) {
+        && !event.target.closest?.(".flow-pathbar, .flow-navigation-menu, [data-action='next-flow-pending'], [data-resource-action], [data-resource-workbench], .resource-menu")) {
       const row = event.target.closest?.(".flow-row[data-node-id]");
       // Clear the selection in place so the destination still receives this click.
       if (row?.dataset.nodeId !== state.selectedNodeId || row?.dataset.taskId !== state.activeTaskId) exitNodeDetail();
@@ -8068,6 +8072,7 @@ function applySetting(key, value) {
     state.reviewOpen = false;
     state.settingsOpen = false;
     state.trashOpen = false;
+    state.knowledgeOpen = false;
     state.quickInboxOpen = false;
   }
   if (key === "priority-filter") state.priorityFilter = normalizePriorityFilter(value);
@@ -8641,7 +8646,7 @@ function discardMountedKnowledgeEditor(taskId) {
 }
 
 function restoreCachedKnowledgePane(task) {
-  if (state.taskPane !== 'notes') return;
+  if (state.taskPane !== 'notes' && !document.querySelector("[data-resource-workbench]")) return;
   for (const pane of document.querySelectorAll('.task-knowledge-pane[data-task-id]')) {
     const cached = cachedKnowledgePanes.get(pane.dataset.taskId), host = pane.querySelector('.milkdown-editor-host');
     if (!cached || !host || host === cached.host) continue;
@@ -9109,6 +9114,7 @@ async function action(data, event = null) {
     state.globalListReturn = null;
     state.trashOpen = false;
   }
+  if (["select-nav-group", "toggle-calendar", "toggle-review", "toggle-settings"].includes(data.action)) state.knowledgeOpen = false;
   // The three-column shell owns the Demo's action vocabulary; anything it
   // recognises is executed there and re-rendered, the legacy chain below
   // keeps handling the remaining project commands.
@@ -9817,6 +9823,7 @@ function openTaskFromGlobalList(taskId, nodeId = "", options = {}) {
   const task = state.tasks.find((item) => item.id === taskId);
   if (!task) return;
   if (!options.keepReminderScope) desktopReminderRestoreScope();
+  state.knowledgeOpen = false;
   state.trashOpen = false;
   state.quickInboxOpen = false;
   const fromPage = state.calendarOpen || state.reviewOpen;
@@ -11924,6 +11931,17 @@ window.addEventListener("keydown", (event) => {
     if (!event.repeat) shellOpenCommandPalette();
     return;
   }
+  if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "o") {
+    event.preventDefault();
+    if (!event.repeat && !shellOverlayIsOpen()) void chooseWorkbenchFile();
+    return;
+  }
+  if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "w" &&
+      typeof resourceWorkbenchVisible === "function" && resourceWorkbenchVisible()) {
+    event.preventDefault();
+    if (!event.repeat && !shellOverlayIsOpen()) void closeWorkbenchTab(resourceWorkbench.active);
+    return;
+  }
 
   if (isKnowledgeSaveShortcut(event) && state.taskPane === "notes") {
     if (shellOverlay()?.querySelector('[data-knowledge-conflict], [data-knowledge-close]')) {
@@ -11953,18 +11971,6 @@ window.addEventListener("keydown", (event) => {
       if (!event.repeat) {
         shellOverlayOrigin = shellFocusReference(document.activeElement);
         shellOpenCreateDialog({ returnFocus: shellOverlayOrigin?.selector });
-      }
-      return;
-    }
-    if (!event.shiftKey && key === "o" && task && !shellIsWide() && !shellTaskIsNote(task)) {
-      event.preventDefault();
-      if (!event.repeat) {
-        if (state.taskPane !== "notes") {
-          state.taskPane = "notes";
-          if (state.selectedNodeId) exitNodeDetail();
-          render();
-        }
-        void knowledgeOpenFile();
       }
       return;
     }

@@ -1,0 +1,324 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { launchRepository, resizeRepositoryWindow, task } = require("./electron-ui-helpers.cjs");
+const { createWorkbenchFiles } = require("../app/main/workbench-files.cjs");
+
+function fixturePdf() {
+  const stream = "BT /F1 16 Tf 24 120 Td (Loop offline PDF) Tj ET";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets = objects.map((value, index) => {
+    const offset = Buffer.byteLength(body);
+    body += `${index + 1} 0 obj\n${value}\nendobj\n`;
+    return String(offset).padStart(10, "0") + " 00000 n \n";
+  });
+  return body + `xref\n0 6\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${Buffer.byteLength(body)}\n%%EOF\n`;
+}
+
+const evidence = path.resolve(process.env.LOOP_WORKBENCH_EVIDENCE || ".local-review/resource-workbench");
+const original = "\ufeff# 本地文件\r\n\r\nLOCAL_WORKBENCH_PRIVATE_4091\r\n";
+const flowTask = task("workbench-task", {
+  title: "交付处理流",
+  description: "处理流简报在对照阅读中保持展开。",
+  nodes: [{ id: "first-node", title: "核对项目资料", note: "真实节点草稿", status: "todo", children: [] }],
+});
+
+async function run() {
+  process.env.LOOP_UI_TEST_HIDDEN = "1";
+  await fs.mkdir(evidence, { recursive: true });
+  const profile = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "loop-ui-resource-workbench-")));
+  const localDir = await fs.mkdtemp(path.join(profile, "fixtures-"));
+  const markdown = path.join(localDir, "本机资料.markdown");
+  const code = path.join(localDir, "配置.yaml");
+  const pdf = path.join(localDir, "项目说明.pdf");
+  const image = path.join(localDir, "图片.png");
+  await Promise.all([fs.writeFile(markdown, original), fs.writeFile(code, "mode: offline\npath: <script>literal</script>\n"),
+    fs.writeFile(pdf, fixturePdf()), fs.writeFile(image, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9+Kw8AAAAASUVORK5CYII=", "base64"))]);
+  const registry = createWorkbenchFiles(profile);
+  const [md, yaml, pdfItem, picture] = await Promise.all([markdown, code, pdf, image].map(file => registry.approve(file)));
+  for (const item of [md, yaml, pdfItem, picture]) assert.equal(item.success, true, item.message);
+  const server = http.createServer((request, response) => {
+    response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY" });
+    response.end(`<!doctype html><meta charset="utf-8"><title>参考网页 ${request.url}</title>
+      <main style="font:20px system-ui;padding:18px"><h1>项目参考网页</h1><p>独立预览 ${request.url}</p><a href="/second">下一页</a></main>
+      <script>document.cookie="loop-fixture=ready; path=/"; window.runtime = [typeof require, typeof process, typeof window.personalTaskTrack];</script>`);
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${server.address().port}/first`;
+  let h;
+  try {
+    // Real app and reader, with native chooser authorization seeded through the
+    // same registry writer. The OS picker requires an isolated desktop runner.
+    h = await launchRepository({ tasks: [], knownEmpty: true }, "resource-workbench", "", [], { profile });
+    const { page, app } = h;
+    const click = (action, scope = page) => scope.locator(`[data-resource-action="${action}"]`).first().click();
+    const open = key => page.evaluate(key => openResourceWorkbench(key), key);
+    const layout = (width, height) => resizeRepositoryWindow(app, page, width, height);
+    const noteContent = () => page.locator(".resource-reader .kn-tiptap-content");
+    const neutralField = async field => {
+      const appearance = () => field.evaluate(input => [input, input.parentElement].map(element => {
+        const css = getComputedStyle(element);
+        return { background: css.backgroundColor, shadow: css.boxShadow, outline: css.outlineStyle,
+          border: css.borderTopWidth === "0px" ? "" : css.borderTopColor };
+      }));
+      const idle = await appearance();
+      await field.hover();
+      const hover = await appearance();
+      await field.focus();
+      const focus = await appearance();
+      for (const state of [idle, hover, focus]) for (const surface of state) {
+        for (const color of [surface.shadow, surface.border].flatMap(value => value.match(/rgba?\([^)]*\)/g) || [])) {
+          const [r, g, b] = color.match(/\d+/g).slice(0, 3).map(Number);
+          assert.ok(g < r + 12 || g < b + 12, "the field and its parent retain a neutral edge");
+        }
+      }
+      assert.equal(focus[0].outline, "none");
+      assert.equal(focus[0].background, idle[0].background);
+      assert.notEqual(focus[0].shadow, idle[0].shadow);
+      await field.blur();
+    };
+    const shot = async label => {
+      const screenshot = path.join(evidence, label + ".png");
+      await page.screenshot({ path: screenshot, animations: "disabled" });
+      if (!/-(?:pdf|web-note|task-split)$/.test(label)) return;
+      const native = await app.evaluate(async ({ BrowserWindow }, expectPdf) => {
+        const win = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith("/app/renderer/index.html"));
+        const view = win.contentView.children.find(view => view.webContents && view.getVisible()
+          && /^(?:https?:|file:.*\.pdf)/i.test(view.webContents.getURL()));
+        if (!view) return null;
+        let contents;
+        let ink = false;
+        for (let attempt = 0; attempt < (expectPdf ? 12 : 1); attempt++) {
+          contents = await view.webContents.capturePage(undefined, { stayHidden: true });
+          if (!expectPdf) break;
+          const { width, height } = contents.getSize();
+          const pixels = contents.toBitmap();
+          const tone = (x, y) => pixels[4 * (y * width + x)];
+          // Inspect the paper interior so the PDF page border, dark
+          // background and scrollbars cannot stand in for the test text.
+          for (let y = Math.round(height * .14); !ink && y < height * .65; y += 2) {
+            for (let x = Math.round(width * .08); x < width * .76; x += 2) {
+              if (tone(x, y) < 90 && tone(x, y - 15) > 240 && tone(x, y + 15) > 240) { ink = true; break; }
+            }
+          }
+          if (ink) break;
+          await new Promise(resolve => setTimeout(resolve, 90));
+        }
+        const frames = view.webContents.mainFrame.framesInSubtree.map(frame => new URL(frame.url).protocol);
+        return { bounds: view.getBounds(), url: view.webContents.getURL(), frames, ink, data: contents.toPNG().toString("base64") };
+      }, label.endsWith("-pdf"));
+      assert.ok(native?.data, "the native child view yields image bytes");
+      if (label.endsWith("-pdf")) assert.ok(native.frames.includes("chrome-extension:") && native.frames.filter(frame => frame === "file:").length > 1,
+        "the PDF viewer has loaded both the extension and the document frame");
+      if (label.endsWith("-pdf")) assert.equal(native.ink, true, "native PDF capture contains the rendered fixture text");
+      await fs.writeFile(path.join(evidence, label + "-native.png"), Buffer.from(native.data, "base64"));
+      await fs.writeFile(path.join(evidence, label + "-native.json"), JSON.stringify({ bounds: native.bounds,
+        protocol: new URL(native.url).protocol, frames: native.frames }));
+    };
+    await layout(1280, 820);
+    await page.evaluate(() => { state.tasks = []; state.activeTaskId = ""; render(); });
+    await click("enter");
+    await page.getByRole("heading", { name: "打开资料" }).waitFor();
+    assert.equal(await page.evaluate(() => state.tasks.length), 0);
+    await shot("light-1280-start");
+    await page.locator("[data-resource-omni]").fill("研发笔记");
+    await page.locator("[data-resource-omni]").press("Enter");
+    await noteContent().waitFor();
+    const noteKey = await page.evaluate(() => resourceWorkbench.active);
+    await noteContent().fill("第一段正式笔记");
+    await page.waitForFunction(() => resourceWorkbenchNote()?.notes.includes("第一段正式笔记"));
+    await page.locator("[data-resource-title]").fill("研发笔记 · 主文档");
+    await page.locator("[data-resource-title]").press("Enter");
+    await click("source");
+    await page.locator(".resource-reader .cm-content").filter({ visible: true }).waitFor();
+    await click("source");
+    await noteContent().waitFor();
+    await page.evaluate(() => {
+      const editor = knowledgeCurrentEntry();
+      editor.setSelection({ start: 1, end: 4 });
+      editor.focusEditingSurface();
+    });
+    const selectionTools = page.locator('.kn-inline-tools[data-kind="selection"]');
+    await selectionTools.waitFor();
+    assert.equal(await selectionTools.evaluate(toolbar => {
+      const bounds = toolbar.getBoundingClientRect();
+      const pane = toolbar.closest(".knowledge-body").getBoundingClientRect();
+      return bounds.left >= pane.left && bounds.right <= pane.right && bounds.top >= pane.top && bounds.bottom <= pane.bottom;
+    }), true);
+    await selectionTools.getByRole("button", { name: "粗体" }).click();
+    assert.equal(await page.evaluate(() => knowledgeCurrentEntry().mode), "edit");
+    assert.match(await page.evaluate(() => knowledgeCurrentEntry().getMarkdown()), /\*\*第一段\*\*/);
+    await noteContent().press("End");
+    await noteContent().press("Enter");
+    await page.keyboard.insertText("/quote");
+    await page.locator('.kn-inline-tools[data-kind="slash"]').getByRole("button", { name: "引用" }).waitFor();
+    await noteContent().press("Enter");
+    assert.equal(await noteContent().locator("blockquote").count(), 1);
+    await noteContent().press("ControlOrMeta+z");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => document.activeElement?.blur());
+    await shot("light-1280-note");
+    assert.equal(await page.locator(".resource-reader [data-note-save]").count(), 0);
+    await open(md.id);
+    await page.locator(".resource-local-editor .kn-reading").filter({ visible: true }).waitFor();
+    assert.deepEqual(await fs.readFile(markdown), Buffer.from(original));
+    assert.equal(await page.evaluate(() => state.knowledgeDocuments.length), 1);
+    await shot("light-1280-local-read");
+    await click("unlock");
+    let edit = page.locator(".resource-local-editor .kn-tiptap-content");
+    await edit.waitFor();
+    await edit.fill("只写入本机原件");
+    await click("file-save");
+    await page.waitForFunction(() => resourceViews.get(resourceWorkbench.active)?.content.includes("只写入本机原件"));
+    assert.match(await fs.readFile(markdown, "utf8"), /^\ufeff# 只写入本机原件\r\n$/);
+    await shot("light-1280-local-edit");
+    await edit.fill("本机冲突草稿");
+    await fs.writeFile(markdown, original);
+    await page.getByText("原文件已变化，本机草稿已保留。").waitFor();
+    assert.equal(await page.locator('[data-resource-action="file-save"]').isDisabled(), true);
+    await click("recover-draft");
+    await click("recover-draft-confirm");
+    await edit.getByText("本机冲突草稿").waitFor();
+    assert.deepEqual(await fs.readFile(markdown), Buffer.from(original));
+    await click("file-save");
+    await page.waitForFunction(() => resourceViews.get(resourceWorkbench.active)?.content.includes("本机冲突草稿"));
+    assert.match(await fs.readFile(markdown, "utf8"), /^\ufeff# 本机冲突草稿\r\n$/);
+    await click("file-lock");
+    await open(yaml.id);
+    await page.locator(".resource-code").filter({ hasText: "<script>literal</script>" }).waitFor();
+    await shot("light-1280-code");
+    await click("import");
+    await noteContent().locator("pre").filter({ hasText: "mode: offline" }).waitFor();
+    assert.equal(await fs.readFile(code, "utf8"), "mode: offline\npath: <script>literal</script>\n");
+    assert.equal(await page.evaluate(() => resourceWorkbenchNote()?.knowledgeNote.filePath), null);
+    await open(pdfItem.id);
+    await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
+    await shot("light-1280-pdf");
+    await open(picture.id);
+    await page.locator("img.resource-image").waitFor();
+    await open(noteKey);
+    await click("note-menu");
+    await click("companion");
+    await page.evaluate(url => openWorkbenchWeb(url), url);
+    await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
+    const webKey = await page.evaluate(() => resourceWorkbench.active);
+    await page.locator(".resource-dual .kn-tiptap-content").waitFor();
+    await click("favorite");
+    const viewInfo = () => app.evaluate(async ({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith("/app/renderer/index.html"));
+      const view = win.contentView.children.find(view => view.webContents?.getURL().startsWith("http://127.0.0.1"));
+      return { visible: view?.getVisible(), bounds: view?.getBounds(),
+        info: await view?.webContents.executeJavaScript("window.runtime"), url: view?.webContents.getURL() };
+    });
+    await page.waitForFunction(() => Boolean(JSON.parse(resourceViewPayload || "{}").id));
+    let native = await viewInfo();
+    assert.deepEqual(native.info, ["undefined", "undefined", "undefined"]);
+    assert.ok(native.visible && native.bounds.width > 190 && native.bounds.height > 230);
+    await shot("light-1280-web-note");
+    await page.locator("[data-resource-address] input").fill(url.replace("/first", "/second"));
+    await page.locator("[data-resource-address] input").press("Enter");
+    await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.url.endsWith("/second"));
+    await page.locator('[data-resource-action="web-back"]:enabled').click();
+    await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.url.endsWith("/first"));
+    await page.keyboard.press("Control+k");
+    await page.getByRole("dialog", { name: "全局搜索与命令" }).waitFor();
+    await page.waitForFunction(() => resourceViewPayload === "{}");
+    assert.equal((await viewInfo()).visible, false);
+    await page.keyboard.press("Escape");
+    await page.evaluate(flow => {
+      state.tasks = normalizeTasks([flow], state.knowledgeDocuments);
+      state.activeTaskId = flow.id;
+      state.knowledgeOpen = false;
+      render();
+    }, flowTask);
+    await page.evaluate(() => shellNavigateFlowNode(shellActiveTask(), "first-node"));
+    await page.getByText("核对项目资料", { exact: true }).first().waitFor();
+    await click("task-panel");
+    await page.locator(".task-resource-split").waitFor();
+    assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
+    assert.equal(await page.evaluate(() => state.taskListCollapsed), true);
+    await open(webKey);
+    await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
+    await shot("light-1280-task-split");
+    await click("link-task", page.locator(".resource-browser-bar"));
+    await page.getByRole("menuitemcheckbox", { name: "交付处理流" }).click();
+    assert.equal(await page.evaluate(() => resourceLinkedTasks(resourceWorkbench.active)[0]?.id), flowTask.id);
+    await click("expand");
+    await page.getByRole("button", { name: "返回任务 · 交付处理流" }).waitFor();
+    await page.keyboard.press("Control+[");
+    await page.locator(".task-resource-split").waitFor();
+    assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
+    await page.keyboard.press("Control+]");
+    await page.getByRole("button", { name: "返回任务 · 交付处理流" }).waitFor();
+    await page.getByRole("button", { name: "返回任务 · 交付处理流" }).click();
+    assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
+    await page.evaluate(() => window.personalTaskTrack.storage.read()).then(data => {
+      const encoded = JSON.stringify(data);
+      for (const token of [markdown, "LOCAL_WORKBENCH_PRIVATE_4091", "本机冲突草稿", md.id, webKey]) assert.ok(!encoded.includes(token), token);
+    });
+    await page.evaluate(() => { enterResourceWorkbench(); render(); });
+    for (const [theme, width, height] of [["light", 1280, 820], ["dark", 1280, 820], ["light", 1024, 720], ["dark", 1024, 720]]) {
+      await layout(width, height);
+      await page.evaluate(theme => { state.theme = theme; render(); }, theme);
+      for (const [kind, key] of [["start", "start"], ["note", noteKey], ["local-read", md.id],
+        ["code", yaml.id], ["pdf", pdfItem.id], ["web-note", webKey]]) {
+        if (kind === "web-note") {
+          await open(noteKey);
+          if (!await page.evaluate(key => resourceWorkbench.companion === key, noteKey)) {
+            await click("note-menu");
+            await click("companion");
+          }
+        }
+        await open(key);
+        if (kind === "pdf" || kind === "web-note") await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
+        if (kind === "web-note") await page.locator(".resource-dual .kn-tiptap-content").waitFor();
+        if (kind === "start") await neutralField(page.locator("[data-resource-omni]"));
+        if (kind === "note") await neutralField(page.locator("[data-resource-title]"));
+        await shot(`${theme}-${width}-${kind}`);
+      }
+      await open(md.id);
+      await click("unlock");
+      await page.locator(".resource-local-editor .kn-tiptap-content").filter({ visible: true }).waitFor();
+      await shot(`${theme}-${width}-local-edit`);
+      await click("file-lock");
+      await page.locator(".resource-local-editor .kn-reading").filter({ visible: true }).waitFor();
+      await click("return");
+      await page.locator(".task-resource-split").waitFor();
+      await open(webKey);
+      await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
+      await shot(`${theme}-${width}-task-split`);
+      await click("expand");
+    }
+    assert.deepEqual(h.errors, []);
+    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible() && !win.isFocused())), true);
+    await page.evaluate(() => flushSave());
+    await h.close();
+    h = await launchRepository(null, "resource-workbench-restart", "", [], { profile });
+    await h.page.waitForFunction(() => resourceIndexLoaded);
+    assert.equal(await h.page.evaluate(key => resourceWorkbench.web[key].favorite, webKey), true);
+    assert.equal(await h.page.evaluate(key => resourceLinkedTasks(key)[0]?.id, webKey), flowTask.id);
+    assert.ok(await h.page.evaluate(key => resourceWorkbench.tabs.includes(key), md.id));
+    assert.deepEqual(h.errors, []);
+    console.log("Resource workbench passed navigation, local-only reads and writes, conflicts, native views, task links and restart.");
+  } catch (error) {
+    if (h) {
+      console.error("Renderer errors", h.errors);
+      await h.page.screenshot({ path: path.join(evidence, "failed.png") }).catch(() => {});
+    }
+    throw error;
+  } finally {
+    await h?.close({ force: true });
+    await new Promise(resolve => server.close(resolve));
+    await fs.rm(profile, { recursive: true, force: true });
+  }
+}
+run().catch(error => { console.error(error); process.exitCode = 1; });

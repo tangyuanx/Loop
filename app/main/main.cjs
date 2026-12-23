@@ -8,7 +8,7 @@
  *   - Manage application menu
  */
 
-const { app, BrowserWindow, WebContentsView, Menu, Notification, clipboard, dialog, globalShortcut, ipcMain, nativeImage, net, powerMonitor, safeStorage, screen, shell } = require("electron");
+const { app, BrowserWindow, WebContentsView, Menu, Notification, clipboard, dialog, globalShortcut, ipcMain, nativeImage, net, powerMonitor, safeStorage, screen, session, shell } = require("electron");
 const {registerKnowledgeResources}=require('./knowledge-resources.cjs');
 
 // Match the bundled Chinese outlines with grayscale coverage on Windows.
@@ -571,7 +571,7 @@ function registerStorageHandlers() {
     userDataPath: app.getPath("userData"),
     dataFilePath: dataFilePath(app.getPath("userData")),
   });
-  knowledgeResources=registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell,dialog,getWindow:()=>mainWindow,readData:()=>taskStore.read(),gate:knowledgeGate,userData:app.getPath("userData")});
+  knowledgeResources=registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,session,hidden:hiddenUiTest,getWindow:()=>mainWindow,readData:()=>taskStore.read(),gate:knowledgeGate,userData:app.getPath("userData")});
   ipcMain.on("app:version", (event) => {
     event.returnValue = app.getVersion();
   });

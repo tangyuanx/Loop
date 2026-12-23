@@ -38,7 +38,8 @@ async function test(id, fn) {
 }
 async function choose(id) {
   await page.keyboard.press('Escape');await page.locator(`[data-task-row="${id}"] .task-select`).click();
-  await page.locator('[data-pane="notes"]').click();
+  // The legacy binding/export suite exercises older persisted task notebooks.
+  await page.evaluate(() => action({ action: "switch-task-pane", pane: "notes" }));
   await page.waitForFunction(id=>knowledgeCurrentEntry(id)?.view && document.querySelector('.knowledge-pane')?.dataset.taskId===id,id);
   await wb.minimizeTaskInfo(page);
 }
@@ -61,7 +62,7 @@ async function exportedWindow(file, fn) {
     // Windows does not reliably produce compositor frames for a hidden native
     // window. Show the isolated offline artifact there so screenshots verify
     // the actual output instead of waiting forever on an occluded surface.
-    global.__exportInspect=new BrowserWindow({show:process.platform==='win32',width:1000,height:1000,webPreferences:{sandbox:true,backgroundThrottling:false}});
+    global.__exportInspect=new BrowserWindow({show:process.platform==='win32'&&process.env.LOOP_UI_TEST_HIDDEN!=='1',width:1000,height:1000,webPreferences:{sandbox:true,backgroundThrottling:false}});
     await global.__exportInspect.loadFile(file);
   },file);
   await until(()=>app.windows().some(p=>p.url().endsWith(path.basename(file))));
@@ -93,11 +94,18 @@ async function exportedWindow(file, fn) {
     task('h','表格回归',tableSource,{filePath:tableFile,documentState:'SAVED',dirty:false,...tableDisk}),
   ]});
   const env={...process.env,LOOP_USER_DATA_DIR:profile};delete env.ELECTRON_RUN_AS_NODE;
-  app=await _electron.launch({executablePath:process.env.LOOP_APP_EXECUTABLE||require('electron'),args:process.env.LOOP_APP_EXECUTABLE?[]:(process.env.LOOP_NO_SANDBOX?['--no-sandbox',source]:[source]),cwd:source,env});
+  const hidden=env.LOOP_UI_TEST_HIDDEN==='1',executable=env.LOOP_APP_EXECUTABLE;
+  assert.ok(!hidden||!executable,'Hidden UI testing uses the development entry');
+  const args=executable?[]:[...(env.LOOP_NO_SANDBOX?['--no-sandbox']:[]),source,...(hidden?['--loop-ui-test-hidden']:[])];
+  app=await _electron.launch({executablePath:executable||require('electron'),args,cwd:source,env});
   try{
     await until(()=>{page=app.windows().find(p=>p.url().endsWith('/app/renderer/index.html'));return page});
     page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));await page.waitForSelector('.navigation');
-    await json('runtime',await app.evaluate(({app})=>({version:app.getVersion(),userData:app.getPath('userData'),appPath:app.getAppPath(),versions:process.versions})));
+    const runtime=await app.evaluate(({app,BrowserWindow})=>({version:app.getVersion(),userData:app.getPath('userData'),appPath:app.getAppPath(),versions:process.versions,
+      hidden:BrowserWindow.getAllWindows().every(win=>!win.isVisible()&&!win.isFocused())}));
+    assert.equal(runtime.userData,profile);
+    if(hidden){assert.equal(runtime.appPath,source);assert.equal(runtime.hidden,true);}
+    await json('runtime',runtime);
     await test('E11-line-breaks-images-and-source-fidelity',async()=>{
       await choose('f');const observations=[];
       async function layout(scope) {

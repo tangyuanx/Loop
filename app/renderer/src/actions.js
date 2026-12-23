@@ -53,7 +53,8 @@ let shellOverlayOrigin = null;
 function shellFocusReference(element) {
   if (!element || element === document.body) return null;
   const keys = ["data-action", "data-task-id", "data-node-id", "data-group-id", "data-note-id", "data-key", "data-wb-action",
-    "data-kn-action", "data-kn-layout", "data-kn-document", "data-kn-row-menu", "data-manage24", "data-bulk-action", "data-complete-source"];
+    "data-kn-action", "data-kn-layout", "data-kn-document", "data-kn-row-menu", "data-manage24", "data-bulk-action", "data-complete-source",
+    "data-resource-action", "data-resource-tab", "data-resource-title"];
   const identity = keys.filter(key => element.hasAttribute?.(key))
     .map(key => `[${key}="${CSS.escape(element.getAttribute(key))}"]`).join("");
   const pane = element.closest?.(".knowledge-pane[data-task-id]");
@@ -1384,7 +1385,9 @@ function shellNodeClosureActions(task, node) {
   const attrs = `data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}"`;
   const selected = task.nextActionNodeId === node.id;
   return `${node.status === "done" ? "" : `<button class="button" type="button" role="menuitemcheckbox" aria-checked="${selected}" data-action="toggle-next-action" ${attrs}>${shellIcon("arrow")}<span>${selected ? "取消下一步行动" : "设为下一步行动"}</span></button>`}
-    <button class="button" type="button" role="menuitem" data-action="collect-node-knowledge" ${attrs}>${shellIcon("note")}<span>整理为知识笔记</span></button>`;
+    <button class="button" type="button" role="menuitem" data-action="collect-node-knowledge" ${attrs}>${shellIcon("note")}<span>整理为知识笔记</span></button>
+    ${typeof resourceSourceNotes === "function" ? resourceSourceNotes(task.id, node.id).map(item =>
+      `<button class="button" type="button" role="menuitem" data-resource-action="open" data-key="${escAttr(item.key)}">${shellIcon("note")}<span>${esc(item.title)}</span></button>`).join("") : ""}`;
 }
 
 function shellNodeOperations(trigger, nodeId) {
@@ -3491,9 +3494,12 @@ async function shellAction(data, event) {
         closeContextMenu();
         shellCloseOverlay({ restoreFocus: false });
         if (state.activeTaskId !== owner.id) openTaskFromGlobalList(owner.id);
-        state.selectedNodeId = "";
-        await knowledgeCreate(node.title || "未命名节点", owner, "", {
+        state.selectedNodeId = node.id;
+        render();
+        createWorkbenchNote(node.title || "未命名节点", {
           markdown: LoopTaskClosure.buildSubtreeMarkdown(node, shellNodeStatusLabel),
+          owner,
+          sourceNode: node,
         });
       }
       return true;
@@ -3524,6 +3530,7 @@ async function shellAction(data, event) {
       shellSetNavCollapsed(!state.navCollapsed);
       return true;
     case "toggle-task-list":
+      if (typeof resourceListCollapsedAutomatically !== "undefined") resourceListCollapsedAutomatically = false;
       shellSetTaskListCollapsed(!state.taskListCollapsed);
       return true;
     case "toggle-task-info":

@@ -29,9 +29,7 @@ async function test(id, fn) {
 async function choose(id) {
   await page.keyboard.press('Escape');
   await page.locator(`[data-task-row="${id}"] .task-select`).click();
-  if (await page.locator('[data-pane="notes"]').getAttribute('aria-pressed') !== 'true') {
-    await page.locator('[data-pane="notes"]').click();
-  }
+  await page.evaluate(() => action({ action: "switch-task-pane", pane: "notes" }));
   await page.waitForFunction(id=>knowledgeCurrentEntry(id)?.view&&document.querySelector('.knowledge-pane')?.dataset.taskId===id,id);
   if (!await page.locator('[data-knowledge-conflict]').count()) await wb.minimizeTaskInfo(page);
 }
@@ -72,12 +70,16 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
   tasks.push({id:'delete-task',title:'删除回归',notes:'',nodes:[{id:'delete-node',title:'删除节点回归',children:[]}]});
   await writeTaskData(profile,{version:2,knowledgeSchemaVersion:1,taskFilter:'all',activeTaskId:'cancel',tasks});
   const env={...process.env,LOOP_USER_DATA_DIR:profile};delete env.ELECTRON_RUN_AS_NODE;
-  app=await _electron.launch({executablePath:process.env.LOOP_APP_EXECUTABLE||require('electron'),args:process.env.LOOP_APP_EXECUTABLE?[]:(process.env.LOOP_NO_SANDBOX?['--no-sandbox',source]:[source]),cwd:source,env});
+  const hidden=env.LOOP_UI_TEST_HIDDEN==='1',executable=env.LOOP_APP_EXECUTABLE;
+  assert.ok(!hidden||!executable,'Hidden UI testing uses the development entry');
+  const args=executable?[]:[...(env.LOOP_NO_SANDBOX?['--no-sandbox']:[]),source,...(hidden?['--loop-ui-test-hidden']:[])];
+  app=await _electron.launch({executablePath:executable||require('electron'),args,cwd:source,env});
   try {
     await until(()=>{page=app.windows().find(p=>p.url().endsWith('/app/renderer/index.html'));return page});
     page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));await page.waitForSelector('.navigation');
     const runtime=await app.evaluate(({app})=>({version:app.getVersion(),appPath:app.getAppPath(),userData:app.getPath('userData'),platform:process.platform}));
     assert.equal(runtime.userData,profile);
+    if(hidden)assert.ok(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().every(win=>!win.isVisible()&&!win.isFocused())));
     if(process.env.LOOP_APP_EXECUTABLE)assert.ok(runtime.appPath.endsWith('app.asar'));else assert.equal(runtime.appPath,source);
     await json('runtime',runtime);
     await app.evaluate(({dialog})=>{
@@ -200,13 +202,13 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
       await wb.removeNoteFromTask(page, 'reopen');
       await page.locator('.kn-empty-document').waitFor();
       await fs.writeFile(file('reopen'),disk('reopen'));
-      await app.evaluate((_e,p)=>{global.__s2OpenPath=p},file('reopen'));
-      await wb.more(page);
-      await page.locator('.wb-more-menu [data-kn-action="open-file"]').click();
+      await page.locator('.navigation [data-resource-action="enter"]').click();
+      await page.locator('.resource-index [data-resource-action="open"][data-key="note:reopen"]').click();
       await page.locator('[data-knowledge-conflict]').waitFor();
       assert.match(await page.locator('.knowledge-version-grid').innerText(),/磁盘版本 reopen/);
       await page.keyboard.press('Escape');await closed();
-      await page.locator('.kn-temp-bar [data-kn-detach="reopen"]').click();
+      await page.locator('[data-resource-action="close-tab"][data-key="note:reopen"]').click();
+      await page.locator('[data-resource-action="return"]').click();
       await wb.more(page);await page.locator('.wb-more-menu [data-kn-action="recent"]').click();
       await page.locator('[data-kn-note="reopen"]').click();
       await page.locator('[data-knowledge-conflict]').waitFor();

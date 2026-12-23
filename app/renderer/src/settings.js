@@ -301,6 +301,10 @@ function shellSettingsData() {
   return `${shellSettingsHead("数据与备份", "数据默认保存在本机。启用 Notion 同步后，任务、历史和笔记原文也会上传。Loop 不保存备份密码。")}
   <div class="set-stack">
     ${typeof renderNotionSettings === "function" ? renderNotionSettings() : ""}
+    ${shellSettingsGroup("reference-web", "参考网页", shellSettingsAction(
+      "网页登录数据", "清除参考网页使用的登录状态、站点数据及缓存", "清除网页登录数据",
+      'data-resource-action="clear-web"', { disabled: !window.personalTaskTrack?.knowledgeResources?.clearWebData }
+    ))}
     ${shellSettingsGroup("data-summary", "数据概况", `
       <div class="data-usage-grid">
         <div class="data-stat"><div class="k">任务总数</div><div class="v">${state.tasks.length}</div><div class="sub">${state.tasks.filter(task => task.status === "active").length} 项进行中</div></div>
