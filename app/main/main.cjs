@@ -74,12 +74,10 @@ if (hiddenUiTest && !path.isAbsolute(process.env.LOOP_USER_DATA_DIR || "")) {
 if (hiddenUiTest && process.env.LOOP_UI_WINDOW_AUDIT) {
   // Record from before the first BrowserWindow, including windows destroyed
   // before the inspector or final checks run.
-  const { appendFileSync, realpathSync } = require("node:fs");
-  const audit = process.env.LOOP_UI_WINDOW_AUDIT;
-  if (path.dirname(audit) !== realpathSync(process.env.LOOP_USER_DATA_DIR) ||
-      !/^\.hidden-windows-[a-f0-9-]+\.jsonl$/.test(path.basename(audit))) {
-    throw new Error("Hidden UI window audit must be inside the isolated profile.");
-  }
+  const { appendFileSync } = require("node:fs");
+  const { openHiddenWindowAudit } = require("./hidden-window-audit.cjs");
+  const audit = openHiddenWindowAudit(process.env.LOOP_USER_DATA_DIR,
+    process.env.LOOP_UI_WINDOW_AUDIT, process.env.LOOP_UI_WINDOW_AUDIT_IDENTITY);
   app.on("browser-window-created", (_event, window) => {
     const record = type => appendFileSync(audit, JSON.stringify({
       type, id: window.id, visible: window.isVisible(), focused: window.isFocused(),
