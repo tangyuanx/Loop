@@ -569,6 +569,14 @@ function bindWorkbenchFiles() {
       onChange: markdown => { if (!entry.hydrating) editResourceFile(key, markdown); },
       onSave: () => void saveWorkbenchFile(key),
       onExternalLink: href => openWorkbenchWeb(href),
+      onRelativeLink: async href => {
+        try {
+          const result = await resourceBridge.openLocalLink({ id: key, href });
+          if (resourceWorkbenchVisible() && resourceWorkbench.active === key) handleWorkbenchLocal(result);
+        } catch (error) {
+          if (resourceWorkbenchVisible() && resourceWorkbench.active === key) shellToast(error.message);
+        }
+      },
       onFeedback: shellToast,
       uploadImage: async (data, name) => `![${String(name || "图片").replace(/[\[\]\r\n]/g, " ")}](${data})`,
     }).then(editor => {

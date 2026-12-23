@@ -110,6 +110,7 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
     chooseLocal: ()=>ipcRenderer.invoke('knowledge-resource:choose-local'),
     listLocal: ()=>ipcRenderer.invoke('knowledge-resource:list-local'),
     readLocal: id=>ipcRenderer.invoke('knowledge-resource:read-local',{id}),
+    openLocalLink: payload=>ipcRenderer.invoke('knowledge-resource:open-local-link',payload),
     unlockLocal: id=>ipcRenderer.invoke('knowledge-resource:unlock-local',{id}),
     lockLocal: id=>ipcRenderer.invoke('knowledge-resource:lock-local',{id}),
     saveLocal: payload=>ipcRenderer.invoke('knowledge-resource:save-local',payload),

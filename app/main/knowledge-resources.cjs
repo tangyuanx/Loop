@@ -82,6 +82,15 @@ function resolveResource(href,sourcePath='',platform=process.platform){
   return {kind,filePath,anchor,key:platform==='win32'?filePath.toLowerCase():filePath,title:pathApi.basename(filePath),canExternal:externalTypes.has(ext)};
 }
 
+function resolveDocumentLink(content, sourcePath, href) {
+  const target = resolveResource(href, sourcePath);
+  if (!target.filePath || !destinations(content).some(destination => {
+    try { return resolveResource(destination, sourcePath).key === target.key; }
+    catch { return false; }
+  })) throw new Error('此文件不是来源笔记中的有效链接');
+  return target;
+}
+
 function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWindow,readData,gate,userData,session: electronSession,hidden=false,
   maxNativeViews=MAX_NATIVE_VIEWS,nativeViewIdleMs=NATIVE_VIEW_IDLE_MS}){
   const entries=new Map(),sessions=new WeakSet(),backWindows=new WeakSet();
@@ -180,6 +189,18 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
   });
   localHandler('list-local',async()=>({success:true,items:await local.list()}));
   localHandler('read-local',async(win,{id})=>openLocal(await local.open(id),win));
+  localHandler('open-local-link', async (win, { id, href }) => {
+    const entry = await local.entryFor(id);
+    const source = await local.open(id);
+    if (!source.success) return source;
+    if (source.kind !== 'markdown') throw new Error('来源文件不是 Markdown 资料。');
+    const target = resolveDocumentLink(source.content, entry.filePath, href);
+    try { return await openLocal(await local.approve(target.filePath), win); }
+    catch (error) {
+      if (error.code === 'ENOENT') throw new Error('文件不存在，请检查链接路径');
+      throw error;
+    }
+  });
   localHandler('unlock-local',async(_win,{id})=>local.unlock(id));
   localHandler('lock-local',async(_win,{id})=>{
     local.lock(id);fileWatcher.unwatch(id);return {success:true};
@@ -251,8 +272,7 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
       try{
         const win=owner(event),data=await readData(),origin=[...(data.tasks||[]),...(data.knowledgeDocuments||[])].find(note=>note.id===payload?.noteId);
         if(!origin)throw new Error('来源笔记不存在');
-        const sourcePath=origin.knowledgeNote?.filePath||'',item=resolveResource(payload.href,sourcePath);
-        if(!destinations(origin.notes).some(href=>{try{return resolveResource(href,sourcePath).key===item.key;}catch{return false;}}))throw new Error('此文件不是来源笔记中的有效链接');
+        const item=resolveDocumentLink(origin.notes,origin.knowledgeNote?.filePath||'',payload.href);
         const stat=await fs.stat(item.filePath);if(!stat.isFile())throw new Error('目标不是文件');
         if(payload.external&&item.canExternal)return await external(item);
         if(payload.workbench)return await openLocal(await local.approve(item.filePath),win);
