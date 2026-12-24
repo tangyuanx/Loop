@@ -28,6 +28,9 @@ async function test(id, fn) {
 }
 async function choose(id) {
   await page.keyboard.press('Escape');
+  if (await page.getByRole('region', { name: '知识笔记工作台', exact: true }).isVisible()) {
+    await page.locator('.navigation').getByRole('button', { name: '任务', exact: true }).click();
+  }
   await page.locator(`[data-task-row="${id}"] .task-select`).click();
   await page.evaluate(() => action({ action: "switch-task-pane", pane: "notes" }));
   await page.waitForFunction(id=>knowledgeCurrentEntry(id)?.view&&document.querySelector('.knowledge-pane')?.dataset.taskId===id,id);
@@ -202,8 +205,7 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
       await wb.removeNoteFromTask(page, 'reopen');
       await page.locator('.kn-empty-document').waitFor();
       await fs.writeFile(file('reopen'),disk('reopen'));
-      await page.locator('.navigation [data-resource-action="enter"]').click();
-      await page.locator('.resource-index [data-resource-action="open"][data-key="note:reopen"]').click();
+      await wb.openWorkbenchNote(page, 'reopen');
       await page.locator('[data-knowledge-conflict]').waitFor();
       assert.match(await page.locator('.knowledge-version-grid').innerText(),/磁盘版本 reopen/);
       await page.keyboard.press('Escape');await closed();
