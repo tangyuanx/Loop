@@ -172,8 +172,10 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
       catch(error) { return {success:false,message:error.message}; }
     });
   }
+  const nativeShowOpenDialog = dialog?.showOpenDialog;
+  const hiddenNativeDialogBlocked = () => hidden && dialog?.showOpenDialog === nativeShowOpenDialog;
   localHandler('choose-local',async(win)=>{
-    if(hidden)return {canceled:true};
+    if(hiddenNativeDialogBlocked())return {canceled:true};
     const selection=await dialog.showOpenDialog(win,{title:'打开本地资料',properties:['openFile'],
       filters:[{name:'资料文件',extensions}]});
     if(selection.canceled||!selection.filePaths?.[0])return {canceled:true};
@@ -232,7 +234,7 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
   });
   ipcMain.handle('knowledge-resource:choose-replacement', async (event, { noteId, href, image } = {}) => {
     const { win, data, origin } = await originFor(event, noteId);
-    if (hidden) return { canceled: true };
+    if (hiddenNativeDialogBlocked()) return { canceled: true };
     if (!origin || !(await missingReferences(origin, data, userData)).some(ref => ref.href === href && ref.image === image)) {
       return { success: false, message: '引用已变更，请重新检查。' };
     }

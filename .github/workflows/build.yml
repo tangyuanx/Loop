@@ -100,7 +100,7 @@ jobs:
           npm run test:ui:task-closure
       - name: Verify templates and native note reference selection
         env:
-          LOOP_UI_TEST_HIDDEN: '0'
+          LOOP_UI_TEST_HIDDEN: '1'
         run: npm run test:ui:stage-e
       - name: Verify memo improvements
         timeout-minutes: 8

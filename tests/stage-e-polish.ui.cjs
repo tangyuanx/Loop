@@ -8,8 +8,7 @@ const { readKnowledgeDocument } = require('../app/main/knowledge-file.cjs');
 const { readTaskData } = require('../app/main/storage.cjs');
 const { openLegacyTaskNotes, selectNote } = require('./workbench-helpers.cjs');
 
-const isolatedNativeRunner = process.env.GITHUB_ACTIONS === 'true' && process.env.LOOP_UI_TEST_HIDDEN === '0';
-process.env.LOOP_UI_TEST_HIDDEN = isolatedNativeRunner ? '0' : '1';
+process.env.LOOP_UI_TEST_HIDDEN = '1';
 
 const title = '任务模板验证并检查标题在窄窗完整提示'.repeat(8);
 const group = '超长分组名称在窄窗保留完整提示'.repeat(9);
@@ -289,6 +288,12 @@ async function main() {
 
     run = await launchRepository(null, 'stage-e-restart', '', [], { profile });
     const again = run.page;
+    // Restart migrates the persisted legacy note session into the workbench;
+    // verify the relocated note restored there, then return to the task list.
+    const workbench = again.getByRole('region', { name: '知识笔记工作台', exact: true });
+    await workbench.locator('[data-resource-tab="note:unavailable"][aria-selected="true"]').waitFor();
+    await again.locator('.navigation').getByRole('button', { name: '任务', exact: true }).click();
+    await workbench.waitFor({ state: 'detached' });
     await again.locator('.task-list-pane [data-action="add-task"]').first().click();
     await again.locator('[data-entry16="template"]').click();
     await again.getByRole('button', { name: '交付检查模板 2 个节点' }).waitFor();

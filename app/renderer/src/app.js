@@ -7091,21 +7091,26 @@ function bindFlowNodeDragAndDrop() {
   // Opening details can resize the flow and replace the first click's title.
   // Keep the gesture on the document so the second click survives that redraw.
   document.addEventListener("click", (event) => {
-    if (event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && Date.now() >= suppressFlowNodeClickUntil
+    const previous = flowNodeLastTitleClick;
+    const stamp = Date.now();
+    const samePoint = Boolean(previous && Math.hypot(event.clientX - previous.x, event.clientY - previous.y) <= 6);
+    // Browser detail === 2 already proves the OS double-click gesture even if
+    // the first click's layout/reflow took longer than 500ms on a large flow.
+    const sameGesture = Boolean(samePoint && (event.detail === 2 || stamp - previous.stamp <= 500));
+    const resumingDoubleClick = Boolean(sameGesture && event.detail === 2 && !shellOverlayIsOpen() && stamp >= suppressFlowNodeClickUntil);
+    if (!resumingDoubleClick && event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && stamp >= suppressFlowNodeClickUntil
         && !event.target.closest?.(".flow-pathbar, .flow-navigation-menu, [data-action='next-flow-pending'], [data-resource-action], [data-resource-workbench], .resource-menu")) {
       const row = event.target.closest?.(".flow-row[data-node-id]");
       // Clear the selection in place so the destination still receives this click.
-      if (row?.dataset.nodeId !== state.selectedNodeId || row?.dataset.taskId !== state.activeTaskId) exitNodeDetail();
+      if (row?.dataset.nodeId !== state.selectedNodeId || row?.dataset.taskId !== state.activeTaskId) {
+        exitNodeDetail({ refreshFlowPath: !event.target.closest?.(".node-title[data-action='select-flow-node']") });
+      }
     }
     if (!event.detail) { flowNodeLastTitleClick = null; return; }
     let title = event.target.closest?.(".node-title, .node-conclusion-text");
     let field = title?.matches('.node-conclusion-text') ? 'summary' : 'title';
-    const previous = flowNodeLastTitleClick;
-    const stamp = Date.now();
-    const sameGesture = previous && stamp - previous.stamp <= 500
-      && Math.hypot(event.clientX - previous.x, event.clientY - previous.y) <= 6;
     if (event.target.closest?.(".nnote-fold, .nnote-bar, .node-conclusion-text a, [data-flow-table-line]")) { flowNodeLastTitleClick = null; return; }
-    if (sameGesture && event.detail === 2 && !shellOverlayIsOpen() && (!title || field !== previous.field
+    if (resumingDoubleClick && (!title || field !== previous.field
       || title.dataset.nodeId !== previous.nodeId || title.dataset.taskId !== previous.taskId)) {
       field = previous.field;
       title = [...document.querySelectorAll(field === 'summary' ? '.node-conclusion-text' : '.node-title')].find((item) =>
