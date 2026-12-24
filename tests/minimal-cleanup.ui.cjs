@@ -1,7 +1,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 const { launchRepository, resizeRepositoryWindow, task } = require('./electron-ui-helpers.cjs');
+const { createWorkbenchFiles } = require('../app/main/workbench-files.cjs');
 
 process.env.LOOP_UI_TEST_HIDDEN = '1';
 const output = process.env.LOOP_REVIEW_OUTPUT;
@@ -70,6 +72,12 @@ async function withinViewport(locator) {
 }
 
 (async () => {
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'loop-minimal-cleanup-'));
+  const notePath = path.join(profile, '离屏打开.md');
+  const noteMarkdown = '# 含本地内容的笔记\n\n正式文件读取验收。';
+  await fs.writeFile(notePath, noteMarkdown);
+  const local = await createWorkbenchFiles(profile).approve(notePath);
+  assert.equal(local.success, true);
   const run = await launchRepository({
     theme: 'light',
     uiPreferences: { lastSeenAppVersion: '0.2.130', autoBackupEnabled: false },
@@ -79,7 +87,10 @@ async function withinViewport(locator) {
         nodes: [{ id: 'reference-node', title: '已有节点', status: 'todo', children: [] }] }),
       task('next', { title: '第二项今日任务', order: 2, tags: { today: true } }),
     ],
-  }, 'minimal-cleanup');
+  }, 'minimal-cleanup', '', [], { profile }).catch(async error => {
+    await fs.rm(profile, { recursive: true, force: true });
+    throw error;
+  });
   const { app, page } = run;
   const form = page.locator('#create-form');
   const title = form.locator('#create-title');
@@ -156,12 +167,16 @@ async function withinViewport(locator) {
 
     await page.keyboard.press(mod + '+k');
     await search.fill('>');
-    await palette.getByRole('option', { name: /新建任务或速记/ }).waitFor();
+    await palette.getByRole('option', { name: /打开本地文件/, selected: true }).waitFor();
     const firstCommand = await search.getAttribute('aria-activedescendant');
     await page.keyboard.press('ArrowDown');
     assert.notEqual(await search.getAttribute('aria-activedescendant'), firstCommand);
+    await palette.getByRole('option', { name: /新建知识笔记/, selected: true }).waitFor();
     await page.keyboard.press('ArrowUp');
     assert.equal(await search.getAttribute('aria-activedescendant'), firstCommand);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await palette.getByRole('option', { name: /新建任务或速记/, selected: true }).waitFor();
     await page.keyboard.press('Enter');
     await form.waitFor();
     await title.fill('新建的空白任务');
@@ -179,31 +194,38 @@ async function withinViewport(locator) {
     assert.equal(await page.locator('.brief21-meter, .brief-missing-conclusion').count(), 0);
     await capture(run, 'minimal-empty-task-dark');
 
-    await pane('notes').click();
-    const noteEmpty = page.locator('.kn-empty-document');
-    assert.equal(await noteEmpty.getByRole('heading').textContent(), '还没有笔记');
-    assert.deepEqual(await noteEmpty.locator('button').allTextContents(), ['新建笔记', '打开本地文件…']);
+    const emptyTaskId = await page.evaluate(() => state.activeTaskId);
+    await page.getByRole('button', { name: '知识笔记', exact: true }).click();
+    const workbench = page.getByRole('region', { name: '知识笔记工作台' });
+    const noteEmpty = workbench.locator('.resource-start');
+    assert.equal(await noteEmpty.getByRole('heading', { name: '打开资料', exact: true }).textContent(), '打开资料');
+    const entryCards = noteEmpty.locator('.resource-entry-cards');
+    assert.deepEqual(await entryCards.locator('button').allTextContents(), ['新建笔记', '打开本地文件', '打开网页']);
     await capture(run, 'minimal-empty-note-dark');
-    await noteEmpty.getByRole('button', { name: '新建笔记' }).click();
-    const saveNote = page.locator('[data-note-save]');
-    assert.equal(await saveNote.innerText(), '保存到文件');
-    assert.equal(await saveNote.getAttribute('title'), '保存到文件');
-    await page.locator('[data-wb-action="more"]').click();
-    const noteMenu = page.locator('.wb-more-menu');
+    await entryCards.getByRole('button', { name: '新建笔记', exact: true }).click();
+    await workbench.getByRole('tab', { name: '未命名', exact: true, selected: true }).waitFor();
+    assert.equal(await workbench.locator('[data-note-save]').count(), 0);
+    await workbench.getByText('已保存在 Loop', { exact: true }).waitFor();
+    const noteId = await page.evaluate(() => resourceWorkbenchNote().id);
+    const saved = JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8'));
+    assert.equal(saved.knowledgeDocuments.find(note => note.id === noteId)?.title, '未命名');
+    await workbench.getByRole('button', { name: '更多笔记操作', exact: true }).click();
+    const noteMenu = page.getByRole('menu', { name: '更多笔记操作', exact: true });
     await cleanCopy(noteMenu);
-    await noteMenu.getByRole('menuitem', { name: '切换笔记…' }).click();
-    await cleanCopy(page.locator('.kn-quick-switch'));
-    await page.keyboard.press('Escape');
-    const notePath = path.join(run.profile, '离屏打开.md');
-    const noteMarkdown = '# 含本地内容的笔记\n\n正式文件读取验收。';
-    await fs.writeFile(notePath, noteMarkdown);
-    await app.evaluate(({ dialog }, filePath) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
-    }, notePath);
-    await page.locator('[data-wb-action="more"]').click();
-    await noteMenu.getByRole('menuitem', { name: '临时打开本地 Markdown…' }).click();
-    await page.waitForFunction(filePath => knowledgeActiveDocument()?.knowledgeNote?.filePath === filePath, notePath);
-    assert.equal(await page.evaluate(() => knowledgeActiveDocument().notes), noteMarkdown);
+    await noteMenu.getByRole('menuitem', { name: '最近打开…' }).click();
+    await cleanCopy(noteEmpty);
+    const documentsBefore = await page.evaluate(() => state.knowledgeDocuments.length);
+    await noteEmpty.locator('[data-resource-omni]').fill('离屏打开.md');
+    await noteEmpty.getByRole('button', { name: /离屏打开\.md/ }).click();
+    await workbench.getByRole('tab', { name: '离屏打开.md', exact: true, selected: true }).waitFor();
+    await workbench.locator('.kn-reading').getByText('正式文件读取验收。', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => resourceDescriptor(resourceWorkbench.active).content), noteMarkdown);
+    assert.equal(await page.evaluate(() => state.knowledgeDocuments.length), documentsBefore);
+    assert.equal(await fs.readFile(notePath, 'utf8'), noteMarkdown);
+
+    await page.getByRole('button', { name: '返回任务 · 新建的空白任务' }).click();
+    await workbench.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => state.activeTaskId), emptyTaskId);
 
     await pane('history').click();
     await page.locator('[data-task-activity-events]').getByText('任务已创建', { exact: true }).waitFor();
@@ -280,7 +302,8 @@ async function withinViewport(locator) {
     assert.deepEqual([...run.errors, ...secondaryErrors], []);
     console.log('PASS main, today and auxiliary BrowserWindows, empty task surfaces, menu focus, retained manual and keyboard behavior, normal copy, both themes');
   } finally {
-    await run.close();
+    try { await run.close(); }
+    finally { await fs.rm(profile, { recursive: true, force: true }); }
   }
 })().catch(error => {
   console.error(error);

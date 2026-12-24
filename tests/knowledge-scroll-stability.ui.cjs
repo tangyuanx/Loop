@@ -3,6 +3,7 @@ const fs=require('node:fs/promises');
 const path=require('node:path');
 const {launchRepository,task}=require('./electron-ui-helpers.cjs');
 const {readKnowledgeDocument}=require('../app/main/knowledge-file.cjs');
+const {openWorkbenchNote}=require('./workbench-helpers.cjs');
 
 const mod=process.platform==='darwin'?'Meta':'Control';
 const sections=Array.from({length:35},(_,i)=>[
@@ -82,7 +83,7 @@ async function main(){
     assert.equal(await caretIn(bodyRows.nth(row).locator('td').nth(1-col)),true);
   });
   try{
-    await page.locator('[data-pane=notes]').click();
+    await openWorkbenchNote(page,'scroll');
     await editor.waitFor();
     await page.evaluate(()=>document.fonts.ready);
     const initial=await source();

@@ -1,5 +1,6 @@
 const assert=require('node:assert/strict');
 const {launchRepository,task}=require('./electron-ui-helpers.cjs');
+const {openLegacyTaskNotes}=require('./workbench-helpers.cjs');
 const http=require('node:http');
 const fs=require('node:fs/promises');
 const path=require('node:path');
@@ -18,7 +19,7 @@ const path=require('node:path');
     clipboard.writeImage=value=>{image=value;};
    });
   } else clipboard=await app.evaluate(({clipboard})=>({text:clipboard.readText(),html:clipboard.readHTML(),image:clipboard.readImage().toDataURL()}));
-  await p.locator('[data-pane="notes"]').click();await p.waitForFunction(()=>knowledgeCurrentEntry()?.view);
+  await openLegacyTaskNotes(p);await p.waitForFunction(()=>knowledgeCurrentEntry()?.view);
   await p.evaluate(()=>{globalThis.__opened=[];knowledgeCurrentEntry().options.onExternalLink=url=>__opened.push(url);});
   const editor=p.locator('.kn-tiptap-content'), table=editor.locator('table'), cell=table.locator('tbody td').nth(1);
   const disk=async()=>JSON.parse(await fs.readFile(path.join(h.profile,'task-data.json'),'utf8')).tasks.find(task=>task.id==='memo').notes;

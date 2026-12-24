@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { launchRepository, task } = require('./electron-ui-helpers.cjs');
-const { showNoteDirectory } = require('./workbench-helpers.cjs');
+const { openLegacyTaskNotes, showNoteDirectory } = require('./workbench-helpers.cjs');
 
 (async () => {
   const note = id => ({ id, title: id, notes: '# '+id+'\n\n'+('保留草稿、选区与正文滚动位置。\n\n').repeat(id==='a'?120:1), knowledgeNote: { noteId: id, title: id, documentState: 'DRAFT' } });
@@ -103,7 +103,10 @@ const { showNoteDirectory } = require('./workbench-helpers.cjs');
     assert.deepEqual(await notes(),committed);assert.equal(await scrollTop(),scrollBeforeBlur);
     assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),markdown);
     await page.evaluate(() => flushSave()); await page.reload();
-    await page.waitForFunction(() => knowledgeCurrentEntry()?.view);
+    const workbench = page.getByRole('region', { name: '知识笔记工作台', exact: true });
+    await workbench.locator('[data-resource-tab="note:a"][aria-selected="true"]').waitFor();
+    await page.waitForFunction(text => knowledgeCurrentEntry('a')?.getMarkdown() === text, markdown);
+    await openLegacyTaskNotes(page);
     await showNoteDirectory(page);
     assert.deepEqual(await notes(),committed);
     assert.equal(await page.evaluate(() => knowledgeCurrentEntry().getMarkdown()),markdown);

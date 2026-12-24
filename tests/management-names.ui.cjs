@@ -4,6 +4,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {launchRepository,task}=require('./electron-ui-helpers.cjs');
+const {openLegacyTaskNotes}=require('./workbench-helpers.cjs');
 
 (async()=>{
  const legacyState={id:'custom_legacy',name:'历史状态',color:'#81735e'};
@@ -167,7 +168,7 @@ const {launchRepository,task}=require('./electron-ui-helpers.cjs');
    await shot(theme+'-name-focus');await p.locator('#manage24-title').press('Escape');
   }
   await done('light/dark title editing keeps typography and position with a neutral focus underline');
-  await p.locator('[data-pane="notes"]').click();
+  await openLegacyTaskNotes(p);
   // Focus mode needs an open document. Start one from the empty notebook.
   await p.locator('.kn-empty-document [data-kn-action="new-note"]').click();
   await p.locator('[data-wb-action="focus"]').click();

@@ -245,6 +245,7 @@
       const createdAt = normalizeTimestamp(record.createdAt, new Date().toISOString());
       const title = normalizeText(record.title) || '未命名笔记';
       return { id: record.id, title, notes: normalizeText(record.notes), creatorTaskId: normalizeText(record.creatorTaskId),
+        ...(record.sourceNodeId ? { sourceNodeId: normalizeText(record.sourceNodeId) } : {}),
         ...(Array.isArray(record.sharedAssets) ? { sharedAssets: record.sharedAssets } : {}),
         createdAt, updatedAt: normalizeTimestamp(record.updatedAt, createdAt),
         knowledgeNote: normalizeKnowledgeNote(record.knowledgeNote, {taskId:record.id,title,createdAt}) };

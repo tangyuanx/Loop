@@ -65,6 +65,7 @@ function shellKnowledgeState(task) {
 }
 
 function shellKnowledgeMode(taskId) {
+  if (typeof resourceWorkbenchVisible === "function" && resourceWorkbenchVisible()) return resourceModes.get(resourceNoteKey(taskId)) || "edit";
   const base = ["edit", "source", "preview"].includes(state.markdownMode) ? state.markdownMode : "edit";
   return typeof knowledgePaneMode === 'function' ? knowledgePaneMode(taskId, base) : base;
 }
@@ -264,11 +265,11 @@ function knowledgeTabTitle(note) {
   return [LoopKnowledgeCore.noteTitle(note),shellKnowledgeState(note).label,note.knowledgeNote.filePath||file.text].join('\n');
 }
 
-function renderKnowledgeToolbar(task) {
+function renderKnowledgeToolbar(task, workbench = false) {
   return `<div class="knowledge-note-actions kn-float" role="group" aria-label="当前笔记操作">
     ${task ? `<div class="kn-find-mount"></div><button class="icon-button" type="button" data-kn-action="find" aria-label="查找当前笔记" title="查找当前笔记" aria-expanded="false">${shellIcon("search")}</button>
-    <button class="kn-focus-button" type="button" data-wb-action="focus" aria-pressed="${Workbench.focus}">${shellIcon("expandRecord")}<span>${Workbench.focus ? "退出全屏" : "全屏"}</span></button>` : ''}
-    <button class="icon-button" type="button" data-wb-action="more" data-action="knowledge-file-menu" data-knowledge-action="file-menu" aria-label="更多笔记操作" title="更多笔记操作" aria-haspopup="menu" aria-expanded="false">${shellIcon("moreHorizontal")}</button>
+    ${workbench ? "" : `<button class="kn-focus-button" type="button" data-wb-action="focus" aria-pressed="${Workbench.focus}">${shellIcon("expandRecord")}<span>${Workbench.focus ? "退出全屏" : "全屏"}</span></button>`}` : ''}
+    <button class="icon-button" type="button" ${workbench ? `data-resource-action="note-menu" data-key="${escAttr(resourceNoteKey(task.id))}"` : 'data-wb-action="more" data-action="knowledge-file-menu" data-knowledge-action="file-menu"'} aria-label="更多笔记操作" title="更多笔记操作" aria-haspopup="menu" aria-expanded="false">${shellIcon("moreHorizontal")}</button>
   </div>`;
 }
 
@@ -294,7 +295,7 @@ function renderShellKnowledge(owner) {
   </div>`;
 }
 
-function renderKnowledgeDocument(task, primary = true) {
+function renderKnowledgeDocument(task, primary = true, { workbench = false } = {}) {
   if (!task) return `<section class="knowledge-pane task-knowledge-pane" aria-label="知识笔记"><div class="knowledge-note-surface">${renderKnowledgeToolbar(null)}${renderKnowledgeEmpty()}</div></section>`;
   const noteState = shellKnowledgeState(task);
   const mode = shellKnowledgeMode(task.id);
@@ -305,18 +306,19 @@ function renderKnowledgeDocument(task, primary = true) {
       <div class="knowledge-note-surface">
         <div class="knowledge-body" data-knowledge-scroll data-knowledge-view="${escAttr(JSON.stringify([task.id,'notes',typeof knowledgeGenerations !== 'undefined' ? knowledgeGenerations.get(task.id)||0 : 0]))}">
           <div class="kn-main">
-            <div class="kn-toolbar-anchor">${renderKnowledgeToolbar(task)}</div>
+            <div class="kn-toolbar-anchor">${renderKnowledgeToolbar(task, workbench)}</div>
             <div class="knowledge-page kn-article width-${width} ${mode === "source" ? "source-page" : ""}">
+            ${workbench ? renderWorkbenchNoteHead(task) : ""}
             <div ${primary ? 'id="knowledge-rich-host"' : ''} class="knowledge-rich-host milkdown-editor-host" data-editor-kind="knowledge" data-task-id="${escAttr(task.id)}" aria-label="笔记编辑器：${escAttr(LoopKnowledgeCore.noteTitle(task))}"><p class="knowledge-loading">正在打开笔记…</p></div>
             </div>
           </div>
         </div>
       <div class="kn-save-feedback">
         <span class="kn-save-receipt" role="status" data-kn-receipt hidden></span>
-        <button class="button" type="button" data-note-save data-action="save-knowledge" data-task-id="${escAttr(task.id)}" title="保存到文件">${shellIcon("check")}保存到文件</button>
+        ${!workbench || task.knowledgeNote.filePath ? `<button class="button" type="button" data-note-save data-action="save-knowledge" data-task-id="${escAttr(task.id)}" title="保存到文件">${shellIcon("check")}保存到文件</button>` : ""}
       </div>
       </div>
-      <div class="kn-status-meta" data-kn-status-meta><button type="button" data-kn-action="missing-resources" hidden></button><button type="button" data-kn-action="copy-path"></button><span aria-hidden="true">·</span><span data-note-metadata></span></div>
+      ${workbench ? "" : '<div class="kn-status-meta" data-kn-status-meta><button type="button" data-kn-action="missing-resources" hidden></button><button type="button" data-kn-action="copy-path"></button><span aria-hidden="true">·</span><span data-note-metadata></span></div>'}
     </section>`;
 }
 
@@ -606,7 +608,8 @@ async function shellRunKnowledgeConflictAction(data, operation) {
   // #overlay is independent of render(). A late receipt must never dismiss a
   // newer dialog, act on another note, or move focus away from that note.
   const ownsSurface = surface.isConnected && shellOverlay()?.querySelector("[data-knowledge-conflict]") === surface &&
-    (knowledgeActiveDocument()?.id === task.id || (typeof knowledgePane === "function" && knowledgePane(task.id))) && state.taskPane === "notes" &&
+    (knowledgeActiveDocument()?.id === task.id || (typeof knowledgePane === "function" && knowledgePane(task.id))) &&
+    (state.taskPane === "notes" || typeof resourceWorkbenchVisible === "function" && resourceWorkbenchVisible()) &&
     knowledgeHasDocument(task) && task.knowledgeNote.noteId === noteId;
   let closed = false;
   if (ownsSurface && result?.success === true && task.knowledgeNote.documentState !== "EXTERNAL_CHANGED") {
@@ -791,6 +794,7 @@ function shellKnowledgeLink(trigger) {
   );
   const input = surface?.querySelector("#note-link-url");
   const error = surface?.querySelector("#note-link-error");
+  if (input) input.value = instance?.selectedLink?.()?.href || "";
   input?.focus();
   const apply = () => {
     const url = input.value.trim();
@@ -834,11 +838,19 @@ function shellBindKnowledge() {
     });
     document.addEventListener("keydown", (event) => {
       if (event.isComposing || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s") return;
-      if (state.taskPane !== "notes") return;
+      const resource = typeof resourceWorkbenchVisible === "function" && resourceWorkbenchVisible()
+        && (state.knowledgeOpen || event.target?.closest?.("[data-resource-workbench]"));
+      if (state.taskPane !== "notes" && !resource) return;
       if (shellOverlayIsOpen()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      void saveKnowledgeTask(knowledgeActiveDocument()?.id, { saveAs: event.shiftKey });
+      if (resource) {
+        const item = resourceDescriptor(resourceWorkbench.active);
+        const note = resourceWorkbenchNote();
+        if (item?.local) void saveWorkbenchFile(item.key);
+        else if (note?.knowledgeNote.filePath) void saveKnowledgeTask(note.id);
+        else if (note) void knowledgeAutoSave(note.id);
+      } else void saveKnowledgeTask(knowledgeActiveDocument()?.id, { saveAs: event.shiftKey });
     }, true);
   }
   const source = document.querySelector("#knowledge-source");

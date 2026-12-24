@@ -1,9 +1,9 @@
 (function (root) {
   "use strict";
 
-  const routes = new Set(["tasks", "today", "calendar", "review", "settings", "trash"]);
+  const routes = new Set(["tasks", "today", "calendar", "review", "settings", "trash", "knowledge"]);
   const filters = new Set(["active", "all", "done", "blocked", "later", "today"]);
-  const jumpTypes = new Set(["task", "node", "note", "quick"]);
+  const jumpTypes = new Set(["task", "node", "note", "resource", "quick"]);
   const string = value => typeof value === "string" ? value : "";
   const offset = value => Number.isFinite(value) ? Math.max(0, value) : 0;
   const scrollKeys = ["flow", "note", "workspace", "repository", "agenda", "review"];
@@ -18,14 +18,17 @@
       pane: value.pane === "notes" ? "notes" : "flow",
       nodeId: string(value.nodeId),
       noteId: string(value.noteId),
+      resourceKey: string(value.resourceKey),
+      resourceSplit: value.resourceSplit === true,
+      listCollapsed: value.listCollapsed === true,
       month: string(value.month),
       date: string(value.date),
       scroll: Object.fromEntries(scrollKeys.map(key => [key, offset(value.scroll?.[key])])),
     };
   }
 
-  function positionKey({ route, groupId, taskFilter, taskId, pane, nodeId, noteId, month, date }) {
-    return JSON.stringify([route, groupId, taskFilter, taskId, pane, nodeId, noteId, month, date]);
+  function positionKey({ route, groupId, taskFilter, taskId, pane, nodeId, noteId, resourceKey, resourceSplit, month, date }) {
+    return JSON.stringify([route, groupId, taskFilter, taskId, pane, nodeId, noteId, resourceKey, resourceSplit, month, date]);
   }
 
   function normalizeRecentJumps(value, exists = () => true) {

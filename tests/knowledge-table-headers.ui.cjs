@@ -2,6 +2,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs/promises');
 const path=require('node:path');
 const {launchRepository,resizeRepositoryWindow,task}=require('./electron-ui-helpers.cjs');
+const {openWorkbenchNote}=require('./workbench-helpers.cjs');
 const {readKnowledgeDocument}=require('../app/main/knowledge-file.cjs');
 
 const mod=process.platform==='darwin'?'Meta':'Control';
@@ -86,7 +87,7 @@ async function main(){
     }
   }
   try{
-    await page.locator('[data-pane=notes]').click();await table(0).waitFor();
+    await openWorkbenchNote(page,'headers');await table(0).waitFor();
     await page.evaluate(()=>document.fonts.ready.then(()=>true));
     const fitHeader=async mode=>{
       const measure=await header(0,mode).evaluate(row=>{

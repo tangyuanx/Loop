@@ -13,7 +13,7 @@ async function main(){
  const cases=[],originalClipboard=hidden?null:await run.app.evaluate(({clipboard})=>({text:clipboard.readText(),html:clipboard.readHTML()}));
  const restoreClipboard=()=>originalClipboard&&run.app.evaluate(({clipboard},original)=>clipboard.write(original),originalClipboard);
  try{
-  let {page}=run;await page.locator('[data-pane=notes]').click();await wb.minimizeTaskInfo(page);
+  let {page}=run;await wb.openWorkbenchNote(page,'qa');
   const editor=page.locator('.knowledge-pane .kn-tiptap-content');
   await editor.waitFor();
   const source=()=>page.evaluate(()=>knowledgeCurrentEntry().getMarkdown());
@@ -125,11 +125,13 @@ async function main(){
    await page.keyboard.press('Backspace');assert.ok((await source()).endsWith(' after [legal]'));await page.keyboard.press(mod+'+z');assert.equal(await source(),code);
    await page.screenshot({path:path.join(evidence,theme+'-'+scale+'.png')});cases.push(theme+' '+scale+' code rows, stable selection, legitimate bracket and undo');
   }
-  await wb.mode(page,'source');await page.locator('.kn-tiptap-source .cm-content').click();await page.keyboard.press(mod+'+a');await page.keyboard.insertText('```text\nkeep code\n```');
+  await page.locator('.resource-doc-head [data-resource-action="source"]').click();
+  await page.waitForFunction(() => knowledgeCurrentEntry()?.mode === 'source');
+  await page.locator('.kn-tiptap-source .cm-content').click();await page.keyboard.press(mod+'+a');await page.keyboard.insertText('```text\nkeep code\n```');
   await page.keyboard.press('ArrowUp');await page.keyboard.press('Home');await paste({text:'A\tB\none\ttwo',html:table},page.locator('.kn-tiptap-source .cm-content'));assert.ok((await source()).includes('A\tB'));cases.push('source mode preserves plain text');
   const expected=await source();assert.equal((await page.evaluate(()=>saveKnowledgeTask('qa'))).success,true);assert.equal(await fs.readFile(file,'utf8'),expected);
   await page.evaluate(async()=>{save();await flushSave();});const saved=JSON.parse(await fs.readFile(path.join(run.profile,'task-data.json'),'utf8'));const errors=run.errors.slice();
-  await restoreClipboard();await run.close();run=await launchRepository(saved,'clipboard-caret-reopen',process.env.LOOP_APP_EXECUTABLE);page=run.page;await page.locator('[data-pane=notes]').click();await page.waitForFunction(()=>knowledgeCurrentEntry()?.tiptap.view.dom.isConnected);assert.equal(await source(),expected);assert.deepEqual(errors.concat(run.errors),[]);
+  await restoreClipboard();await run.close();run=await launchRepository(saved,'clipboard-caret-reopen',process.env.LOOP_APP_EXECUTABLE);page=run.page;await wb.openWorkbenchNote(page,'qa');await page.waitForFunction(()=>knowledgeCurrentEntry()?.tiptap.view.dom.isConnected);assert.equal(await source(),expected);assert.deepEqual(errors.concat(run.errors),[]);
   await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify({passed:true,cases,htmlOnly,expected,errors},null,2));console.log(JSON.stringify({passed:true,evidence,cases:cases.length}));
  }finally{await Promise.resolve(restoreClipboard()).catch(()=>{});await run.close();}
 }

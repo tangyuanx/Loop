@@ -45,7 +45,7 @@ function defaultMarkdownFileName(title) {
 
 function ensureMarkdownExtension(filePath) {
   const normalized = path.resolve(String(filePath || ""));
-  return normalized.toLowerCase().endsWith(".md") ? normalized : `${normalized}.md`;
+  return /\.(?:md|markdown)$/i.test(normalized) ? normalized : `${normalized}.md`;
 }
 
 function canonicalFilePath(filePath, platform = process.platform) {
@@ -158,7 +158,7 @@ async function chooseKnowledgeDocument({ dialog, parent = null, boundPaths = [],
   const options = {
     title: purpose === 'relocate' ? "重新定位知识笔记" : "打开知识笔记",
     properties: ["openFile"],
-    filters: [{ name: "Markdown", extensions: ["md"] }],
+    filters: [{ name: "Markdown", extensions: ["md", "markdown"] }],
   };
   const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
   if (result.canceled || !result.filePaths?.[0]) return { canceled: true };

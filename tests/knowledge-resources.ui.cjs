@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path'),http=require('node:http');
 const {launchRepository,task}=require('./electron-ui-helpers.cjs');
-const {closeNoteDirectory,selectNote}=require('./workbench-helpers.cjs');
+const {closeNoteDirectory,selectNote,openLegacyTaskNotes}=require('./workbench-helpers.cjs');
 const {readKnowledgeDocument}=require('../app/main/knowledge-file.cjs');
 function smallPDF(){
  const stream='BT /F1 16 Tf 30 120 Td (Loop PDF Preview) Tj ET';
@@ -16,12 +16,28 @@ function smallPDF(){
  const metadata=await readKnowledgeDocument(filePath);const h=await launchRepository({activeTaskId:'source',tasks:[task('source',{title:'来源笔记',notes:source,knowledgeNote:{noteId:'note-source',title:'来源笔记',documentState:'SAVED',...metadata}})]},'resource-tabs');
  await fs.writeFile(path.join(directory,'report.pdf'),smallPDF());
  const {app,page:p}=h;
+ const hidden=process.env.LOOP_UI_TEST_HIDDEN==='1';
  const selectSource = async () => {
   await selectNote(p, 'source');
   await closeNoteDirectory(p);
  };
+ const assertExternal = async (value, dialog = false) => {
+  const calls = await app.evaluate(()=>__external);
+  if (!hidden) {
+   assert.ok(calls.includes(value));
+   return;
+  }
+  assert.deepEqual(calls, [], 'hidden Electron never calls the system shell');
+  if (dialog) {
+   const blocked = p.getByRole('dialog',{name:'无法打开链接'});
+   await blocked.getByRole('alert').getByText('后台测试模式不打开系统应用。', { exact:true }).waitFor();
+   await blocked.locator('footer [data-action="close-dialog"]').click();
+  } else {
+   await p.getByText('后台测试模式不打开系统应用。', { exact:true }).waitFor();
+  }
+ };
  try{
-  await p.locator('[data-pane="notes"]').click();await p.waitForFunction(()=>knowledgeCurrentEntry()?.view);
+  await openLegacyTaskNotes(p);await p.waitForFunction(()=>knowledgeCurrentEntry()?.view);
   await p.evaluate(()=>{globalThis.__sourceEntry=knowledgeCurrentEntry();globalThis.__sourceView=knowledgeCurrentEntry().view;});
   await app.evaluate(({shell})=>{globalThis.__external=[];shell.openExternal=async url=>{__external.push(url);};shell.openPath=async file=>{__external.push(file);return '';};});
   await p.evaluate(url=>knowledgeOpenResource(url),url);await p.locator('[data-kn-resource][aria-selected="true"]').waitFor();
@@ -45,7 +61,7 @@ function smallPDF(){
   await p.waitForFunction(()=>Boolean(document.querySelector('#overlay > *')));await p.evaluate(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));});
   assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).contentView.children.find(v=>v.webContents&&/^http:/.test(v.webContents.getURL())).getVisible()),false);
   await p.evaluate(()=>shellCloseOverlay({restoreFocus:false}));await selectSource();
-  await p.locator('.kn-tiptap-content').getByRole('link',{name:'网页',exact:true}).click({button:'right'});await p.locator('[data-resource-open-external]').click();assert.ok((await app.evaluate(()=>__external)).includes(url));
+  await p.locator('.kn-tiptap-content').getByRole('link',{name:'网页',exact:true}).click({button:'right'});await p.locator('[data-resource-open-external]').click();await assertExternal(url,true);
   await p.evaluate(()=>knowledgeOpenResource('./report.pdf'));await p.waitForFunction(()=>knowledgeActiveResource()?.kind==='pdf'&&knowledgeActiveResource()?.status==='ready');
   assert.equal(await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).contentView.children.some(v=>v.webContents&&v.webContents.getURL().endsWith('/report.pdf'))),true);
   await selectSource();
@@ -54,15 +70,17 @@ function smallPDF(){
   const failedPreview=p.locator('.kn-resource').filter({hasText:unavailable});
   await failedPreview.getByRole('status').filter({hasText:'无法在 Loop 中预览'}).waitFor();
   await failedPreview.getByRole('button',{name:'使用系统浏览器打开'}).click();
-  assert.ok((await app.evaluate(()=>__external)).includes(unavailable));
+  await assertExternal(unavailable);
   await selectSource();
   await p.locator('.kn-tiptap-content').getByRole('link',{name:'笔记',exact:true}).click({button:'right'});
   await p.locator('[data-resource-open-internal]').click();
   await p.waitForFunction(()=>knowledgeActiveDocument()?.knowledgeNote?.filePath?.endsWith('另一篇.md')&&knowledgeCurrentEntry()?.view);assert.ok(await p.evaluate(()=>knowledgeCurrentEntry().getMarkdown().includes('独立 Markdown 正文')));
-  await selectSource();await p.evaluate(()=>knowledgeOpenResource('./文档.docx'));await p.locator('.kn-resource [data-resource-external]').click();assert.ok((await app.evaluate(()=>__external)).some(value=>value.endsWith('文档.docx')));
-  await selectSource();const rejected=await p.evaluate(()=>personalTaskTrack.knowledgeResources.open({href:'/etc/passwd',noteId:'source'}));assert.equal(rejected.success,false);assert.match(rejected.message,/有效链接/);
+  await selectSource();await p.evaluate(()=>knowledgeOpenResource('./文档.docx'));await p.locator('.kn-resource [data-resource-external]').click();await assertExternal(path.join(directory,'文档.docx'));
+  const unlisted = path.join(directory, '未授权.md');
+  await fs.writeFile(unlisted, '不可读取的测试夹具');
+  await selectSource();const rejected=await p.evaluate(href=>personalTaskTrack.knowledgeResources.open({href,noteId:'source'}),unlisted);assert.equal(rejected.success,false);assert.match(rejected.message,/有效链接/);
   const missing=await p.evaluate(()=>personalTaskTrack.knowledgeResources.open({href:'./missing.c',noteId:'source'}));assert.equal(missing.success,false);assert.match(missing.message,/不存在/);
-  await p.evaluate(()=>{applySetting('resource-open-mode','external');save();});await p.evaluate(url=>knowledgeOpenResource(url),url);assert.ok((await app.evaluate(()=>__external)).includes(url));
+  await p.evaluate(()=>{applySetting('resource-open-mode','external');save();});await p.evaluate(url=>knowledgeOpenResource(url),url);await assertExternal(url,true);
   await p.evaluate(()=>flushSave());await p.reload();await p.waitForFunction(()=>state.knowledgeWorkspace.resourceOpenMode==='external');assert.equal(await p.evaluate(()=>state.knowledgeWorkspace.resourceOpenMode),'external');
   assert.deepEqual(h.errors,[]);console.log('memo stage 5: isolated native website, tab reuse/editor continuity, Ctrl+Enter code, Markdown, Office fallback, file authorization/errors and shared setting reload passed');
  }finally{await h.close();await new Promise(resolve=>server.close(resolve));await fs.rm(directory,{recursive:true,force:true});}

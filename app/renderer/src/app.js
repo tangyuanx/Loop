@@ -334,6 +334,7 @@ let state = {
   calendarMonth: "",
   calendarSelectedDate: "",
   taskPane: "flow",
+  knowledgeOpen: false,
   nodeDetailFullscreen: false,
   searchOpen: false,
   focusTaskTitleId: "",
@@ -414,6 +415,7 @@ let saveInFlightPromise = null;
 let localSaveOutcome = "ready";
 let localSavedAt = 0;
 let localSaveError = "";
+let persistedKnowledgeReceipts = new Map();
 let taskDragState = null;
 let flowNodeDragState = null;
 let suppressTaskClickUntil = 0;
@@ -704,6 +706,7 @@ function knowledgeAllDocuments() { return [...state.tasks,...(state.knowledgeDoc
 function knowledgeHasDocument(note) { return knowledgeAllDocuments().includes(note); }
 function knowledgeFindDocument(noteId) { return knowledgeAllDocuments().find(note=>note.id===noteId); }
 function knowledgeActiveDocument(task=state.tasks.find(t=>t.id===state.activeTaskId)) {
+  if (!arguments.length && typeof resourceWorkbenchVisible === "function" && resourceWorkbenchVisible()) return resourceWorkbenchNote();
   if(!task)return null;
   if(!state.tasks.includes(task)||task.id!==state.activeTaskId)return task;
   const session=state.knowledgeWorkspace;
@@ -1934,6 +1937,7 @@ async function loadAppData() {
       taskShareRevision = stored?.shareRevision ?? 0;
       localSavedAt = stored ? Date.parse(stored.updatedAt) || 0 : 0;
       const tasks = stored && Array.isArray(stored.tasks) ? normalizeTasks(stored.tasks, stored.knowledgeDocuments) : [];
+      persistedKnowledgeReceipts = knowledgeReceiptSnapshot(stored);
       const nodeStates = LoopNodeStates.normalizeDefinitions(stored?.nodeStates);
       const taskGroups = normalizeTaskGroups(stored ? stored.taskGroups : [defaultTaskGroup], tasks);
       const activeGroupId = stored && Object.hasOwn(stored, "activeGroupId")
@@ -2172,11 +2176,28 @@ function updateWorkspaceFeedback({ fade = false } = {}) {
 function updateLocalSaveReceipt() {
   if (typeof refreshNotionLocalSave === "function") refreshNotionLocalSave();
   if (typeof updateWorkspaceSaveStatus === "function") updateWorkspaceSaveStatus();
-  if (state.taskPane === "notes" && typeof knowledgeUpdateChrome === "function") {
-    const task = state.tasks.find(item => item.id === state.activeTaskId);
-    if (task) knowledgeUpdateChrome(task);
+  if (typeof knowledgeUpdateChrome === "function") {
+    for (const pane of document.querySelectorAll(".knowledge-pane[data-task-id]")) {
+      const note = knowledgeFindDocument(pane.dataset.taskId);
+      if (note) knowledgeUpdateChrome(note, { pane, refreshWorkspace: false });
+    }
   }
   updateWorkspaceFeedback();
+}
+
+function knowledgeReceiptValue(record, notes = record.notes) {
+  const metadata = record.knowledgeNote || {};
+  return {
+    notes: notes || "",
+    attributes: JSON.stringify([record.title || "", metadata.title || "",
+      metadata.tableColumnWidths || [], metadata.tableRowHeights || [], metadata.aliases || []]),
+  };
+}
+
+function knowledgeReceiptSnapshot(payload) {
+  return new Map([...(payload?.tasks || []), ...(payload?.knowledgeDocuments || [])]
+    .filter(record => record.knowledgeNote && !record.knowledgeNote.isDeleted)
+    .map(record => [record.id, knowledgeReceiptValue(record)]));
 }
 
 /**
@@ -2263,6 +2284,7 @@ function save() {
       localStorage.setItem(INSTALLATION_ID_KEY, state.installationId);
       localStorage.setItem(WORK_NAVIGATION_KEY, JSON.stringify(state.workNavigation));
       localStorage.setItem(RECENTLY_DELETED_KEY, JSON.stringify(state.recentlyDeleted));
+      persistedKnowledgeReceipts = knowledgeReceiptSnapshot(payload);
       localSaveOutcome = "saved";
       localSavedAt = Date.now();
       localSaveError = "";
@@ -2396,11 +2418,13 @@ async function flushSave({ newTask = null, nextTaskTemplates = null } = {}) {
     updateLocalSaveReceipt();
     return true;
   }
+  const submittedKnowledge = knowledgeReceiptSnapshot(storedPayload);
   saveInFlight = true;
   updateLocalSaveReceipt();
   saveInFlightPromise = (async () => {
     try {
-      await desktopStorage.write(storedPayload, taskShareRevision);
+      const persisted = await desktopStorage.write(storedPayload, taskShareRevision);
+      persistedKnowledgeReceipts = Array.isArray(persisted?.tasks) ? knowledgeReceiptSnapshot(persisted) : submittedKnowledge;
       localSavedAt = Date.now();
       localSaveError = "";
       lastWrittenPayloadFingerprint = payloadFingerprintValue;
@@ -2687,6 +2711,7 @@ function render() {
   const trashFocus = typeof recovery26CaptureView === "function" ? recovery26CaptureView() : null;
   const settingsFocus = typeof shellSettingsCaptureView === "function" ? shellSettingsCaptureView() : null;
   if (protectedWorkspaceAtStartup) return renderProtectedWorkspace();
+  if (typeof captureWorkbenchFileScroll === "function") captureWorkbenchFileScroll();
   const viewportRevision = ++renderViewportEpoch;
   const locatingFlowNode = shellLocatingFlowNode;
   clearFilteredTasksCache();
@@ -2754,7 +2779,7 @@ function render() {
   const topbarMarkup = renderShellTopbar(task);
   const visibleTasks = shellWide ? [] : filteredTasks();
   const listMarkup = shellWide ? "" : renderShellTaskList(visibleTasks);
-  const workspaceBody = state.trashOpen ? renderShellTrash() : state.calendarOpen ? renderShellCalendar() : state.reviewOpen ? renderShellReview() : state.settingsOpen ? renderShellSettings() : renderShellWorkspace(task, visibleTasks.length);
+  const workspaceBody = state.trashOpen ? renderShellTrash() : state.calendarOpen ? renderShellCalendar() : state.reviewOpen ? renderShellReview() : state.settingsOpen ? renderShellSettings() : state.knowledgeOpen ? renderResourceWorkbench() : renderShellWorkspace(task, visibleTasks.length);
   const workspaceMarkup = `<section data-region="workspace" class="workspace ${shellWide ? "workspace-wide" : ""}${!shellWide && task && state.taskPane === "notes" && !shellTaskIsNote(task) ? " knowledge-workspace" : ""}" data-task-id="${escAttr(task?.id || "")}" aria-label="${shellWide ? "全屏页面" : "任务工作台"}">
     <div data-workspace-save-alert></div>
     ${workspaceBody}
@@ -2803,13 +2828,14 @@ function render() {
   }
   // The root was just rewritten, so any previously resolved container is stale.
   clearRenderScrollCache();
-  restoreCachedKnowledgePane(task);
+  knowledgePaneViewports.unshift(...restoreCachedKnowledgePane(task));
   bind();
   knowledgeBindDraftPrompt();
   syncContextMenuRoot();
   if (typeof shellAfterRender === "function") shellAfterRender();
   if (typeof shellBindFlowKeyboard === "function") shellBindFlowKeyboard();
   if (typeof shellBindKnowledge === "function") shellBindKnowledge();
+  if (typeof bindResourceWorkbench === "function") bindResourceWorkbench();
   if (typeof shellBindListResizer === "function") shellBindListResizer();
   if (typeof shellBindCreateDialog === "function") shellBindCreateDialog();
   if (typeof shellBindJourneyReceipt === "function") shellBindJourneyReceipt();
@@ -7065,21 +7091,26 @@ function bindFlowNodeDragAndDrop() {
   // Opening details can resize the flow and replace the first click's title.
   // Keep the gesture on the document so the second click survives that redraw.
   document.addEventListener("click", (event) => {
-    if (event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && Date.now() >= suppressFlowNodeClickUntil
-        && !event.target.closest?.(".flow-pathbar, .flow-navigation-menu, [data-action='next-flow-pending']")) {
+    const previous = flowNodeLastTitleClick;
+    const stamp = Date.now();
+    const samePoint = Boolean(previous && Math.hypot(event.clientX - previous.x, event.clientY - previous.y) <= 6);
+    // Browser detail === 2 already proves the OS double-click gesture even if
+    // the first click's layout/reflow took longer than 500ms on a large flow.
+    const sameGesture = Boolean(samePoint && (event.detail === 2 || stamp - previous.stamp <= 500));
+    const resumingDoubleClick = Boolean(sameGesture && event.detail === 2 && !shellOverlayIsOpen() && stamp >= suppressFlowNodeClickUntil);
+    if (!resumingDoubleClick && event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && stamp >= suppressFlowNodeClickUntil
+        && !event.target.closest?.(".flow-pathbar, .flow-navigation-menu, [data-action='next-flow-pending'], [data-resource-action], [data-resource-workbench], .resource-menu")) {
       const row = event.target.closest?.(".flow-row[data-node-id]");
       // Clear the selection in place so the destination still receives this click.
-      if (row?.dataset.nodeId !== state.selectedNodeId || row?.dataset.taskId !== state.activeTaskId) exitNodeDetail();
+      if (row?.dataset.nodeId !== state.selectedNodeId || row?.dataset.taskId !== state.activeTaskId) {
+        exitNodeDetail({ refreshFlowPath: !event.target.closest?.(".node-title[data-action='select-flow-node']") });
+      }
     }
     if (!event.detail) { flowNodeLastTitleClick = null; return; }
     let title = event.target.closest?.(".node-title, .node-conclusion-text");
     let field = title?.matches('.node-conclusion-text') ? 'summary' : 'title';
-    const previous = flowNodeLastTitleClick;
-    const stamp = Date.now();
-    const sameGesture = previous && stamp - previous.stamp <= 500
-      && Math.hypot(event.clientX - previous.x, event.clientY - previous.y) <= 6;
     if (event.target.closest?.(".nnote-fold, .nnote-bar, .node-conclusion-text a, [data-flow-table-line]")) { flowNodeLastTitleClick = null; return; }
-    if (sameGesture && event.detail === 2 && !shellOverlayIsOpen() && (!title || field !== previous.field
+    if (resumingDoubleClick && (!title || field !== previous.field
       || title.dataset.nodeId !== previous.nodeId || title.dataset.taskId !== previous.taskId)) {
       field = previous.field;
       title = [...document.querySelectorAll(field === 'summary' ? '.node-conclusion-text' : '.node-title')].find((item) =>
@@ -8068,6 +8099,7 @@ function applySetting(key, value) {
     state.reviewOpen = false;
     state.settingsOpen = false;
     state.trashOpen = false;
+    state.knowledgeOpen = false;
     state.quickInboxOpen = false;
   }
   if (key === "priority-filter") state.priorityFilter = normalizePriorityFilter(value);
@@ -8641,15 +8673,28 @@ function discardMountedKnowledgeEditor(taskId) {
 }
 
 function restoreCachedKnowledgePane(task) {
-  if (state.taskPane !== 'notes') return;
+  const workbenchViewports = [];
+  if (state.taskPane !== 'notes' && !document.querySelector("[data-resource-workbench]")) return workbenchViewports;
   for (const pane of document.querySelectorAll('.task-knowledge-pane[data-task-id]')) {
     const cached = cachedKnowledgePanes.get(pane.dataset.taskId), host = pane.querySelector('.milkdown-editor-host');
     if (!cached || !host || host === cached.host) continue;
     host.replaceWith(cached.host);
     const body = pane.querySelector('[data-knowledge-scroll]');
-    if (body) { body.scrollTop = cached.scrollTop; body.scrollLeft = cached.scrollLeft; }
+    if (!body) continue;
+    body.scrollTop = cached.scrollTop;
+    body.scrollLeft = cached.scrollLeft;
+    if (!pane.closest("[data-resource-workbench]")) continue;
+    const selector = `.knowledge-pane[data-task-id="${CSS.escape(pane.dataset.taskId)}"] [data-knowledge-scroll]`;
+    const viewKey = body.dataset.knowledgeView;
+    // A returning tab may have been absent from the old DOM. Restore its
+    // cached scroll after workbench binding and editor layout have settled.
+    workbenchViewports.push([selector, {
+      revision: renderViewportEpoch, datasetKey: "knowledgeView", previousViewKey: viewKey, nextViewKey: viewKey,
+      top: cached.scrollTop, left: cached.scrollLeft,
+    }]);
   }
   cachedKnowledgePane = null;
+  return workbenchViewports;
 }
 
 function captureMountedMilkdownDrafts() {
@@ -9109,6 +9154,7 @@ async function action(data, event = null) {
     state.globalListReturn = null;
     state.trashOpen = false;
   }
+  if (["select-nav-group", "toggle-calendar", "toggle-review", "toggle-settings"].includes(data.action)) state.knowledgeOpen = false;
   // The three-column shell owns the Demo's action vocabulary; anything it
   // recognises is executed there and re-rendered, the legacy chain below
   // keeps handling the remaining project commands.
@@ -9817,6 +9863,7 @@ function openTaskFromGlobalList(taskId, nodeId = "", options = {}) {
   const task = state.tasks.find((item) => item.id === taskId);
   if (!task) return;
   if (!options.keepReminderScope) desktopReminderRestoreScope();
+  state.knowledgeOpen = false;
   state.trashOpen = false;
   state.quickInboxOpen = false;
   const fromPage = state.calendarOpen || state.reviewOpen;
@@ -11924,6 +11971,17 @@ window.addEventListener("keydown", (event) => {
     if (!event.repeat) shellOpenCommandPalette();
     return;
   }
+  if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "o") {
+    event.preventDefault();
+    if (!event.repeat && !shellOverlayIsOpen()) void chooseWorkbenchFile();
+    return;
+  }
+  if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "w" &&
+      typeof resourceWorkbenchVisible === "function" && resourceWorkbenchVisible()) {
+    event.preventDefault();
+    if (!event.repeat && !shellOverlayIsOpen()) void closeWorkbenchTab(resourceWorkbench.active);
+    return;
+  }
 
   if (isKnowledgeSaveShortcut(event) && state.taskPane === "notes") {
     if (shellOverlay()?.querySelector('[data-knowledge-conflict], [data-knowledge-close]')) {
@@ -11953,18 +12011,6 @@ window.addEventListener("keydown", (event) => {
       if (!event.repeat) {
         shellOverlayOrigin = shellFocusReference(document.activeElement);
         shellOpenCreateDialog({ returnFocus: shellOverlayOrigin?.selector });
-      }
-      return;
-    }
-    if (!event.shiftKey && key === "o" && task && !shellIsWide() && !shellTaskIsNote(task)) {
-      event.preventDefault();
-      if (!event.repeat) {
-        if (state.taskPane !== "notes") {
-          state.taskPane = "notes";
-          if (state.selectedNodeId) exitNodeDetail();
-          render();
-        }
-        void knowledgeOpenFile();
       }
       return;
     }

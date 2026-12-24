@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { launchRepository, task } = require('./electron-ui-helpers.cjs');
+const { openWorkbenchNote } = require('./workbench-helpers.cjs');
 
 (async () => {
   const svg='<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="400" height="200" fill="#859b91"/></svg>';
@@ -20,7 +21,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     function assertPosition(delta){if(Math.abs(delta)>2)throw new Error('图片未按指定方向对齐：'+delta);}
   });
   try {
-    await page.locator('[data-pane="notes"]').click();await image.waitFor();
+    await openWorkbenchNote(page,'image');await image.waitFor();
     await image.evaluate(el=>el.decode());
     const before=await image.boundingBox();await image.click();
     const handle=page.locator('.kn-image-resize');await handle.waitFor();const rect=await handle.boundingBox();
@@ -48,7 +49,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     const saved=await fs.readFile(file,'utf8');
     assert.equal(saved,await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()));
     assert.match(saved,/原注释 \[loop-image width=\d+ align=right\]/);
-    await page.evaluate(()=>flushSave());await page.reload();await image.waitFor();
+    await page.evaluate(()=>flushSave());await page.reload();await openWorkbenchNote(page,'image');await image.waitFor();
     assert.equal(await image.getAttribute('width'),String(Math.round(resized.width)));
     assert.equal(await alignment(image),'right');
     await page.evaluate(()=>knowledgeCurrentEntry().setMode('preview'));

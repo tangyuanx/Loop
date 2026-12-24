@@ -37,7 +37,7 @@ const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
     assert.equal(runtime.appPath, path.resolve(__dirname, '..'));
     assert.equal(runtime.userData, profile);
     await fs.writeFile(path.join(out, 'runtime.json'), JSON.stringify({...runtime, files}, null, 2));
-    await page.locator('[data-pane="notes"]').click();
+    await wb.openLegacyTaskNotes(page);
     await page.waitForFunction(() => knowledgeCurrentEntry()?.view);
     await wb.mode(page, 'source');
     await wb.showNoteDirectory(page);

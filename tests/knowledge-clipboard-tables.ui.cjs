@@ -6,6 +6,7 @@ const path = require('node:path');
 
 const os = require('node:os');
 const { launchRepository, task } = require('./electron-ui-helpers.cjs');
+const { openWorkbenchNote } = require('./workbench-helpers.cjs');
 const { readKnowledgeDocument } = require('../app/main/knowledge-file.cjs');
 
 // Synthetic clipboard payloads modeled on supported HTML and text formats.
@@ -88,6 +89,19 @@ async function main() {
       })],
     }, 'knowledge-clipboard-tables');
     const { app, page } = run;
+    const windowsAuditPaths = process.platform === 'win32' ? await app.evaluate(() => {
+      const { realpathSync } = process.getBuiltinModule('node:fs');
+      const path = process.getBuiltinModule('node:path');
+      const profile = process.env.LOOP_USER_DATA_DIR;
+      const auditParent = path.dirname(process.env.LOOP_UI_WINDOW_AUDIT);
+      const previousProfile = realpathSync(profile);
+      return {
+        previousExactMatch: auditParent === previousProfile,
+        previousWindowsPathMatch: path.relative(auditParent, previousProfile) === '',
+        nativeWindowsPathMatch: path.relative(realpathSync.native(auditParent), realpathSync.native(profile)) === '',
+      };
+    }) : null;
+    if (windowsAuditPaths) console.log('Windows audit path comparison', JSON.stringify(windowsAuditPaths));
     const session = await page.context().newCDPSession(page);
     await session.send('Emulation.setFocusEmulationEnabled', { enabled:false });
     const windowState = () => app.evaluate(({ BrowserWindow, app }) => ({
@@ -104,10 +118,8 @@ async function main() {
       BrowserWindow.getAllWindows().forEach(checkShow);
       app.on('browser-window-created', (_event, window) => checkShow(window));
     });
-    await page.evaluate(() => {
-      const target = document.querySelector('[data-pane=notes]');
-      if (target) target.dispatchEvent(new MouseEvent('click', { bubbles:true, cancelable:true }));
-    });
+    await openWorkbenchNote(page, 'clipboard-fixture', { preserveDocumentFocus: true });
+    assert.equal(await page.evaluate(() => document.hasFocus()), false, 'the clipboard fixtures start without document focus');
     await page.waitForFunction(() => !!knowledgeCurrentEntry()?.tiptap);
     const execute = (kind, params) => page.evaluate(({ kind, params }) => {
       const editor = knowledgeCurrentEntry();
@@ -202,7 +214,7 @@ async function main() {
         types:[...transfer.types], payload:Object.fromEntries([...transfer.types].map(type => [type, transfer.getData(type)])),
       };
     }, { kind, params });
-    const artifacts = { candidate:process.env.LOOP_CANDIDATE_SHA, before, inbound:{}, sourceControls:{}, nativeControls:{}, outbound:{} };
+    const artifacts = { candidate:process.env.LOOP_CANDIDATE_SHA, before, windowsAuditPaths, inbound:{}, sourceControls:{}, nativeControls:{}, outbound:{} };
     for (const fixture of inbound) {
       const result = await execute('paste', fixture);
       const sourceRoundtrip = await execute('source', { markdown:result.markdown });

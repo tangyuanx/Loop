@@ -8,7 +8,7 @@
  *   - Manage application menu
  */
 
-const { app, BrowserWindow, WebContentsView, Menu, Notification, clipboard, dialog, globalShortcut, ipcMain, nativeImage, net, powerMonitor, safeStorage, screen, shell } = require("electron");
+const { app, BrowserWindow, WebContentsView, Menu, Notification, clipboard, dialog, globalShortcut, ipcMain, nativeImage, net, powerMonitor, safeStorage, screen, session, shell } = require("electron");
 const {registerKnowledgeResources}=require('./knowledge-resources.cjs');
 
 // Match the bundled Chinese outlines with grayscale coverage on Windows.
@@ -70,6 +70,22 @@ const desktopIdentity = configureDesktopIdentity(app);
 const hiddenUiTest = !app.isPackaged && process.argv.includes("--loop-ui-test-hidden");
 if (hiddenUiTest && !path.isAbsolute(process.env.LOOP_USER_DATA_DIR || "")) {
   throw new Error("Hidden UI tests require an absolute LOOP_USER_DATA_DIR.");
+}
+if (hiddenUiTest && process.env.LOOP_UI_WINDOW_AUDIT) {
+  // Record from before the first BrowserWindow, including windows destroyed
+  // before the inspector or final checks run.
+  const { appendFileSync } = require("node:fs");
+  const { openHiddenWindowAudit } = require("./hidden-window-audit.cjs");
+  const audit = openHiddenWindowAudit(process.env.LOOP_USER_DATA_DIR,
+    process.env.LOOP_UI_WINDOW_AUDIT, process.env.LOOP_UI_WINDOW_AUDIT_IDENTITY);
+  app.on("browser-window-created", (_event, window) => {
+    const record = type => appendFileSync(audit, JSON.stringify({
+      type, id: window.id, visible: window.isVisible(), focused: window.isFocused(),
+    }) + "\n");
+    record("created");
+    window.on("show", () => record("show"));
+    window.on("focus", () => record("focus"));
+  });
 }
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
@@ -571,7 +587,7 @@ function registerStorageHandlers() {
     userDataPath: app.getPath("userData"),
     dataFilePath: dataFilePath(app.getPath("userData")),
   });
-  knowledgeResources=registerKnowledgeResources({ipcMain,BrowserWindow,WebContentsView,shell,dialog,getWindow:()=>mainWindow,readData:()=>taskStore.read(),gate:knowledgeGate,userData:app.getPath("userData")});
+  knowledgeResources=registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,session,hidden:hiddenUiTest,getWindow:()=>mainWindow,readData:()=>taskStore.read(),gate:knowledgeGate,userData:app.getPath("userData")});
   ipcMain.on("app:version", (event) => {
     event.returnValue = app.getVersion();
   });

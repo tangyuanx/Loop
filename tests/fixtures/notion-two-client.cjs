@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { launchRepository, task } = require("../electron-ui-helpers.cjs");
 const { readKnowledgeDocument } = require("../../app/main/knowledge-file.cjs");
+const { createWorkbenchFiles } = require("../../app/main/workbench-files.cjs");
 const { keyFor } = require("../../app/main/notion-sync/remote.cjs");
 const { rich } = require("../../app/main/notion-sync/api.cjs");
 
@@ -42,8 +43,15 @@ async function bind(client, { mode, token, parent, onConsent }) {
   assert.equal(Object.hasOwn(preview.preview, "accessToken"), false);
   assert.ok(Number.isInteger(preview.preview.downloads));
   await page.locator("[data-notion-submit]").click();
-  await wait(client, () => notionStatus.connection && ["synced", "pending", "error", "expired"].includes(notionStatus.status) && !notionStatus.busy);
-  const result = await connection(client);
+  const result = await page.evaluate(async waitLimit => {
+    const end = Date.now() + waitLimit;
+    do {
+      const status = await window.personalTaskTrack.notionSync.status();
+      if (status.connection && ["synced", "pending", "error", "expired"].includes(status.status) && !status.busy) return status;
+      await new Promise(resolve => setTimeout(resolve, 80));
+    } while (Date.now() < end);
+    throw new Error("Notion binding did not settle");
+  }, timeout);
   assert.ok(["pending", "synced"].includes(result.status), `Unexpected bind status ${result.status} ${result.problem || ""}`);
   assert.equal(result.connection.method, mode);
   await page.locator("[data-notion-dialog]").waitFor({ state: "detached" });
@@ -100,6 +108,14 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     const localFile = path.join(directory, "fixture.md");
     await fs.writeFile(localFile, raw);
     const fileReceipt = await readKnowledgeDocument(localFile);
+    const privateFile = path.join(directory, "workbench-local-only.txt");
+    const privateText = "Local file only " + prefix;
+    await fs.writeFile(privateFile, privateText);
+    const privateSource = path.join(directory, "workbench-local-source.md");
+    const privateSourceText = "# Local references " + prefix + "\n\n[本机资料](./workbench-local-only.txt)";
+    await fs.writeFile(privateSource, privateSourceText);
+    const privateSourceEntry = await createWorkbenchFiles(profileA).approve(privateSource);
+    assert.equal(privateSourceEntry.success, true);
     a = await launchRepository({ onboardingSeeded: true,
       tasks: [task(anchor, { title: original, knowledgeNoteIds: [second, first] }),
         task(peer, { title: original + " peer", knowledgeNoteIds: [second] })],
@@ -125,6 +141,56 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     const note = await b.page.evaluate(id => state.knowledgeDocuments.find(item => item.id === id), first);
     assert.equal(note.notes, raw);
     assert.equal(note.knowledgeNote.filePath, null);
+
+    onPhase("cached knowledge editor accepts cloud revision and local-only references stay on client A");
+    await a.page.evaluate(async id => {
+      openResourceWorkbench(id, { independent: true });
+      await loadWorkbenchResource(id);
+    }, privateSourceEntry.id);
+    await a.page.getByRole("link", { name: "本机资料", exact: true }).click();
+    await a.page.locator(".resource-code").getByText(privateText, { exact: true }).waitFor();
+    const privateId = await a.page.evaluate(async taskId => {
+      const id = resourceWorkbench.active;
+      await toggleResourceMembership(id, taskId);
+      return id;
+    }, anchor);
+    assert.match(privateId, /^local_/);
+    assert.notEqual(privateId, privateSourceEntry.id);
+    await b.page.evaluate(id => openResourceWorkbench(resourceNoteKey(id), { independent: true }), second);
+    await wait(b, id => knowledgeCurrentEntry(id)?.root.isConnected, second);
+    await b.page.evaluate(id => {
+      globalThis.cachedBeforeCloud = knowledgeCurrentEntry(id);
+      openResourceWorkbench("start");
+    }, second);
+    assert.ok(await b.page.evaluate(id => cachedKnowledgePanes.get(id)?.host && !cachedKnowledgePanes.get(id).host.isConnected, second));
+    const cloudBody = "# 云端更新\n\n同步后的正文。\n";
+    await a.page.evaluate(async ({ id, markdown }) => {
+      const note = knowledgeFindDocument(id);
+      note.notes = markdown;
+      note.updatedAt = now();
+      save();
+      if (!await flushSave()) throw new Error("Local note change failed");
+    }, { id: second, markdown: cloudBody });
+    await sync(a);
+    await sync(b);
+    await b.page.evaluate(id => openResourceWorkbench(resourceNoteKey(id), { independent: true }), second);
+    await wait(b, id => knowledgeCurrentEntry(id)?.root.isConnected, second);
+    const refreshed = await b.page.evaluate(async id => {
+      const editor = knowledgeCurrentEntry(id);
+      captureMountedMilkdownDrafts();
+      flushNodeNoteDrafts({ persist: true });
+      await flushSave();
+      return { same: editor === globalThis.cachedBeforeCloud, body: editor.getMarkdown(),
+        disk: await window.personalTaskTrack.storage.read() };
+    }, second);
+    assert.equal(refreshed.same, false);
+    assert.equal(refreshed.body, cloudBody);
+    assert.equal(refreshed.disk.knowledgeDocuments.find(note => note.id === second).notes, cloudBody);
+    const synced = JSON.stringify(refreshed.disk);
+    for (const marker of [privateText, privateFile, privateId, privateSourceText.split("\n")[0], privateSource, privateSourceEntry.id])
+      assert.ok(!synced.includes(marker));
+    await a.page.evaluate(() => { state.knowledgeOpen = false; render(); });
+    await b.page.evaluate(() => { state.knowledgeOpen = false; render(); });
 
     onPhase("bidirectional membership and native Notion title edit");
     await edit(b, anchor, { knowledgeNoteIds: [] });
@@ -240,8 +306,10 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     assert.deepEqual(a.errors, []);
     assert.deepEqual(b.errors, []);
   } finally {
-    await Promise.allSettled([a?.close(), b?.close()]);
+    const closed = await Promise.allSettled([a?.close(), b?.close()]);
     await fs.rm(directory, { recursive: true, force: true });
+    const closeErrors = closed.filter(result => result.status === "rejected").map(result => result.reason);
+    if (closeErrors.length) throw new AggregateError(closeErrors, "Could not close isolated Notion clients");
   }
 }
 

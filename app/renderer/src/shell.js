@@ -88,7 +88,8 @@ const SHELL_TASK_TAG_LABELS = { blocked: "卡住", later: "稍后" };
 const SHELL_WEEKDAY_NAMES = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 
 function shellIcon(name, className = "") {
-  const sprite = { nodeTodo: "square", nodeDone: "check", flowPath: "git-branch", copy: "copy", moreHorizontal: "more-horizontal" }[name];
+  const sprite = { nodeTodo: "square", nodeDone: "check", flowPath: "git-branch", copy: "copy",
+    moreHorizontal: "more-horizontal", star: "star", file: "file-text", external: "external-link", link: "link" }[name];
   if (sprite) return `<svg${className ? ` class="${escAttr(className)}"` : ""} viewBox="0 0 24 24" aria-hidden="true"><use href="./src/assets/feather/feather-sprite.svg#${sprite}"></use></svg>`;
   const path = SHELL_ICON_PATHS[name] || SHELL_ICON_PATHS.circle;
   return `<svg${className ? ` class="${escAttr(className)}"` : ""} viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"></path></svg>`;
@@ -110,12 +111,13 @@ function shellRoute() {
   if (state.settingsOpen) return "settings";
   if (state.reviewOpen) return "review";
   if (state.calendarOpen) return "calendar";
+  if (state.knowledgeOpen) return "knowledge";
   if (state.taskFilter === "today") return "today";
   return "tasks";
 }
 
 function shellIsWide() {
-  return ["calendar", "review", "settings", "trash"].includes(shellRoute());
+  return ["calendar", "review", "settings", "trash", "knowledge"].includes(shellRoute());
 }
 
 function shellDateLabel(date = loopNow()) {
@@ -228,7 +230,7 @@ function shellNavButton(route, text, image) {
   const current = shellRoute();
   const active = current === route;
   const scoped = active && route === "tasks" && state.activeGroupId !== ALL_TASKS_GROUP_ID;
-  const attributes = route === "tasks"
+  const attributes = route === "knowledge" ? 'data-resource-action="enter"' : route === "tasks"
     ? 'data-setting-button="task-filter" data-value="active"'
     : route === "today"
       ? 'data-setting-button="task-filter" data-value="today"'
@@ -302,6 +304,7 @@ function renderShellNavigation() {
       </div>
       ${shellNavButton("today", "今日", "sun")}
       ${shellNavButton("tasks", "任务", "tasks")}
+      ${shellNavButton("knowledge", "知识笔记", "note")}
       ${shellNavButton("calendar", "日历", "calendar")}
       ${shellNavButton("review", "回顾", "history")}
       ${renderShellGroupNavigation()}
@@ -323,7 +326,7 @@ function renderShellTaskListToggle(expanded) {
 
 function renderShellTopbar(task = shellActiveTask()) {
   const route = shellRoute();
-  const routeNames = { today: "今日", tasks: "任务", calendar: "日历", review: "回顾", settings: "设置", trash: "最近删除" };
+  const routeNames = { today: "今日", tasks: "任务", knowledge: "知识笔记", calendar: "日历", review: "回顾", settings: "设置", trash: "最近删除" };
   const grouped = route === "tasks" && state.activeGroupId !== ALL_TASKS_GROUP_ID;
   const crumb = grouped ? shellGroupTitle(state.activeGroupId) : routeNames[route];
   const workspaceTask = !shellIsWide() ? task : null;
@@ -337,6 +340,7 @@ function renderShellTopbar(task = shellActiveTask()) {
         ${!shellIsWide() ? renderShellTaskListToggle(false) : ""}
         ${route === "tasks" && state.globalListReturn ? `<button class="text-button" type="button" data-action="return-global-page">返回${state.globalListReturn.route === "calendar" ? "日历" : "回顾"}</button>${shellIcon("chevron")}` : ""}
         ${workspaceTask ? `<span class="shell-task-path" aria-label="任务分组：${escAttr(groupTitle)}" title="${escAttr(groupTitle)}"><span class="shell-group-context">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span></span><span class="topbar-focus-title">${shellIcon("chevron")}${renderShellTaskTitle(workspaceTask, "topbar")}</span>` : `<b>${esc(crumb)}</b>`}
+        ${route === "knowledge" && typeof renderResourceReturnCapsule === "function" ? renderResourceReturnCapsule() : ""}
       </div>
       <div class="shell-actions">
         <div class="workspace-navigation" role="group" aria-label="浏览历史">
@@ -348,6 +352,7 @@ function renderShellTopbar(task = shellActiveTask()) {
         <button class="icon-button topbar-util-btn" type="button" data-action="toggle-today-widget-visibility" aria-label="今日浮窗" title="今日浮窗">${shellIcon("widget")}</button>
         <button class="icon-button topbar-util-btn" type="button" data-action="toggle-theme" aria-label="${state.theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}" title="${state.theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}">${shellIcon(state.theme === "dark" ? "sun" : "moon")}</button>
         ${workspaceTask ? renderShellTaskActions(workspaceTask) : ""}
+        ${workspaceTask && !shellTaskIsNote(workspaceTask) && typeof resourceTaskCapsule === "function" ? resourceTaskCapsule(workspaceTask) : ""}
       </div>
     </header>`;
 }
@@ -472,7 +477,7 @@ function shellTaskRowMeta(task) {
       const label = rd ? `${rd.getMonth() + 1}/${String(rd.getDate()).padStart(2, "0")} 完成` : `${shellDisplayDate(task.resolvedAt)} 完成`;
       parts.push(`<span class="task-meta-due">${esc(label)}</span>`);
     }
-    if (task.conclusion) parts.push(`<span class="task-meta-concl">${esc(task.conclusion)}</span>`);
+    if (task.conclusion?.trim()) parts.push(`<span class="task-meta-concl">${esc(task.conclusion.trim())}</span>`);
     return parts.length ? `<span class="task-row-sub">${parts.join("")}</span>` : "";
   }
   if (state.activeGroupId === ALL_TASKS_GROUP_ID || shellRoute() === "today") {
@@ -805,7 +810,8 @@ let saveStatusActionError = "";
 function workspaceSaveStatus() {
   const session = state.knowledgeWorkspace;
   const activeId = session?.taskId === state.activeTaskId ? session.activeId : session?.lastByTask?.[state.activeTaskId];
-  const note = activeId ? knowledgeFindDocument(activeId) : null;
+  const note = typeof resourceWorkbenchVisible === "function" && resourceWorkbenchVisible()
+    ? resourceWorkbenchNote() : activeId ? knowledgeFindDocument(activeId) : null;
   const metadata = note?.knowledgeNote;
   const receipt = metadata && !metadata.isDeleted && typeof knowledgeReceiptState === "function" ? knowledgeReceiptState(note) : null;
   const issue = metadata && state.knowledgeFileIssues?.[metadata.noteId];

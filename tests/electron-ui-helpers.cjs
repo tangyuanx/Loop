@@ -12,6 +12,7 @@ async function closeRepositoryApp(app, { force = false } = {}) {
   const closed = app.waitForEvent('close', { timeout: 5000 });
   const requestingExit = app.evaluate(({ app }) => { setTimeout(() => app.exit(0), 0); });
   await Promise.all([closed, requestingExit.catch(() => {})]);
+  await app.assertHiddenWindowAudit?.();
 }
 
 async function launchRepository(data, name = 'repository', executablePath = '', launchArgs = [], options = {}) {

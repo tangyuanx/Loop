@@ -50,6 +50,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Verify hidden Electron startup guard without a window
+        run: node --test tests/electron-startup-guard.test.cjs
       - run: npm run build:milkdown
       - run: npm run build:knowledge
       - name: Verify desktop typography and selection
@@ -71,7 +73,16 @@ jobs:
       - name: Verify complete clipboard content and code caret geometry
         run: node tests/knowledge-clipboard-caret.ui.cjs
       - name: Verify rich table clipboard fixtures
+        env:
+          LOOP_CANDIDATE_SHA: ${{ github.sha }}
+          LOOP_CLIPBOARD_EVIDENCE: ${{ runner.temp }}/loop-clipboard.json
         run: npm run test:ui:knowledge-clipboard-tables
+      - name: Upload rich table clipboard evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipboard-${{ matrix.os }}
+          path: ${{ runner.temp }}/loop-clipboard.json
       - name: Verify task history detail, restoration and list continuity
         env:
           LOOP_UI_TEST_HIDDEN: '1'
@@ -87,7 +98,10 @@ jobs:
           npm run test:ui:node-interactions
           npm run test:ui:flow-filter
           npm run test:ui:task-closure
-          npm run test:ui:stage-e
+      - name: Verify templates and native note reference selection
+        env:
+          LOOP_UI_TEST_HIDDEN: '1'
+        run: npm run test:ui:stage-e
       - name: Verify memo improvements
         timeout-minutes: 8
         run: npm run test:ui:memo
