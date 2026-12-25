@@ -118,7 +118,14 @@ const { openFlowOptions } = require('./workbench-helpers.cjs');
       assert.equal(await review.locator('.flow-node-main').evaluate(el => getComputedStyle(el).boxShadow), unselected);
       await review.locator('.node-title').hover();
       await page.waitForFunction(() => getComputedStyle(document.querySelector('.flow-row.review.selected .node-gutter')).opacity === '0.55');
-      await review.locator('.node-gutter-zone').hover();
+      const gutter = review.locator('.node-gutter-zone');
+      const position = await gutter.evaluate(zone => {
+        const bounds = zone.getBoundingClientRect();
+        const grip = zone.querySelector('.flow-grip').getBoundingClientRect();
+        // At minimum width the list resizer crosses the gutter's center.
+        return { x: grip.right - grip.width / 4 - bounds.left, y: grip.top + grip.height / 2 - bounds.top };
+      });
+      await gutter.hover({ position });
       await page.waitForFunction(() => getComputedStyle(document.querySelector('.flow-row.review.selected .node-gutter')).opacity === '0');
       assert.equal(await review.locator('.flow-grip').evaluate(el => getComputedStyle(el).opacity), '1');
       await (await openFlowOptions(page)).getByRole('button', { name: '仅待确认' }).click();
