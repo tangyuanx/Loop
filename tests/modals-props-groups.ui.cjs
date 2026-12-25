@@ -57,9 +57,8 @@ async function main() {
     const output = path.join(profile, 'encrypted.loopbackup');
     await app.evaluate(({ dialog }, filePath) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath });
-      const showMessageBox = dialog.showMessageBox.bind(dialog);
       dialog.showMessageBox = (window, options) => options.title === '工作区备份范围'
-        ? Promise.resolve({ response: 1 }) : showMessageBox(window, options);
+        ? Promise.resolve({ response: 1 }) : Promise.reject(new Error('Unexpected native dialog: ' + options.title));
     }, output);
 
     for (const theme of ['light', 'dark']) {
@@ -83,14 +82,16 @@ async function main() {
 
       await page.locator('.group-nav-menu[data-group-id="work"]').focus();
       await page.keyboard.press('Enter');
-      await assertNeutral(page, '#manage24-settings-title');
+      await page.getByRole('menuitem', { name: '重命名', exact: true }).click();
+      await assertNeutral(page, '#group-title');
       await screenshot(theme + '-group');
       await close();
 
       await page.evaluate(() => {
         Object.defineProperty(navigator.clipboard, 'writeText', { configurable: true, value: async content => { window.__copiedShareText = content; } });
       });
-      await page.locator('.task-share-action[data-task-id="task"]').click();
+      await page.locator('.task-menu-action[data-task-id="task"]').click();
+      await page.getByRole('menuitem', { name: '分享／导出任务…', exact: true }).click();
       await page.locator('#task-share-rendered h1').first().waitFor();
       assert.equal(await page.locator('.sh-body').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length), 2);
       await page.locator('#task-share-copy').click();

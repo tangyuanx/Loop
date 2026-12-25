@@ -151,7 +151,9 @@ async function launch() {
   const env = { ...process.env, LOOP_USER_DATA_DIR: profile };
   delete env.ELECTRON_RUN_AS_NODE;
   const packaged = process.env.LOOP_APP_EXECUTABLE;
-  const args = packaged ? [] : [...(process.env.LOOP_NO_SANDBOX ? ['--no-sandbox'] : []), root];
+  const hidden = env.LOOP_UI_TEST_HIDDEN === "1";
+  const args = packaged ? [] : [...(process.env.LOOP_NO_SANDBOX ? ['--no-sandbox'] : []), root,
+    ...(hidden ? ["--loop-ui-test-hidden"] : [])];
   app = await _electron.launch({ executablePath: packaged || require('electron'), args, cwd: root, env, timeout: 25_000 });
   const mainWindow = window => window.url().endsWith('/app/renderer/index.html');
   page = app.windows().find(mainWindow) || await app.waitForEvent('window', { predicate: mainWindow, timeout: 20_000 });
@@ -166,6 +168,8 @@ async function launch() {
   });
   assert.equal(await fs.realpath(runtime.userData), await fs.realpath(profile), 'Electron test profile isolation');
   if (!packaged) assert.equal(await fs.realpath(runtime.appPath), await fs.realpath(root), 'Electron loaded the requested workspace');
+  if (hidden) assert.equal(await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().every(win => !win.isVisible() && !win.isFocused())), true);
   await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/app/renderer/index.html'));
     window.setSize(1440, 900);
@@ -175,8 +179,7 @@ async function launch() {
 async function openNote(id) {
   await page.keyboard.press('Escape');
   await page.locator(`[data-task-row="${id}"] .task-select`).click();
-  const notes = page.locator('[data-pane="notes"]');
-  await notes.click();
+  await wb.openLegacyTaskNotes(page);
   await page.waitForFunction(id => knowledgeCurrentEntry(id)?.tiptap &&
     document.querySelector('.knowledge-pane')?.dataset.taskId === id, id);
   await wb.minimizeTaskInfo(page);
@@ -439,7 +442,7 @@ async function saveAndReload(id, detail, closeTab = false) {
 
 async function auditHorizontalLines(theme, detail) {
   if (await page.evaluate(() => document.documentElement.dataset.theme) !== theme) {
-    await page.locator('[data-action="toggle-theme"]').click();
+    await wb.setTheme(page, theme);
   }
   await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, theme);
   await editor().getByText(shortLines[0], { exact: false }).click();

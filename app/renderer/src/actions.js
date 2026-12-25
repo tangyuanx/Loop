@@ -87,10 +87,10 @@ function shellRestoreFocus(selector, reference) {
   });
 }
 
-function shellMountSurface(markup, trigger, width = 320, { alignRight = false } = {}) {
+function shellMountSurface(markup, trigger, width = 320, { alignRight = false, flipAbove = false } = {}) {
   const overlay = shellOverlay();
   if (!overlay) return null;
-  const rect = trigger?.getBoundingClientRect?.() || { left: 12, right: 340, bottom: 48 };
+  const rect = trigger?.getBoundingClientRect?.() || { left: 12, right: 340, top: 48, bottom: 48 };
   const reference = !overlay.contains?.(trigger) && shellFocusReference(trigger);
   if (reference) shellOverlayOrigin = reference;
   const key = ["data-action", "data-edit-node-title", "data-node-operations", "data-flow-action"].find((name) => trigger?.hasAttribute?.(name));
@@ -117,7 +117,11 @@ function shellMountSurface(markup, trigger, width = 320, { alignRight = false } 
     surface.style.top = `${Math.max(8, rect.bottom + 4 + height > innerHeight - 8 ? rect.top - height - 4 : rect.bottom + 4)}px`;
   } else {
     surface.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`;
-    surface.style.top = `${Math.max(12, Math.min(rect.bottom + 7, window.innerHeight - 50 - surface.offsetHeight))}px`;
+    const height = surface.offsetHeight;
+    const top = flipAbove
+      ? (rect.bottom + 6 + height <= innerHeight - 16 ? rect.bottom + 6 : Math.max(52, rect.top - height - 6))
+      : Math.max(12, Math.min(rect.bottom + 7, innerHeight - 50 - height));
+    surface.style.top = `${Math.round(top)}px`;
   }
   if (reference?.selector || selector) surface.dataset.returnFocus = reference?.selector || selector;
   trigger?.setAttribute?.("aria-expanded", "true");
@@ -4868,26 +4872,26 @@ function shellBindOverlayDismissal() {
 
 /**
  * Drag the task-list column edge (approved new structure).
- * .app carries the inline --list-width, so the drag writes there; the width is
- * clamped and persisted through the project's existing sidebarWidth preference.
+ * The preferred width is stored unscaled. Convert pointer movement from the
+ * current responsive width before saving the existing sidebarWidth preference.
  */
 function shellBindListResizer() {
   const handle = document.querySelector("[data-action='resize-list-column']");
   if (!handle || handle.dataset.bound === "1") return;
   handle.dataset.bound = "1";
   const pane = handle.closest(".task-list-pane");
-  const host = handle.closest(".app");
   const setWidth = (next) => {
     state.sidebarWidth = next;
-    host?.style.setProperty("--list-width", `${next}px`);
+    handle.closest(".app")?.style.setProperty("--list-preferred-width", `${next}px`);
     handle.setAttribute("aria-valuenow", String(next));
   };
   handle.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     const startX = event.clientX;
-    const startWidth = pane.getBoundingClientRect().width;
+    const startWidth = normalizeSidebarWidth(state.sidebarWidth);
+    const scale = pane.getBoundingClientRect().width / startWidth || 1;
     handle.setPointerCapture?.(event.pointerId);
-    const onMove = (move) => setWidth(normalizeSidebarWidth(Math.round(startWidth + (move.clientX - startX))));
+    const onMove = (move) => setWidth(normalizeSidebarWidth(startWidth + (move.clientX - startX) / scale));
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);

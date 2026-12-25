@@ -1407,8 +1407,13 @@ function knowledgeUpdateChrome(task, { pane = knowledgePane(task?.id), refreshWo
     if (button.classList.contains('kn-doc-switcher')) button.setAttribute('aria-label', '切换笔记：' + knowledgeDisplayName(task).name);
   }
   const receipt = knowledgeReceipt(task), target = pane.querySelector('[data-kn-receipt]');
-  const localStatus = pane.querySelector('[data-resource-note-status]');
-  if (localStatus) localStatus.textContent = resourceNoteSaveLabel(task);
+  const localStatus = pane.querySelector('[data-resource-note-status]') ||
+    pane.closest('.resource-task-panel')?.querySelector('[data-resource-note-status]');
+  if (localStatus) {
+    const label = resourceNoteSaveLabel(task);
+    localStatus.title = label;
+    localStatus.textContent = localStatus.closest(".resource-quick-bar") ? resourceQuickStatusLabel(label) : label;
+  }
   if (target) {target.textContent = receipt.text;target.dataset.state=receipt.state;target.title=knowledgeSaveStatus(task)?.error||receipt.text;target.hidden=receipt.state!=='conflict' && (receipt.state!=='failed' || (localSaveOutcome==='failed' && !knowledgeSaveStatus(task)?.error && !state.knowledgeFileIssues?.[task.knowledgeNote.noteId]));}
   const saveButton = pane.querySelector('[data-note-save]');
   if (saveButton) {saveButton.hidden=receipt.state==='saved';saveButton.disabled=knowledgeFileWriteBusy.has(task.id); saveButton.innerHTML=shellIcon('check')+(knowledgeFileWriteBusy.has(task.id)?'保存中…':'保存到文件');}

@@ -356,7 +356,7 @@ async function toolbarGeometry(pane) {
     await modKey('n');
     await page.locator('#create-form').waitFor();
     await page.keyboard.press('Escape');
-    const taskMenu = page.locator('.topbar [data-action="open-task-menu"]');
+    const taskMenu = page.locator('.ws-task-head [data-action="open-task-menu"]');
     await taskMenu.click();
     await page.locator('[data-action="copy-task-link"]').click();
     await page.waitForFunction(() => parityClipboard === 'loop://task/owner');

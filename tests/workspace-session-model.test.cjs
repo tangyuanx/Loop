@@ -10,7 +10,8 @@ test('session positions reject invalid routes, IDs, panes and scroll offsets', (
     route: 'tasks', pane: 'history', taskId: 42, taskFilter: 'outside',
     scroll: { flow: -1, note: Infinity, repository: 420, workspace: '10' },
   });
-  assert.equal(position.pane, 'flow');
+  assert.equal(position.pane, 'history');
+  assert.equal(normalizePosition({ route: 'tasks', pane: 'invalid' }).pane, 'flow');
   assert.equal(position.taskId, '');
   assert.equal(position.taskFilter, 'all');
   assert.deepEqual(position.scroll, { flow: 0, note: 0, workspace: 0, repository: 420, agenda: 0, review: 0 });

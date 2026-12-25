@@ -1476,8 +1476,7 @@ document.addEventListener?.("loop-work-navigation:rendered", bindTaskActivityPan
 
 function renderShellTaskActions(task) {
   return `<div class="task-heading-actions" role="group" aria-label="任务操作区" data-task-id="${escAttr(task.id)}">
-    <button class="button task-share-action" type="button" data-action="share-task" data-task-id="${escAttr(task.id)}" aria-label="分享／导出任务" title="分享／导出任务">${shellIcon("share")}<span>分享</span></button>
-    <button class="icon-button task-menu-action" type="button" data-action="open-task-menu" aria-label="任务操作" title="任务操作" aria-haspopup="menu" aria-expanded="${state.taskMenuOpen === true}">${shellIcon("moreHorizontal")}</button>
+    <button class="icon-button task-menu-action" type="button" data-action="open-task-menu" data-task-id="${escAttr(task.id)}" aria-label="任务操作" title="更多操作与分享" aria-haspopup="menu" aria-expanded="${state.taskMenuOpen === true}">${shellIcon("moreHorizontal")}</button>
   </div>`;
 }
 
@@ -1546,7 +1545,7 @@ function shellSetTaskInfoCollapsed(taskId, collapsed) {
   if (!collapsed) brief21ResizeAll?.();
 }
 
-function renderTaskPropertyDock(task) {
+function renderTaskPropertyDock(task, emptyMaterials) {
   const { today, blocked, later } = normalizeTaskTags(task.tags);
   const priority = normalizePriority(task.priority);
   const priorityLabel = SHELL_PRIORITY_LABELS[priority].replace("优先", "");
@@ -1571,10 +1570,11 @@ function renderTaskPropertyDock(task) {
     ${slot("priority", "flag", priorityLabel, priority === "high" ? "high" : "", `优先级：${priorityLabel}`)}
     ${slot("today", "sun", today ? "今日" : "", today ? "today" : "", today ? "已在今日，点击移出" : "加入今日")}
     ${slot("marks", "pause", marksValue, blocked ? "stuck" : "", marks ? [`标记：${marks}`, context].filter(Boolean).join(" · ") : "标记卡住 / 稍后")}
+    ${emptyMaterials ? renderTaskMaterialAdd(task, true) : ""}
   </div>`;
 }
 
-function renderShellWorkspaceHead(task) {
+function renderShellWorkspaceHead(task, materials) {
   const done = shellTaskDone(task);
   const exampleBanner = task.isExample === true && !state.uiPreferences.dismissedExampleBanners?.includes(task.id)
     ? `<div class="ex-banner">
@@ -1588,8 +1588,10 @@ function renderShellWorkspaceHead(task) {
     <div class="ws-title-row">
       <button class="ws-complete-check ${done ? "done" : ""}" type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}" aria-pressed="${done}" ${taskCompletionAttributes(task, "detail")}>${done ? shellIcon("check") : ""}</button>
       ${renderShellTaskTitle(task)}
+      ${renderShellTaskActions(task)}
     </div>
-    ${renderShellBrief(task, { dock: true })}
+    ${renderShellBrief(task, { dock: true, emptyMaterials: !materials.length })}
+    ${renderTaskMaterials(task, materials)}
   </header>`;
 }
 
@@ -1643,16 +1645,20 @@ function renderShellWorkspace(task, visibleTaskCount) {
   if (shellTaskIsNote(task)) return renderShellQuickWorkspace(task);
   const pane = state.taskPane === "notes" ? "notes" : state.taskPane === "history" ? "history" : "flow";
   const flow = pane === "flow" ? renderShellFlow(task) : null;
-  const resources = typeof resourceSplitTaskId !== "undefined" && resourceSplitTaskId === task.id;
-  return `<section class="task-work-area ${shellTaskInfoCollapsed.has(task.id) ? "task-info-collapsed" : ""}${resources ? " task-resource-split" : ""}">
+  const materials = resourceTaskItems(task);
+  const quick = resourceQuickItem(task, materials);
+  const content = flow ? flow.content : pane === "notes" ? renderShellNotes(task) : renderShellHistory(task);
+  return `<section class="task-work-area ${shellTaskInfoCollapsed.has(task.id) ? "task-info-collapsed" : ""}${quick ? " task-resource-split" : ""}">
       <div class="task-work-main">
-        ${renderShellWorkspaceHead(task)}
+        ${renderShellWorkspaceHead(task, materials)}
         ${renderShellTabs(task, flow?.toolbar)}
-        <div class="tab-content">
-          ${flow ? flow.content : pane === "notes" ? renderShellNotes(task) : renderShellHistory(task)}
+        <div class="tab-content"${quick ? ` style="--resource-quick-left:${resourceQuickRatio}%"` : ""}>
+          ${quick ? `<div class="task-quick-flow">${content}</div>
+            <div class="task-quick-divider" role="separator" tabindex="0" aria-label="调整速览宽度" aria-orientation="vertical"
+              aria-valuemin="36" aria-valuemax="72" aria-valuenow="${resourceQuickRatio}"></div>${renderTaskResourceQuick(quick, materials)}` : content}
         </div>
       </div>
-      ${resources ? renderResourceWorkbench({ split: true }) : renderShellTaskInfo(task)}
+      ${quick ? "" : renderShellTaskInfo(task)}
     </section>`;
 }
 

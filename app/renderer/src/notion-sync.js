@@ -151,9 +151,13 @@ function notionFollowup() {
   return actions.length ? `<div class="srow notion-actions">${actions.join("")}</div>` : "";
 }
 
+function notionNeedsFooterAttention() {
+  return ["error", "expired"].includes(notionStatus.status) || notionStatus.hasConflicts;
+}
+
 function renderNotionNavigation() {
   if (!desktopNotionSync) return "";
-  return `<div class="notion-nav">
+  return `<div class="notion-nav" ${notionNeedsFooterAttention() ? "data-notion-attention" : ""}>
     <button class="nav-button" type="button" id="notion-side" data-notion-action="side" aria-haspopup="dialog" aria-expanded="false" aria-label="Notion 同步 · ${escAttr(notionLabel())}">
       ${shellIcon("notionCloud")}<span class="notion-brand">Notion</span><span data-notion-side-label>${esc(notionLabels[notionStatus.status])}</span>
     </button>
@@ -166,6 +170,7 @@ function refreshNotionSurfaces() {
   const label = document.querySelector("[data-notion-side-label]");
   if (label) {
     label.textContent = notionLabels[notionStatus.status] || notionLabels.disconnected;
+    label.closest(".notion-nav")?.toggleAttribute("data-notion-attention", Boolean(notionNeedsFooterAttention()));
     label.parentElement.setAttribute("aria-label", `Notion 同步 · ${notionLabel()}`);
   }
   const account = document.querySelector("[data-notion-account]");

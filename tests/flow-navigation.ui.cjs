@@ -234,7 +234,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
       for(const pane of ['flow','history']){
         await p.locator(`.pane-tab[data-pane="${pane}"]`).click({trial:true});
       }
-      await p.locator('.resource-capsule[data-resource-action="task-panel"]').click({trial:true});
+      await p.locator('[data-resource-action="task-add"]').click({trial:true});
       await p.locator('[data-flow-nav-overflow]').focus();
       await p.keyboard.press('Tab');await p.keyboard.press('Shift+Tab');
       const focus=await p.locator('[data-flow-nav-overflow]').evaluate(el=>({shadow:getComputedStyle(el).boxShadow,outline:getComputedStyle(el).outlineStyle}));

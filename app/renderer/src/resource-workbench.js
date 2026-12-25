@@ -7,7 +7,6 @@ const resourceWorkbench = {
   active: typeof resourceStored.active === "string" ? resourceStored.active : "",
   companion: typeof resourceStored.companion === "string" ? resourceStored.companion : "",
   index: typeof resourceStored.index === "boolean" ? resourceStored.index : null,
-  canvas: resourceStored.canvas !== false,
   links: resourceStored.links || {},
   web: resourceStored.web || {},
 };
@@ -21,6 +20,7 @@ const resourceScrollPositions = new Map();
 let resourceWorkbenchAnchor = null;
 let resourcePickerBusy = false;
 let resourceTabDrag = "";
+let resourceTabElements = new Map();
 let resourceViewFrame = 0;
 let resourceViewPayload = "";
 let resourceResizeObserver;
@@ -28,22 +28,35 @@ let resourceIndexLoading = false;
 let resourceIndexLoaded = false;
 let resourceIndexQuery = "";
 let resourceIndexFilter = "recent";
-let resourceNarrowIndexOpen = false;
-const resourceIndexBreakpoint = matchMedia("(max-width: 1120px)");
+let resourceIndexTask = "";
 let resourceWorkOmni = "";
 let resourceAddressMode = false;
 let resourceSplitTaskId = "";
+let resourceQuickKey = "";
+let resourceQuickRatio = 56;
 let resourceListCollapsedAutomatically = false;
-let resourceWasNarrow = innerWidth <= 1400;
+const resourceQuickBreakpoint = matchMedia("(max-width: 1360px)");
 const startResourceKey = "start";
 
 function saveResourceWorkbench() {
-  workspaceWriteLocal(resourceWorkbenchKey, resourceWorkbench);
+  return workspaceWriteLocal(resourceWorkbenchKey, resourceWorkbench);
 }
 
 function resourceWorkbenchVisible() {
-  return state.knowledgeOpen || Boolean(resourceSplitTaskId && resourceSplitTaskId === state.activeTaskId
-    && !shellIsWide() && !shellTaskIsNote(shellActiveTask()));
+  return state.knowledgeOpen || Boolean(resourceQuickItem(shellActiveTask()) && !shellIsWide());
+}
+
+function resourceVisibleKey() {
+  return state.knowledgeOpen ? resourceWorkbench.active : resourceQuickItem(shellActiveTask())?.key || "";
+}
+
+function resourceKeepsView(key) {
+  return resourceWorkbench.tabs.includes(key) || resourceQuickKey === key;
+}
+
+function resourceIsDisplayed(key) {
+  return resourceWorkbenchVisible() && (resourceVisibleKey() === key ||
+    state.knowledgeOpen && resourceWorkbench.companion === key);
 }
 
 function resourceNoteKey(noteId) { return "note:" + noteId; }
@@ -55,7 +68,7 @@ function resourceNote(key) {
 }
 
 function resourceWorkbenchNote() {
-  return resourceNote(resourceWorkbench.active) || (state.knowledgeOpen && resourceNote(resourceWorkbench.companion)) || null;
+  return resourceNote(resourceVisibleKey()) || (state.knowledgeOpen && resourceNote(resourceWorkbench.companion)) || null;
 }
 
 function resourceWebAddress(value) {
@@ -100,24 +113,47 @@ function resourceLinkedTasks(key) {
 }
 
 function resourceTaskItems(task) {
+  if (!task) return [];
   return [...knowledgeTaskNotes(task).map(note => resourceNoteKey(note.id)),
     ...Object.keys(resourceWorkbench.links).filter(key => resourceWorkbench.links[key].includes(task.id))].map(resourceDescriptor).filter(Boolean);
 }
 
-function resourceTaskCapsule(task) {
-  const count = resourceTaskItems(task).length;
-  return `<button type="button" class="resource-capsule" data-resource-action="task-panel" aria-pressed="${resourceSplitTaskId === task.id}">${shellIcon("note")}关联资料${count ? ` <span>${count}</span>` : ""}</button>`;
+function resourceQuickItem(task, items) {
+  return task && !shellTaskIsNote(task) && resourceSplitTaskId === task.id
+    ? (items || resourceTaskItems(task)).find(item => item.key === resourceQuickKey) || null : null;
 }
 
-function renderResourceReturnCapsule() {
-  const task = state.tasks.find(item => item.id === resourceWorkbenchAnchor?.taskId);
-  if (!state.knowledgeOpen || !task) return "";
-  return `<button type="button" class="resource-capsule resource-return" data-resource-action="return"
-    aria-label="返回任务 · ${escAttr(task.title)}" title="返回任务 · ${escAttr(task.title)}">${shellIcon("arrowBack")}<span>返回任务 · ${esc(task.title)}</span></button>`;
+function renderTaskMaterialAdd(task, empty = false) {
+  return `<button type="button" class="${empty ? "pd task-material-empty-add" : "icon-button task-material-add"}"
+    data-resource-action="task-add" data-task-id="${escAttr(task.id)}" aria-haspopup="dialog" aria-label="添加关联资料" title="添加关联资料">
+    ${shellIcon("plus")}${empty ? "<span>资料</span>" : ""}</button>`;
+}
+
+function renderTaskMaterials(task, items) {
+  if (!items.length) return "";
+  const quickKey = resourceQuickItem(task, items)?.key;
+  return `<div class="task-material-row" role="group" aria-label="任务关联资料">
+    ${items.map(item => {
+      const key = escAttr(item.key);
+      const title = escAttr(item.title);
+      return `<span class="task-material-chip" data-resource-kind="${resourceKind(item)}">
+        <button type="button" data-resource-action="quick-open" data-key="${key}" aria-pressed="${item.key === quickKey}" title="${title}">
+          ${resourceKindIcon(item)}<span>${esc(item.title)}</span></button>
+        <button type="button" data-resource-action="task-unlink" data-key="${key}" aria-label="解除关联 ${title}" title="解除关联（保留原资料）">${shellIcon("close")}</button>
+      </span>`;
+    }).join("")}
+    ${renderTaskMaterialAdd(task)}
+  </div>`;
+}
+
+function resourceBackLabel() {
+  const anchor = workspaceResourceReturn();
+  const task = anchor && state.tasks.find(item => item.id === anchor.taskId);
+  return task ? `返回任务：${task.title}` : "后退";
 }
 
 function resourceIndexVisible() {
-  return resourceIndexBreakpoint.matches ? resourceNarrowIndexOpen : resourceWorkbench.index !== false;
+  return resourceWorkbench.index !== false;
 }
 
 function resourceSourceNotes(taskId, nodeId) {
@@ -128,13 +164,17 @@ function resourceSourceNotes(taskId, nodeId) {
 function resourceRememberTab(key) {
   if (!resourceWorkbench.tabs.includes(key)) resourceWorkbench.tabs.push(key);
   resourceWorkbench.active = key;
+  rememberWorkbenchRecent(key);
+}
+
+function rememberWorkbenchRecent(key) {
   if (key !== startResourceKey) resourceWorkbench.recent = [key, ...resourceWorkbench.recent.filter(item => item !== key)].slice(0, 80);
-  resourceWorkbench.canvas = true;
   saveResourceWorkbench();
 }
 
 function enterResourceWorkbench() {
   if (state.knowledgeOpen) return;
+  resourceWorkbenchAnchor = null;
   if (["tasks", "today"].includes(shellRoute()) && state.activeTaskId) {
     workspaceRememberScroll();
     resourceWorkbenchAnchor = workspaceSessionPosition || workspaceLocation();
@@ -144,11 +184,11 @@ function enterResourceWorkbench() {
   state.settingsOpen = state.reviewOpen = state.calendarOpen = state.trashOpen = false;
 }
 
-function openResourceWorkbench(key, { independent = false, focus = false } = {}) {
+function openResourceWorkbench(key, { focus = false } = {}) {
   const item = resourceDescriptor(key);
   if (!item) return;
   workspaceRememberScroll();
-  if (state.knowledgeOpen !== true && (independent || !resourceWorkbenchVisible())) enterResourceWorkbench();
+  enterResourceWorkbench();
   resourceRememberTab(key);
   shellCloseOverlay({ restoreFocus: false });
   render();
@@ -166,10 +206,15 @@ function openWorkbenchWeb(href, { external = false } = {}) {
   if (external) return resourceBridge?.open({ href: url, external: true }).then(result => {
     if (!result?.success) shellToast(result?.message || "无法打开系统浏览器。");
   });
+  openResourceWorkbench(resourceRegisterWeb(url));
+}
+
+function resourceRegisterWeb(url) {
   const existing = Object.keys(resourceWorkbench.web).find(key => resourceWorkbench.web[key].url === url || resourceViews.get(key)?.url === url);
-  const key = existing || "web:" + url;
-  if (!existing) resourceWorkbench.web[key] = { href: url, url, title: new URL(url).hostname, favorite: false };
-  openResourceWorkbench(key);
+  if (existing) return existing;
+  const key = "web:" + url;
+  resourceWorkbench.web[key] = { href: url, url, title: new URL(url).hostname, favorite: false };
+  return key;
 }
 
 function applyWorkbenchView(key, result) {
@@ -177,7 +222,7 @@ function applyWorkbenchView(key, result) {
   if (result.local) resourceLocal.set(key, { id: key, title: result.title, kind: result.kind, local: true });
   const { id, ...snapshot } = result;
   resourceViews.set(key, { ...previous, ...snapshot, viewId: result.viewId || (result.local ? previous.viewId : id) });
-  if (resourceWorkbenchVisible() && [resourceWorkbench.active, resourceWorkbench.companion].includes(key)) render();
+  if (resourceIsDisplayed(key)) render();
 }
 
 async function loadWorkbenchResource(key, { force = false } = {}) {
@@ -189,7 +234,7 @@ async function loadWorkbenchResource(key, { force = false } = {}) {
     try {
       result = item.local ? await resourceBridge.readLocal(key) : await resourceBridge.open({ href: item.url, workbenchKey: key });
     } catch (error) { result = { success: false, message: error.message }; }
-    if (!resourceWorkbench.tabs.includes(key)) {
+    if (!resourceKeepsView(key)) {
       const viewId = result.viewId || (!item.local && result.id);
       if (viewId) await resourceBridge.close({ id: viewId });
       if (item.local) await resourceBridge.lockLocal(key);
@@ -217,17 +262,25 @@ async function refreshWorkbenchIndex() {
   } finally { resourceIndexLoading = false; }
 }
 
-function handleWorkbenchLocal(result) {
-  if (!result?.success) { if (!result?.canceled) shellToast(result?.message || "无法打开本地文件。"); return; }
+function handleWorkbenchLocal(result, taskId = "") {
+  if (!result?.success) { if (!result?.canceled) shellToast(result?.message || "无法打开本地文件。"); return false; }
   restoreResourceDraft(result.id, result);
   applyWorkbenchView(result.id, result);
-  openResourceWorkbench(result.id);
+  if (taskId) {
+    if (!state.tasks.some(task => task.id === taskId) || !setLocalResourceMembership(result.id, taskId, true)) {
+      if (!resourceKeepsView(result.id)) releaseWorkbenchView(result.id);
+      return false;
+    }
+    if (!state.knowledgeOpen && shellActiveTask()?.id === taskId) openResourceQuick(result.id);
+    else render();
+  } else openResourceWorkbench(result.id);
+  return true;
 }
 
-async function chooseWorkbenchFile() {
+async function chooseWorkbenchFile(taskId = "") {
   if (!resourceBridge || resourcePickerBusy) return;
   resourcePickerBusy = true;
-  try { handleWorkbenchLocal(await resourceBridge.chooseLocal()); }
+  try { return handleWorkbenchLocal(await resourceBridge.chooseLocal(), taskId); }
   catch (error) { shellToast(error.message); }
   finally { resourcePickerBusy = false; }
 }
@@ -294,7 +347,11 @@ async function saveWorkbenchFile(key) {
   } catch (error) {
     draft.error = error.message;
     return false;
-  } finally { draft.busy = false; paintResourceFileStatus(key); }
+  } finally {
+    draft.busy = false;
+    paintResourceFileStatus(key);
+    if (!resourceKeepsView(key)) releaseWorkbenchView(key);
+  }
 }
 
 async function closeWorkbenchTab(key) {
@@ -309,56 +366,112 @@ async function closeWorkbenchTab(key) {
   resourceWorkbench.tabs = resourceWorkbench.tabs.filter(tab => tab !== key);
   if (resourceWorkbench.active === key) resourceWorkbench.active = resourceWorkbench.tabs[Math.max(0, index - 1)] || "";
   if (resourceWorkbench.companion === key) resourceWorkbench.companion = "";
-  if (item.viewId) void resourceBridge?.close({ id: item.viewId });
-  if (item.local) {
-    const draft = resourceDrafts.get(key);
-    if (draft) draft.unlocked = false;
-    void resourceBridge?.lockLocal(key);
-    resourceLocalEditors.get(key)?.editor?.destroy?.();
-    resourceLocalEditors.delete(key);
-  }
-  resourceViews.delete(key);
+  if (resourceQuickKey !== key) releaseWorkbenchView(key);
   saveResourceWorkbench();
   render();
   document.querySelector("[data-resource-tab][aria-selected='true'], [data-resource-action='new-tab']")?.focus({ preventScroll: true });
 }
 
-function renderResourceWorkbench({ split = false } = {}) {
-  const key = resourceWorkbench.active || startResourceKey;
-  const item = resourceDescriptor(key) || resourceDescriptor(startResourceKey);
-  const other = !split && key !== resourceWorkbench.companion ? resourceDescriptor(resourceWorkbench.companion) : null;
+function releaseWorkbenchView(key) {
+  const item = resourceDescriptor(key);
+  const draft = resourceDrafts.get(key);
+  if (!item || draft?.busy || draft?.error && !workspaceReadLocal(workbenchDraftStorageKey(key))) return;
+  if (item.viewId) void resourceBridge?.close({ id: item.viewId }).catch(() => {});
+  if (item.local) {
+    if (draft) draft.unlocked = false;
+    void resourceBridge?.lockLocal(key).catch(() => {});
+    resourceLocalEditors.get(key)?.editor?.destroy?.();
+    resourceLocalEditors.delete(key);
+  }
+  resourceViews.delete(key);
+}
+
+function resourceIconButton(action, icon, label, key = "", pressed) {
+  return `<button type="button" class="icon-button" data-resource-action="${action}" data-key="${escAttr(key)}"
+    title="${escAttr(label)}" aria-label="${escAttr(label)}" ${pressed === undefined ? "" : `aria-pressed="${pressed}"`}>${shellIcon(icon)}</button>`;
+}
+
+function renderResourceWorkbench() {
+  const item = resourceDescriptor(resourceWorkbench.active) || resourceDescriptor(startResourceKey);
+  const key = item.key;
+  const other = key !== resourceWorkbench.companion ? resourceDescriptor(resourceWorkbench.companion) : null;
+  const source = item.note && shellKnowledgeMode(item.note.id) === "source";
   const tabs = resourceWorkbench.tabs.map(resourceDescriptor).filter(Boolean).map(tab => {
     const selected = key === tab.key;
-    return `<div class="resource-tab" role="presentation" draggable="true" data-resource-drag="${escAttr(tab.key)}">
+    return `<div class="resource-tab" role="presentation" draggable="true" data-resource-kind="${resourceKind(tab)}" data-resource-drag="${escAttr(tab.key)}">
       <button type="button" role="tab" data-resource-tab="${escAttr(tab.key)}" aria-selected="${selected}" tabindex="${selected ? 0 : -1}" title="${escAttr(tab.title)}">${resourceKindIcon(tab)}<span>${esc(tab.title)}</span></button>
       <button type="button" data-resource-action="close-tab" data-key="${escAttr(tab.key)}" aria-label="关闭 ${escAttr(tab.title)}">${shellIcon("close")}</button></div>`;
   }).join("");
-  const index = !split && resourceIndexVisible() ? renderWorkbenchIndex() : "";
-  return `<section class="resource-workbench${split ? " resource-task-panel" : ""}" data-resource-workbench aria-label="${split ? "任务资料工作台" : "知识笔记工作台"}">
-    <header class="resource-tabbar">
-      <button type="button" class="icon-button" data-resource-action="${split ? "task-index" : "index"}" aria-label="${split ? "关联资料列表" : "资料索引"}" aria-pressed="${!split && resourceIndexVisible()}">${shellIcon("taskList")}</button>
-      <div class="resource-tabstrip" role="tablist" aria-label="资料页签">${tabs}</div>
-      <button type="button" class="icon-button resource-tab-add" data-resource-action="new-tab" title="新建笔记或打开资料" aria-label="新建笔记或打开资料">${shellIcon("plus")}</button>
-      <button type="button" class="icon-button" data-resource-action="${split ? "expand" : "canvas"}" title="${split ? "全宽打开" : "显示或收起画布"}" aria-label="${split ? "全宽打开" : "显示或收起画布"}" aria-pressed="${resourceWorkbench.canvas}">${shellIcon("expandRecord")}</button>
-      ${other ? '<button type="button" class="resource-exit-split" data-resource-action="exit-dual">退出分屏</button>' : ""}
-      ${split ? `<button type="button" class="icon-button" data-resource-action="task-panel" aria-label="关闭任务资料">${shellIcon("close")}</button>` : ""}
-    </header>
-    <div class="resource-workbench-body">${index}
-      <div class="resource-canvas${other ? " resource-dual" : ""}" ${!resourceWorkbench.canvas ? "hidden" : ""}>
-        ${other ? `<div class="resource-reader">${renderWorkbenchItem(other, false, false)}</div>` : ""}
-        <div class="resource-reader">${renderWorkbenchItem(item, split)}</div>
+  return `<section class="resource-workbench" data-resource-workbench aria-label="知识笔记工作台">
+    ${resourceIndexVisible() ? renderWorkbenchIndex() : ""}
+    <div class="resource-workbench-main">
+      <header class="resource-tabbar">
+        <div class="resource-tabstrip" role="tablist" aria-label="资料页签">${tabs}</div>
+        ${resourceIconButton("new-tab", "plus", "新建笔记")}
+        <div class="resource-tab-tools">
+          ${item.note ? resourceIconButton("source", "code", source ? "返回正文" : "切换 Markdown 源码", key, source) : ""}
+          ${item.local && item.kind === "markdown" && resourceDrafts.get(key)?.unlocked && !item.mixedLineEndings
+            ? resourceIconButton("file-source", "code", "切换 Markdown 源码", key, resourceModes.get(key) === "source") : ""}
+          ${resourceIconButton(other ? "exit-dual" : "split", "columns", other ? "退出分屏" : "开启分屏", key, Boolean(other))}
+          ${item.note && !source ? resourceIconButton("outline", "note23Outline", "大纲", key, knowledgePanels.has(item.note.id)) : ""}
+          ${resourceIconButton("index", "panel", "资料索引", "", resourceIndexVisible())}
+          <button type="button" class="icon-button" data-resource-action="note-menu" data-key="${escAttr(key)}"
+            title="更多笔记操作" aria-label="更多笔记操作" aria-haspopup="menu" aria-expanded="false">${shellIcon("moreHorizontal")}</button>
+        </div>
+      </header>
+      <div class="resource-canvas${other ? " resource-dual" : ""}">
+        ${other ? `<div class="resource-reader">${renderWorkbenchItem(other, { primary: false })}</div>` : ""}
+        <div class="resource-reader">${renderWorkbenchItem(item)}</div>
       </div>
     </div>
   </section>`;
 }
 
-function resourceKindIcon(item) {
-  return shellIcon(item.kind === "web" ? "link" : item.kind === "start" ? "plus" : item.kind === "note" ? "note" : "file");
+function renderTaskResourceQuick(item, items) {
+  const note = item.note;
+  const source = note && shellKnowledgeMode(note.id) === "source";
+  const status = note ? resourceNoteSaveLabel(note) : item.local
+    ? resourceDrafts.get(item.key)?.unlocked ? "仅本机可写回" : "仅本机只读"
+    : new URL(item.url).hostname;
+  const key = escAttr(item.key);
+  return `<section class="resource-workbench resource-task-panel" data-resource-workbench aria-label="任务资料速览">
+    <header class="resource-quick-bar">
+      <button type="button" class="resource-quick-title" data-resource-kind="${resourceKind(item)}" data-resource-action="quick-switch"
+        aria-haspopup="menu" title="切换任务资料" ${items.length < 2 ? "disabled" : ""}>
+        ${resourceKindIcon(item)}<span data-resource-quick-title>${esc(item.title)}</span>${items.length > 1 ? shellIcon("down") : ""}
+      </button>
+      <span class="resource-quick-status" title="${escAttr(status)}" ${note ? "data-resource-note-status" : ""}>${esc(resourceQuickStatusLabel(status))}</span>
+      <div class="resource-quick-tools">
+        ${note ? resourceIconButton("source", "code", source ? "返回正文" : "切换 Markdown 源码", key, source) : ""}
+        <button type="button" class="resource-quick-expand" data-resource-action="expand" data-key="${key}"
+          title="在知识笔记中打开" aria-label="在知识笔记中打开">${shellIcon("external")}<span>在知识笔记中打开</span></button>
+        ${resourceIconButton("quick-close", "close", "关闭速览")}
+      </div>
+    </header>
+    <div class="resource-reader">${renderWorkbenchItem(item, { quick: true })}</div>
+  </section>`;
 }
 
-function renderResourceRow(item) {
-  const category = item.kind === "web" ? (resourceWorkbench.web[item.key]?.favorite ? "网页收藏" : "网页") : item.local ? "仅本机" : "托管笔记";
-  return `<button type="button" class="resource-index-row" data-resource-action="open" data-key="${escAttr(item.key)}" aria-current="${resourceWorkbench.active === item.key}">${resourceKindIcon(item)}<span>${esc(item.title)}</span><small>${category}</small></button>`;
+function resourceQuickStatusLabel(status) {
+  return status === "已保存在 Loop" ? "已保存" : status;
+}
+
+function resourceKind(item) {
+  return item.kind === "web" || item.kind === "pdf" || item.kind === "note" || item.kind === "start" ? item.kind : "local";
+}
+
+function resourceKindIcon(item) {
+  return shellIcon({ web: "globe", start: "plus", note: "note", pdf: "file", local: "file" }[resourceKind(item)]);
+}
+
+function renderResourceRow(item, { indexed = false } = {}) {
+  const category = item.kind === "web" ? (resourceWorkbench.web[item.key]?.favorite ? "网页收藏" : "网页")
+    : item.local ? item.kind === "pdf" ? "PDF · 仅本机" : "仅本机" : "Loop 笔记";
+  const detail = item.kind === "web" ? new URL(item.url).hostname
+    : item.note ? knowledgeDetail(item.note).split(" · ").at(-1) : "";
+  const contents = `<span>${esc(item.title)}</span><small>${category}${detail ? " · " + esc(detail) : ""}</small>`;
+  return `<button type="button" class="resource-index-row" data-resource-kind="${resourceKind(item)}" data-resource-action="open" data-key="${escAttr(item.key)}"
+    aria-current="${resourceWorkbench.active === item.key}">${resourceKindIcon(item)}${indexed ? `<span class="resource-index-row-text">${contents}</span>` : contents}</button>`;
 }
 
 function resourceIndexItems() {
@@ -367,27 +480,33 @@ function resourceIndexItems() {
   const items = filter === "recent"
     ? [...new Set([...resourceWorkbench.recent, ...catalog.map(item => item.key)])].map(resourceDescriptor).filter(Boolean)
     : catalog.filter(item => filter === "notes" ? item.kind === "note" : filter === "local" ? item.local : item.kind === "web" && item.favorite);
+  const task = state.tasks.find(task => task.id === resourceIndexTask);
+  const keys = task ? new Set(resourceTaskItems(task).map(item => item.key)) : null;
   const query = resourceIndexQuery.trim().toLocaleLowerCase();
-  return query ? items.filter(item => [item.title, item.url].some(value => value?.toLocaleLowerCase().includes(query))) : items;
+  return items.filter(item => (!keys || keys.has(item.key)) &&
+    (!query || [item.title, item.url].some(value => value?.toLocaleLowerCase().includes(query))));
 }
 
-function renderWorkbenchIndex(items = null) {
+function renderWorkbenchIndex() {
+  const task = state.tasks.find(task => task.id === resourceIndexTask);
   const filters = [["recent", "最近"], ["notes", "笔记"], ["local", "文件"], ["web", "收藏"]];
-  return `<aside class="resource-index" aria-label="资料索引">${items ? "<header>关联资料</header>" : `
+  return `<aside class="resource-index" aria-label="资料索引">
     <div class="resource-index-tools">
       <label class="resource-index-search">${shellIcon("search")}<input type="search" data-resource-index-query aria-label="筛选资料" autocomplete="off" placeholder="筛选资料" value="${escAttr(resourceIndexQuery)}"></label>
       <div class="resource-index-actions">
-        <button type="button" class="button" data-resource-action="index-open" aria-haspopup="menu">${shellIcon("folder")}打开</button>
-        <button type="button" class="button" data-resource-action="create-index-note">${shellIcon("plus")}新建</button>
+          <button type="button" class="button" data-resource-action="create-index-note">${shellIcon("plus")}新建</button>
       </div>
       <div class="resource-index-filters" role="group" aria-label="资料筛选">${filters.map(([filter, label]) =>
         `<button type="button" data-resource-index-filter="${filter}" aria-pressed="${resourceIndexFilter === filter}">${label}</button>`).join("")}</div>
-    </div>`}
-    <div class="resource-index-list" ${items ? "" : "data-resource-index-results"}>${renderResourceIndexRows(items || resourceIndexItems())}</div></aside>`;
+      <button type="button" class="resource-index-task-filter" data-resource-action="index-task-filter" aria-haspopup="menu">
+        ${shellIcon("filter")}<span>${task ? "任务：" + esc(task.title) : "按关联任务过滤"}</span>${shellIcon("down")}
+      </button>
+    </div>
+    <div class="resource-index-list" data-resource-index-results>${renderResourceIndexRows(resourceIndexItems())}</div></aside>`;
 }
 
 function renderResourceIndexRows(items) {
-  return items.map(renderResourceRow).join("") || "<p>暂无匹配资料</p>";
+  return items.map(item => renderResourceRow(item, { indexed: true })).join("") || "<p>暂无匹配资料</p>";
 }
 
 function paintResourceIndex() {
@@ -398,8 +517,7 @@ function paintResourceIndex() {
   }
 }
 
-function renderWorkbenchStart(split) {
-  const associated = split ? resourceTaskItems(shellActiveTask()) : [];
+function renderWorkbenchStart() {
   return `<div class="resource-start"><div class="resource-start-inner">
     <h2>打开资料</h2>
     <form class="resource-omni"><label class="resource-visually-hidden" for="resource-omni">搜索、输入网址或笔记标题</label>
@@ -412,14 +530,13 @@ function renderWorkbenchStart(split) {
       <button type="button" data-resource-action="url-focus">${shellIcon("link")}<b>打开网页</b></button>
     </div>
     <p class="resource-drop-hint">拖入本地文件即可打开</p>
-    ${associated.length ? `<h3>当前任务</h3><div>${associated.map(renderResourceRow).join("")}</div>` : ""}
     <h3 data-resource-results-heading>最近打开</h3><div data-resource-results></div>
   </div></div>`;
 }
 
-function renderWorkbenchItem(item, split, primary = true) {
-  if (item.note) return renderKnowledgeDocument(item.note, primary, { workbench: true });
-  if (item.kind === "start") return renderWorkbenchStart(split);
+function renderWorkbenchItem(item, { primary = true, quick = false } = {}) {
+  if (item.note) return renderKnowledgeDocument(item.note, primary, { workbench: true, quick });
+  if (item.kind === "start") return renderWorkbenchStart();
   if (item.kind === "web") return renderWorkbenchWeb(item);
   return renderWorkbenchFile(item);
 }
@@ -428,19 +545,20 @@ function resourceActionButton(action, label, key = "") {
   return `<button class="button" type="button" data-resource-action="${action}" data-key="${escAttr(key)}">${label}</button>`;
 }
 
-function renderWorkbenchNoteHead(note) {
+function renderWorkbenchNoteHead(note, quick = false) {
   const key = resourceNoteKey(note.id);
   const task = state.tasks.find(task => task.id === note.creatorTaskId);
   const node = task && findNode(task.nodes, note.sourceNodeId);
   const stamp = knowledgeDetail(note).split(" · ").at(-1);
+  const origin = node ? `<button class="resource-pill" type="button" data-resource-action="origin" data-key="${escAttr(key)}">来源 · ${esc(node.title)}</button>` : "";
   return `<header class="resource-doc-head">
     <input class="resource-doc-title" data-resource-title="${escAttr(note.id)}" aria-label="笔记标题" value="${escAttr(resourceNoteTitle(note))}" maxlength="160">
-    <div class="resource-meta"><span>${note.knowledgeNote.filePath ? "历史关联文件" : "Loop 笔记"}</span><span data-resource-note-status>${esc(resourceNoteSaveLabel(note))}</span>
-      <span data-resource-note-sync>${esc(resourceNoteSyncLabel())}</span><span>${esc(stamp)}</span></div>
-    <div class="resource-meta">${node ? `<button class="resource-pill" type="button" data-resource-action="origin" data-key="${escAttr(key)}">来源 · ${esc(node.title)}</button>` : ""}
-      ${renderWorkbenchTaskLinks(key)}${resourceActionButton("link-task", "关联任务", key)}
-      ${resourceActionButton("source", shellKnowledgeMode(note.id) === "source" ? "返回正文" : "源码", key)}
-    </div>
+    ${quick ? (origin ? `<div class="resource-meta">${origin}</div>` : "") : `
+      <div class="resource-meta"><span>${note.knowledgeNote.filePath ? "历史关联文件" : "Loop 笔记"}</span>
+        <span data-resource-note-status>${esc(resourceNoteSaveLabel(note))}</span>
+        <span data-resource-note-sync>${esc(resourceNoteSyncLabel())}</span><span class="resource-note-stamp">${esc(stamp)}</span>
+      </div>
+      ${origin || resourceLinkedTasks(key).length ? `<div class="resource-meta resource-note-links">${origin}${renderWorkbenchTaskLinks(key)}</div>` : ""}`}
   </header>`;
 }
 
@@ -572,9 +690,9 @@ function bindWorkbenchFiles() {
       onRelativeLink: async href => {
         try {
           const result = await resourceBridge.openLocalLink({ id: key, href });
-          if (resourceWorkbenchVisible() && resourceWorkbench.active === key) handleWorkbenchLocal(result);
+          if (resourceIsDisplayed(key)) handleWorkbenchLocal(result);
         } catch (error) {
-          if (resourceWorkbenchVisible() && resourceWorkbench.active === key) shellToast(error.message);
+          if (resourceIsDisplayed(key)) shellToast(error.message);
         }
       },
       onFeedback: shellToast,
@@ -628,6 +746,14 @@ function paintWorkbenchResults() {
   document.querySelector("[data-resource-submit]").textContent = resourceAddressMode || resourceWebAddress(query) ? "打开网页" : matches.length ? "打开" : "新建笔记";
 }
 
+function showResourceIndexTaskFilter(button) {
+  const row = (id, title) => `<button type="button" role="menuitemradio" aria-checked="${resourceIndexTask === id}"
+    data-resource-action="filter-task" data-task-id="${escAttr(id)}"><span>${esc(title)}</span></button>`;
+  const rows = state.tasks.filter(task => !shellTaskIsNote(task) && resourceTaskItems(task).length).map(task => row(task.id, task.title));
+  shellMountSurface(`<div class="surface-popover wb-menu resource-menu" role="menu" aria-label="按关联任务过滤"><div class="wb-menu-list">
+    ${row("", "全部关联任务")}${rows.join("")}</div></div>`, button, 218);
+}
+
 function createWorkbenchNote(title, { markdown = "", owner, sourceNode } = {}) {
   if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) {
     shellToast("工作区暂时无法写入。");
@@ -639,8 +765,12 @@ function createWorkbenchNote(title, { markdown = "", owner, sourceNode } = {}) {
   if (sourceNode && owner) note.sourceNodeId = sourceNode.id;
   resourceModes.set(key, "edit");
   knowledgeDidEdit(note.id);
-  openResourceWorkbench(key, { independent: !owner });
-  requestAnimationFrame(() => {
+  save();
+  const quick = owner && !state.knowledgeOpen && shellActiveTask()?.id === owner.id;
+  if (quick) openResourceQuick(key);
+  else openResourceWorkbench(key);
+  if (quick) focusNewResourceNote(note.id);
+  else requestAnimationFrame(() => {
     const field = document.querySelector(`[data-resource-title="${CSS.escape(note.id)}"]`);
     field?.focus({ preventScroll: true });
     if (!title) field?.select();
@@ -658,43 +788,226 @@ function saveWorkbenchTitle(field) {
   note.updatedAt = now();
   note.knowledgeNote = { ...note.knowledgeNote, title, updatedAt: note.updatedAt };
   const tab = document.querySelector(`[data-resource-tab="${CSS.escape(resourceNoteKey(note.id))}"]`);
-  if (tab) { tab.title = title; tab.querySelector("span").textContent = title; }
+  if (tab) {
+    tab.title = title;
+    tab.querySelector("span").textContent = title;
+    tab.nextElementSibling?.setAttribute("aria-label", "关闭 " + title);
+  }
+  paintResourceTitle(resourceNoteKey(note.id), title);
   knowledgeDidEdit(note.id);
   save();
 }
 
-function resourceTaskPanel() {
-  const task = shellActiveTask();
-  if (!task || shellTaskIsNote(task)) return;
-  if (resourceSplitTaskId === task.id) {
-    resourceSplitTaskId = "";
-    if (resourceListCollapsedAutomatically && state.taskListCollapsed) shellSetTaskListCollapsed(false, { persist: false });
-    resourceListCollapsedAutomatically = false;
-    render();
-    return;
+function paintResourceTitle(key, title) {
+  if (!title) return;
+  const chip = document.querySelector(`[data-resource-action="quick-open"][data-key="${CSS.escape(key)}"]`);
+  if (chip) {
+    chip.title = title;
+    chip.querySelector("span").textContent = title;
+    chip.nextElementSibling?.setAttribute("aria-label", "解除关联 " + title);
   }
-  workspaceRememberScroll();
-  resourceSplitTaskId = task.id;
-  resourceWorkbench.canvas = true;
-  if (state.taskPane === "notes") state.taskPane = "flow";
-  if (innerWidth <= 1400 && !state.taskListCollapsed) {
-    resourceListCollapsedAutomatically = true;
-    shellSetTaskListCollapsed(true, { persist: false });
+  if (resourceQuickKey === key) {
+    const heading = document.querySelector("[data-resource-quick-title]");
+    if (heading) heading.textContent = title;
   }
-  const first = resourceTaskItems(task)[0];
-  if (first) openResourceWorkbench(first.key);
-  else openResourceWorkbench(startResourceKey);
 }
 
-window.addEventListener("resize", () => {
-  const narrow = innerWidth <= 1400;
-  if (narrow && !resourceWasNarrow && resourceSplitTaskId === state.activeTaskId && !state.knowledgeOpen && !state.taskListCollapsed) {
+function focusNewResourceNote(noteId) {
+  const focus = (attempts = 0) => {
+    if (resourceVisibleKey() !== resourceNoteKey(noteId)) return;
+    const entry = knowledgeCurrentEntry(noteId);
+    if (entry?.root?.isConnected) entry.view.focus();
+    else if (attempts < 60) requestAnimationFrame(() => focus(attempts + 1));
+  };
+  requestAnimationFrame(() => focus());
+}
+
+function setResourceQuickPosition(taskId, key) {
+  const previous = resourceQuickKey;
+  resourceSplitTaskId = key ? taskId : "";
+  resourceQuickKey = key;
+  if (previous && !resourceKeepsView(previous)) releaseWorkbenchView(previous);
+}
+
+function openResourceQuick(key, { focus = false } = {}) {
+  const task = shellActiveTask();
+  const item = !state.knowledgeOpen && task && resourceTaskItems(task).find(item => item.key === key);
+  if (!item) return;
+  workspaceRememberScroll();
+  const opening = resourceSplitTaskId !== task.id;
+  setResourceQuickPosition(task.id, key);
+  rememberWorkbenchRecent(key);
+  if (opening && resourceQuickBreakpoint.matches && !state.taskListCollapsed) {
     resourceListCollapsedAutomatically = true;
     shellSetTaskListCollapsed(true, { persist: false });
   }
-  resourceWasNarrow = narrow;
-  scheduleWorkbenchView();
+  shellCloseOverlay({ restoreFocus: false });
+  render();
+  if (focus) document.querySelector(".resource-quick-title:not(:disabled)")?.focus({ preventScroll: true });
+  if (item.note?.knowledgeNote.filePath) {
+    knowledgePresentedConflicts.delete(item.note);
+    void knowledgeInspectFileChange(item.note);
+  }
+  void loadWorkbenchResource(key);
+}
+
+function closeResourceQuick() {
+  const key = resourceQuickKey;
+  workspaceRememberScroll();
+  setResourceQuickPosition("", "");
+  if (resourceListCollapsedAutomatically) shellSetTaskListCollapsed(false, { persist: false });
+  resourceListCollapsedAutomatically = false;
+  render();
+  document.querySelector(`[data-resource-action="quick-open"][data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+}
+
+function syncResourceTaskScope(task) {
+  if (!resourceSplitTaskId || state.knowledgeOpen || shellIsWide() || resourceQuickItem(task)) return;
+  setResourceQuickPosition("", "");
+  if (resourceListCollapsedAutomatically) shellSetTaskListCollapsed(false, { persist: false });
+  resourceListCollapsedAutomatically = false;
+}
+
+resourceQuickBreakpoint.addEventListener("change", ({ matches }) => {
+  if (state.knowledgeOpen || shellIsWide() || !resourceQuickItem(shellActiveTask())) return;
+  if (matches && !state.taskListCollapsed) {
+    resourceListCollapsedAutomatically = true;
+    shellSetTaskListCollapsed(true, { persist: false });
+  } else if (!matches && resourceListCollapsedAutomatically) {
+    resourceListCollapsedAutomatically = false;
+    shellSetTaskListCollapsed(false, { persist: false });
+  }
 });
+window.addEventListener("resize", scheduleWorkbenchView);
+
+function bindResourceQuickDivider() {
+  const divider = document.querySelector(".task-quick-divider");
+  if (!divider || !bindRenderElement(divider, "task-quick-divider")) return;
+  const split = divider.parentElement;
+  const apply = value => {
+    const width = split.clientWidth;
+    const minimum = Math.max(36, 220 / width * 100);
+    const maximum = Math.min(72, (width - 267) / width * 100);
+    const next = Math.round(Math.max(minimum, Math.min(maximum, value)));
+    resourceQuickRatio = Math.min(72, next);
+    split.style.setProperty("--resource-quick-left", resourceQuickRatio + "%");
+    divider.setAttribute("aria-valuenow", resourceQuickRatio);
+    scheduleWorkbenchView();
+  };
+  divider.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    divider.setPointerCapture(event.pointerId);
+  });
+  divider.addEventListener("pointermove", event => {
+    if (!divider.hasPointerCapture(event.pointerId)) return;
+    const box = split.getBoundingClientRect();
+    if (box.width) apply((event.clientX - box.left) / box.width * 100);
+  });
+  divider.addEventListener("dblclick", () => apply(56));
+  divider.addEventListener("keydown", event => {
+    const value = { ArrowLeft: resourceQuickRatio - 4, ArrowRight: resourceQuickRatio + 4, Home: 36, End: 72 }[event.key];
+    if (event.isComposing || value === undefined) return;
+    event.preventDefault();
+    apply(value);
+  });
+}
+
+function resourceTaskAddResults(task, query = "") {
+  const term = query.trim().toLocaleLowerCase();
+  const linked = new Set(resourceTaskItems(task).map(item => item.key));
+  const matches = resourceCatalog().filter(item => !term || [item.title, item.url].some(value => value?.toLocaleLowerCase().includes(term)));
+  return matches.slice(0, 24).map(item => {
+    const associated = linked.has(item.key);
+    const label = associated ? "已关联" : { note: "笔记", local: "本机", pdf: "PDF", web: "网页" }[resourceKind(item)];
+    return `<button type="button" data-resource-action="task-attach" data-task-id="${escAttr(task.id)}" data-key="${escAttr(item.key)}"
+      data-resource-kind="${resourceKind(item)}" ${associated ? 'class="is-linked"' : ""}>
+      ${resourceKindIcon(item)}<span>${esc(item.title)}</span><small>${label}</small></button>`;
+  }).join("") || "<p>无匹配已有资料</p>";
+}
+
+function showResourceTaskAdd(task, button) {
+  if (!task) return;
+  const taskId = escAttr(task.id);
+  const popup = shellMountSurface(`<div class="surface-popover resource-add-popover" role="dialog" aria-label="添加关联资料" data-task-id="${taskId}" data-light-dismiss>
+    <header><strong>添加关联资料</strong><button class="icon-button" type="button" data-action="close-dialog" aria-label="关闭">${shellIcon("close")}</button></header>
+    <form data-resource-add="note">
+      <label for="resource-add-note">${shellIcon("note")}新建关联笔记</label>
+      <div class="resource-add-line"><div class="resource-add-field"><input autofocus type="text" id="resource-add-note" maxlength="160" placeholder="输入标题，或留空直接新建…" autocomplete="off"></div>
+        <button type="submit" class="button primary">新建</button></div>
+    </form>
+    <section>
+      <label for="resource-add-filter">${shellIcon("search")}关联已有笔记 / 资料</label>
+      <div class="resource-add-field">${shellIcon("search")}<input type="search" id="resource-add-filter" placeholder="筛选已有笔记、文件或网页…" autocomplete="off"></div>
+      <div class="resource-add-results">${resourceTaskAddResults(task)}</div>
+    </section>
+    <section>
+      <span class="resource-add-label">${shellIcon("folder")}打开本地文件并关联</span>
+      <button type="button" class="button resource-add-local" data-resource-action="task-file" data-task-id="${taskId}">
+        ${shellIcon("file")}选择 .md / .pdf / .ts / .log…<small>仅本机只读</small></button>
+    </section>
+    <form data-resource-add="web">
+      <label for="resource-add-web">${shellIcon("globe")}添加参考网页链接</label>
+      <div class="resource-add-line"><div class="resource-add-field"><input type="text" id="resource-add-web" placeholder="粘贴 https:// 网址回车挂载…" autocomplete="off" spellcheck="false"></div>
+        <button type="submit" class="button">添加</button></div>
+    </form>
+    <p class="resource-add-error" role="alert" data-kn-membership-status hidden></p>
+  </div>`, button, 328, { flipAbove: true });
+  const filter = popup?.querySelector("#resource-add-filter");
+  const paint = () => { popup.querySelector(".resource-add-results").innerHTML = resourceTaskAddResults(task, filter.value); };
+  filter?.addEventListener("input", event => { if (!event.isComposing) paint(); });
+  filter?.addEventListener("compositionend", paint);
+}
+
+function showResourceQuickSwitch(task, button) {
+  const rows = resourceTaskItems(task).map(item => `<button type="button" role="menuitemradio"
+    aria-checked="${item.key === resourceQuickKey}" data-resource-action="quick-open" data-key="${escAttr(item.key)}" data-resource-kind="${resourceKind(item)}">
+    ${resourceKindIcon(item)}<span>${esc(item.title)}</span></button>`).join("");
+  shellMountSurface(`<div class="surface-popover wb-menu resource-menu" role="menu" aria-label="切换任务资料"><div class="wb-menu-list">${rows}</div></div>`, button, 238);
+}
+
+function setLocalResourceMembership(key, taskId, joined) {
+  const previous = resourceWorkbench.links[key];
+  const next = (previous || []).filter(id => id !== taskId);
+  if (joined) next.push(taskId);
+  if (next.length) resourceWorkbench.links[key] = next;
+  else delete resourceWorkbench.links[key];
+  if (saveResourceWorkbench()) return true;
+  if (previous) resourceWorkbench.links[key] = previous;
+  else delete resourceWorkbench.links[key];
+  shellToast("资料关联未能写入本机，请重试。");
+  return false;
+}
+
+async function setTaskResourceMembership(key, task, joined, button) {
+  if (!task || !resourceDescriptor(key) || dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) return false;
+  const note = resourceNote(key);
+  if (note) {
+    const already = resourceLinkedTasks(key).includes(task);
+    if (already === joined) return true;
+    try {
+      return Boolean((await knowledgeSetMembership(task.id, note.id, joined, button))?.success);
+    } finally {
+      if (button?.isConnected) button.disabled = false;
+    }
+  }
+  return setLocalResourceMembership(key, task.id, joined);
+}
+
+async function unlinkTaskResource(key, task, button) {
+  if (!task) return;
+  const keys = resourceTaskItems(task).map(item => item.key);
+  if (!await setTaskResourceMembership(key, task, false, button)) return;
+  if (shellActiveTask()?.id !== task.id) { render(); return; }
+  const remaining = resourceTaskItems(task);
+  if (key === resourceQuickKey) {
+    const next = remaining[Math.max(0, keys.indexOf(key) - 1)] || remaining.at(-1);
+    if (next) openResourceQuick(next.key);
+    else closeResourceQuick();
+  } else render();
+  const target = remaining.find(item => item.key === resourceQuickKey) || remaining[0];
+  document.querySelector(target ? `[data-resource-action="quick-open"][data-key="${CSS.escape(target.key)}"]`
+    : '[data-resource-action="task-add"]')?.focus({ preventScroll: true });
+}
 
 function showResourceTaskPicker(key, button) {
   const current = resourceLinkedTasks(key);
@@ -705,17 +1018,10 @@ function showResourceTaskPicker(key, button) {
 }
 
 async function toggleResourceMembership(key, taskId, button) {
-  const note = resourceNote(key);
-  const task = state.tasks.find(task => task.id === taskId);
+  const task = state.tasks.find(item => item.id === taskId);
   if (!task) return;
   const joined = resourceLinkedTasks(key).includes(task);
-  if (note) {
-    if (!(await knowledgeSetMembership(taskId, note.id, !joined, button))?.success) return;
-  } else {
-    const ids = resourceWorkbench.links[key] || [];
-    resourceWorkbench.links[key] = joined ? ids.filter(id => id !== taskId) : [...ids, taskId];
-    saveResourceWorkbench();
-  }
+  if (!await setTaskResourceMembership(key, task, !joined, button)) return;
   shellCloseOverlay({ restoreFocus: false });
   render();
 }
@@ -737,10 +1043,13 @@ function resourceReturnToTask(taskId, nodeId) {
 
 function showResourceNoteMenu(button, key) {
   const item = (action, label) => `<button type="button" role="menuitem" data-resource-action="${action}" data-key="${escAttr(key)}"><span>${label}</span></button>`;
+  const note = resourceNote(key);
   const groups = [
-    [item("create", "新建笔记"), item("file", "打开本地文件…"), item("new-tab", "最近打开…")],
-    [item("source", "切换源码"), item("outline", "大纲"), item("companion", resourceWorkbench.companion === key ? "取消对照笔记" : "设为对照笔记"), item("link-task", "关联任务")],
-    [item("copy-note", "复制 Markdown"), item("export-note", "导出笔记…"), item("close-tab", "关闭页签")],
+    [item("create", "新建笔记"), item("file", "打开本地文件…"), item("index-open-address", "打开网页…"), item("open-recent", "最近打开…")],
+    ...(note ? [[item("find", "查找当前笔记"), item("link-task", "关联任务"),
+      item("companion", "设为对照笔记"), item("copy-note", "复制 Markdown"),
+      item("export-note", "导出笔记…")]] : []),
+    ...(key !== startResourceKey || resourceWorkbench.tabs.includes(key) ? [[item("close-tab", "关闭页签")]] : []),
   ];
   shellMountSurface(`<div class="surface-popover wb-menu resource-menu" role="menu" aria-label="更多笔记操作"><div class="wb-menu-list">
     ${groups.map(group => group.join("")).join('<div class="menu-divider"></div>')}</div></div>`, button, 220, { alignRight: true });
@@ -780,7 +1089,7 @@ function updateWorkbenchView(obscured = resourceWorkbenchViewObscured()) {
 }
 
 function resourceWorkbenchViewObscured() {
-  return Boolean(document.querySelector("#overlay > *, #context-menu-root > *, .task-menu, .feedback-panel, #notion-popover:popover-open"));
+  return Boolean(document.querySelector("#overlay > *, #context-menu-root > *, [data-task-menu], .feedback-panel, #notion-popover:popover-open"));
 }
 
 function keepResourceTabVisible(tabs, tab) {
@@ -792,10 +1101,33 @@ function keepResourceTabVisible(tabs, tab) {
   }
 }
 
+function reuseResourceTabs(strip) {
+  const next = new Map();
+  for (const tab of [...strip.children]) {
+    const key = tab.dataset.resourceDrag;
+    const previous = resourceTabElements.get(key);
+    if (previous && previous !== tab) {
+      const button = previous.firstElementChild;
+      const replacement = tab.firstElementChild;
+      button.setAttribute("aria-selected", replacement.getAttribute("aria-selected"));
+      button.tabIndex = replacement.tabIndex;
+      if (previous.outerHTML === tab.outerHTML) {
+        // Preserve the tab's pointer target between the two clicks of a rename.
+        tab.replaceWith(previous);
+        next.set(key, previous);
+        continue;
+      }
+    }
+    next.set(key, tab);
+  }
+  resourceTabElements = next;
+}
+
 function bindResourceWorkbench() {
   const element = document.querySelector("[data-resource-workbench]");
   resourceResizeObserver?.disconnect();
   if (!element) {
+    resourceTabElements.clear();
     if (resourceViewPayload) {
       resourceViewPayload = "";
       void resourceBridge?.show({}).catch(() => {});
@@ -803,8 +1135,11 @@ function bindResourceWorkbench() {
     return;
   }
   const tabs = element.querySelector(".resource-tabstrip");
-  keepResourceTabVisible(tabs, tabs.querySelector("[aria-selected='true']"));
-  if (!tabs.dataset.resourceScrollBound) {
+  if (tabs) {
+    reuseResourceTabs(tabs);
+    keepResourceTabVisible(tabs, tabs.querySelector("[aria-selected='true']"));
+  } else resourceTabElements.clear();
+  if (tabs && !tabs.dataset.resourceScrollBound) {
     tabs.dataset.resourceScrollBound = "true";
     tabs.addEventListener("wheel", event => {
       if (event.ctrlKey || event.deltaX || !event.deltaY || tabs.scrollWidth <= tabs.clientWidth) return;
@@ -814,11 +1149,13 @@ function bindResourceWorkbench() {
     }, { passive: false });
     tabs.addEventListener("focusin", event => keepResourceTabVisible(tabs, event.target));
   }
+  bindResourceQuickDivider();
   bindWorkbenchFiles();
   paintWorkbenchResults();
   void refreshWorkbenchIndex();
-  const key = resourceWorkbench.active;
-  if (key && !resourceViews.has(key)) void loadWorkbenchResource(key);
+  for (const key of [resourceVisibleKey(), state.knowledgeOpen && resourceWorkbench.companion]) {
+    if (key && !resourceViews.has(key)) void loadWorkbenchResource(key);
+  }
   if (typeof ResizeObserver === "function") {
     resourceResizeObserver = new ResizeObserver(scheduleWorkbenchView);
     resourceResizeObserver.observe(element);
@@ -828,23 +1165,17 @@ function bindResourceWorkbench() {
 }
 
 async function resourceClick(command, button) {
-  const { key = resourceWorkbench.active, taskId } = button.dataset;
+  const { key = resourceVisibleKey(), taskId } = button.dataset;
   const note = resourceNote(key);
   switch (command) {
     case "enter": enterResourceWorkbench(); render(); break;
     case "open": openResourceWorkbench(key); break;
-    case "new-tab":
-      if (state.knowledgeOpen) resourceWorkbench.companion = "";
+    case "new-tab": createWorkbenchNote(""); break;
+    case "open-recent":
+      resourceWorkbench.companion = "";
       resourceWorkOmni = "";
       resourceAddressMode = false;
       openResourceWorkbench(startResourceKey, { focus: true });
-      break;
-    case "index-open":
-      shellMountSurface(`<div class="surface-popover wb-menu resource-menu" role="menu" aria-label="打开资料"><div class="wb-menu-list">
-        <button type="button" role="menuitem" data-resource-action="file">${shellIcon("folder")}打开本地文件…</button>
-        <button type="button" role="menuitem" data-resource-action="index-open-address">${shellIcon("link")}打开网页…</button>
-        <button type="button" role="menuitem" data-resource-action="new-tab">${shellIcon("search")}浏览最近打开</button>
-      </div></div>`, button, 180);
       break;
     case "index-open-address":
       resourceWorkOmni = "";
@@ -852,10 +1183,7 @@ async function resourceClick(command, button) {
       openResourceWorkbench(startResourceKey, { focus: true });
       break;
     case "close-tab": shellCloseOverlay({ restoreFocus: false }); await closeWorkbenchTab(key); break;
-    case "create":
-      createWorkbenchNote(document.querySelector("[data-resource-omni]")?.value,
-        { owner: !state.knowledgeOpen && resourceSplitTaskId ? shellActiveTask() : null });
-      break;
+    case "create": createWorkbenchNote(document.querySelector("[data-resource-omni]")?.value); break;
     case "file": shellCloseOverlay({ restoreFocus: false }); await chooseWorkbenchFile(); break;
     case "url-focus": {
       resourceAddressMode = true;
@@ -865,31 +1193,55 @@ async function resourceClick(command, button) {
       break;
     }
     case "index":
-      if (resourceIndexBreakpoint.matches) resourceNarrowIndexOpen = !resourceNarrowIndexOpen;
-      else { resourceWorkbench.index = !resourceIndexVisible(); saveResourceWorkbench(); }
+      resourceWorkbench.index = !resourceIndexVisible();
+      saveResourceWorkbench();
       render();
       document.querySelector('[data-resource-action="index"]')?.focus({ preventScroll: true });
       break;
-    case "create-index-note": createWorkbenchNote(""); break;
-    case "task-index":
-      shellMountSurface(`<div class="surface-popover resource-menu" role="dialog" aria-label="关联资料">${renderWorkbenchIndex(resourceTaskItems(shellActiveTask()))}</div>`, button, 260);
+    case "index-task-filter": showResourceIndexTaskFilter(button); break;
+    case "filter-task":
+      resourceIndexTask = taskId;
+      shellCloseOverlay({ restoreFocus: false });
+      render();
+      document.querySelector('[data-resource-action="index-task-filter"]')?.focus({ preventScroll: true });
       break;
-    case "canvas": resourceWorkbench.canvas = !resourceWorkbench.canvas; saveResourceWorkbench(); render(); break;
+    case "create-index-note": createWorkbenchNote(""); break;
+    case "task-add": showResourceTaskAdd(state.tasks.find(task => task.id === taskId), button); break;
+    case "task-file": {
+      if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) break;
+      button.disabled = true;
+      try { await chooseWorkbenchFile(taskId); }
+      finally { if (button.isConnected) button.disabled = false; }
+      break;
+    }
+    case "task-attach": {
+      const task = state.tasks.find(task => task.id === taskId);
+      if (await setTaskResourceMembership(key, task, true, button) && !state.knowledgeOpen && shellActiveTask()?.id === taskId) {
+        openResourceQuick(key);
+      }
+      break;
+    }
+    case "task-unlink": await unlinkTaskResource(key, shellActiveTask(), button); break;
+    case "quick-open": openResourceQuick(key, { focus: button.getAttribute("role") === "menuitemradio" }); break;
+    case "quick-switch": showResourceQuickSwitch(shellActiveTask(), button); break;
+    case "quick-close": closeResourceQuick(); break;
+    case "expand": openResourceWorkbench(key); break;
+    case "split": {
+      const candidate = [...resourceWorkbench.tabs, ...resourceCatalog().map(item => item.key)]
+        .find(other => other !== key && other !== startResourceKey && resourceDescriptor(other));
+      if (!candidate) { shellToast("再打开或新建一份资料即可分屏对照。"); break; }
+      if (!resourceWorkbench.tabs.includes(candidate)) resourceWorkbench.tabs.push(candidate);
+      resourceWorkbench.companion = candidate;
+      saveResourceWorkbench();
+      render();
+      document.querySelector('[data-resource-action="exit-dual"]')?.focus({ preventScroll: true });
+      break;
+    }
     case "exit-dual":
       resourceWorkbench.companion = "";
       saveResourceWorkbench();
       render();
       document.querySelector("[data-resource-tab][aria-selected='true']")?.focus({ preventScroll: true });
-      break;
-    case "task-panel": resourceTaskPanel(); break;
-    case "expand": enterResourceWorkbench(); render(); break;
-    case "return":
-      if (resourceWorkbenchAnchor) {
-        workspaceRememberScroll();
-        workspaceApplyPosition(resourceWorkbenchAnchor);
-        render();
-        workspaceRestoreTarget(resourceWorkbenchAnchor);
-      }
       break;
     case "linked-task": resourceReturnToTask(taskId); break;
     case "origin": {
@@ -913,19 +1265,17 @@ async function resourceClick(command, button) {
         shellCloseOverlay({ restoreFocus: false });
         if (knowledgePanels.has(note.id)) knowledgePanels.delete(note.id); else knowledgePanels.add(note.id);
         knowledgeRefreshPanels(note);
+        button.setAttribute("aria-pressed", String(knowledgePanels.has(note.id)));
       }
+      break;
+    case "find":
+      shellCloseOverlay({ restoreFocus: false });
+      if (note) knowledgeCurrentEntry(note.id)?.openSearch();
       break;
     case "companion":
       if (note) {
-        if (resourceWorkbench.companion === key) {
-          resourceWorkbench.companion = "";
-          saveResourceWorkbench();
-          shellCloseOverlay({ restoreFocus: false });
-          render();
-        } else {
-          resourceWorkbench.companion = key;
-          openResourceWorkbench(startResourceKey, { independent: true, focus: true });
-        }
+        resourceWorkbench.companion = key;
+        openResourceWorkbench(startResourceKey, { focus: true });
       }
       break;
     case "copy-note":
@@ -1018,7 +1368,7 @@ document.addEventListener("click", event => {
   const button = event.target.closest?.("[data-resource-action], [data-resource-tab]");
   if (!button) return;
   if (button.dataset.resourceTab) {
-    openResourceWorkbench(button.dataset.resourceTab);
+    if (button.dataset.resourceTab !== resourceWorkbench.active) openResourceWorkbench(button.dataset.resourceTab);
     document.querySelector("[data-resource-tab][aria-selected='true']")?.focus({ preventScroll: true });
   } else void resourceClick(button.dataset.resourceAction, button).catch(error => shellToast(error.message));
 });
@@ -1087,7 +1437,27 @@ document.addEventListener("submit", event => {
     const [match] = resourceWorkbenchMatches(raw);
     resourceWorkOmni = "";
     if (raw && match) openResourceWorkbench(match.key);
-    else createWorkbenchNote(raw, { owner: !state.knowledgeOpen && resourceSplitTaskId ? shellActiveTask() : null });
+    else createWorkbenchNote(raw);
+  }
+  if (form.matches("[data-resource-add]")) {
+    event.preventDefault();
+    const task = shellActiveTask();
+    const popup = form.closest(".resource-add-popover");
+    if (!task || task.id !== popup.dataset.taskId || state.knowledgeOpen) return;
+    const input = form.querySelector("input");
+    if (form.dataset.resourceAdd === "note") createWorkbenchNote(input.value, { owner: task });
+    else if (!dataProtectionMessage && !dataTransferInProgress && !taskShareCommitBusy) {
+      const url = resourceWebAddress(input.value);
+      const error = popup.querySelector("[role='alert']");
+      if (url) {
+        const key = resourceRegisterWeb(url);
+        if (setLocalResourceMembership(key, task.id, true)) openResourceQuick(key);
+      } else {
+        error.textContent = "请输入有效的 HTTP 或 HTTPS 网址。";
+        error.hidden = false;
+        input.focus();
+      }
+    }
   }
   if (form.matches("[data-resource-address]")) {
     event.preventDefault();
@@ -1129,7 +1499,7 @@ resourceBridge?.onLocalDrop?.(results => {
 resourceBridge?.onLocalChange?.(change => {
   const key = change.noteId;
   const item = resourceViews.get(key);
-  if (!item || !resourceWorkbench.tabs.includes(key)) return;
+  if (!item || !resourceKeepsView(key)) return;
   const draft = resourceDrafts.get(key);
   if (draft?.busy || change.type === "baseline") return;
   if (draft && draft.content !== item.content) {
@@ -1155,7 +1525,7 @@ resourceBridge?.onChange?.(change => {
     if (url && resourceWebAddress(url)) web.url = url;
     saveResourceWorkbench();
   }
-  if (resourceWorkbenchVisible() && [resourceWorkbench.active, resourceWorkbench.companion].includes(key)) {
+  if (resourceIsDisplayed(key)) {
     const form = document.querySelector(`[data-resource-address="${CSS.escape(key)}"]`);
     const field = form?.querySelector("input");
     if (field && field !== document.activeElement && item.url) field.value = item.url;
@@ -1165,6 +1535,7 @@ resourceBridge?.onChange?.(change => {
     }
     const tab = document.querySelector(`[data-resource-tab="${CSS.escape(key)}"] span`);
     if (tab && item.title) tab.textContent = item.title;
+    paintResourceTitle(key, item.title);
     const viewport = document.querySelector(`[data-resource-view="${CSS.escape(key)}"]`);
     if (viewport) {
       const markup = renderResourceNativeStatus(resourceDescriptor(key));
@@ -1190,11 +1561,6 @@ document.addEventListener("beforetoggle", event => {
     else scheduleWorkbenchView();
   } else knowledgeScheduleResourceView();
 }, true);
-
-resourceIndexBreakpoint.addEventListener("change", () => {
-  resourceNarrowIndexOpen = false;
-  if (state.knowledgeOpen) render();
-});
 
 function resourceLocateNoteMatch(noteId, query) {
   let attempts = 0;

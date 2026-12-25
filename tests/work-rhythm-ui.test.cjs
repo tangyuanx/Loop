@@ -12,9 +12,9 @@ const css = fs.readFileSync(path.join(root, "app/renderer/src/work.css"), "utf8"
 const model = fs.readFileSync(path.join(root, "app/renderer/src/work-navigation-model.js"), "utf8");
 const html = fs.readFileSync(path.join(root, "app/renderer/index.html"), "utf8");
 
-test("top navigation is the phase-15 pill mounted in the topbar actions", () => {
+test("work navigation remains reachable from the topbar context", () => {
   assert.match(js, /work15-pill/);
-  assert.match(js, /\.topbar \.shell-actions/);
+  assert.match(js, /\.topbar \.breadcrumb/);
   assert.match(js, /aria-label="工作与成长详情"/);
   assert.doesNotMatch(js, /work-rhythm-rail/);
   assert.match(css, /\.work15-pill\{margin-left:auto;margin-right:16px/);

@@ -331,6 +331,9 @@ function rendererHarness(personalTaskTrack = undefined) {
     Event,
     FileReader: class {},
     HTMLTextAreaElement: class {},
+    MutationObserver: class { observe() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    requestAnimationFrame() {},
     InputEvent: globalThis.InputEvent || class {},
     localStorage: {
       getItem: (key) => storage.get(key) ?? null,
@@ -362,7 +365,8 @@ function rendererHarness(personalTaskTrack = undefined) {
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "workbench.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "feature-guides.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "desktop.js"), "utf8"),
-  ]).then(([documentSource, recoverySource, navigationSource, workspaceSessionSource, clockSource, shellSource, workspaceSource, paletteSource, actionsSource, bulkSource, knowledgeSource, pagesSource, settingsSource, source, workbenchSource, guideSource, desktopSource]) => {
+    fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "resource-workbench.js"), "utf8"),
+  ]).then(([documentSource, recoverySource, navigationSource, workspaceSessionSource, clockSource, shellSource, workspaceSource, paletteSource, actionsSource, bulkSource, knowledgeSource, pagesSource, settingsSource, source, workbenchSource, guideSource, desktopSource, resourceSource]) => {
       vm.runInContext(documentSource, context, {
         filename: "app/renderer/src/knowledge-document.js",
       });
@@ -413,6 +417,7 @@ function rendererHarness(personalTaskTrack = undefined) {
       vm.runInContext(source.replace(/\nbootstrap\(\);\s*$/, "\nworkspaceLoaded = true;\n"), context, {
         filename: "app/renderer/src/app.js",
       });
+      vm.runInContext(resourceSource, context, { filename: "app/renderer/src/resource-workbench.js" });
       return {
         evaluate(expression) {
           return vm.runInContext(expression, context);
@@ -493,7 +498,7 @@ test("task list visibility preserves editing state, scope and scroll without ren
   assert.equal(harness.evaluate(`layoutList.scrollTop`), 17, "changing scope does not restore the old scope's viewport");
 });
 
-test("topbar shows a read-only task path and editable title, without duplicate settings or completion", async () => {
+test("topbar keeps the task path and history while the task heading owns its operations", async () => {
   const harness = await rendererHarness();
   harness.evaluate(`
     state.taskGroups = [{ id: "header-group", title: "固件排查", order: 1 }];
@@ -506,9 +511,11 @@ test("topbar shows a read-only task path and editable title, without duplicate s
   assert.doesNotMatch(topbar, /shell-route-name/);
   assert.match(topbar, /data-action="edit-task-title"/);
   assert.doesNotMatch(topbar, /data-action="toggle-task-group-select"/);
-  assert.match(topbar, /data-action="share-task" data-task-id="header-task"/);
-  assert.match(topbar, /data-action="open-task-menu"[^>]*><svg[^>]*><use href="[^"]+#more-horizontal"/);
-  assert.doesNotMatch(topbar, /data-action="(?:toggle-task-done|toggle-settings)"/);
+  assert.doesNotMatch(topbar, /data-action="(?:share-task|open-task-menu|toggle-theme|toggle-task-done|toggle-settings)"|preview-date|resource-capsule/);
+  assert.match(topbar, /class="breadcrumb"[\s\S]*data-action="workspace-back"[\s\S]*data-action="workspace-forward"/);
+  const heading = harness.evaluate("renderShellWorkspaceHead(shellActiveTask(), [])");
+  assert.match(heading, /data-action="open-task-menu"[^>]*><svg[^>]*><use href="[^"]+#more-horizontal"/);
+  assert.match(harness.evaluate("renderShellTaskMenu(shellActiveTask())"), /data-action="share-task" data-task-id="header-task"/);
   const navigation = harness.evaluate("renderShellNavigation()");
   assert.match(navigation, /class="brand">\s*<button[^>]*data-action="toggle-nav"/);
   assert.doesNotMatch(navigation, /data-action="toggle-task-list"/);
@@ -5797,7 +5804,8 @@ test("task context menu preserves the working task and record draft without rebu
   assert.match(result.markup, /取消手动加入今日/);
   assert.match(result.markup, /aria-checked="true"[^>]*data-tag="later"/);
   assert.match(result.markup, /aria-checked="false"[^>]*data-tag="blocked"/);
-  assert.equal((result.markup.match(/<button /g) || []).length, 6);
+  assert.equal((result.markup.match(/<button /g) || []).length, 7);
+  assert.match(result.markup, /data-action="share-task" data-task-id="other"/);
   assert.match(result.markup, /data-action="save-task-template" data-task-id="other"/);
   assert.match(result.markup, /data-action="delete-task"/);
 });

@@ -102,6 +102,23 @@ jobs:
         env:
           LOOP_UI_TEST_HIDDEN: '1'
         run: npm run test:ui:stage-e
+      - name: Verify hidden desktop layout and resource lifecycle
+        timeout-minutes: 8
+        shell: bash
+        env:
+          LOOP_UI_TEST_HIDDEN: '1'
+          LOOP_LAYOUT_EVIDENCE: ${{ runner.temp }}/resource-evidence/layout
+          LOOP_WORKBENCH_EVIDENCE: ${{ runner.temp }}/resource-evidence/workbench
+        run: |
+          npm run test:ui:desktop-resource-layout
+          npm run test:ui:resource-workbench
+      - name: Preserve hidden desktop resource evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-resources-${{ matrix.os }}
+          path: ${{ runner.temp }}/resource-evidence/
+          include-hidden-files: true
       - name: Verify memo improvements
         timeout-minutes: 8
         run: npm run test:ui:memo

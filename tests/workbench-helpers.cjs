@@ -68,6 +68,13 @@ async function openWorkbenchNote(page, id, { preserveDocumentFocus = false } = {
   }
   await page.waitForFunction(id => resourceWorkbench.active === 'note:' + id && knowledgeCurrentEntry(id)?.root.isConnected, id);
 }
+async function setTheme(page, theme) {
+  const wasInSettings = await page.locator('.set[data-current-settings]').count() > 0;
+  if (!wasInSettings) await page.locator('.nav-bottom [data-action="toggle-settings"]').click();
+  await page.locator('[data-action="set-settings-page"][data-page="appearance"]').click();
+  await page.locator(`[data-setting-button="theme"][data-value="${theme}"]`).click();
+  if (!wasInSettings) await page.locator('[data-action="workspace-back"]').click();
+}
 // These compatibility suites still exercise the old file-binding or directory
 // surfaces reached when restoring an existing task note session.
 async function openLegacyTaskNotes(page) {
@@ -85,4 +92,4 @@ async function openFlowOptions(page){
   await page.getByRole('button',{name:/^处理流视图/}).click();
   return page.getByRole('dialog',{name:'处理流视图'});
 }
-module.exports={minimizeTaskInfo,mode,more,context,format,panels,width,showNoteDirectory,closeNoteDirectory,selectNote,openWorkbenchNote,openLegacyTaskNotes,removeNoteFromTask,openFlowOptions};
+module.exports={setTheme,minimizeTaskInfo,mode,more,context,format,panels,width,showNoteDirectory,closeNoteDirectory,selectNote,openWorkbenchNote,openLegacyTaskNotes,removeNoteFromTask,openFlowOptions};

@@ -14,6 +14,7 @@ const BRIEF21_EXPANDED = new Map();   // taskId -> the user's flow preference
 let brief21OtherPane = null;
 const BRIEF21_SESSIONS = new Map();   // "taskId:field" -> the value the session started from
 let brief21Rendering = false;
+const brief21Cursors = new WeakMap();
 
 /** The one history entry a changed editing session leaves behind. */
 const BRIEF21_HISTORY_LIMIT = 60;
@@ -79,7 +80,7 @@ function brief21FoldedPreview(task) {
   return `<button class="brief-preview" type="button" data-brief-preview-field="${field}" title="展开任务简报">${field === "conclusion" ? "<b>结论</b>" : ""}${esc(line)}</button>`;
 }
 
-renderShellBrief = function brief21Brief(task, { dock = false } = {}) {
+renderShellBrief = function brief21Brief(task, { dock = false, emptyMaterials = false } = {}) {
   const fields = shellBriefFields(task);
   const rows = fields.map(({ field, label, placeholder, value }) => `
     <div class="brief-row" data-brief-field="${field}" data-brief-filled="${value.trim() ? "1" : "0"}">
@@ -100,7 +101,7 @@ ${esc(value)}</textarea></div>
       <button id="brief21-flow-toggle" class="brief21-toggle" type="button" data-brief21-toggle aria-expanded="${Boolean(open)}" aria-controls="${rowsId}">${shellIcon("down")}<span>任务简报</span></button>
       ${open || hasContent ? `<span class="brief21-meter" title="背景、进展、结论的填写情况">${filled}/3</span>` : ""}
       ${open ? "" : brief21FoldedPreview(task)}
-      ${renderTaskPropertyDock(task)}
+      ${renderTaskPropertyDock(task, emptyMaterials)}
     </div>
     <div class="brief-rows" id="${rowsId}" ${open ? "" : "hidden"}>${rows}</div>
   </section>`;
@@ -266,19 +267,42 @@ async function brief21Commit(input, finishFocus = false) {
   }
 }
 
+function brief21RememberCursor(input) {
+  const key = input.dataset.brief21Key;
+  const task = brief21TaskFor(key);
+  if (!task) return;
+  let fields = brief21Cursors.get(task);
+  if (!fields) brief21Cursors.set(task, fields = new Map());
+  fields.set(key, { value: input.value, start: input.selectionStart, end: input.selectionEnd,
+    direction: input.selectionDirection, top: input.scrollTop,
+    briefTop: input.closest(".brief-rows, .brief")?.scrollTop ?? 0 });
+}
+
+function brief21RestoreCursors() {
+  for (const input of document.querySelectorAll(".brief21-input")) {
+    const key = input.dataset.brief21Key;
+    const cursor = brief21Cursors.get(brief21TaskFor(key))?.get(key);
+    if (!cursor || input.value !== cursor.value) continue;
+    input.setSelectionRange(cursor.start, cursor.end, cursor.direction);
+    input.scrollTop = cursor.top;
+    const brief = input.closest(".brief-rows, .brief");
+    if (brief && cursor.briefTop) brief.scrollTop = cursor.briefTop;
+  }
+}
+
 const brief21PriorRender = render;
 render = function brief21Render() {
   if (brief21OtherPane && (brief21OtherPane.pane !== state.taskPane || brief21OtherPane.taskId !== state.activeTaskId)) brief21OtherPane = null;
   // A re-render must not disturb the caret while someone is typing.
   const active = document.activeElement;
   const editing = Boolean(active?.matches?.(".brief21-input"));
-  const cursor = editing
-    ? { key: active.dataset.brief21Key, start: active.selectionStart, end: active.selectionEnd,
-        direction: active.selectionDirection, top: active.scrollTop, briefTop: active.closest(".brief-rows, .brief")?.scrollTop ?? 0 }
-    : null;
-  if (editing) brief21Retain(active);
-  const continuing = cursor?.key.split(":")[0] === state.activeTaskId
-    && brief21Open(state.activeTaskId) && !state.settingsOpen && !state.calendarOpen && !state.reviewOpen ? cursor?.key : null;
+  const activeKey = editing ? active.dataset.brief21Key : "";
+  if (editing) {
+    brief21RememberCursor(active);
+    brief21Retain(active);
+  }
+  const continuing = activeKey.split(":")[0] === state.activeTaskId && brief21Open(state.activeTaskId)
+    && !state.settingsOpen && !state.calendarOpen && !state.reviewOpen;
   if (editing && !continuing && !desktopReminderGuardOpen() && !active.composingFlowText) {
     void brief21Commit(active);
   }
@@ -287,16 +311,11 @@ render = function brief21Render() {
   brief21SetupFlowBrief();
   brief21ResizeAll();
   if (typeof shellFitTaskInfoToFlow === "function") shellFitTaskInfoToFlow();
-  if (cursor) {
-    const el = document.querySelector(`[data-brief21-key="${CSS.escape(cursor.key)}"]`);
-    if (el && el.getClientRects().length && state.activeTaskId === cursor.key.split(":")[0]) {
-      el.focus({ preventScroll: true });
-      el.setSelectionRange(cursor.start, cursor.end, cursor.direction);
-      el.scrollTop = cursor.top;
-      const brief = el.closest(".brief-rows, .brief");
-      if (brief) brief.scrollTop = cursor.briefTop;
-    }
+  if (activeKey && state.activeTaskId === activeKey.split(":")[0]) {
+    const input = document.querySelector(`[data-brief21-key="${CSS.escape(activeKey)}"]`);
+    if (input?.getClientRects().length) input.focus({ preventScroll: true });
   }
+  brief21RestoreCursors();
 };
 
 window.addEventListener("focusin", (event) => {
@@ -320,6 +339,7 @@ window.addEventListener("focusout", (event) => {
   const el = event.target;
   if (!el.matches?.(".brief21-input")) return;
   if (brief21Rendering || el.composingFlowText || desktopReminderGuardOpen()) return;
+  brief21RememberCursor(el);
   const key = el.dataset.brief21Key;
   brief21Retain(el);
   if (BRIEF21_SESSIONS.has(key) && BRIEF21_SESSIONS.get(key) !== el.value) {

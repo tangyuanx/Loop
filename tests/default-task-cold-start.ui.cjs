@@ -1,3 +1,4 @@
+const wb = require('./workbench-helpers.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -132,7 +133,7 @@ async function main() {
     await assertEmptyTaskWorkspace(page);
     await assertExampleFocus(page);
     await capture(page, 'empty-light');
-    await page.locator('[data-action="toggle-theme"]').click();
+    await wb.setTheme(page, 'dark');
     await assertExampleFocus(page);
     await capture(page, 'empty-dark');
     await page.locator('.navigation [data-value="today"]').click();

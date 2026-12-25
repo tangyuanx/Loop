@@ -1,3 +1,4 @@
+const wb = require('./workbench-helpers.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -98,7 +99,6 @@ async function withinViewport(locator) {
   const search = palette.getByRole('combobox');
   const group = page.getByRole('button', { name: '分组：离屏验收分组', exact: true });
   const pane = key => page.locator(`[data-action="switch-task-pane"][data-pane="${key}"]`);
-  const toggleTheme = () => page.locator('[data-action="toggle-theme"]').click();
   let widget, surface;
   const secondaryErrors = [];
 
@@ -112,7 +112,7 @@ async function withinViewport(locator) {
     await pane('flow').click();
 
     for (const theme of ['light', 'dark']) {
-      if (theme === 'dark') await toggleTheme();
+      if (theme === 'dark') await wb.setTheme(page, 'dark');
       await resizeRepositoryWindow(app, page, theme === 'light' ? 1280 : 1024, theme === 'light' ? 820 : 680);
       await group.click();
       let empty = page.locator('.workspace-empty');
@@ -223,7 +223,9 @@ async function withinViewport(locator) {
     assert.equal(await page.evaluate(() => state.knowledgeDocuments.length), documentsBefore);
     assert.equal(await fs.readFile(notePath, 'utf8'), noteMarkdown);
 
-    await page.getByRole('button', { name: '返回任务 · 新建的空白任务' }).click();
+    const back = page.getByRole('button', { name: '后退', exact: true });
+    assert.equal(await back.getAttribute('title'), '返回任务：新建的空白任务');
+    await back.click();
     await workbench.waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => state.activeTaskId), emptyTaskId);
 
@@ -264,6 +266,7 @@ async function withinViewport(locator) {
     assert.equal(await quickReference.textContent(), process.platform === 'darwin' ? '⌘ + K' : 'Ctrl + K');
     assert.equal(await page.locator('.app kbd').count(), 6);
     await capture(run, 'minimal-manual-dark');
+    await page.getByRole('button', { name: '返回帮助与反馈' }).click();
 
     const findWindow = async suffix => app.windows().find(view => view.url().endsWith(suffix))
       || app.waitForEvent('window', { predicate: view => view.url().endsWith(suffix) });
@@ -292,7 +295,7 @@ async function withinViewport(locator) {
     await settings.waitFor();
     await cleanCopy(settings);
     await surface.keyboard.press('Escape');
-    await toggleTheme();
+    await wb.setTheme(page, 'light');
     await widget.waitForFunction(() => document.documentElement.dataset.theme === 'light');
     await widget.locator('#toast .toast').waitFor({ state: 'hidden' });
     await widget.locator('#widget-capture').blur();

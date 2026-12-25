@@ -103,7 +103,7 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
     await page.locator('.navigation [data-resource-action="enter"]').click();
     await editor.waitFor({ state: 'detached' });
     await assertNoShortcuts();
-    await page.locator('[data-resource-action="return"]').click();
+    await page.locator('[data-action="workspace-back"]').click();
     await assertNoShortcuts();
     await title('regression').press('n');
     await taskRow('edge').click();

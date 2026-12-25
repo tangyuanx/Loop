@@ -87,6 +87,16 @@ jobs:
           node tests/node-interactions.ui.cjs
           node tests/flow-completed-filter.ui.cjs
           npm run test:ui:task-closure
+      - name: Verify hidden desktop layout and resource lifecycle
+        timeout-minutes: 8
+        shell: bash
+        env:
+          LOOP_UI_TEST_HIDDEN: '1'
+          LOOP_LAYOUT_EVIDENCE: ${{ runner.temp }}/native-evidence/layout
+          LOOP_WORKBENCH_EVIDENCE: ${{ runner.temp }}/native-evidence/workbench
+        run: |
+          npm run test:ui:desktop-resource-layout
+          npm run test:ui:resource-workbench
       - name: Check the Windows title bar and workspace layout
         if: runner.os == 'Windows'
         env:
@@ -100,6 +110,7 @@ jobs:
           path: ${{ runner.temp }}/native-evidence
           if-no-files-found: warn
           retention-days: 7
+          include-hidden-files: true
           overwrite: true
 
   build:

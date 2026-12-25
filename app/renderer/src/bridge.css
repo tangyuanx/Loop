@@ -430,15 +430,6 @@ body .inspector.inspector-record-only .record-editor { background:transparent; }
   padding-right: 0;
 }
 
-/* Phase20 parity: the product keeps the task-list width as an inline custom
-   property on .app (the persisted, draggable preference), which would defeat the
-   Demo's responsive ladder. The Demo's own breakpoints win at the edges so the
-   three-column ratio is reproduced exactly; the stored width still applies
-   inside the default range. */
-@media (max-width: 1100px) {
-  .app { --shell-expanded-nav-width: 154px; --nav-width: var(--shell-expanded-nav-width) !important; --list-width: 239px !important; }
-}
-
 /* phase23: a programmatic focus restore must not paint a ring (bridge is the override layer). */
 /* Keyboard focus stays visible; a programmatic restore of focus must not paint a ring. */
 body[data-notebook23-enabled] .note23-filename.note23-focus-quiet:focus,
