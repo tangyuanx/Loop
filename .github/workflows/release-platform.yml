@@ -153,17 +153,23 @@ jobs:
           node tests/node-interactions.ui.cjs
           node tests/flow-completed-filter.ui.cjs
           npm run test:ui:task-closure
-      - name: Verify hidden desktop layout and resource lifecycle
+      - name: Verify hidden desktop layout
         timeout-minutes: 8
-        shell: bash
         env:
           LOOP_UI_TEST_HIDDEN: '1'
           LOOP_LAYOUT_EVIDENCE: ${{ runner.temp }}/native-evidence/layout
+        run: npm run test:ui:desktop-resource-layout
+      - name: Verify hidden resource workbench lifecycle
+        timeout-minutes: 10
+        env:
+          LOOP_UI_TEST_HIDDEN: '1'
           LOOP_WORKBENCH_EVIDENCE: ${{ runner.temp }}/native-evidence/workbench
-        run: |
-          npm run test:ui:desktop-resource-layout
-          npm run test:ui:resource-workbench
-          node tests/knowledge-navigation.ui.cjs
+        run: npm run test:ui:resource-workbench
+      - name: Verify hidden knowledge navigation
+        timeout-minutes: 5
+        env:
+          LOOP_UI_TEST_HIDDEN: '1'
+        run: node tests/knowledge-navigation.ui.cjs
       - name: Check the Windows title bar and workspace layout
         if: runner.os == 'Windows'
         env:

@@ -60,7 +60,8 @@ async function run() {
   try {
     // Real app and reader, with native chooser authorization seeded through the
     // same registry writer. The OS picker requires an isolated desktop runner.
-    h = await launchRepository({ tasks: [], knownEmpty: true }, "resource-workbench", "", [], { profile });
+    h = await launchRepository({ tasks: [], knownEmpty: true,
+      uiPreferences: { lastSeenAppVersion: require("../package.json").version } }, "resource-workbench", "", [], { profile });
     const { page, app } = h;
     const click = (action, scope = page) => scope.locator(`[data-resource-action="${action}"]`).first().click();
     const open = key => page.evaluate(key => openResourceWorkbench(key), key);
@@ -109,6 +110,7 @@ async function run() {
       await field.blur();
     };
     const shot = async label => {
+      console.log(`Resource workbench capture: ${label}`);
       await page.waitForFunction(() => document.fonts.ready.then(() => true));
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await captureHiddenPage(app, path.join(evidence, label + ".png"));
@@ -364,6 +366,7 @@ async function run() {
       await page.evaluate(() => flushSave());
       await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor();
       assert.match(await readStoredNote(wiki.second), /^(?:## )?失败但仍在本页$/);
+      console.log("Resource workbench passed queued writes, failed write and retry on disk.");
       await click("exit-dual");
     } finally {
       await app.evaluate(() => { reviewWriteState.mode = "normal"; reviewWriteState.release?.(); reviewWriteState.restore(); });
@@ -538,6 +541,7 @@ async function run() {
     await exitSplit.click();
     assert.equal(await canvas.locator(":scope > .resource-reader").count(), 1);
     for (const [theme, width, height] of [["light", 1280, 820], ["dark", 1280, 820], ["light", 1024, 720], ["dark", 1024, 720]]) {
+      console.log(`Resource workbench viewport start: ${theme} ${width}x${height}`);
       await layout(width, height);
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
       assert.equal(await page.locator(".resource-index").isVisible(), true);
@@ -617,9 +621,11 @@ async function run() {
       await page.waitForFunction(() => resourceDescriptor(resourceVisibleKey())?.status === "ready");
       await shot(`${theme}-${width}-task-split`);
       await click("expand");
+      console.log(`Resource workbench viewport passed: ${theme} ${width}x${height}`);
     }
     assert.deepEqual(h.errors, []);
     assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().every(win => !win.isVisible() && !win.isFocused())), true);
+    console.log("Resource workbench flushing and restarting the isolated workspace.");
     await page.evaluate(() => flushSave());
     await h.close();
     h = await launchRepository(null, "resource-workbench-restart", "", [], { profile });
