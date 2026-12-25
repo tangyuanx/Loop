@@ -3,7 +3,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
+const {setTimeout: delay} = require('node:timers/promises');
 const {parseUpdateMetadata} = require('./verify-update-artifacts.cjs');
+const {githubReleaseApi} = require('./github-release-api.cjs');
 
 function requiredNames(platform, version) {
   if (platform === 'macOS') return ['latest-mac.yml', ...['x64', 'arm64'].flatMap(arch => ['dmg', 'zip'].flatMap(ext => {
@@ -39,6 +41,7 @@ const platforms = ['macOS', 'Windows'];
 const stableTag = /^v(?:0|[1-9]\d{0,14})\.(?:0|[1-9]\d{0,14})\.(?:0|[1-9]\d{0,14})$/;
 const commitSha = /^[a-f0-9]{40}$/;
 const candidateBranch = /^codex\/release-validation\/.+$/;
+const numericId = /^[1-9]\d{0,14}$/;
 
 function verifyPayload(root, version, sha) {
   const directories = platforms.map(platform => path.join(root, 'release-payload-' + platform));
@@ -94,14 +97,18 @@ function validateManifests(manifests, version, sha, platforms = ['macOS', 'Windo
     const bytes = Buffer.from(manifest.metadata[feedName]), feedAsset = assets.get(feedName);
     if (bytes.length !== feedAsset.size || hashBytes(bytes, 'sha256') !== feedAsset.sha256 || hashBytes(bytes, 'sha512', 'base64') !== feedAsset.sha512) throw Error('Update feed content digest mismatch');
     const feed = parseUpdateMetadata(bytes.toString());
-    if (feed.version !== version || !feed.files.length) throw Error('Update feed version or files mismatch');
-    const targets = [...feed.files];
-    if (feed.path && !targets.some(t => t.url === feed.path)) targets.push({url: feed.path, sha512: feed.sha512});
-    for (const target of targets) {
+    const destinations = names.filter(name => /\.(?:dmg|zip|exe)$/.test(name));
+    const urls = new Set(feed.files.map(target => target.url));
+    if (feed.version !== version || feed.files.length !== destinations.length ||
+        destinations.some(name => !urls.has(name)) || !urls.has(feed.path)) {
+      throw Error('Update feed version or files mismatch');
+    }
+    const digest = value => /^[a-f0-9]{128}$/i.test(value || '') ? Buffer.from(value, 'hex').toString('base64') : value;
+    if (assets.get(feed.path).sha512 !== digest(feed.sha512)) throw Error('Update feed primary artifact digest mismatch');
+    for (const target of feed.files) {
       const asset = assets.get(target.url);
-      if (!asset || !names.includes(target.url)) throw Error('Update feed references missing or cross-platform artifact');
-      const digest = /^[a-f0-9]{128}$/i.test(target.sha512 || '') ? Buffer.from(target.sha512, 'hex').toString('base64') : target.sha512;
-      if (asset.sha512 !== digest || (target.size && Number(target.size) !== asset.size)) throw Error('Update feed artifact digest or size mismatch');
+      if (asset.sha512 !== digest(target.sha512) || !/^[1-9]\d*$/.test(target.size || '') ||
+          Number(target.size) !== asset.size) throw Error('Update feed artifact digest or size mismatch');
     }
   }
   if (assets.size !== expected.length || expected.some(name => !assets.has(name))) throw Error('Incomplete cross-platform release');
@@ -160,18 +167,88 @@ async function ensureReleaseTag(api, tag, sha) {
   const existing = await readReleaseTag(api, tag);
   if (existing === sha) return;
   if (existing) throw Error('Release tag points to a different commit; refusing to replace it');
-  await api('git/refs', 'POST', {ref: 'refs/tags/' + tag, sha});
+  try {
+    await api('git/refs', 'POST', {ref: 'refs/tags/' + tag, sha});
+  } catch (error) {
+    if (await readReleaseTag(api, tag) !== sha) throw error;
+  }
   await assertReleaseTag(api, tag, sha);
 }
 
-function checkCandidate({event, ref, sha, expectedSha, version, lock}) {
+function assertCandidateIdentity({ref, sha, version, lock}) {
   if (!stableTag.test('v' + version) || lock.version !== version || lock.packages?.['']?.version !== version) {
     throw Error('Expected matching stable package and lockfile versions');
   }
   if (!commitSha.test(sha) || !ref.startsWith('refs/heads/')) throw Error('Expected a branch and a fixed commit');
+}
+
+function checkCandidate({event, ref, sha, expectedSha, version, lock}) {
+  assertCandidateIdentity({ref, sha, version, lock});
   if (event === 'push' && candidateBranch.test(ref.slice('refs/heads/'.length))) return;
   if (event === 'workflow_dispatch' && expectedSha === sha) return;
   throw Error('Use a release-validation branch or dispatch with the exact selected branch SHA');
+}
+
+function isVersionedRelease(previous, version, hasNotes, hadNotes) {
+  if (!stableTag.test('v' + previous) || !stableTag.test('v' + version) || !hasNotes || hadNotes) return false;
+  const before = previous.split('.').map(Number);
+  const after = version.split('.').map(Number);
+  const changed = after.findIndex((value, index) => value !== before[index]);
+  return changed >= 0 && after[changed] > before[changed];
+}
+
+function selectRelease({event, ref, sha, expectedSha, version, lock, previousVersion, hasNotes, hadNotes}) {
+  if (ref !== 'refs/heads/main') throw Error('Desktop releases require trusted main');
+  if (event === 'push') {
+    if (!isVersionedRelease(previousVersion, version, hasNotes, hadNotes)) return false;
+    assertCandidateIdentity({ref, sha, version, lock});
+  } else {
+    checkCandidate({event, ref, sha, expectedSha, version, lock});
+  }
+  if (!hasNotes) throw Error('Missing release notes for v' + version);
+  return true;
+}
+
+function git(...args) {
+  return execFileSync('git', args, {encoding: 'utf8'}).trim();
+}
+
+function routeRelease(env, version, lock) {
+  const event = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+  const notes = 'docs/release-notes/v' + version + '.md';
+  const before = event.before;
+  const compare = env.GITHUB_EVENT_NAME === 'push' && commitSha.test(before || '') && !/^0+$/.test(before);
+  if (compare) git('merge-base', '--is-ancestor', before, env.GITHUB_SHA);
+  return selectRelease({
+    event: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF, sha: env.GITHUB_SHA, expectedSha: env.EXPECTED_SHA,
+    version, lock, previousVersion: compare ? JSON.parse(git('show', before + ':package.json')).version : null,
+    hasNotes: Boolean(git('ls-tree', env.GITHUB_SHA, '--', notes)),
+    hadNotes: compare && Boolean(git('ls-tree', before, '--', notes)),
+  });
+}
+
+function verifyExchange({MAC_PAYLOAD, WINDOWS_PAYLOAD, MAC_SENDER, WINDOWS_SENDER, MAC_RECEIVER, WINDOWS_RECEIVER}) {
+  const artifacts = [MAC_PAYLOAD, WINDOWS_PAYLOAD, MAC_SENDER, WINDOWS_SENDER];
+  if (artifacts.some(id => !numericId.test(id || '')) || new Set(artifacts).size !== artifacts.length ||
+      MAC_RECEIVER !== WINDOWS_SENDER || WINDOWS_RECEIVER !== MAC_SENDER) {
+    throw Error('Both platforms must import the exact peer artifact for the selected payloads. Re-run all jobs.');
+  }
+}
+
+async function waitForPeer(api, {name, runId, sha}, {attempts = 172, interval = 15000} = {}) {
+  for (let i = 0; i < attempts; i++) {
+    const {total_count: count, artifacts} = await api(`actions/runs/${runId}/artifacts?name=${encodeURIComponent(name)}`);
+    if (count === 1 && artifacts.length === 1) {
+      const [artifact] = artifacts;
+      if (artifact.name !== name || artifact.expired !== false || artifact.size_in_bytes <= 0 ||
+          !numericId.test(String(artifact.id)) || String(artifact.workflow_run?.id) !== runId ||
+          artifact.workflow_run?.head_sha !== sha) throw Error('Peer artifact does not belong to the expected candidate');
+      return String(artifact.id);
+    }
+    if (count !== 0 || artifacts.length) throw Error('Ambiguous peer artifact: ' + name);
+    if (i + 1 < attempts) await delay(interval);
+  }
+  throw Error('Peer artifact did not arrive: ' + name + '. Re-run all jobs if a platform gate failed.');
 }
 
 async function run(command) {
@@ -179,6 +256,26 @@ async function run(command) {
   const sha = process.env.GITHUB_SHA, version = require('../package.json').version;
   if (!/^[a-f0-9]{40}$/.test(sha || '') || execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim() !== sha) {
     throw Error('Checkout does not match the release commit');
+  }
+  if (command === 'route') {
+    const release = routeRelease(process.env, version, require('../package-lock.json'));
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `release=${release}\n`);
+    console.log(release ? `Checking candidate v${version} at ${sha}.` : 'No new version and release notes on this push.');
+    return;
+  }
+  if (command === 'verify-exchange') {
+    verifyExchange(process.env);
+    console.log('Both platform jobs imported the exact peer sample artifacts.');
+    return;
+  }
+  if (command === 'wait-peer') {
+    const {GITHUB_RUN_ID: runId, GITHUB_RUN_ATTEMPT: attempt, RELEASE_PLATFORM: platform} = process.env;
+    if (!numericId.test(runId) || !numericId.test(attempt) || !platforms.includes(platform)) throw Error('Invalid platform or run identity');
+    const name = 'task-share-sender-' + platforms.find(peer => peer !== platform) + '-' + attempt;
+    const {api} = githubReleaseApi(process.env.GITHUB_REPOSITORY, process.env.GH_TOKEN);
+    const artifactId = await waitForPeer(api, {name, runId, sha});
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `artifact_id=${artifactId}\n`);
+    return;
   }
   if (command === 'check-candidate') {
     checkCandidate({
@@ -207,7 +304,7 @@ async function run(command) {
 }
 
 module.exports = {
-  platforms, stableTag, commitSha, candidateBranch, checkCandidate,
+  platforms, stableTag, commitSha, candidateBranch, checkCandidate, selectRelease, verifyExchange, waitForPeer,
   requiredNames, createManifest, validateManifests, verifyPackagedCandidate, verifyPayload,
   validateRemoteRelease, findRelease, readReleaseTag, ensureReleaseTag, assertReleaseTag, shouldMakeLatest,
 };

@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
-const {requiredNames, createManifest, validateManifests, verifyPackagedCandidate, validateRemoteRelease, findRelease, checkCandidate, verifyPayload, ensureReleaseTag, shouldMakeLatest} = require('../tools/release-draft.cjs');
+const {requiredNames, createManifest, validateManifests, verifyPackagedCandidate, validateRemoteRelease, findRelease, checkCandidate, verifyPayload, ensureReleaseTag, shouldMakeLatest, selectRelease, verifyExchange, waitForPeer} = require('../tools/release-draft.cjs');
 const {auditDraft, deleteSelectedDraft, statusMarker} = require('../tools/audit-release-drafts.cjs');
 const {inspectCandidate, promoteRelease, gateNames} = require('../tools/promote-release.cjs');
 const {verifiedPublication, publishVerified} = require('../tools/resume-release-publication.cjs');
@@ -257,22 +257,31 @@ function promoteFixture(t) {
   }
   const assets = verifyPayload(f.directory, version, sha);
   const writes = [];
-  const state = {tagSha:null, release:null, failUpload:false, losePublishResponse:false, newer:false};
+  const state = {tagSha:null, release:null, failUpload:false, loseDraftResponse:false, loseTagResponse:false,
+    loseUploadResponse:false, losePublishResponse:false, newer:false};
   const missing = () => { throw Object.assign(Error('missing'), {status:404}); };
   const api = async (route, method='GET', body) => {
     if (method !== 'GET') writes.push({route, method, body});
     if (route === 'git/ref/tags/' + tag) return state.tagSha ? {object:{type:'commit', sha:state.tagSha}} : missing();
-    if (route === 'git/refs' && method === 'POST') { state.tagSha = body.sha; return {}; }
+    if (route === 'git/refs' && method === 'POST') {
+      assert.equal(state.release.assets.length, 12);
+      assert.equal(state.release.draft, true);
+      state.tagSha = body.sha;
+      if (state.loseTagResponse) throw Error('response lost after creating the tag');
+      return {};
+    }
     if (route.startsWith('releases?')) return [
       ...(state.release ? [structuredClone(state.release)] : []),
       ...(state.newer ? [{tag_name:'v1.0.0', draft:false, prerelease:false}] : []),
     ];
     if (route === 'releases' && method === 'POST') {
       state.release = {...body, id:1, author:{login:'github-actions[bot]'}, assets:[]};
+      if (state.loseDraftResponse) throw Error('response lost after staging the draft');
       return structuredClone(state.release);
     }
     if (route === 'releases/1' && method === 'PATCH') {
       assert.equal(state.release.assets.length, 12);
+      assert.equal(state.tagSha, sha);
       Object.assign(state.release, body);
       if (state.losePublishResponse) throw Error('response lost after publication');
     }
@@ -286,12 +295,14 @@ function promoteFixture(t) {
   const upload = async (id, asset) => {
     assert.equal(id, 1);
     writes.push({method:'upload', name:asset.name});
-    const remote = {name:asset.name, id:writes.length, size:asset.size, state:'uploaded', digest:'sha256:' + asset.sha256};
+    const remote = {name:asset.name, id:writes.length, size:asset.size, state:'uploaded',
+      digest:'sha256:' + asset.sha256, uploader:{login:'github-actions[bot]'}};
     if (state.failUpload && state.release.assets.length === 2) {
       state.release.assets.push({...remote, size:0, state:'starter', digest:null});
       throw Error('temporary upload failure');
     }
     state.release.assets.push(remote);
+    if (state.loseUploadResponse) throw Error('response lost after uploading an asset');
   };
   return {...f, assets, candidate, state, writes, client:{api,upload}};
 }
@@ -320,21 +331,43 @@ test('dry run and conflicts never create or replace a tag, draft or asset', asyn
   assert.deepEqual(f.writes, []);
 });
 
-test('retry reuses the tag, draft and uploaded bytes after an interrupted upload', async t => {
+test('retry reuses the draft and uploaded bytes after an interrupted upload', async t => {
   const f = promoteFixture(t);
   f.state.failUpload = true;
   await assert.rejects(promoteRelease(f.client, f.candidate, f.assets, 'notes', false), /temporary upload/);
   assert.equal(f.state.release.draft, true);
   assert.equal(f.state.release.assets.length, 3);
+  assert.equal(f.state.tagSha, null);
   f.state.failUpload = false;
-  f.state.losePublishResponse = true;
-  await assert.rejects(promoteRelease(f.client, f.candidate, f.assets, 'notes', false), /response lost/);
   const published = await promoteRelease(f.client, f.candidate, f.assets, 'notes', false);
   assert.equal(published.draft, false);
   assert.equal(f.writes.filter(write => write.method === 'POST').length, 2);
   assert.equal(f.writes.filter(write => write.method === 'DELETE').length, 1);
   assert.equal(f.writes.filter(write => write.method === 'PATCH').length, 1);
   assert.equal(f.writes.filter(write => write.method === 'upload').length, 13);
+});
+
+test('lost successful responses are recovered by observable remote state', async t => {
+  const f = promoteFixture(t);
+  for (const key of ['loseDraftResponse', 'loseTagResponse', 'loseUploadResponse', 'losePublishResponse']) f.state[key] = true;
+  assert.equal((await promoteRelease(f.client, f.candidate, f.assets, 'notes', false)).draft, false);
+  const writes = f.writes.length;
+  assert.equal((await promoteRelease(f.client, f.candidate, f.assets, 'notes', false)).draft, false);
+  assert.equal(f.writes.length, writes);
+  assert.equal(f.writes.filter(write => write.method === 'POST').length, 2);
+  assert.equal(f.writes.filter(write => write.method === 'upload').length, 12);
+  assert.equal(f.writes.filter(write => write.method === 'PATCH').length, 1);
+});
+
+test('a different run or an unowned placeholder cannot mutate the draft', async t => {
+  const f = promoteFixture(t);
+  f.state.failUpload = true;
+  await assert.rejects(promoteRelease(f.client, f.candidate, f.assets, 'notes', false), /temporary upload/);
+  const writes = f.writes.length;
+  await assert.rejects(promoteRelease(f.client, {...f.candidate, runId:'14'}, f.assets, 'notes', false), /Existing draft/);
+  f.state.release.assets[2].uploader.login = 'maintainer';
+  await assert.rejects(promoteRelease(f.client, f.candidate, f.assets, 'notes', false), /differs/);
+  assert.equal(f.writes.length, writes);
 });
 
 test('a conflicting digest in a resumed draft is never replaced', async t => {
@@ -355,7 +388,38 @@ test('failed readback leaves the release private even after all uploads', async 
   };
   await assert.rejects(promoteRelease({...f.client, upload}, f.candidate, f.assets, 'notes', false), /Remote asset/);
   assert.equal(f.state.release.draft, true);
+  assert.equal(f.state.tagSha, null);
   assert.equal(f.writes.some(write => write.method === 'PATCH'), false);
+});
+
+test('only an explicit versioned main push or an exact main dispatch selects a release', () => {
+  const candidate = {event:'push', ref:'refs/heads/main', sha, version, previousVersion:'0.1.238',
+    lock:{version, packages:{'':{version}}}, hasNotes:true, hadNotes:false};
+  assert.equal(selectRelease(candidate), true);
+  for (const change of [{previousVersion:version}, {previousVersion:'0.1.240'}, {hasNotes:false}, {hadNotes:true}]) {
+    assert.equal(selectRelease({...candidate, ...change}), false);
+  }
+  assert.throws(() => selectRelease({...candidate, ref:'refs/heads/topic'}), /trusted main/);
+  assert.throws(() => selectRelease({...candidate, event:'pull_request'}), /fixed|exact/);
+  assert.throws(() => selectRelease({...candidate, event:'workflow_dispatch', expectedSha:'b'.repeat(40)}), /exact/);
+  assert.equal(selectRelease({...candidate, event:'workflow_dispatch', expectedSha:sha}), true);
+  assert.throws(() => selectRelease({...candidate, lock:{version:'0.1.238'}}), /lockfile/);
+});
+
+test('the exchange uses only an exact run-attempt artifact and rejects a one-sided rerun', async () => {
+  const name = 'task-share-sender-Windows-2', runId = '13';
+  const artifact = {name, id:25, expired:false, size_in_bytes:123, workflow_run:{id:13, head_sha:sha}};
+  let calls = 0;
+  const api = async route => {
+    assert.equal(route, 'actions/runs/13/artifacts?name=' + name);
+    return ++calls === 1 ? {total_count:0, artifacts:[]} : {total_count:1, artifacts:[artifact]};
+  };
+  assert.equal(await waitForPeer(api, {name, runId, sha}, {attempts:2, interval:0}), '25');
+  await assert.rejects(waitForPeer(api, {name, runId, sha:'b'.repeat(40)}, {attempts:1}), /expected candidate/);
+  const exchange = {MAC_PAYLOAD:'18', WINDOWS_PAYLOAD:'19', MAC_SENDER:'24', WINDOWS_SENDER:'25',
+    MAC_RECEIVER:'25', WINDOWS_RECEIVER:'24'};
+  assert.doesNotThrow(() => verifyExchange(exchange));
+  assert.throws(() => verifyExchange({...exchange, MAC_SENDER:'26'}), /Re-run all jobs/);
 });
 
 test('promotion rejects forks, arbitrary workflows, failed gates and substituted artifacts', async () => {

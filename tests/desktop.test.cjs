@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const { spawn } = require("node:child_process");
-const { EventEmitter } = require("node:events");
+const { EventEmitter, once } = require("node:events");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
@@ -2016,33 +2016,50 @@ test("renderer keeps dirty metadata and content after a save failure", async () 
   assert.equal(harness.json(`state.tasks[0].knowledgeNote.lastSavedHash`), "old-hash");
 });
 
-test("knowledge file watcher debounces changes and suppresses matching self-writes", async () => {
+test("knowledge file watcher debounces changes and suppresses matching self-writes", { timeout: 10000 }, async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "personal-task-track-knowledge-watcher-"));
   const filePath = path.join(directory, "note.md");
   await fs.writeFile(filePath, "初始内容", "utf8");
+  const debounceMs = 35;
   const callbacks = [];
   const events = [];
+  const notifications = new EventEmitter();
+  const nextChange = () => once(notifications, "change", { signal: t.signal });
+  const read = t.mock.fn(knowledgeFile.readKnowledgeDocument);
   const watcher = createKnowledgeFileWatcher({
-    debounceMs: 35,
+    debounceMs,
     fsApi: {
       watch: (_file, _options, callback) => {
         callbacks.push(callback);
         return { close() {} };
       },
     },
-    onChange: (event) => events.push(event),
+    fileReader: read,
+    onChange(event) {
+      events.push(event);
+      notifications.emit("change", event);
+    },
   });
   try {
     const baseline = await knowledgeFile.readKnowledgeDocument(filePath);
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     assert.equal(watcher.watch({ noteId: "watch_note", ...baseline }).success, true);
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    const initial = nextChange();
+    t.mock.timers.tick(0);
+    assert.equal((await initial)[0].type, "baseline");
     events.length = 0;
 
     await fs.writeFile(filePath, "外部修改", "utf8");
     callbacks[0]();
+    t.mock.timers.tick(debounceMs - 1);
     callbacks[0]();
     callbacks[0]();
-    await new Promise((resolve) => setTimeout(resolve, 70));
+    t.mock.timers.tick(debounceMs - 1);
+    assert.equal(read.mock.callCount(), 1, "a new change restarts the debounce interval");
+    const changed = nextChange();
+    t.mock.timers.tick(1);
+    await changed;
+    assert.equal(read.mock.callCount(), 2, "the burst triggers one file inspection");
     assert.equal(events.filter((event) => event.type === "external-changed").length, 1);
     assert.equal(events[0].content, "外部修改");
 
@@ -2050,8 +2067,12 @@ test("knowledge file watcher debounces changes and suppresses matching self-writ
     assert.equal(saved.success, true);
     watcher.updateBaseline("watch_note", saved);
     events.length = 0;
+    const confirmed = nextChange();
     callbacks[0]();
-    await new Promise((resolve) => setTimeout(resolve, 70));
+    t.mock.timers.tick(debounceMs);
+    const [inspection] = await confirmed;
+    assert.equal(inspection.type, "baseline");
+    assert.equal(inspection.lastSavedHash, saved.lastSavedHash);
     assert.equal(events.some((event) => event.type === "external-changed"), false);
   } finally {
     watcher.closeAll();
@@ -3748,10 +3769,20 @@ test("the active workflows declare an explicit permission scope", async () => {
   for (const [name, source] of workflows) {
     assert.match(source, /^permissions:/m, `${name} must declare an explicit permission scope`);
     assert.doesNotMatch(source, /pull_request_target|workflow_run/);
-    if (!/release-(?:promote|resume)\.yml/.test(name)) assert.doesNotMatch(source, /contents: write/);
+    if (!/^release(?:-(?:promote|resume))?\.yml$/.test(name)) assert.doesNotMatch(source, /contents: write/);
   }
   assert.match(workflows.get("build.yml"), /^permissions:\r?\n  contents: read$/m);
   assert.match(workflows.get("release.yml"), /^permissions:\r?\n  contents: read$/m);
+  const release = workflows.get("release.yml");
+  const publication = release.split(/^  publish:\r?$/m)[1].split(/^  rehearse:\r?$/m)[0];
+  const rehearsal = release.split(/^  rehearse:\r?$/m)[1];
+  assert.equal(release.match(/contents: write/g).length, 1);
+  assert.match(publication, /if: github.ref == 'refs\/heads\/main' && needs.prepare.outputs.release == 'true' && !inputs.dry_run/);
+  assert.match(publication, /contents: write/);
+  assert.match(publication, /group: release-publication/);
+  assert.match(rehearsal, /contents: read/);
+  assert.match(rehearsal, /&& inputs.dry_run/);
+  assert.doesNotMatch(rehearsal, /contents: write/);
   const promotion = workflows.get("release-promote.yml").split(/^  publish:\r?$/m)[1];
   assert.match(promotion, /if: github.ref == 'refs\/heads\/main' && !inputs.dry_run/);
   assert.match(promotion, /contents: write/);
@@ -3760,10 +3791,11 @@ test("the active workflows declare an explicit permission scope", async () => {
 });
 
 test("release configuration uses deterministic updater artifacts and excludes debug metadata", async () => {
-  const [packageJson, buildScript, workflow, verifier, branchWorkflow] = await Promise.all([
+  const [packageJson, buildScript, workflow, platformWorkflow, verifier, branchWorkflow] = await Promise.all([
     fs.readFile(path.join(__dirname, "..", "package.json"), "utf8").then(JSON.parse),
     fs.readFile(path.join(__dirname, "..", "tools", "build.cjs"), "utf8"),
     fs.readFile(path.join(__dirname, "..", ".github", "workflows", "release.yml"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", ".github", "workflows", "release-platform.yml"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "tools", "verify-update-artifacts.cjs"), "utf8"),
     fs.readFile(path.join(__dirname, "..", ".github", "workflows", "build.yml"), "utf8"),
   ]);
@@ -3782,20 +3814,27 @@ test("release configuration uses deterministic updater artifacts and excludes de
   assert.doesNotMatch(branchWorkflow, /tags:|npm run dist:/, "branch checks must not duplicate release packaging");
   assert.doesNotMatch(workflow, /tags:/);
   assert.match(workflow, /workflow_dispatch:/);
-  assert.match(workflow, /codex\/release-validation\/\*\*/);
-  const verifyJob = workflow.split(/^  verify:\r?$/m)[1];
-  const dependencies = verifyJob?.match(/^    needs: \[([^\]]+)\]/m)?.[1].split(/,\s*/);
-  assert.deepEqual(new Set(dependencies), new Set([
-    "prepare", "native", "build", "packaged-knowledge", "windows-upgrade", "cross-platform-task-share",
-  ]), "candidate payload must require every parallel verification job");
-  assert.match(workflow, /task-share-packaged\.ui\.cjs produce/);
-  assert.match(workflow, /task-share-packaged\.ui\.cjs consume/);
-  assert.match(workflow, /actions\/upload-artifact@v4/);
+  assert.match(workflow, /push:\r?\n    branches: \[main\]/);
+  assert.match(branchWorkflow, /pull_request:\r?\n    branches: \[main\]/);
+  assert.match(branchWorkflow, /if: github.event_name == 'push'/);
+  assert.match(branchWorkflow, /node tools\/release-draft\.cjs route/);
+  assert.match(workflow, /node tools\/release-draft\.cjs route/);
+  for (const name of ["publish", "rehearse"]) {
+    const job = workflow.split(new RegExp(`^  ${name}:\\r?$`, "m"))[1];
+    const dependencies = job?.match(/^    needs: \[([^\]]+)\]/m)?.[1].split(/,\s*/);
+    assert.deepEqual(dependencies, ["prepare", "macos", "windows"], `${name} must require every candidate gate`);
+  }
+  assert.match(platformWorkflow, /task-share-packaged\.ui\.cjs produce/);
+  assert.match(platformWorkflow, /task-share-packaged\.ui\.cjs consume/);
+  assert.match(platformWorkflow, /actions\/upload-artifact@v4/);
   assert.match(workflow, /actions\/download-artifact@v4/);
-  assert.match(workflow, /node tools\/verify-update-artifacts\.cjs release/);
+  assert.match(platformWorkflow, /node tools\/verify-update-artifacts\.cjs release/);
+  assert.match(platformWorkflow, /windows-upgrade-installer\.test\.ps1 -CandidateInstaller/);
+  assert.match(platformWorkflow, /npm run dist:mac -- --x64 --arm64 --publish never/);
+  assert.match(platformWorkflow, /npm run dist:win -- --publish never/);
   assert.doesNotMatch(workflow, /release-draft\.cjs (?:upload|publish|prepare)/);
-  assert.match(workflow, /pattern: release-payload-\*/);
-  assert.match(verifyJob, /node tools\/release-draft\.cjs verify candidate-payloads/);
+  assert.match(workflow, /node tools\/release-draft\.cjs verify-exchange/);
+  assert.match(workflow, /node tools\/promote-release\.cjs finalize candidate-payloads/);
   assert.match(verifier, /references missing artifact/);
   assert.match(verifier, /Combined release is missing required update metadata/);
 });

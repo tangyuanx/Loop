@@ -24,9 +24,19 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.route.outputs.release }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Route versioned main pushes to the release checks
+        id: route
+        if: github.event_name == 'push'
+        run: node tools/release-draft.cjs route
       - uses: actions/setup-node@v4
+        if: steps.route.outputs.release != 'true'
         with:
           node-version: 22
           cache: npm
@@ -34,10 +44,14 @@ jobs:
             package-lock.json
             services/bug-report/package-lock.json
       - run: npm ci
+        if: steps.route.outputs.release != 'true'
       - run: npm run check
+        if: steps.route.outputs.release != 'true'
 
   node-records:
     name: Node records (${{ matrix.os }})
+    needs: check
+    if: ${{ !cancelled() && needs.check.outputs.release != 'true' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -45,6 +59,8 @@ jobs:
         os: [macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
