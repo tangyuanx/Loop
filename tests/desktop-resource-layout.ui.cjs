@@ -57,6 +57,18 @@ async function geometry(page) {
   })), measure);
 }
 
+async function captureHiddenPage(app, name) {
+  const png = await app.evaluate(async ({ BrowserWindow }, name) => {
+    const main = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith("/app/renderer/index.html"));
+    if (!main || main.isVisible() || main.isFocused()) throw new Error(`Expected a hidden main window for ${name}`);
+    // Electron can capture its hidden surface without the DevTools screenshot path.
+    const image = await main.webContents.capturePage(undefined, { stayHidden: true });
+    if (image.isEmpty() || main.isVisible() || main.isFocused()) throw new Error(`Hidden capture failed for ${name}`);
+    return image.toPNG().toString("base64");
+  }, name);
+  await fs.writeFile(path.join(evidence, name + ".png"), Buffer.from(png, "base64"));
+}
+
 async function verifyNeutral(field) {
   const appearance = () => field.evaluate(input => [input, input.parentElement].map(element => {
     const css = getComputedStyle(element);
@@ -146,9 +158,10 @@ async function run() {
     const openChip = title => buttons.filter({ hasText: title }).click();
     const closeQuick = () => control("quick-close").click();
     const shot = async (name, extra = false) => {
+      await page.waitForFunction(() => document.fonts.ready.then(() => true));
       await delayFrame(page);
       report.metrics[name] = await geometry(page);
-      await page.screenshot({ path: path.join(evidence, name + ".png"), animations: "disabled" });
+      await captureHiddenPage(app, name);
       if (extra) {
         const native = await app.evaluate(async ({ BrowserWindow }, address) => {
           const main = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith("/app/renderer/index.html"));
@@ -583,8 +596,10 @@ async function run() {
     }
     pass("hidden window audit and renderer error check");
   } catch (error) {
-    await run?.page.screenshot({ path: path.join(evidence, "failure.png") }).catch(() => {});
-    if (!closed) await run?.close({ force: true });
+    if (run && !closed) {
+      await captureHiddenPage(run.app, "failure").catch(captureError => console.warn("Could not capture failure:", captureError.message));
+      await run.close({ force: true });
+    }
     throw error;
   } finally {
     await fs.writeFile(path.join(evidence, "report.json"), JSON.stringify(report, null, 2));
