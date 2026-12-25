@@ -13,6 +13,8 @@ let workspaceSessionPosition;
 let workspaceSessionRestoring = false;
 let workspaceSessionScrollFrame = 0;
 const workspaceFocusByPosition = new WeakMap();
+// The return label belongs to one pair of history entries.
+const workspaceResourceExpansions = new WeakMap();
 
 function workspaceReadLocal(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
@@ -103,7 +105,10 @@ function workspaceApplyPosition(position) {
   state.knowledgeOpen = route === "knowledge";
   state.taskListCollapsed = position.listCollapsed === true;
   if (state.knowledgeOpen) {
-    if (position.resourceKey && resourceDescriptor(position.resourceKey)) resourceRememberTab(position.resourceKey);
+    if (!position.resourceKey) {
+      resourceWorkbench.active = "";
+      saveResourceWorkbench();
+    } else if (resourceDescriptor(position.resourceKey)) resourceRememberTab(position.resourceKey);
   } else {
     const quickKey = position.resourceSplit && task && resourceTaskItems(task).find(item => item.key === position.resourceKey)?.key;
     setResourceQuickPosition(taskId, quickKey || "");
@@ -195,28 +200,36 @@ function workspaceRestoreTarget(position) {
 function workspaceUpdateNavigationButtons() {
   for (const [action, direction] of [["workspace-back", -1], ["workspace-forward", 1]]) {
     const button = document.querySelector(`[data-action="${action}"]`);
-    if (button) button.disabled = !workspaceCanMove(direction);
+    if (button) {
+      button.disabled = !workspaceCanMove(direction);
+      if (direction < 0) button.title = workspaceBackLabel();
+    }
   }
 }
 
-function workspaceResourceReturn() {
-  if (shellRoute() !== "knowledge" || !resourceWorkbenchAnchor) return null;
-  return workspacePositionAvailable(resourceWorkbenchAnchor) ? resourceWorkbenchAnchor : null;
+function workspaceRecordResourceExpansion(source) {
+  const entry = workspaceNavigation.current();
+  if (!source?.resourceSplit || entry?.route !== "knowledge" || entry.resourceKey !== source.resourceKey) return;
+  workspaceResourceExpansions.set(entry, source);
+  workspaceUpdateNavigationButtons();
+}
+
+function workspaceBackLabel() {
+  if (shellRoute() !== "knowledge") return "后退";
+  const source = workspaceResourceExpansions.get(workspaceNavigation.current());
+  if (!source || workspaceNavigation.peek(-1, workspacePositionAvailable) !== source) return "后退";
+  const task = state.tasks.find(item => item.id === source.taskId);
+  return task ? `返回任务：${task.title}` : "后退";
 }
 
 function workspaceCanMove(direction) {
-  return Boolean((direction < 0 && workspaceResourceReturn()) || workspaceNavigation.canMove(direction, workspacePositionAvailable));
+  return workspaceNavigation.canMove(direction, workspacePositionAvailable);
 }
 
 function workspaceMove(direction) {
   if (shellOverlayIsOpen() || dataTransferInProgress || recovery26Busy || desktopReminderScope) return;
   workspaceRememberScroll();
-  const anchor = direction < 0 && workspaceResourceReturn();
-  let position = workspaceNavigation.move(direction, anchor ? candidate => candidate === anchor : workspacePositionAvailable);
-  if (anchor && !position) {
-    workspaceNavigation.record(anchor);
-    position = anchor;
-  }
+  const position = workspaceNavigation.move(direction, workspacePositionAvailable);
   if (!position) return;
   shellFinishNodeConclusionEdit(true);
   captureMountedMilkdownDrafts();

@@ -224,7 +224,13 @@ async function withinViewport(locator) {
     assert.equal(await fs.readFile(notePath, 'utf8'), noteMarkdown);
 
     const back = page.getByRole('button', { name: '后退', exact: true });
-    assert.equal(await back.getAttribute('title'), '返回任务：新建的空白任务');
+    assert.equal(await back.getAttribute('title'), '后退');
+    await back.click();
+    await noteEmpty.waitFor();
+    await back.click();
+    await workbench.getByRole('tab', { name: '未命名', exact: true, selected: true }).waitFor();
+    await back.click();
+    await noteEmpty.waitFor();
     await back.click();
     await workbench.waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => state.activeTaskId), emptyTaskId);

@@ -17,7 +17,6 @@ const resourceLocalEditors = new Map();
 const resourceDrafts = new Map();
 const resourceModes = new Map();
 const resourceScrollPositions = new Map();
-let resourceWorkbenchAnchor = null;
 let resourcePickerBusy = false;
 let resourceTabDrag = "";
 let resourceTabElements = new Map();
@@ -146,12 +145,6 @@ function renderTaskMaterials(task, items) {
   </div>`;
 }
 
-function resourceBackLabel() {
-  const anchor = workspaceResourceReturn();
-  const task = anchor && state.tasks.find(item => item.id === anchor.taskId);
-  return task ? `返回任务：${task.title}` : "后退";
-}
-
 function resourceIndexVisible() {
   return resourceWorkbench.index !== false;
 }
@@ -174,10 +167,8 @@ function rememberWorkbenchRecent(key) {
 
 function enterResourceWorkbench() {
   if (state.knowledgeOpen) return;
-  resourceWorkbenchAnchor = null;
   if (["tasks", "today"].includes(shellRoute()) && state.activeTaskId) {
     workspaceRememberScroll();
-    resourceWorkbenchAnchor = workspaceSessionPosition || workspaceLocation();
   }
   state.knowledgeOpen = true;
   if (state.taskPane === "notes") state.taskPane = "flow";
@@ -1225,7 +1216,12 @@ async function resourceClick(command, button) {
     case "quick-open": openResourceQuick(key, { focus: button.getAttribute("role") === "menuitemradio" }); break;
     case "quick-switch": showResourceQuickSwitch(shellActiveTask(), button); break;
     case "quick-close": closeResourceQuick(); break;
-    case "expand": openResourceWorkbench(key); break;
+    case "expand": {
+      const source = workspaceNavigation.current();
+      openResourceWorkbench(key);
+      workspaceRecordResourceExpansion(source);
+      break;
+    }
     case "split": {
       const candidate = [...resourceWorkbench.tabs, ...resourceCatalog().map(item => item.key)]
         .find(other => other !== key && other !== startResourceKey && resourceDescriptor(other));

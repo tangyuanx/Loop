@@ -27,6 +27,8 @@ test('history updates reading position, skips invalid entries, and drops forward
   history.record(position('a', { nodeId: 'n', scroll: { flow: 300 } }));
   history.record(position('deleted'));
   history.record(position('b', { pane: 'notes', noteId: 'note' }));
+  assert.equal(history.peek(-1, available).nodeId, 'n');
+  assert.equal(history.current().taskId, 'b');
   assert.equal(history.move(-1, available).scroll.flow, 300);
   assert.equal(history.canMove(-1, available), false);
   assert.equal(history.move(1, available).noteId, 'note');

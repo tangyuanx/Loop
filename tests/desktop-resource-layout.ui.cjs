@@ -34,6 +34,7 @@ const documents = [
       "| 场景 | 观察项 | 复查路径 |\n| --- | --- | --- |\n| 首次启动 | 窗口层级 | 独立测试资料 |\n| 返回任务 | 原节点与滚动 | 顶栏后退 |\n| 速览网页 | 弹层遮挡 | 添加关联资料 |",
       "## 验证路径",
       "- [x] 核对原生网页视图在弹层下方隐藏。\n- [x] 使用隔离工作区记录。\n- [ ] 完成双平台安装包验收。",
+      "[[note:other|跳转到其他工作记录]]",
     ].join("\n\n") },
   { id: "existing", title: "跨平台验收记录", notes: "保留已有笔记正文。" },
   { id: "other", title: "其他工作记录", notes: "第二份可分屏笔记。" },
@@ -132,6 +133,8 @@ async function run() {
     const date = page.locator(".nav-footer-date");
     const settings = page.locator('.nav-bottom [data-action="toggle-settings"]');
     const back = page.getByRole("button", { name: "后退", exact: true });
+    const forward = page.getByRole("button", { name: "前进", exact: true });
+    const mod = process.platform === "darwin" ? "Meta" : "Control";
     const more = page.locator(".ws-title-row .task-menu-action");
     const work = page.getByRole("region", { name: "知识笔记工作台", exact: true });
     const canvas = work.locator(".resource-canvas");
@@ -312,20 +315,55 @@ async function run() {
     await control("expand", quick).click();
     await work.waitFor();
     assert.equal(await back.getAttribute("title"), "返回任务：" + mainTask.title);
-    await page.keyboard.press((process.platform === "darwin" ? "Meta" : "Control") + "+[");
+    await page.keyboard.press(mod + "+[");
     await quick.waitFor();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "child");
     await page.waitForFunction(top => Math.abs(document.querySelector("[data-processing-flow-scroll]")?.scrollTop - top) <= 1, scroll);
     assert.equal(await brief.evaluate(input => input.selectionStart), 2);
     assert.equal(await brief.evaluate(input => input.selectionEnd), 6);
     await control("expand", quick).click();
-    await control("open", work).filter({ hasText: localTitle }).first().click();
-    await work.getByRole("tab", { name: localTitle, exact: true, selected: true }).waitFor();
+    const sourceTab = work.getByRole("tab", { name: noteTitle, exact: true, selected: true });
+    const linkedTab = work.getByRole("tab", { name: "其他工作记录", exact: true, selected: true });
+    const noteLink = canvas.locator('.kn-edit-wiki[data-edit-wiki="note:other"]');
+    await sourceTab.waitFor();
+    await noteLink.click();
+    await linkedTab.waitFor();
+    assert.equal(await back.getAttribute("title"), "后退");
+    await back.click();
+    await sourceTab.waitFor();
+    assert.equal(await back.getAttribute("title"), "返回任务：" + mainTask.title);
+    await forward.click();
+    await linkedTab.waitFor();
+    await page.keyboard.press(mod + "+[");
+    await sourceTab.waitFor();
     await back.click();
     await quick.waitFor();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "child");
+    await page.waitForFunction(top => Math.abs(document.querySelector("[data-processing-flow-scroll]")?.scrollTop - top) <= 1, scroll);
+    await page.waitForFunction(() => document.activeElement?.dataset.resourceAction === "expand");
+    await page.keyboard.press(mod + "+]");
+    await sourceTab.waitFor();
+    assert.equal(await back.getAttribute("title"), "返回任务：" + mainTask.title);
+    await back.click();
+    await quick.waitFor();
     await closeQuick();
-    pass("selected node, brief selection and flow scroll survive quick mode, keyboard and arrow return");
+    pass("quick expansion returns to the original node after stepping back through the linked note, preserving preview focus, brief selection and flow scroll");
+
+    await selectTask(emptyTask.id);
+    await page.locator(".navigation").getByRole("button", { name: "知识笔记", exact: true }).click();
+    await sourceTab.waitFor();
+    assert.equal(await back.getAttribute("title"), "后退");
+    await noteLink.click();
+    await linkedTab.waitFor();
+    await back.click();
+    await sourceTab.waitFor();
+    assert.equal(await back.getAttribute("title"), "后退");
+    await page.keyboard.press(mod + "+[");
+    await work.waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => state.activeTaskId), emptyTask.id);
+    assert.equal(await quick.count(), 0);
+    await selectTask(mainTask.id);
+    pass("ordinary knowledge entry after switching tasks uses its own consecutive history and does not reuse the earlier preview origin");
 
     await more.click();
     let share = page.getByRole("menuitem", { name: "分享／导出任务…", exact: true });

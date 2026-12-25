@@ -364,7 +364,7 @@ function renderShellTopbar(task = shellActiveTask()) {
         ${renderShellSidebarToggle(false)}
         ${!shellIsWide() ? renderShellTaskListToggle(false) : ""}
         <div class="workspace-navigation" role="group" aria-label="浏览历史">
-          <button type="button" class="icon-button topbar-util-btn" data-action="workspace-back" aria-label="后退" title="${escAttr(typeof resourceBackLabel === "function" ? resourceBackLabel() : "后退")}" ${workspaceCanMove(-1) ? "" : "disabled"}>${shellIcon("arrowBack")}</button>
+          <button type="button" class="icon-button topbar-util-btn" data-action="workspace-back" aria-label="后退" title="${escAttr(workspaceBackLabel())}" ${workspaceCanMove(-1) ? "" : "disabled"}>${shellIcon("arrowBack")}</button>
           <button type="button" class="icon-button topbar-util-btn" data-action="workspace-forward" aria-label="前进" title="前进" ${workspaceCanMove(1) ? "" : "disabled"}>${shellIcon("arrow")}</button>
         </div>
         ${route === "tasks" && state.globalListReturn ? `<button class="text-button" type="button" data-action="return-global-page">返回${state.globalListReturn.route === "calendar" ? "日历" : "回顾"}</button>${shellIcon("chevron")}` : ""}

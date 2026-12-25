@@ -97,6 +97,7 @@ jobs:
         run: |
           npm run test:ui:desktop-resource-layout
           npm run test:ui:resource-workbench
+          node tests/knowledge-navigation.ui.cjs
       - name: Check the Windows title bar and workspace layout
         if: runner.os == 'Windows'
         env:

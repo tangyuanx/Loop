@@ -65,6 +65,7 @@
         if (entries.length > limit) { entries.shift(); index--; }
       },
       current: () => entries[index],
+      peek: (direction, available) => entries[destination(direction, available)],
       canMove: (direction, available) => destination(direction, available) !== -1,
       move(direction, available) {
         const next = destination(direction, available);

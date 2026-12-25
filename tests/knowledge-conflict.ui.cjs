@@ -210,7 +210,13 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
       assert.match(await page.locator('.knowledge-version-grid').innerText(),/磁盘版本 reopen/);
       await page.keyboard.press('Escape');await closed();
       await page.locator('[data-resource-action="close-tab"][data-key="note:reopen"]').click();
-      await page.locator('[data-action="workspace-back"]').click();
+      const back=page.getByRole('button',{name:'后退',exact:true});
+      await back.click();
+      await page.locator('[data-resource-tab="note:reopen"][aria-selected="true"]').waitFor();
+      await back.click();
+      await page.getByRole('heading',{name:'打开资料',exact:true}).waitFor();
+      await back.click();
+      await page.locator('.kn-empty-document').waitFor();
       await wb.more(page);await page.locator('.wb-more-menu [data-kn-action="recent"]').click();
       await page.locator('[data-kn-note="reopen"]').click();
       await page.locator('[data-knowledge-conflict]').waitFor();

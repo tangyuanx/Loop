@@ -242,6 +242,26 @@ async function run() {
       assert.equal((await position()).head, 0);
     });
 
+    await check('a relative Markdown chain advances and returns one entry at a time', async () => {
+      await openSource();
+      await page.evaluate(() => knowledgeSetMode('preview'));
+      const bKey = await openB(() => canvas.getByRole('link', { name: '打开B', exact: true }).click());
+      await canvas.getByRole('link', { name: '打开C', exact: true }).click();
+      await canvas.getByRole('heading', { name: 'C.md', exact: true }).waitFor();
+      const cKey = await canvas.locator('[data-resource-file]').getAttribute('data-resource-file');
+      const previous = page.getByRole('button', { name: '后退', exact: true });
+      assert.equal(await previous.getAttribute('title'), '后退');
+      await previous.click();
+      await active(bKey);
+      await back();
+      await active(sourceKey);
+      await page.getByRole('button', { name: '前进', exact: true }).click();
+      await active(bKey);
+      await forward();
+      await active(cKey);
+      await canvas.locator('.resource-local-editor .kn-reading').getByText('笔记C', { exact: true }).waitFor();
+    });
+
     assert.equal(await fs.readFile(path.join(reference, 'B.md'), 'utf8'), b);
     assert.equal(await fs.readFile(path.join(reference, 'C.md'), 'utf8'), c);
     const stored = await page.evaluate(async () => window.personalTaskTrack.storage.read());

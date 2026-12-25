@@ -149,6 +149,14 @@ async function run() {
     await page.evaluate(() => { state.tasks = []; state.activeTaskId = ""; render(); });
     await click("enter");
     await page.getByRole("heading", { name: "打开资料" }).waitFor();
+    const emptyBack = page.getByRole("button", { name: "后退", exact: true });
+    assert.equal(await emptyBack.getAttribute("title"), "后退");
+    await emptyBack.click();
+    await page.getByRole("region", { name: "知识笔记工作台", exact: true }).waitFor({ state: "detached" });
+    assert.deepEqual(await page.evaluate(() => [state.activeTaskId, state.tasks.length]), ["", 0]);
+    await page.getByRole("button", { name: "前进", exact: true }).click();
+    await page.getByRole("heading", { name: "打开资料" }).waitFor();
+    assert.equal(await emptyBack.getAttribute("title"), "后退");
     assert.equal(await page.evaluate(() => state.tasks.length), 0);
     await shot("light-1280-start");
     await page.locator("[data-resource-omni]").fill("研发笔记");
