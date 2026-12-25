@@ -195,6 +195,9 @@ async function shot(page, name) {
     const before = await tree();
     const popup = await menu(page, 'parent');
     await popup.getByRole('menuitem', { name: '整理为知识笔记' }).click();
+    const quick = page.getByRole('region', { name: '任务资料速览', exact: true });
+    assert.equal(await quick.getByRole('textbox', { name: '笔记标题', exact: true }).inputValue(), '发布核对');
+    await quick.getByRole('button', { name: '在知识笔记中打开', exact: true }).click();
     const workbench = page.getByRole('region', { name: '知识笔记工作台' });
     await workbench.getByRole('tab', { name: '发布核对', selected: true }).waitFor();
     assert.equal(await workbench.getByRole('textbox', { name: '笔记标题' }).inputValue(), '发布核对');
@@ -204,7 +207,7 @@ async function shot(page, name) {
     assert.equal(await workbench.getByRole('button', { name: '上线准备', exact: true }).count(), 1);
     assert.match(subtree, /- \[ \] 发布核对（未完成）/);
     assert.match(subtree, /  - \[ \] 核对外部回执与变更窗口.*待确认/);
-    assert.match(subtree, /  - \[x\] 完成基础验证（已完成）\n    - 结论：已通过基础检查/);
+    assert.match(markdownLines(subtree).join('\n'), /  - \[x\] 完成基础验证（已完成）\n    - 结论：已通过基础检查/);
     assert.deepEqual(await tree(), before);
     await workbench.getByRole('button', { name: '来源 · 发布核对', exact: true }).click();
     await workbench.waitFor({ state: 'detached' });
