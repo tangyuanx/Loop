@@ -4,6 +4,7 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 const { captureHiddenPage, launchRepository, resizeRepositoryWindow, task } = require("./electron-ui-helpers.cjs");
+const { dataFilePath } = require("../app/main/storage.cjs");
 const { createWorkbenchFiles } = require("../app/main/workbench-files.cjs");
 
 function fixturePdf() {
@@ -296,9 +297,14 @@ async function run() {
     await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor();
 
     await page.evaluate(() => flushSave());
-    await app.evaluate(({ app }) => {
+    const storeFile = dataFilePath(profile);
+    const readStoredNote = async key => {
+      const data = JSON.parse(await fs.readFile(storeFile, "utf8"));
+      return data.knowledgeDocuments.find(note => note.id === key.slice(5)).notes.trim();
+    };
+    const secondBeforeWrite = await readStoredNote(wiki.second);
+    await app.evaluate((_, prefix) => {
       const fs = process.mainModule.require("node:fs/promises");
-      const prefix = app.getPath("userData") + "/task-data.json.tmp-";
       const realOpen = fs.open;
       globalThis.reviewWriteState = { mode: "block", blocked: 0, release: null, restore: () => { fs.open = realOpen; } };
       fs.open = async function(file, ...args) {
@@ -312,7 +318,7 @@ async function run() {
         }
         return realOpen.call(this, file, ...args);
       };
-    });
+    }, `${storeFile}.tmp-`);
     const waitForWrite = async count => {
       for (let i = 0; i < 100; i++) {
         if (await app.evaluate(() => reviewWriteState.blocked) >= count) return;
@@ -341,17 +347,23 @@ async function run() {
       await waitForWrite(2);
       await receipt(wiki.first).getByText("已保存在 Loop", { exact: true }).waitFor();
       assert.notEqual(await receipt(wiki.second).innerText(), "已保存在 Loop");
+      assert.match(await readStoredNote(wiki.first), /^(?:## )?并发写入甲$/);
+      assert.equal(await readStoredNote(wiki.second), secondBeforeWrite);
       await app.evaluate(() => { reviewWriteState.mode = "normal"; reviewWriteState.release(); });
       await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor();
+      const secondAfterWrite = await readStoredNote(wiki.second);
+      assert.match(secondAfterWrite, /^(?:## )?并发写入乙$/);
       await app.evaluate(() => { reviewWriteState.mode = "fail"; });
       await secondEditor.fill("失败但仍在本页");
       await flushNoteDrafts();
       await receipt(wiki.second).getByText("本地保存失败 · 当前内容仍在本页", { exact: true }).waitFor();
       assert.equal(await receipt(wiki.first).innerText(), "已保存在 Loop");
       assert.match(await secondEditor.innerText(), /失败但仍在本页/);
+      assert.equal(await readStoredNote(wiki.second), secondAfterWrite);
       await app.evaluate(() => { reviewWriteState.mode = "normal"; });
       await page.evaluate(() => flushSave());
       await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor();
+      assert.match(await readStoredNote(wiki.second), /^(?:## )?失败但仍在本页$/);
       await click("exit-dual");
     } finally {
       await app.evaluate(() => { reviewWriteState.mode = "normal"; reviewWriteState.release?.(); reviewWriteState.restore(); });
