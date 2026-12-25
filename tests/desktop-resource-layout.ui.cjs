@@ -198,6 +198,17 @@ async function run() {
     await layout(1361, 820);
     await page.locator(".navigation").getByRole("button", { name: "知识笔记", exact: true }).click();
     const strip = work.getByRole("tablist", { name: "资料页签" });
+    const scrollTabsTo = async (end, faded) => {
+      await strip.evaluate((element, end) => { element.scrollLeft = end ? element.scrollWidth : 0; }, end);
+      // The scroll event updates the mask separately from the scroll offset.
+      await page.waitForFunction(({ end, faded }) => {
+        const element = document.querySelector(".resource-tabstrip");
+        if (!element) return false;
+        const atEdge = end ? element.scrollWidth - element.clientWidth - element.scrollLeft <= 1 : element.scrollLeft === 0;
+        const mask = getComputedStyle(element).maskImage;
+        return atEdge && (faded ? mask.startsWith("linear-gradient(") : mask === "none");
+      }, { end, faded });
+    };
     await strip.waitFor();
     assert.equal(await strip.getByRole("tab").count(), 0);
     await control("new-tab", work).click();
@@ -468,24 +479,35 @@ async function run() {
         await control("note-menu", toolbar).click();
         await page.getByRole("menuitem", { name: "最近打开…", exact: true }).waitFor();
         await page.getByRole("menuitem", { name: "查找当前笔记", exact: true }).click();
-        await canvas.locator(".kn-find").filter({ visible: true }).waitFor();
-        await canvas.locator('.kn-find [name="close"]').click();
-        const tabOverflow = () => strip.evaluate(element => ({
-          viewport: element.clientWidth, content: element.scrollWidth,
-          mask: getComputedStyle(element).maskImage,
-        }));
-        await strip.evaluate(element => { element.scrollLeft = 0; });
-        await delayFrame(page);
+        const find = canvas.locator(".kn-find");
+        await find.filter({ visible: true }).waitFor();
+        await find.getByRole("button", { name: "关闭查找" }).click();
+        await find.waitFor({ state: "hidden" });
+        const tabOverflow = () => strip.evaluate(element => {
+          const title = element.lastElementChild.querySelector('[role="tab"] span');
+          const titleBounds = title.getBoundingClientRect();
+          const stripBounds = element.getBoundingClientRect();
+          return {
+            viewport: element.clientWidth, content: element.scrollWidth, scrollLeft: element.scrollLeft,
+            mask: getComputedStyle(element).maskImage,
+            lastTitle: title.textContent,
+            lastTitleLeft: titleBounds.left - stripBounds.left,
+            lastTitleRight: titleBounds.right - stripBounds.right,
+          };
+        });
+        await scrollTabsTo(false, width === 1024);
         const tabLayout = await tabOverflow();
         report.narrowLayout[stem + "tabs"] = tabLayout;
         if (width === 1024) {
           assert.ok(tabLayout.content > tabLayout.viewport);
           assert.match(tabLayout.mask, /^linear-gradient/);
-          await strip.evaluate(element => { element.scrollLeft = element.scrollWidth; });
-          await delayFrame(page);
-          assert.equal((await tabOverflow()).mask, "none");
-          await strip.evaluate(element => { element.scrollLeft = 0; });
-          await delayFrame(page);
+          await scrollTabsTo(true, false);
+          const rightEdge = await tabOverflow();
+          report.narrowLayout[stem + "tabs-right"] = rightEdge;
+          assert.equal(rightEdge.mask, "none");
+          assert.ok(rightEdge.lastTitleLeft >= -1 && rightEdge.lastTitleRight <= 1,
+            "the final title fits within the strip after scrolling to the end");
+          await scrollTabsTo(false, true);
           await control("new-tab", work).click({ trial: true });
           for (const action of ["source", "split", "outline", "index", "note-menu"]) {
             await control(action, toolbar).click({ trial: true });
