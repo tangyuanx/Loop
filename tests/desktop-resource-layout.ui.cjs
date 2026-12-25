@@ -96,6 +96,7 @@ async function run() {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = `http://127.0.0.1:${server.address().port}/reference`;
   const data = { activeTaskId: mainTask.id, knownEmpty: true, theme: "light", sidebarWidth: 318,
+    uiPreferences: { lastSeenAppVersion: require("../package.json").version },
     tasks: [mainTask, emptyTask], knowledgeDocuments: documents };
   const profile = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "loop-desktop-resource-layout-")));
   let run;
