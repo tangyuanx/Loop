@@ -27,7 +27,9 @@ flowchart LR
 
 ## 3. 云端完成正式检查与发布
 
-将版本号与对应的新发布说明通过正常 PR 流程合入 `main`。**Release Desktop Apps** 识别同时提高稳定版本号和新增对应发布说明的推送，并以该推送的精确 SHA 开始验证。普通主线推送和 PR 继续执行 **Check Desktop Apps**，保留原有检查名。版本推送的主线检查把完整检查和原生验证交给发布工作流。仅改 Markdown 或 `docs/` 的推送仍跳过应用 CI。
+将版本号与对应的新发布说明通过正常 PR 流程合入 `main`。PR 的 **Check Desktop Apps** 只在 Ubuntu 运行 `check`，执行单元测试和静态检查。非发布的主线推送与手动触发继续运行 `check` 和原有 macOS、Windows 原生验证。仅改 Markdown 或 `docs/` 的 PR 与推送仍跳过应用 CI。
+
+**Release Desktop Apps** 识别同时提高稳定版本号和新增对应发布说明的主线推送，并以该推送的精确 SHA 开始验证。此类推送在 **Check Desktop Apps** 仅执行分流，完整检查和原生验证由同一发布运行负责。
 
 正式发布使用四个 runner 作业。Ubuntu 完整检查源代码一次。macOS 和 Windows 各使用一个 runner，安装依赖一次，串行执行原生验证、打包、实际包测试与任务包互验。macOS 验证 x64 和 arm64 更新归档的签名。Windows 打包 x64，并在单独的测试安装目录中使用真实历史安装器执行升级矩阵。两端先导出实际包生成的任务包，再各自导入同一运行尝试中另一端的产物。安装或解包前复核文件大小、版本、提交和摘要。测试证据和制品保留 7 天。
 

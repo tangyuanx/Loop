@@ -20,7 +20,7 @@ concurrency:
   group: check-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Release candidates run native builds, installer and packaged UI gates in release.yml.
+# PRs run the Ubuntu check. Release pushes use the checks in release.yml.
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -51,7 +51,7 @@ jobs:
   node-records:
     name: Node records (${{ matrix.os }})
     needs: check
-    if: ${{ !cancelled() && needs.check.outputs.release != 'true' }}
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && needs.check.outputs.release == 'false')) }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

@@ -3,7 +3,7 @@ const fs = require("node:fs/promises");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { launchRepository, resizeRepositoryWindow, task } = require("./electron-ui-helpers.cjs");
+const { captureHiddenPage, launchRepository, resizeRepositoryWindow, task } = require("./electron-ui-helpers.cjs");
 const { createWorkbenchFiles } = require("../app/main/workbench-files.cjs");
 
 function fixturePdf() {
@@ -108,8 +108,9 @@ async function run() {
       await field.blur();
     };
     const shot = async label => {
-      const screenshot = path.join(evidence, label + ".png");
-      await page.screenshot({ path: screenshot, animations: "disabled" });
+      await page.waitForFunction(() => document.fonts.ready.then(() => true));
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await captureHiddenPage(app, path.join(evidence, label + ".png"));
       if (!/-(?:pdf|web-note|task-split)$/.test(label)) return;
       const native = await app.evaluate(async ({ BrowserWindow }, expectPdf) => {
         const win = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith("/app/renderer/index.html"));
@@ -619,7 +620,8 @@ async function run() {
   } catch (error) {
     if (h) {
       console.error("Renderer errors", h.errors);
-      await h.page.screenshot({ path: path.join(evidence, "failed.png") }).catch(() => {});
+      await captureHiddenPage(h.app, path.join(evidence, "failed.png"))
+        .catch(captureError => console.warn("Could not capture failure:", captureError.message));
     }
     throw error;
   } finally {

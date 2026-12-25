@@ -3,7 +3,7 @@ const fs = require("node:fs/promises");
 const http = require("node:http");
 const path = require("node:path");
 const os = require("node:os");
-const { launchRepository, resizeRepositoryWindow, task } = require("./electron-ui-helpers.cjs");
+const { captureHiddenPage, launchRepository, resizeRepositoryWindow, task } = require("./electron-ui-helpers.cjs");
 
 process.env.LOOP_UI_TEST_HIDDEN = "1";
 const evidence = path.resolve(process.env.LOOP_LAYOUT_EVIDENCE || ".local-review/desktop-resource-layout");
@@ -55,18 +55,6 @@ async function geometry(page) {
     const { x, y, width, height } = element.getBoundingClientRect();
     return [key, { x, y, width, height }];
   })), measure);
-}
-
-async function captureHiddenPage(app, name) {
-  const png = await app.evaluate(async ({ BrowserWindow }, name) => {
-    const main = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith("/app/renderer/index.html"));
-    if (!main || main.isVisible() || main.isFocused()) throw new Error(`Expected a hidden main window for ${name}`);
-    // Electron can capture its hidden surface without the DevTools screenshot path.
-    const image = await main.webContents.capturePage(undefined, { stayHidden: true });
-    if (image.isEmpty() || main.isVisible() || main.isFocused()) throw new Error(`Hidden capture failed for ${name}`);
-    return image.toPNG().toString("base64");
-  }, name);
-  await fs.writeFile(path.join(evidence, name + ".png"), Buffer.from(png, "base64"));
 }
 
 async function verifyNeutral(field) {
@@ -161,7 +149,7 @@ async function run() {
       await page.waitForFunction(() => document.fonts.ready.then(() => true));
       await delayFrame(page);
       report.metrics[name] = await geometry(page);
-      await captureHiddenPage(app, name);
+      await captureHiddenPage(app, path.join(evidence, name + ".png"));
       if (extra) {
         const native = await app.evaluate(async ({ BrowserWindow }, address) => {
           const main = BrowserWindow.getAllWindows().find(window => window.webContents.getURL().endsWith("/app/renderer/index.html"));
@@ -619,7 +607,8 @@ async function run() {
     pass("hidden window audit and renderer error check");
   } catch (error) {
     if (run && !closed) {
-      await captureHiddenPage(run.app, "failure").catch(captureError => console.warn("Could not capture failure:", captureError.message));
+      await captureHiddenPage(run.app, path.join(evidence, "failure.png"))
+        .catch(captureError => console.warn("Could not capture failure:", captureError.message));
       await run.close({ force: true });
     }
     throw error;
