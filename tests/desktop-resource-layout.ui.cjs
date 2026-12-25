@@ -400,6 +400,8 @@ async function run() {
     }
     await update("latest");
     await date.waitFor();
+    assert.equal(await page.evaluate(() => flushSave()), true);
+    await page.waitForFunction(() => !saveTimer && !saveInFlight && !pendingPayload);
     await page.evaluate(() => { localSaveOutcome = "failed"; updateWorkspaceSaveStatus(); });
     assert.equal(await date.isVisible(), false);
     await page.evaluate(() => { localSaveOutcome = "saved"; updateWorkspaceSaveStatus(); });
