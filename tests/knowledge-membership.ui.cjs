@@ -59,7 +59,8 @@ async function main() {
   const report = { runtime, evidence, files, checks: [], errors };
   const check = label => { report.checks.push(label); console.log('PASS ' + label); };
   const openShare = async () => {
-    await page.locator('.task-share-action[data-task-id="a"]').click();
+    await page.locator('.task-menu-action[data-task-id="a"]').click();
+    await page.getByRole('menuitem', { name: '分享／导出任务…', exact: true }).click();
     await page.locator('#task-share-summary').getByText(/篇.*笔记/).waitFor();
   };
   const close = async () => {

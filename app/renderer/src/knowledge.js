@@ -265,11 +265,11 @@ function knowledgeTabTitle(note) {
   return [LoopKnowledgeCore.noteTitle(note),shellKnowledgeState(note).label,note.knowledgeNote.filePath||file.text].join('\n');
 }
 
-function renderKnowledgeToolbar(task, workbench = false) {
+function renderKnowledgeToolbar(task) {
   return `<div class="knowledge-note-actions kn-float" role="group" aria-label="当前笔记操作">
     ${task ? `<div class="kn-find-mount"></div><button class="icon-button" type="button" data-kn-action="find" aria-label="查找当前笔记" title="查找当前笔记" aria-expanded="false">${shellIcon("search")}</button>
-    ${workbench ? "" : `<button class="kn-focus-button" type="button" data-wb-action="focus" aria-pressed="${Workbench.focus}">${shellIcon("expandRecord")}<span>${Workbench.focus ? "退出全屏" : "全屏"}</span></button>`}` : ''}
-    <button class="icon-button" type="button" ${workbench ? `data-resource-action="note-menu" data-key="${escAttr(resourceNoteKey(task.id))}"` : 'data-wb-action="more" data-action="knowledge-file-menu" data-knowledge-action="file-menu"'} aria-label="更多笔记操作" title="更多笔记操作" aria-haspopup="menu" aria-expanded="false">${shellIcon("moreHorizontal")}</button>
+    <button class="kn-focus-button" type="button" data-wb-action="focus" aria-pressed="${Workbench.focus}">${shellIcon("expandRecord")}<span>${Workbench.focus ? "退出全屏" : "全屏"}</span></button>` : ""}
+    <button class="icon-button" type="button" data-wb-action="more" data-action="knowledge-file-menu" data-knowledge-action="file-menu" aria-label="更多笔记操作" title="更多笔记操作" aria-haspopup="menu" aria-expanded="false">${shellIcon("moreHorizontal")}</button>
   </div>`;
 }
 
@@ -295,7 +295,7 @@ function renderShellKnowledge(owner) {
   </div>`;
 }
 
-function renderKnowledgeDocument(task, primary = true, { workbench = false } = {}) {
+function renderKnowledgeDocument(task, primary = true, { workbench = false, quick = false } = {}) {
   if (!task) return `<section class="knowledge-pane task-knowledge-pane" aria-label="知识笔记"><div class="knowledge-note-surface">${renderKnowledgeToolbar(null)}${renderKnowledgeEmpty()}</div></section>`;
   const noteState = shellKnowledgeState(task);
   const mode = shellKnowledgeMode(task.id);
@@ -306,9 +306,9 @@ function renderKnowledgeDocument(task, primary = true, { workbench = false } = {
       <div class="knowledge-note-surface">
         <div class="knowledge-body" data-knowledge-scroll data-knowledge-view="${escAttr(JSON.stringify([task.id,'notes',typeof knowledgeGenerations !== 'undefined' ? knowledgeGenerations.get(task.id)||0 : 0]))}">
           <div class="kn-main">
-            <div class="kn-toolbar-anchor">${renderKnowledgeToolbar(task, workbench)}</div>
+            <div class="kn-toolbar-anchor">${workbench ? '<div class="knowledge-note-actions kn-float resource-find"><div class="kn-find-mount"></div></div>' : renderKnowledgeToolbar(task)}</div>
             <div class="knowledge-page kn-article width-${width} ${mode === "source" ? "source-page" : ""}">
-            ${workbench ? renderWorkbenchNoteHead(task) : ""}
+            ${workbench ? renderWorkbenchNoteHead(task, quick) : ""}
             <div ${primary ? 'id="knowledge-rich-host"' : ''} class="knowledge-rich-host milkdown-editor-host" data-editor-kind="knowledge" data-task-id="${escAttr(task.id)}" aria-label="笔记编辑器：${escAttr(LoopKnowledgeCore.noteTitle(task))}"><p class="knowledge-loading">正在打开笔记…</p></div>
             </div>
           </div>
@@ -845,7 +845,7 @@ function shellBindKnowledge() {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (resource) {
-        const item = resourceDescriptor(resourceWorkbench.active);
+        const item = resourceDescriptor(resourceVisibleKey());
         const note = resourceWorkbenchNote();
         if (item?.local) void saveWorkbenchFile(item.key);
         else if (note?.knowledgeNote.filePath) void saveKnowledgeTask(note.id);

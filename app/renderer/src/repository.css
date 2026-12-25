@@ -14,8 +14,11 @@
   initial-value: 1;
 }
 
-@media (min-width: 1101px) {
+@media (min-width: 1181px) {
   body .app { --nav-width: 228px; }
+}
+@media (max-width: 1180px) {
+  body .app { --nav-width: 194px; --list-width-scale: calc(262 / 318); }
 }
 
 body .navigation {
@@ -28,6 +31,9 @@ body .navigation {
 }
 
 /* Clean crisp three-column dividers (Redesign v2) */
+body .app {
+  --list-width: calc(var(--list-preferred-width, 318px) * var(--list-width-scale, 1));
+}
 body[data-window25] .app {
   --shell-header-height: 48px;
   --shell-nav-track: calc(var(--nav-width) * var(--shell-nav-open));
@@ -327,15 +333,7 @@ body .shell-actions .topbar-util-btn {
 }
 body .shell-actions .topbar-util-btn:hover { background: var(--surface-navigation-hover); color: var(--workspace-text); }
 body .shell-actions .topbar-util-btn svg { width: 14px; height: 14px; }
-body .preview-date {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--workspace-faint);
-  padding: 0 6px;
-  margin-right: 4px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
+
 
 /* Column visibility transitions */
 body .app.list-collapsed .task-list-pane { display: none; }
@@ -636,8 +634,31 @@ body .navigation .nav-bottom .nav-button {
   margin: 0;
   padding-inline: 8px;
 }
-body .nav-bottom-actions { display: flex; align-items: center; width: 100%; gap: 4px; }
-body .navigation .nav-bottom-actions .nav-button { width: auto; flex: 0 1 auto; min-width: 0; }
+body .nav-bottom-actions {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 4px;
+  container: nav-footer / inline-size;
+  font-size: var(--type-12);
+}
+body .navigation .nav-bottom-actions .nav-button { width: auto; flex: none; min-width: 0; }
+.nav-footer-date {
+  margin-left: auto;
+  flex: none;
+  padding-inline: 4px;
+  color: var(--workspace-muted);
+  opacity: .72;
+  font: var(--type-11)/1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.nav-footer-date.is-preview { color: var(--accent-position); }
+.sidebar-hidden .nav-footer-date,
+.nav-bottom-actions:has([data-update-available], [data-update-attention], .sb-btn:is(.error, .conflict, .protected)) .nav-footer-date,
+.navigation:has([data-notion-attention]) .nav-footer-date { display: none; }
+@container nav-footer (max-width: 13.75em) { .nav-footer-date { display: none; } }
+@container nav-footer (max-width: 17em) { .nav-footer-date.is-preview { display: none; } }
 body .nav-bottom .sb-btn {
   anchor-name: --save-status-trigger;
   display: inline-grid;
@@ -1350,7 +1371,6 @@ body .task-list-context-menu { width: max-content; min-width: 128px; }
 /* Collapsed icon rail */
 
 @media (max-width: 1100px) {
-  body .shell-actions .preview-date { display: none; }
   body .shell-route-name, body .shell-route-name + svg { display: none; }
   body .shell-pane-controls { margin-inline: 8px; }
   body .shell-actions { gap: 4px; padding-inline: 8px 16px; }

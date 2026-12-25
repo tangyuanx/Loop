@@ -2,13 +2,20 @@ name: Release Desktop Apps
 
 on:
   push:
-    branches: ["codex/release-validation/**"]
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   workflow_dispatch:
     inputs:
       sha:
-        description: "Expected 40-character SHA at the selected branch tip"
+        description: "Exact 40-character SHA of the selected main revision"
         required: true
         type: string
+      dry_run:
+        description: "Verify the full candidate without mutating releases or tags"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -20,363 +27,127 @@ concurrency:
 jobs:
   prepare:
     name: Check candidate source
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    if: github.ref_type == 'branch' && !github.event.deleted
+    outputs:
+      release: ${{ steps.route.outputs.release }}
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            services/bug-report/package-lock.json
-      - name: Pin the candidate before checking source
-        run: node tools/release-draft.cjs check-candidate
+      - name: Select the exact release candidate
+        id: route
+        run: node tools/release-draft.cjs route
         env:
           EXPECTED_SHA: ${{ inputs.sha }}
-      - run: npm ci
-      - name: Check release source
-        run: npm run check
-
-  native:
-    if: github.ref_type == 'branch' && !github.event.deleted
-    name: Native desktop checks (${{ matrix.platform }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macOS
-            os: macos-latest
-          - platform: Windows
-            os: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run build:milkdown
-      - run: npm run build:knowledge
-      - name: Check native widget focus, dragging and lifecycle
-        timeout-minutes: 4
-        env:
-          LOOP_STAGE3_QA_DIR: ${{ runner.temp }}/native-evidence/gestures
-          LOOP_WIDGET_QA_DIR: ${{ runner.temp }}/native-evidence/widget
-          LOOP_WIDGET_LIFECYCLE_QA_DIR: ${{ runner.temp }}/native-evidence/lifecycle
-        run: npm run test:ui:widget
-      - name: Check native desktop storage, navigation and editing
-        shell: bash
-        env:
-          LOOP_SPLIT_TABS_QA_DIR: ${{ runner.temp }}/native-evidence/split-tabs
-          LOOP_OUTLINE_QA_DIR: ${{ runner.temp }}/native-evidence/outline
-        run: |
-          node --test tests/desktop.test.cjs
-          node tests/completion-readiness.ui.cjs
-          node tests/flow-outline.ui.cjs
-          npm run test:ui:flow-navigation
-          npm run test:ui:node-draft
-          npm run test:ui:knowledge-split-tabs
-          node tests/knowledge-outline-resize.ui.cjs
-          node tests/node-interactions.ui.cjs
-          node tests/flow-completed-filter.ui.cjs
-          npm run test:ui:task-closure
-      - name: Check the Windows title bar and workspace layout
-        if: runner.os == 'Windows'
-        env:
-          LOOP_TEST_SCREENSHOT_DIR: ${{ runner.temp }}/native-evidence/title-bar
-        run: npm run test:ui:product
-      - name: Preserve native desktop failure evidence
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: native-desktop-evidence-${{ matrix.platform }}
-          path: ${{ runner.temp }}/native-evidence
-          if-no-files-found: warn
-          retention-days: 7
-          overwrite: true
-
-  build:
-    name: Release ${{ matrix.platform }}
-    needs: prepare
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macOS
-            os: macos-latest
-            script: npm run dist:mac -- --x64 --arm64 --publish never
-          - platform: Windows
-            os: windows-latest
-            script: npm run dist:win -- --publish never
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+        if: steps.route.outputs.release == 'true'
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: |
             package-lock.json
             services/bug-report/package-lock.json
-      - name: Cache Electron and builder downloads
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/Library/Caches/electron
-            ~/Library/Caches/electron-builder
-            ~/AppData/Local/electron/Cache
-            ~/AppData/Local/electron-builder/Cache
-          key: packaging-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: packaging-${{ runner.os }}-
-      - name: Install dependencies
+      - if: steps.route.outputs.release == 'true'
         run: npm ci
-      - name: Build app
-        run: ${{ matrix.script }}
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-      - name: Verify macOS bundle signatures in update archives
-        if: matrix.platform == 'macOS'
-        shell: bash
-        run: |
-          version=$(node -p "require('./package.json').version")
-          for arch in arm64 x64; do
-            target="$RUNNER_TEMP/loop-signature-$arch"
-            mkdir -p "$target"
-            ditto -x -k "release/Loop-$version-$arch.zip" "$target"
-            codesign --verify --deep --strict --verbose=2 "$target/Loop.app"
-          done
-      - name: Select the native macOS sender and receiver archive
-        id: mac-receiver
-        if: matrix.platform == 'macOS'
-        shell: bash
-        run: |
-          arch=$(node -p "process.arch")
-          if [ "$arch" = arm64 ]; then build_folder=mac-arm64; else build_folder=mac; fi
-          executable="$PWD/release/$build_folder/Loop.app/Contents/MacOS/Loop"
-          test -x "$executable"
-          echo "LOOP_APP_EXECUTABLE=$executable" >> "$GITHUB_ENV"
-          version=$(node -p "require('./package.json').version")
-          archive="release/Loop-$version-$arch.zip"
-          test -f "$archive"
-          echo "archive=$archive" >> "$GITHUB_OUTPUT"
-      - name: Select the packaged Windows sender
-        if: matrix.platform == 'Windows'
-        shell: pwsh
-        run: |
-          $executable = Join-Path $PWD "release/win-unpacked/Loop.exe"
-          if (-not (Test-Path -LiteralPath $executable)) { throw "Packaged Loop.exe is missing." }
-          "LOOP_APP_EXECUTABLE=$executable" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Export sample with the packaged Loop application
-        env:
-          LOOP_TASK_SHARE_QA_DIR: ${{ runner.temp }}/task-share-evidence
-        run: node tests/task-share-packaged.ui.cjs produce "${{ runner.temp }}/task-share-evidence/sample.looptask"
-      - name: Preserve task-package sender evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: task-share-sender-${{ matrix.platform }}
-          path: ${{ runner.temp }}/task-share-evidence
-          if-no-files-found: warn
-          retention-days: 7
-          overwrite: true
-      - name: Verify update metadata against real bytes
-        run: node tools/verify-update-artifacts.cjs release
-      - name: Record platform manifest
-        run: node tools/release-draft.cjs manifest
-        env:
-          RELEASE_PLATFORM: ${{ matrix.platform }}
-      - name: Preserve the installer or archive and its verification manifest
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-candidate-${{ matrix.platform }}
-          path: |
-            ${{ matrix.platform == 'macOS' && steps.mac-receiver.outputs.archive || 'release/Loop-*-x64-setup.exe' }}
-            release-manifests/${{ matrix.platform }}.json
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 7
-          overwrite: true
-      - name: Preserve full platform publication payload
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-payload-${{ matrix.platform }}
-          path: |
-            release/*.dmg
-            release/*.zip
-            release/*.exe
-            release/*.blockmap
-            release/latest*.yml
-            release-manifests/${{ matrix.platform }}.json
-          compression-level: 0
-          if-no-files-found: error
-          retention-days: 7
-          overwrite: true
+      - name: Check release source
+        if: steps.route.outputs.release == 'true'
+        run: npm run check
 
-  packaged-knowledge:
-    name: Packaged knowledge (${{ matrix.platform }}, ${{ matrix.suite }})
-    needs: build
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [editing, documents]
-        platform: [macOS, Windows]
-        include:
-          - platform: macOS
-            os: macos-latest
-          - platform: Windows
-            os: windows-latest
-    steps:
+  macos:
+    name: macOS release gates
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-platform.yml
+    with:
+      platform: macOS
+      os: macos-latest
+
+  windows:
+    name: Windows release gates
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/release-platform.yml
+    with:
+      platform: Windows
+      os: windows-latest
+
+  publish:
+    name: Verify candidate and publish Latest
+    needs: [prepare, macos, windows]
+    if: github.ref == 'refs/heads/main' && needs.prepare.outputs.release == 'true' && !inputs.dry_run
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: read
+    concurrency:
+      group: release-publication
+      cancel-in-progress: false
+    env:
+      DRY_RUN: 'false'
+    steps: &finalize
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      - uses: ./.github/actions/prepare-release-app
-        with:
-          platform: ${{ matrix.platform }}
-      - name: Test packaged clipboard, caret geometry and editing scroll
-        if: matrix.suite == 'editing'
-        shell: bash
-        run: |
-          node tests/knowledge-clipboard-caret.ui.cjs
-          # The companion documents job already covers knowledge-table-headers.
-          node tests/knowledge-scroll-stability.ui.cjs
-      - name: Test packaged task-note membership
-        if: matrix.suite == 'documents'
-        run: npm run test:ui:knowledge-membership
-      - name: Test packaged knowledge documents
-        if: matrix.suite == 'documents'
+      - run: npm ci --omit=dev --ignore-scripts
+      - name: Match the installed tests to the candidate artifacts
+        run: node tools/release-draft.cjs verify-exchange
         env:
-          LOOP_KNOWLEDGE_QA_DIR: ${{ runner.temp }}/knowledge-export
-          LOOP_CONFLICT_QA_DIR: ${{ runner.temp }}/knowledge-conflict
-          LOOP_FEEDBACK_QA_DIR: ${{ runner.temp }}/knowledge-feedback
-          LOOP_SEARCH_QA_DIR: ${{ runner.temp }}/knowledge-search
-        run: npm run test:ui:knowledge-release
-      - name: Preserve packaged knowledge regression evidence
+          MAC_PAYLOAD: ${{ needs.macos.outputs.payload }}
+          WINDOWS_PAYLOAD: ${{ needs.windows.outputs.payload }}
+          MAC_SENDER: ${{ needs.macos.outputs.sender }}
+          WINDOWS_SENDER: ${{ needs.windows.outputs.sender }}
+          MAC_RECEIVER: ${{ needs.macos.outputs.receiver }}
+          WINDOWS_RECEIVER: ${{ needs.windows.outputs.receiver }}
+      - name: Download the verified macOS payload by immutable ID
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.macos.outputs.payload }}
+          merge-multiple: true
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          path: candidate-payloads/release-payload-macOS
+      - name: Download the verified Windows payload by immutable ID
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.windows.outputs.payload }}
+          merge-multiple: true
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          path: candidate-payloads/release-payload-Windows
+      - name: Rehash all 12 assets and verify or publish the candidate
+        run: node tools/promote-release.cjs finalize candidate-payloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Preserve the machine-readable asset verification
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: knowledge-evidence-${{ matrix.platform }}-${{ matrix.suite }}
-          path: |
-            .local-review/note-task-ownership-*
-            .local-review/scroll-stability-120-*
-            .local-review/clipboard-caret-*
-            .local-review/table-headers-*
-            ${{ runner.temp }}/knowledge-export/evidence
-            ${{ runner.temp }}/knowledge-conflict/evidence
-            ${{ runner.temp }}/knowledge-feedback/evidence
-            ${{ runner.temp }}/knowledge-search/evidence
+          name: release-verification-${{ github.run_attempt }}
+          path: release-verification.json
           if-no-files-found: warn
           retention-days: 7
-          include-hidden-files: true
-          overwrite: true
 
-  windows-upgrade:
-    name: Windows installer upgrade
-    needs: build
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --omit=dev --ignore-scripts
-      - uses: ./.github/actions/prepare-release-app
-        with:
-          platform: Windows
-          install: 'false'
-      - name: Cache historical Windows upgrade installers
-        uses: actions/cache@v4
-        with:
-          path: ${{ runner.temp }}/loop-upgrade-installer-fixture/installers
-          key: windows-upgrade-installers-151-152-153-v1
-      - name: Test Windows installer upgrade matrix
-        shell: pwsh
-        run: |
-          ./tests/windows-upgrade-installer.test.ps1 -CandidateInstaller $env:LOOP_CANDIDATE_INSTALLER
-
-  cross-platform-task-share:
-    name: Verify task package on ${{ matrix.platform }}
-    needs: build
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: macOS
-            sender: Windows
-            os: macos-latest
-          - platform: Windows
-            sender: macOS
-            os: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            services/bug-report/package-lock.json
-      - run: npm ci
-      - uses: ./.github/actions/prepare-release-app
-        with:
-          platform: ${{ matrix.platform }}
-      - name: Download the opposite-platform sample
-        uses: actions/download-artifact@v4
-        with:
-          name: task-share-sender-${{ matrix.sender }}
-          path: ${{ runner.temp }}/task-share-sender
-      - name: Import and first-save the opposite-platform sample
-        env:
-          LOOP_TASK_SHARE_QA_DIR: ${{ runner.temp }}/task-share-receiver-evidence
-        run: node tests/task-share-packaged.ui.cjs consume "${{ runner.temp }}/task-share-sender/sample.looptask"
-      - name: Preserve task-package receiver evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: task-share-receiver-${{ matrix.platform }}
-          path: ${{ runner.temp }}/task-share-receiver-evidence
-          if-no-files-found: warn
-          retention-days: 7
-          overwrite: true
-
-  verify:
-    name: Verify complete candidate payload
-    needs: [prepare, native, build, packaged-knowledge, windows-upgrade, cross-platform-task-share]
+  rehearse:
+    name: Verify candidate without publishing
+    needs: [prepare, macos, windows]
+    if: github.ref == 'refs/heads/main' && needs.prepare.outputs.release == 'true' && inputs.dry_run
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci --omit=dev --ignore-scripts
-      - name: Download both native payloads
-        uses: actions/download-artifact@v4
-        with:
-          pattern: release-payload-*
-          path: candidate-payloads
-      - name: Rehash all release bytes and verify both update feeds
-        run: node tools/release-draft.cjs verify candidate-payloads
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    env:
+      DRY_RUN: 'true'
+    steps: *finalize

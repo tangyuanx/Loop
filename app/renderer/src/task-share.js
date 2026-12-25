@@ -101,11 +101,11 @@ function taskShareNodeList(nodes) {
   return nodes.length ? `<ul>${nodes.map(node => `<li>${esc(node.title || '未命名节点')}${taskShareNodeList(node.children)}</li>`).join('')}</ul>` : '';
 }
 
-function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume } = {}) {
+function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume, returnTrigger } = {}) {
   let snapshot = taskShareSnapshot(taskId, noteId);
   if (!snapshot || !taskShareBridge) return;
-  const returnFocus = nodeId ? `.node-title[data-node-id="${CSS.escape(nodeId)}"]` : noteId
-    ? `.knowledge-pane[data-task-id="${CSS.escape(noteId)}"] [data-wb-action="more"]` : `.task-share-action[data-task-id="${CSS.escape(taskId)}"]`;
+  const returnFocus = shellFocusReference(returnTrigger)?.selector || (nodeId ? `.node-title[data-node-id="${CSS.escape(nodeId)}"]` : noteId
+    ? `.knowledge-pane[data-task-id="${CSS.escape(noteId)}"] [data-wb-action="more"]` : `.task-menu-action[data-task-id="${CSS.escape(taskId)}"]`);
   let selection;
   let preview = null;
   let busy = '';

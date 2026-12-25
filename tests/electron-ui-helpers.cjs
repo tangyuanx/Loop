@@ -86,4 +86,17 @@ async function resizeRepositoryWindow(app, page, width, height) {
   }))));
 }
 
-module.exports = { closeRepositoryApp, launchRepository, resizeRepositoryWindow, task };
+async function captureHiddenPage(app, file) {
+  const name = path.basename(file);
+  const png = await app.evaluate(async ({ BrowserWindow }, name) => {
+    const main = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith('/app/renderer/index.html'));
+    if (!main || main.isVisible() || main.isFocused()) throw new Error(`Expected a hidden main window for ${name}`);
+    // Electron can capture its hidden surface without the DevTools screenshot path.
+    const image = await main.webContents.capturePage(undefined, { stayHidden: true });
+    if (image.isEmpty() || main.isVisible() || main.isFocused()) throw new Error(`Hidden capture failed for ${name}`);
+    return image.toPNG().toString('base64');
+  }, name);
+  await fs.writeFile(file, Buffer.from(png, 'base64'));
+}
+
+module.exports = { captureHiddenPage, closeRepositoryApp, launchRepository, resizeRepositoryWindow, task };

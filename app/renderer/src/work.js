@@ -87,11 +87,11 @@
     data ||= snap();
     if (!data) return;
     view ||= phaseView(data);
-    const mount = document.querySelector(".topbar .shell-actions");
+    const mount = document.querySelector(".topbar .breadcrumb");
     if (!mount) return;
     let pill = mount.querySelector(".work15-pill");
     if (!pill) {
-      mount.insertAdjacentHTML("afterbegin", '<button class="work15-pill" type="button" data-work15="open" aria-label="工作与成长详情" aria-haspopup="dialog"><i aria-hidden="true"></i><strong></strong><span></span></button>');
+      mount.insertAdjacentHTML("beforeend", '<button class="work15-pill" type="button" data-work15="open" aria-label="工作与成长详情" aria-haspopup="dialog"><i aria-hidden="true"></i><strong></strong><span></span></button>');
       pill = mount.querySelector(".work15-pill");
     }
     const label = view.state.mode === "ended" ? "今日已结束" : view.state.mode === "off-day" ? "今日未安排" : view.state.phase?.label || "工作与成长";

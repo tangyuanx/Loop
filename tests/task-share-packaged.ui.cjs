@@ -101,7 +101,8 @@ async function exportedPack(run, output) {
     await page.waitForFunction(id => state.tasks.some(task => task.id === id), senderTaskId);
     await saveDialog(app, output);
     await page.locator(`.task-select[data-task-id="${senderTaskId}"]`).click();
-    await page.locator(`.task-share-action[data-task-id="${senderTaskId}"]`).click();
+    await page.locator(`.task-menu-action[data-task-id="${senderTaskId}"]`).click();
+    await page.getByRole('menuitem', { name: '分享／导出任务…', exact: true }).click();
     await page.getByRole('dialog', { name: `分享「${taskTitle}」`, exact: true }).waitFor();
     assert.equal(await page.locator('#task-share-format [data-share-format=md]').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('#task-share-scope').isVisible(), true);

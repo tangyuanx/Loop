@@ -20,13 +20,23 @@ concurrency:
   group: check-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Release candidates run native builds, installer and packaged UI gates in release.yml.
+# PRs run the Ubuntu check. Release pushes use the checks in release.yml.
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.route.outputs.release }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Route versioned main pushes to the release checks
+        id: route
+        if: github.event_name == 'push'
+        run: node tools/release-draft.cjs route
       - uses: actions/setup-node@v4
+        if: steps.route.outputs.release != 'true'
         with:
           node-version: 22
           cache: npm
@@ -34,10 +44,14 @@ jobs:
             package-lock.json
             services/bug-report/package-lock.json
       - run: npm ci
+        if: steps.route.outputs.release != 'true'
       - run: npm run check
+        if: steps.route.outputs.release != 'true'
 
   node-records:
     name: Node records (${{ matrix.os }})
+    needs: check
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && needs.check.outputs.release == 'false')) }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -45,6 +59,8 @@ jobs:
         os: [macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -102,6 +118,23 @@ jobs:
         env:
           LOOP_UI_TEST_HIDDEN: '1'
         run: npm run test:ui:stage-e
+      - name: Verify hidden desktop layout and resource lifecycle
+        timeout-minutes: 8
+        shell: bash
+        env:
+          LOOP_UI_TEST_HIDDEN: '1'
+          LOOP_LAYOUT_EVIDENCE: ${{ runner.temp }}/resource-evidence/layout
+          LOOP_WORKBENCH_EVIDENCE: ${{ runner.temp }}/resource-evidence/workbench
+        run: |
+          npm run test:ui:desktop-resource-layout
+          npm run test:ui:resource-workbench
+      - name: Preserve hidden desktop resource evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-resources-${{ matrix.os }}
+          path: ${{ runner.temp }}/resource-evidence/
+          include-hidden-files: true
       - name: Verify memo improvements
         timeout-minutes: 8
         run: npm run test:ui:memo

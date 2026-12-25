@@ -3,7 +3,7 @@ const fs = require("node:fs/promises");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { launchRepository, resizeRepositoryWindow, task } = require("./electron-ui-helpers.cjs");
+const { captureHiddenPage, launchRepository, resizeRepositoryWindow, task } = require("./electron-ui-helpers.cjs");
 const { createWorkbenchFiles } = require("../app/main/workbench-files.cjs");
 
 function fixturePdf() {
@@ -67,8 +67,7 @@ async function run() {
     const noteContent = () => page.locator(".resource-reader .kn-tiptap-content");
     const exitSplit = page.getByRole("button", { name: "退出分屏", exact: true });
     const openOutline = async () => {
-      await click("note-menu");
-      await page.getByRole("menuitem", { name: "大纲" }).click();
+      await click("outline");
       const outline = page.getByRole("navigation", { name: "笔记大纲" });
       const chapter = outline.getByRole("button", { name: "定位章节", exact: true });
       await chapter.click();
@@ -109,8 +108,9 @@ async function run() {
       await field.blur();
     };
     const shot = async label => {
-      const screenshot = path.join(evidence, label + ".png");
-      await page.screenshot({ path: screenshot, animations: "disabled" });
+      await page.waitForFunction(() => document.fonts.ready.then(() => true));
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await captureHiddenPage(app, path.join(evidence, label + ".png"));
       if (!/-(?:pdf|web-note|task-split)$/.test(label)) return;
       const native = await app.evaluate(async ({ BrowserWindow }, expectPdf) => {
         const win = BrowserWindow.getAllWindows().find(win => win.webContents.getURL().endsWith("/app/renderer/index.html"));
@@ -150,6 +150,14 @@ async function run() {
     await page.evaluate(() => { state.tasks = []; state.activeTaskId = ""; render(); });
     await click("enter");
     await page.getByRole("heading", { name: "打开资料" }).waitFor();
+    const emptyBack = page.getByRole("button", { name: "后退", exact: true });
+    assert.equal(await emptyBack.getAttribute("title"), "后退");
+    await emptyBack.click();
+    await page.getByRole("region", { name: "知识笔记工作台", exact: true }).waitFor({ state: "detached" });
+    assert.deepEqual(await page.evaluate(() => [state.activeTaskId, state.tasks.length]), ["", 0]);
+    await page.getByRole("button", { name: "前进", exact: true }).click();
+    await page.getByRole("heading", { name: "打开资料" }).waitFor();
+    assert.equal(await emptyBack.getAttribute("title"), "后退");
     assert.equal(await page.evaluate(() => state.tasks.length), 0);
     await shot("light-1280-start");
     await page.locator("[data-resource-omni]").fill("研发笔记");
@@ -427,7 +435,7 @@ async function run() {
     await shot("light-1280-web-restricted");
     await open(webKey);
 
-    // Start from a real split. The + control must dismiss the companion by itself.
+    // Opening recent resources gives the start page the entire canvas.
     const splitTabs = await page.evaluate(() => [...resourceWorkbench.tabs]);
     const canvas = page.locator(".resource-canvas");
     const splitNote = canvas.locator(".kn-tiptap-content");
@@ -444,9 +452,10 @@ async function run() {
       return body.scrollTop;
     }, retainedParagraph);
     assert.ok(savedScroll > 0);
-    await click("new-tab");
+    await click("note-menu");
+    await click("open-recent");
     await page.getByRole("heading", { name: "打开资料" }).waitFor();
-    assert.equal(await canvas.locator(":scope > .resource-reader").count(), 1, "opening + from split gives the start page the entire canvas");
+    assert.equal(await canvas.locator(":scope > .resource-reader").count(), 1, "opening recent resources gives the start page the entire canvas");
     assert.equal(await page.evaluate(() => resourceWorkbench.companion), "");
     const startLayout = await canvas.evaluate(element => {
       const bounds = element.getBoundingClientRect();
@@ -487,29 +496,26 @@ async function run() {
     assert.equal(await page.locator('[data-task-row="workbench-completed"] .task-meta-concl').innerText(), completedTask.conclusion);
     await page.evaluate(() => shellNavigateFlowNode(shellActiveTask(), "first-node"));
     await page.getByText("核对项目资料", { exact: true }).first().waitFor();
-    await click("task-panel");
+    await click("task-add");
+    await page.locator(`.resource-add-results [data-key="${webKey}"]`).click();
     await page.locator(".task-resource-split").waitFor();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
     assert.equal(await page.evaluate(() => state.taskListCollapsed), true);
-    await click("new-tab");
-    await page.locator(".task-resource-split").getByRole("heading", { name: "打开资料" }).waitFor();
+    assert.equal(await page.locator(".task-resource-split [role='tablist']").count(), 0);
     assert.equal(await page.evaluate(() => resourceWorkbench.companion), noteKey);
-    assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
-    await open(webKey);
-    await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
+    await page.waitForFunction(() => resourceDescriptor(resourceVisibleKey())?.status === "ready");
     await shot("light-1280-task-split");
-    await click("link-task", page.locator(".resource-browser-bar"));
-    await page.getByRole("menuitemcheckbox", { name: "交付处理流" }).click();
-    assert.equal(await page.evaluate(() => resourceLinkedTasks(resourceWorkbench.active)[0]?.id), flowTask.id);
+    assert.equal(await page.evaluate(() => resourceLinkedTasks(resourceVisibleKey())[0]?.id), flowTask.id);
     await click("expand");
-    await page.getByRole("button", { name: "返回任务 · 交付处理流" }).waitFor();
-    assert.equal(await page.locator('.topbar [data-resource-action="return"]').count(), 1);
+    const back = page.getByRole("button", { name: "后退", exact: true });
+    await page.locator(".resource-tabstrip").waitFor();
+    assert.equal(await back.getAttribute("title"), "返回任务：交付处理流");
     await page.keyboard.press("Control+[");
     await page.locator(".task-resource-split").waitFor();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
     await page.keyboard.press("Control+]");
-    await page.getByRole("button", { name: "返回任务 · 交付处理流" }).waitFor();
-    await page.getByRole("button", { name: "返回任务 · 交付处理流" }).click();
+    await page.locator(".resource-tabstrip").waitFor();
+    await back.click();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
     await page.evaluate(() => window.personalTaskTrack.storage.read()).then(data => {
       const encoded = JSON.stringify(data);
@@ -522,11 +528,7 @@ async function run() {
     for (const [theme, width, height] of [["light", 1280, 820], ["dark", 1280, 820], ["light", 1024, 720], ["dark", 1024, 720]]) {
       await layout(width, height);
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
-      assert.equal(await page.locator(".resource-index").isVisible(), width > 1120);
-      if (width <= 1120) {
-        await click("index");
-        await page.locator(".resource-index").waitFor();
-      }
+      assert.equal(await page.locator(".resource-index").isVisible(), true);
       const indexPanel = page.locator(".resource-index");
       await indexPanel.getByRole("button", { name: "文件", exact: true }).click();
       await indexPanel.getByRole("searchbox", { name: "筛选资料" }).fill("配置");
@@ -536,7 +538,7 @@ async function run() {
       await indexPanel.getByRole("button", { name: "收藏", exact: true }).click();
       assert.equal(await indexPanel.locator(".resource-index-row").count(), 1);
       await indexPanel.getByRole("button", { name: "最近", exact: true }).click();
-      await indexPanel.getByRole("button", { name: "打开", exact: true }).click();
+      await click("note-menu");
       await page.getByRole("menuitem", { name: "打开本地文件…" }).waitFor();
       await page.keyboard.press("Escape");
       const strip = page.locator(".resource-tabstrip");
@@ -548,10 +550,10 @@ async function run() {
       }));
       await strip.getByRole("tab", { selected: true }).press("End");
       assert.equal(await page.evaluate(() => resourceWorkbench.active), await page.evaluate(() => resourceWorkbench.tabs.at(-1)));
-      if (width <= 1120) {
-        await click("index");
-        await indexPanel.waitFor({ state: "detached" });
-      }
+      await click("index");
+      await indexPanel.waitFor({ state: "detached" });
+      await click("index");
+      await indexPanel.waitFor();
       for (const [kind, key] of [["start", "start"], ["note", noteKey], ["local-read", md.id],
         ["code", yaml.id], ["pdf", pdfItem.id], ["web-note", webKey]]) {
         if (kind === "web-note") {
@@ -571,7 +573,7 @@ async function run() {
         await shot(`${theme}-${width}-${kind}`);
         if (kind === "web-note") {
           const openTabs = await page.evaluate(() => [...resourceWorkbench.tabs]);
-          assert.equal(await exitSplit.innerText(), "退出分屏");
+          assert.equal(await exitSplit.getAttribute("aria-label"), "退出分屏");
           assert.equal(await exitSplit.evaluate(button => {
             const rect = button.getBoundingClientRect();
             const bar = button.closest(".resource-tabbar").getBoundingClientRect();
@@ -597,10 +599,10 @@ async function run() {
       await shot(`${theme}-${width}-local-edit`);
       await click("file-lock");
       await page.locator(".resource-local-editor .kn-reading").filter({ visible: true }).waitFor();
-      await click("return");
+      await page.locator('.navigation [data-value="active"]').click();
+      await page.locator(`[data-resource-action="quick-open"][data-key="${webKey}"]`).click();
       await page.locator(".task-resource-split").waitFor();
-      await open(webKey);
-      await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
+      await page.waitForFunction(() => resourceDescriptor(resourceVisibleKey())?.status === "ready");
       await shot(`${theme}-${width}-task-split`);
       await click("expand");
     }
@@ -618,7 +620,8 @@ async function run() {
   } catch (error) {
     if (h) {
       console.error("Renderer errors", h.errors);
-      await h.page.screenshot({ path: path.join(evidence, "failed.png") }).catch(() => {});
+      await captureHiddenPage(h.app, path.join(evidence, "failed.png"))
+        .catch(captureError => console.warn("Could not capture failure:", captureError.message));
     }
     throw error;
   } finally {

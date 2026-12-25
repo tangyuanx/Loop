@@ -1,0 +1,312 @@
+name: Verify a release platform
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
+      os:
+        required: true
+        type: string
+    outputs:
+      payload:
+        value: ${{ jobs.platform.outputs.payload }}
+      sender:
+        value: ${{ jobs.platform.outputs.sender }}
+      receiver:
+        value: ${{ jobs.platform.outputs.receiver }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  platform:
+    name: Native, package and installed checks
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 85
+    outputs:
+      payload: ${{ steps.payload.outputs.artifact-id }}
+      sender: ${{ steps.sender.outputs.artifact-id }}
+      receiver: ${{ steps.peer.outputs.artifact_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            services/bug-report/package-lock.json
+      - name: Cache Electron and builder downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: packaging-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: packaging-${{ runner.os }}-
+      - name: Install dependencies
+        run: npm ci
+      - name: Build macOS x64 and arm64
+        if: runner.os == 'macOS'
+        run: npm run dist:mac -- --x64 --arm64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: Build Windows x64
+        if: runner.os == 'Windows'
+        run: npm run dist:win -- --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: Verify macOS bundle signatures in update archives
+        if: inputs.platform == 'macOS'
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          for arch in arm64 x64; do
+            target="$RUNNER_TEMP/loop-signature-$arch"
+            mkdir -p "$target"
+            ditto -x -k "release/Loop-$version-$arch.zip" "$target"
+            codesign --verify --deep --strict --verbose=2 "$target/Loop.app"
+          done
+      - name: Select the packaged macOS sender
+        id: mac-sender
+        if: inputs.platform == 'macOS'
+        shell: bash
+        run: |
+          arch=$(node -p "process.arch")
+          if [ "$arch" = arm64 ]; then build_folder=mac-arm64; else build_folder=mac; fi
+          executable="$PWD/release/$build_folder/Loop.app/Contents/MacOS/Loop"
+          test -x "$executable"
+          echo "executable=$executable" >> "$GITHUB_OUTPUT"
+      - name: Select the packaged Windows sender
+        id: windows-sender
+        if: inputs.platform == 'Windows'
+        shell: pwsh
+        run: |
+          $executable = Join-Path $PWD "release/win-unpacked/Loop.exe"
+          if (-not (Test-Path -LiteralPath $executable)) { throw "Packaged Loop.exe is missing." }
+          "executable=$executable" >> $env:GITHUB_OUTPUT
+      - name: Export sample with the packaged Loop application
+        env:
+          LOOP_APP_EXECUTABLE: ${{ steps.mac-sender.outputs.executable || steps.windows-sender.outputs.executable }}
+          LOOP_TASK_SHARE_QA_DIR: ${{ runner.temp }}/task-share-evidence
+        run: node tests/task-share-packaged.ui.cjs produce "${{ runner.temp }}/task-share-evidence/sample.looptask"
+      - name: Preserve task-package sender evidence
+        id: sender
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-share-sender-${{ inputs.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/task-share-evidence
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Verify update metadata against real bytes
+        run: node tools/verify-update-artifacts.cjs release
+      - name: Record platform manifest
+        run: node tools/release-draft.cjs manifest
+        env:
+          RELEASE_PLATFORM: ${{ inputs.platform }}
+      - name: Preserve full platform publication payload
+        id: payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-payload-${{ inputs.platform }}-${{ github.run_attempt }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+            release/*.blockmap
+            release/latest*.yml
+            release-manifests/${{ inputs.platform }}.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - name: Check native widget focus, dragging and lifecycle
+        timeout-minutes: 4
+        env:
+          LOOP_STAGE3_QA_DIR: ${{ runner.temp }}/native-evidence/gestures
+          LOOP_WIDGET_QA_DIR: ${{ runner.temp }}/native-evidence/widget
+          LOOP_WIDGET_LIFECYCLE_QA_DIR: ${{ runner.temp }}/native-evidence/lifecycle
+        run: npm run test:ui:widget
+      - name: Check native desktop storage, navigation and editing
+        shell: bash
+        env:
+          LOOP_SPLIT_TABS_QA_DIR: ${{ runner.temp }}/native-evidence/split-tabs
+          LOOP_OUTLINE_QA_DIR: ${{ runner.temp }}/native-evidence/outline
+        run: |
+          node --test tests/electron-startup-guard.test.cjs
+          node --test tests/desktop.test.cjs
+          node tests/completion-readiness.ui.cjs
+          node tests/flow-outline.ui.cjs
+          npm run test:ui:flow-navigation
+          npm run test:ui:node-draft
+          npm run test:ui:knowledge-split-tabs
+          node tests/knowledge-outline-resize.ui.cjs
+          node tests/node-interactions.ui.cjs
+          node tests/flow-completed-filter.ui.cjs
+          npm run test:ui:task-closure
+      - name: Verify hidden desktop layout and resource lifecycle
+        timeout-minutes: 8
+        shell: bash
+        env:
+          LOOP_UI_TEST_HIDDEN: '1'
+          LOOP_LAYOUT_EVIDENCE: ${{ runner.temp }}/native-evidence/layout
+          LOOP_WORKBENCH_EVIDENCE: ${{ runner.temp }}/native-evidence/workbench
+        run: |
+          npm run test:ui:desktop-resource-layout
+          npm run test:ui:resource-workbench
+          node tests/knowledge-navigation.ui.cjs
+      - name: Check the Windows title bar and workspace layout
+        if: runner.os == 'Windows'
+        env:
+          LOOP_TEST_SCREENSHOT_DIR: ${{ runner.temp }}/native-evidence/title-bar
+        run: npm run test:ui:product
+      - name: Verify desktop typography and selection
+        env:
+          LOOP_REVIEW_OUTPUT: ${{ runner.temp }}/loop-typography
+        run: node tests/typography-selection.ui.cjs
+      - name: Upload desktop typography screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: typography-${{ inputs.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/loop-typography/*.png
+      - name: Verify knowledge emphasis glyphs
+        run: npm run test:ui:knowledge-emphasis
+      - name: Verify native knowledge editing scroll stability
+        run: npm run test:ui:knowledge-scroll
+      - name: Verify native knowledge table editing and range selection
+        run: node tests/knowledge-table-report.ui.cjs
+      - name: Verify native clipboard and caret geometry
+        run: node tests/knowledge-clipboard-caret.ui.cjs
+      - name: Verify rich table clipboard fixtures
+        env:
+          LOOP_CANDIDATE_SHA: ${{ github.sha }}
+          LOOP_CLIPBOARD_EVIDENCE: ${{ runner.temp }}/loop-clipboard.json
+        run: npm run test:ui:knowledge-clipboard-tables
+      - name: Upload rich table clipboard evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipboard-${{ inputs.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/loop-clipboard.json
+      - name: Verify task history detail, restoration and list continuity
+        env:
+          LOOP_UI_TEST_HIDDEN: '1'
+        run: npm run test:ui:task-history
+      - name: Verify templates and native note reference selection
+        env:
+          LOOP_UI_TEST_HIDDEN: '1'
+        run: npm run test:ui:stage-e
+      - name: Verify memo improvements
+        timeout-minutes: 8
+        run: npm run test:ui:memo
+      - name: Preserve native desktop failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-desktop-evidence-${{ inputs.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/native-evidence
+          if-no-files-found: warn
+          retention-days: 7
+          include-hidden-files: true
+      - uses: ./.github/actions/prepare-release-app
+        with:
+          platform: ${{ inputs.platform }}
+      - name: Test packaged clipboard, caret geometry and editing scroll
+        shell: bash
+        run: |
+          node tests/knowledge-clipboard-caret.ui.cjs
+          # The companion documents suite already covers knowledge-table-headers.
+          node tests/knowledge-scroll-stability.ui.cjs
+      - name: Preserve packaged editing evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: knowledge-evidence-${{ inputs.platform }}-editing-${{ github.run_attempt }}
+          path: |
+            .local-review/scroll-stability-120-*
+            .local-review/clipboard-caret-*
+          if-no-files-found: warn
+          retention-days: 7
+          include-hidden-files: true
+      - name: Test packaged task-note membership
+        run: npm run test:ui:knowledge-membership
+      - name: Test packaged knowledge documents
+        env:
+          LOOP_KNOWLEDGE_QA_DIR: ${{ runner.temp }}/knowledge-export
+          LOOP_CONFLICT_QA_DIR: ${{ runner.temp }}/knowledge-conflict
+          LOOP_FEEDBACK_QA_DIR: ${{ runner.temp }}/knowledge-feedback
+          LOOP_SEARCH_QA_DIR: ${{ runner.temp }}/knowledge-search
+        run: npm run test:ui:knowledge-release
+      - name: Preserve packaged knowledge regression evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: knowledge-evidence-${{ inputs.platform }}-documents-${{ github.run_attempt }}
+          path: |
+            .local-review/note-task-ownership-*
+            .local-review/table-headers-*
+            ${{ runner.temp }}/knowledge-export/evidence
+            ${{ runner.temp }}/knowledge-conflict/evidence
+            ${{ runner.temp }}/knowledge-feedback/evidence
+            ${{ runner.temp }}/knowledge-search/evidence
+          if-no-files-found: warn
+          retention-days: 7
+          include-hidden-files: true
+      - name: Find the opposite-platform sample from this run attempt
+        id: peer
+        timeout-minutes: 45
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PLATFORM: ${{ inputs.platform }}
+        run: node tools/release-draft.cjs wait-peer
+      - name: Download the exact opposite-platform sample
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ steps.peer.outputs.artifact_id }}
+          merge-multiple: true
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/task-share-sender
+      - name: Import and first-save the opposite-platform sample
+        env:
+          LOOP_TASK_SHARE_QA_DIR: ${{ runner.temp }}/task-share-receiver-evidence
+        run: node tests/task-share-packaged.ui.cjs consume "${{ runner.temp }}/task-share-sender/sample.looptask"
+      - name: Preserve task-package receiver evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-share-receiver-${{ inputs.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/task-share-receiver-evidence
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Remove the packaged knowledge test installation before historical upgrades
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $uninstaller = Join-Path $env:RUNNER_TEMP 'loop-release-app/Uninstall Loop.exe'
+          $process = Start-Process -FilePath $uninstaller -ArgumentList @('/S', '/currentuser') -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Fixture uninstaller failed: $($process.ExitCode)" }
+          if (Test-Path -LiteralPath (Join-Path $env:RUNNER_TEMP 'loop-release-app/Loop.exe')) {
+            throw 'The packaged knowledge fixture is still installed.'
+          }
+      - name: Cache historical Windows upgrade installers
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/loop-upgrade-installer-fixture/installers
+          key: windows-upgrade-installers-151-152-153-v1
+      - name: Test Windows installer upgrade matrix
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./tests/windows-upgrade-installer.test.ps1 -CandidateInstaller $env:LOOP_CANDIDATE_INSTALLER

@@ -13,20 +13,26 @@ let workspaceSessionPosition;
 let workspaceSessionRestoring = false;
 let workspaceSessionScrollFrame = 0;
 const workspaceFocusByPosition = new WeakMap();
+// The return label belongs to one pair of history entries.
+const workspaceResourceExpansions = new WeakMap();
 
 function workspaceReadLocal(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
 
 function workspaceWriteLocal(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* Local storage is optional. */ }
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch { return false; }
 }
 
 function workspaceLocation() {
   const route = shellRoute();
   if (desktopReminderScope) return null;
   const task = state.tasks.find(item => item.id === state.activeTaskId);
-  const pane = state.taskPane === "notes" && !shellTaskIsNote(task) ? "notes" : "flow";
+  const pane = shellTaskIsNote(task) ? "flow" : state.taskPane;
+  const quick = ["tasks", "today"].includes(route) && resourceQuickItem(task);
   return LoopWorkspaceSession.normalizePosition({
     route,
     groupId: state.activeGroupId,
@@ -35,8 +41,9 @@ function workspaceLocation() {
     pane,
     nodeId: state.selectedNodeId,
     noteId: pane === "notes" ? state.knowledgeWorkspace.activeId : "",
-    resourceKey: typeof resourceWorkbenchVisible === "function" && resourceWorkbenchVisible() ? resourceWorkbench.active : "",
-    resourceSplit: typeof resourceSplitTaskId !== "undefined" && resourceSplitTaskId === task?.id,
+    resourceKey: route === "knowledge" ? resourceWorkbench.active : quick?.key || "",
+    resourceSplit: Boolean(quick),
+    resourceListAuto: Boolean(quick && resourceListCollapsedAutomatically),
     listCollapsed: state.taskListCollapsed,
     month: route === "calendar" ? state.calendarMonth : "",
     date: route === "calendar" ? state.calendarSelectedDate : "",
@@ -63,6 +70,7 @@ function workspaceRememberScroll() {
     selector: reference?.selector, editor: editor?.captureNavigationState?.(), taskId: host?.dataset.taskId, nodeId: host?.dataset.nodeId,
   });
   workspaceSessionPosition.listCollapsed = state.taskListCollapsed;
+  workspaceSessionPosition.resourceListAuto = Boolean(workspaceSessionPosition.resourceSplit && resourceListCollapsedAutomatically);
   workspaceWriteLocal(workspaceSessionKey, workspaceSessionPosition);
 }
 
@@ -95,9 +103,21 @@ function workspaceApplyPosition(position) {
   state.settingsOpen = route === "settings";
   state.trashOpen = route === "trash";
   state.knowledgeOpen = route === "knowledge";
-  resourceSplitTaskId = position.resourceSplit ? taskId : "";
   state.taskListCollapsed = position.listCollapsed === true;
-  if (position.resourceKey && resourceDescriptor(position.resourceKey)) resourceRememberTab(position.resourceKey);
+  if (state.knowledgeOpen) {
+    if (!position.resourceKey) {
+      resourceWorkbench.active = "";
+      saveResourceWorkbench();
+    } else if (resourceDescriptor(position.resourceKey)) resourceRememberTab(position.resourceKey);
+  } else {
+    const quickKey = position.resourceSplit && task && resourceTaskItems(task).find(item => item.key === position.resourceKey)?.key;
+    setResourceQuickPosition(taskId, quickKey || "");
+    resourceListCollapsedAutomatically = Boolean(quickKey && position.resourceListAuto);
+    if (resourceListCollapsedAutomatically && !resourceQuickBreakpoint.matches) {
+      state.taskListCollapsed = false;
+      resourceListCollapsedAutomatically = false;
+    }
+  }
   state.globalListReturn = null;
   state.taskFilter = route === "today" ? "today" : taskFilter === "today" ? "all" : taskFilter;
   state.activeGroupId = groupId === UNGROUPED_TASKS_GROUP_ID || state.taskGroups.some(group => group.id === groupId) ? groupId : ALL_TASKS_GROUP_ID;
@@ -180,8 +200,30 @@ function workspaceRestoreTarget(position) {
 function workspaceUpdateNavigationButtons() {
   for (const [action, direction] of [["workspace-back", -1], ["workspace-forward", 1]]) {
     const button = document.querySelector(`[data-action="${action}"]`);
-    if (button) button.disabled = !workspaceNavigation.canMove(direction, workspacePositionAvailable);
+    if (button) {
+      button.disabled = !workspaceCanMove(direction);
+      if (direction < 0) button.title = workspaceBackLabel();
+    }
   }
+}
+
+function workspaceRecordResourceExpansion(source) {
+  const entry = workspaceNavigation.current();
+  if (!source?.resourceSplit || entry?.route !== "knowledge" || entry.resourceKey !== source.resourceKey) return;
+  workspaceResourceExpansions.set(entry, source);
+  workspaceUpdateNavigationButtons();
+}
+
+function workspaceBackLabel() {
+  if (shellRoute() !== "knowledge") return "后退";
+  const source = workspaceResourceExpansions.get(workspaceNavigation.current());
+  if (!source || workspaceNavigation.peek(-1, workspacePositionAvailable) !== source) return "后退";
+  const task = state.tasks.find(item => item.id === source.taskId);
+  return task ? `返回任务：${task.title}` : "后退";
+}
+
+function workspaceCanMove(direction) {
+  return workspaceNavigation.canMove(direction, workspacePositionAvailable);
 }
 
 function workspaceMove(direction) {

@@ -89,7 +89,7 @@ const SHELL_WEEKDAY_NAMES = ["周日", "周一", "周二", "周三", "周四", "
 
 function shellIcon(name, className = "") {
   const sprite = { nodeTodo: "square", nodeDone: "check", flowPath: "git-branch", copy: "copy",
-    moreHorizontal: "more-horizontal", star: "star", file: "file-text", external: "external-link", link: "link" }[name];
+    moreHorizontal: "more-horizontal", star: "star", file: "file-text", external: "external-link", link: "link", code: "code", columns: "columns", globe: "globe" }[name];
   if (sprite) return `<svg${className ? ` class="${escAttr(className)}"` : ""} viewBox="0 0 24 24" aria-hidden="true"><use href="./src/assets/feather/feather-sprite.svg#${sprite}"></use></svg>`;
   const path = SHELL_ICON_PATHS[name] || SHELL_ICON_PATHS.circle;
   return `<svg${className ? ` class="${escAttr(className)}"` : ""} viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"></path></svg>`;
@@ -191,6 +191,10 @@ function applyLoopAppearance() {
 // Navigation column
 // ------------------------------------------------------------
 
+function shellUpdateNeedsFooterAttention() {
+  return ["checking", "downloading", "preparing", "installing", "error"].includes(appUpdateState.status) || Boolean(appUpdateState.preferenceError);
+}
+
 function renderShellBrandUpdate() {
   const update = appUpdateState;
   const skipped = Boolean(update.skippedVersion && update.version && update.skippedVersion === update.version);
@@ -213,6 +217,27 @@ function refreshShellBrandUpdate() {
   const slot = document.querySelector("[data-brand-update-slot]");
   if (!slot) return;
   slot.innerHTML = renderShellBrandUpdate();
+  slot.toggleAttribute("data-update-attention",
+    shellUpdateNeedsFooterAttention());
+}
+
+function shellNavDateLabel() {
+  const date = loopNow();
+  return `${date.getMonth() + 1}/${date.getDate()} ${SHELL_WEEKDAY_NAMES[date.getDay()]}`;
+}
+
+function refreshShellNavDate() {
+  const date = document.querySelector(".nav-footer-date:not(.is-preview)");
+  if (!date) return;
+  const label = shellNavDateLabel();
+  if (date.textContent !== label) date.textContent = label;
+}
+
+function renderShellNavDate() {
+  const preview = typeof loopClockIsPreview === "function" && loopClockIsPreview();
+  return preview
+    ? `<button class="nav-footer-date is-preview" type="button" data-action="time18-clock" title="正在预览界面时间，点击修改或恢复">预览 ${esc(loopStamp().slice(0, 10))}</button>`
+    : `<span class="nav-footer-date" aria-label="当前日期">${esc(shellNavDateLabel())}</span>`;
 }
 
 function shellOverdueCount() {
@@ -310,7 +335,7 @@ function renderShellNavigation() {
       ${renderShellGroupNavigation()}
       ${typeof renderNotionNavigation === "function" ? renderNotionNavigation() : ""}
       <div class="nav-bottom">
-        <div class="nav-bottom-actions">${shellNavButton("settings", "设置", "settings")}<button class="sb-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="查看保存与快照状态"></button><span class="brand-update-slot" data-brand-update-slot>${renderShellBrandUpdate()}</span></div>
+        <div class="nav-bottom-actions">${shellNavButton("settings", "设置", "settings")}<button class="sb-btn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="查看保存与快照状态"></button><span class="brand-update-slot" data-brand-update-slot ${shellUpdateNeedsFooterAttention() ? "data-update-attention" : ""}>${renderShellBrandUpdate()}</span>${renderShellNavDate()}</div>
       </div>
     </aside>`;
 }
@@ -338,21 +363,16 @@ function renderShellTopbar(task = shellActiveTask()) {
         ${workspaceTask && !shellTaskIsNote(workspaceTask) ? `<button class="kn-focus-exit" type="button" data-wb-action="focus-exit">${shellIcon("knPrevious")}退出全屏</button><button class="kn-focus-side" type="button" data-kn-action="focus-side" hidden></button>` : ""}
         ${renderShellSidebarToggle(false)}
         ${!shellIsWide() ? renderShellTaskListToggle(false) : ""}
+        <div class="workspace-navigation" role="group" aria-label="浏览历史">
+          <button type="button" class="icon-button topbar-util-btn" data-action="workspace-back" aria-label="后退" title="${escAttr(workspaceBackLabel())}" ${workspaceCanMove(-1) ? "" : "disabled"}>${shellIcon("arrowBack")}</button>
+          <button type="button" class="icon-button topbar-util-btn" data-action="workspace-forward" aria-label="前进" title="前进" ${workspaceCanMove(1) ? "" : "disabled"}>${shellIcon("arrow")}</button>
+        </div>
         ${route === "tasks" && state.globalListReturn ? `<button class="text-button" type="button" data-action="return-global-page">返回${state.globalListReturn.route === "calendar" ? "日历" : "回顾"}</button>${shellIcon("chevron")}` : ""}
         ${workspaceTask ? `<span class="shell-task-path" aria-label="任务分组：${escAttr(groupTitle)}" title="${escAttr(groupTitle)}"><span class="shell-group-context">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span></span><span class="topbar-focus-title">${shellIcon("chevron")}${renderShellTaskTitle(workspaceTask, "topbar")}</span>` : `<b>${esc(crumb)}</b>`}
-        ${route === "knowledge" && typeof renderResourceReturnCapsule === "function" ? renderResourceReturnCapsule() : ""}
       </div>
       <div class="shell-actions">
-        <div class="workspace-navigation" role="group" aria-label="浏览历史">
-          <button type="button" class="icon-button topbar-util-btn" data-action="workspace-back" aria-label="后退" title="后退" ${workspaceNavigation.canMove(-1, workspacePositionAvailable) ? "" : "disabled"}>${shellIcon("arrowBack")}</button>
-          <button type="button" class="icon-button topbar-util-btn" data-action="workspace-forward" aria-label="前进" title="前进" ${workspaceNavigation.canMove(1, workspacePositionAvailable) ? "" : "disabled"}>${shellIcon("arrow")}</button>
-        </div>
         <button class="tb-cmdk" type="button" data-action="open-command-palette" title="全局搜索与命令" aria-label="全局搜索与命令" aria-haspopup="dialog" aria-expanded="false">${shellIcon("search")}<span>搜索或命令</span></button>
-        ${typeof loopClockIsPreview === "function" && loopClockIsPreview() ? `<button class="preview-date is-preview" type="button" data-action="time18-clock" title="正在预览界面时间，点击修改或恢复">预览 ${esc(loopStamp().slice(0, 10))}</button>` : `<span class="preview-date">${esc(shellDateLabel().replaceAll(" ", ""))} ${SHELL_WEEKDAY_NAMES[loopNow().getDay()]}</span>`}
         <button class="icon-button topbar-util-btn" type="button" data-action="toggle-today-widget-visibility" aria-label="今日浮窗" title="今日浮窗">${shellIcon("widget")}</button>
-        <button class="icon-button topbar-util-btn" type="button" data-action="toggle-theme" aria-label="${state.theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}" title="${state.theme === "dark" ? "切换到浅色主题" : "切换到深色主题"}">${shellIcon(state.theme === "dark" ? "sun" : "moon")}</button>
-        ${workspaceTask ? renderShellTaskActions(workspaceTask) : ""}
-        ${workspaceTask && !shellTaskIsNote(workspaceTask) && typeof resourceTaskCapsule === "function" ? resourceTaskCapsule(workspaceTask) : ""}
       </div>
     </header>`;
 }
@@ -376,6 +396,7 @@ function shellSetTaskListCollapsed(collapsed, { persist = true } = {}) {
   if (next && list) shellTaskListViewport = { view: taskRepositoryViewKey(), top: list.scrollTop, left: list.scrollLeft };
   state.taskListCollapsed = next;
   if (persist) {
+    resourceListCollapsedAutomatically = false;
     try { localStorage.setItem(TASK_LIST_COLLAPSED_KEY, next ? "1" : "0"); } catch {}
   }
   shellSyncPaneVisibility();

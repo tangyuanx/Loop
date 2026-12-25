@@ -15,11 +15,12 @@
       groupId: string(value.groupId),
       taskFilter: filters.has(value.taskFilter) ? value.taskFilter : "all",
       taskId: string(value.taskId),
-      pane: value.pane === "notes" ? "notes" : "flow",
+      pane: ["notes", "history"].includes(value.pane) ? value.pane : "flow",
       nodeId: string(value.nodeId),
       noteId: string(value.noteId),
       resourceKey: string(value.resourceKey),
       resourceSplit: value.resourceSplit === true,
+      resourceListAuto: value.resourceListAuto === true,
       listCollapsed: value.listCollapsed === true,
       month: string(value.month),
       date: string(value.date),
@@ -64,6 +65,7 @@
         if (entries.length > limit) { entries.shift(); index--; }
       },
       current: () => entries[index],
+      peek: (direction, available) => entries[destination(direction, available)],
       canMove: (direction, available) => destination(direction, available) !== -1,
       move(direction, available) {
         const next = destination(direction, available);

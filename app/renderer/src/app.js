@@ -2775,6 +2775,7 @@ function render() {
   // empty placeholder for each of them, so their markup is parsed at most once
   // per render and an unchanged region is restored as the same DOM nodes - which
   // keeps its list scroll position and the bindings recorded on each row.
+  if (typeof syncResourceTaskScope === "function") syncResourceTaskScope(task);
   const navigationMarkup = renderShellNavigation();
   const topbarMarkup = renderShellTopbar(task);
   const visibleTasks = shellWide ? [] : filteredTasks();
@@ -2794,7 +2795,7 @@ function render() {
   cachedKnowledgePanes.forEach((_pane, taskId) => preservedEditors.add(noteDraftKey(taskId, "")));
   destroyMilkdownEditors(preservedEditors);
   document.querySelector("#root").innerHTML = `
-    <main class="app ${state.navCollapsed ? "sidebar-hidden " : ""}${state.taskListCollapsed ? "list-collapsed " : ""}${shellWide ? "app-wide" : state.taskFocus ? "task-focus" : ""}" style="--list-width:${normalizeSidebarWidth(state.sidebarWidth)}px">
+    <main class="app ${state.navCollapsed ? "sidebar-hidden " : ""}${state.taskListCollapsed ? "list-collapsed " : ""}${shellWide ? "app-wide" : state.taskFocus ? "task-focus" : ""}" style="--list-preferred-width:${normalizeSidebarWidth(state.sidebarWidth)}px">
       <div data-region="navigation"></div>
       <div data-region="topbar"></div>
       ${shellWide ? "" : '<div data-region="task-list"></div>'}
@@ -4270,7 +4271,7 @@ function renderContextMenu() {
         <button type="button" role="menuitemcheckbox" aria-checked="${tags.later}" data-action="toggle-task-tag" data-task-id="${escAttr(menu.taskId)}" data-tag="later">${shellIcon("later")}<span>${tags.later ? "取消稍后" : "标记稍后"}</span>${tags.later ? shellIcon("check", "context-menu-check") : ""}</button>
         <button type="button" role="menuitemcheckbox" aria-checked="${tags.blocked}" data-action="toggle-task-tag" data-task-id="${escAttr(menu.taskId)}" data-tag="blocked">${shellIcon("blocked")}<span>${tags.blocked ? "取消卡住" : "标记卡住"}</span>${tags.blocked ? shellIcon("check", "context-menu-check") : ""}</button>
         <hr role="separator" />
-        ${!shellTaskIsNote(task) ? renderSaveTaskTemplateAction(task, true) : ""}
+        ${!shellTaskIsNote(task) ? `<button type="button" role="menuitem" data-action="share-task" data-task-id="${escAttr(menu.taskId)}">${shellIcon("share")}<span>分享／导出任务…</span></button>${renderSaveTaskTemplateAction(task, true)}` : ""}
         <button type="button" role="menuitem" class="danger" data-action="delete-task" data-task-id="${escAttr(menu.taskId)}">${shellIcon("close")}<span>删除任务…</span></button>
       </div>
     `;
@@ -5168,7 +5169,10 @@ function startRecurringSchedule() {
   window.clearInterval?.(recurrenceScheduleTimer);
   recurrenceScheduleTimer = window.setInterval?.(() => {
     if (syncRecurringTasks(loopNow())) render();
-    else publishDeadlineReminderSnapshot();
+    else {
+      refreshShellNavDate();
+      publishDeadlineReminderSnapshot();
+    }
   }, 30000) || 0;
 }
 
@@ -7099,7 +7103,8 @@ function bindFlowNodeDragAndDrop() {
     const sameGesture = Boolean(samePoint && (event.detail === 2 || stamp - previous.stamp <= 500));
     const resumingDoubleClick = Boolean(sameGesture && event.detail === 2 && !shellOverlayIsOpen() && stamp >= suppressFlowNodeClickUntil);
     if (!resumingDoubleClick && event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && stamp >= suppressFlowNodeClickUntil
-        && !event.target.closest?.(".flow-pathbar, .flow-navigation-menu, [data-action='next-flow-pending'], [data-resource-action], [data-resource-workbench], .resource-menu")) {
+        && !event.target.closest?.(`.flow-pathbar, .flow-navigation-menu, .workspace-navigation, .task-quick-divider,
+          [data-action="next-flow-pending"], [data-resource-action], [data-resource-workbench], .resource-menu`)) {
       const row = event.target.closest?.(".flow-row[data-node-id]");
       // Clear the selection in place so the destination still receives this click.
       if (row?.dataset.nodeId !== state.selectedNodeId || row?.dataset.taskId !== state.activeTaskId) {
@@ -9328,7 +9333,9 @@ async function action(data, event = null) {
     return;
   }
   if (data.action === "share-task") {
-    if (window.personalTaskTrack?.taskShare) openTaskShare(data.taskId, { trigger: event?.currentTarget });
+    const contextTrigger = state.contextMenu?.kind === "task" ? taskContextMenuReturnFocus : null;
+    if (contextTrigger) closeContextMenu(false);
+    if (window.personalTaskTrack?.taskShare) openTaskShare(data.taskId, { returnTrigger: contextTrigger });
     else void shareTask(data.taskId);
     return;
   }
@@ -11979,7 +11986,10 @@ window.addEventListener("keydown", (event) => {
   if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "w" &&
       typeof resourceWorkbenchVisible === "function" && resourceWorkbenchVisible()) {
     event.preventDefault();
-    if (!event.repeat && !shellOverlayIsOpen()) void closeWorkbenchTab(resourceWorkbench.active);
+    if (!event.repeat && !shellOverlayIsOpen()) {
+      if (state.knowledgeOpen) void closeWorkbenchTab(resourceWorkbench.active);
+      else closeResourceQuick();
+    }
     return;
   }
 
