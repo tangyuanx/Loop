@@ -721,6 +721,11 @@ body .resource-quick-tools .icon-button:is(:hover, [aria-pressed="true"]) { back
   scrollbar-width: none;
 }
 .resource-tabstrip::-webkit-scrollbar { display: none; }
+@media (max-width: 1100px) {
+  .resource-tabstrip[data-overflow-right] {
+    mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+  }
+}
 .resource-tab {
   display: flex;
   align-items: center;
@@ -905,11 +910,17 @@ body .resource-index-actions .button:hover { background: var(--hover); }
 .resource-quick-title span, .resource-quick-status { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .resource-quick-title svg { width: 13px; height: 13px; flex: none; }
 .resource-quick-status { flex: none; max-width: 110px; color: var(--workspace-muted); font-size: var(--type-11); }
+.resource-quick-status > .resource-quick-status-icon { display: none; }
 .resource-quick-tools { display: flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
 .resource-quick-expand { display: inline-flex; align-items: center; gap: 4px; height: 25px; padding: 0 6px; border-radius: 6px; font-size: var(--type-11); }
 .resource-quick-tools .icon-button { width: 25px; height: 25px; }
 .resource-task-panel { container: resource-quick / inline-size; }
-@container resource-quick (max-width: 305px) {
+@container resource-quick (max-width: 380px) {
+  .resource-quick-title { max-width: none; }
+  .resource-quick-status { display: inline-flex; align-items: center; }
+  .resource-quick-status > .resource-quick-status-icon { display: block; width: 14px; height: 14px; }
+  .resource-quick-status > span { display: none; }
+  .resource-quick-expand { width: 25px; justify-content: center; padding: 0; }
   .resource-quick-expand > span { display: none; }
 }
 .resource-start, .resource-file-scroll { min-height: 0; overflow: auto; }

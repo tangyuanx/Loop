@@ -1410,9 +1410,17 @@ function knowledgeUpdateChrome(task, { pane = knowledgePane(task?.id), refreshWo
   const localStatus = pane.querySelector('[data-resource-note-status]') ||
     pane.closest('.resource-task-panel')?.querySelector('[data-resource-note-status]');
   if (localStatus) {
-    const label = resourceNoteSaveLabel(task);
-    localStatus.title = label;
-    localStatus.textContent = localStatus.closest(".resource-quick-bar") ? resourceQuickStatusLabel(label) : label;
+    const status = resourceNoteSavePresentation(task);
+    if (localStatus.classList.contains("resource-quick-status")) {
+      if (localStatus.title !== status.text || localStatus.dataset.state !== status.state) {
+        localStatus.title = status.text;
+        localStatus.setAttribute("aria-label", status.text);
+        localStatus.dataset.state = status.state;
+        localStatus.innerHTML = resourceQuickStatusContents(status);
+      }
+    } else {
+      localStatus.title = localStatus.textContent = status.text;
+    }
   }
   if (target) {target.textContent = receipt.text;target.dataset.state=receipt.state;target.title=knowledgeSaveStatus(task)?.error||receipt.text;target.hidden=receipt.state!=='conflict' && (receipt.state!=='failed' || (localSaveOutcome==='failed' && !knowledgeSaveStatus(task)?.error && !state.knowledgeFileIssues?.[task.knowledgeNote.noteId]));}
   const saveButton = pane.querySelector('[data-note-save]');

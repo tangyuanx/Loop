@@ -100,7 +100,7 @@ async function run() {
   const profile = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "loop-desktop-resource-layout-")));
   let run;
   let closed = false;
-  const report = { checks: [], metrics: {}, runtimes: [], nativeViews: {}, boundaries: {} };
+  const report = { checks: [], metrics: {}, runtimes: [], nativeViews: {}, boundaries: {}, narrowLayout: {} };
   const pass = label => { report.checks.push(label); console.log("PASS " + label); };
   try {
     run = await launchRepository(data, "desktop-resource-layout", "", [], { profile });
@@ -194,9 +194,13 @@ async function run() {
     await heading.fill("页签改名验证");
     await heading.press("Enter");
     await strip.getByRole("tab", { name: "页签改名验证", exact: true }).waitFor();
+    await layout(1024, 720);
+    assert.equal(await strip.evaluate(element => element.scrollWidth <= element.clientWidth), true);
+    assert.equal(await strip.evaluate(element => getComputedStyle(element).maskImage), "none");
     await work.getByRole("button", { name: "关闭 页签改名验证", exact: true }).click();
     assert.equal(await strip.getByRole("tab").count(), 0);
     await page.locator('.navigation [data-value="active"]').click();
+    await layout(1361, 820);
     pass("blank knowledge workbench, direct plus, single-tab rename and close");
 
     await selectTask(emptyTask.id);
@@ -210,7 +214,7 @@ async function run() {
     await quickEditor.waitFor();
     await page.waitForFunction(() => document.activeElement?.classList.contains("kn-tiptap-content"));
     await quickEditor.fill("无标题速记草稿 · 实际落盘");
-    await quick.getByText("已保存", { exact: true }).waitFor();
+    await quick.getByRole("status", { name: "已保存在 Loop", exact: true }).waitFor();
     const createdKey = await buttons.first().getAttribute("data-key");
     assert.ok(createdKey.startsWith("note:"));
     assert.equal(await page.locator(".task-list-pane").isVisible(), true);
@@ -257,15 +261,22 @@ async function run() {
     await add.click();
     await control("task-file", popup).click();
     await quick.locator(".kn-reading").getByText("本机文件 fixture。").waitFor();
-    assert.equal(await quick.getByText("仅本机只读", { exact: true }).isVisible(), true);
+    const readOnlyStatus = quick.getByRole("status", { name: "仅本机只读", exact: true });
+    assert.equal(await readOnlyStatus.isVisible(), true);
     assert.equal(await quick.locator(".kn-reading").isVisible(), true);
     assert.equal(await control("source", quick).count(), 0);
+    await layout(1024, 720);
+    assert.equal(await readOnlyStatus.getAttribute("title"), "仅本机只读");
+    await readOnlyStatus.locator("svg").waitFor();
     await control("unlock", quick).click();
-    await quick.getByText("仅本机可写回", { exact: true }).waitFor();
+    const editableStatus = quick.getByRole("status", { name: "仅本机可写回", exact: true });
+    await editableStatus.locator("svg").waitFor();
+    assert.equal(await editableStatus.getAttribute("title"), "仅本机可写回");
     await control("file-lock", quick).click();
-    await quick.getByText("仅本机只读", { exact: true }).waitFor();
+    await readOnlyStatus.locator("svg").waitFor();
     assert.match(await fs.readFile(file, "utf8"), /本机文件 fixture/);
     await closeQuick();
+    await layout(1361, 820);
     await add.click();
     await control("task-file", popup).click();
     await quick.waitFor();
@@ -445,6 +456,28 @@ async function run() {
         await page.getByRole("menuitem", { name: "查找当前笔记", exact: true }).click();
         await canvas.locator(".kn-find").filter({ visible: true }).waitFor();
         await canvas.locator('.kn-find [name="close"]').click();
+        const tabOverflow = () => strip.evaluate(element => ({
+          viewport: element.clientWidth, content: element.scrollWidth,
+          mask: getComputedStyle(element).maskImage,
+        }));
+        await strip.evaluate(element => { element.scrollLeft = 0; });
+        await delayFrame(page);
+        const tabLayout = await tabOverflow();
+        report.narrowLayout[stem + "tabs"] = tabLayout;
+        if (width === 1024) {
+          assert.ok(tabLayout.content > tabLayout.viewport);
+          assert.match(tabLayout.mask, /^linear-gradient/);
+          await strip.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+          await delayFrame(page);
+          assert.equal((await tabOverflow()).mask, "none");
+          await strip.evaluate(element => { element.scrollLeft = 0; });
+          await delayFrame(page);
+          await control("new-tab", work).click({ trial: true });
+          for (const action of ["source", "split", "outline", "index", "note-menu"]) {
+            await control(action, toolbar).click({ trial: true });
+            assert.equal(await control(action, toolbar).evaluate(button => getComputedStyle(button).maskImage), "none");
+          }
+        } else assert.equal(tabLayout.mask, "none");
         await shot(stem + "knowledge");
         assert.equal(await page.locator('.topbar [data-action="toggle-theme"], .topbar [data-action="share-task"], .topbar .preview-date, .topbar [data-resource-action]').count(), 0);
         await page.locator('.navigation [data-value="active"]').click();
@@ -479,10 +512,29 @@ async function run() {
         assert.equal(report.metrics[stem + "note"].previewBar.height, 38);
         assert.equal(await quick.locator(".resource-tabstrip").count(), 0);
         assert.equal(await quick.locator(".resource-quick-bar").evaluate(element => element.scrollWidth <= element.clientWidth), true);
-        assert.equal(await quick.getByText("已保存", { exact: true }).evaluate(element => element.scrollWidth <= element.clientWidth), true);
+        const savedStatus = quick.getByRole("status", { name: "已保存在 Loop", exact: true });
+        await savedStatus.waitFor();
+        assert.equal(await savedStatus.getAttribute("title"), "已保存在 Loop");
+        const expand = quick.getByRole("button", { name: "在知识笔记中打开", exact: true });
+        assert.equal(await expand.getAttribute("title"), "在知识笔记中打开");
+        const compact = width === 1024;
+        assert.equal(await savedStatus.locator("svg").isVisible(), compact);
+        assert.equal(await savedStatus.getByText("已保存", { exact: true }).isVisible(), !compact);
+        assert.equal(await expand.locator("span").isVisible(), !compact);
+        if (!compact) {
+          assert.equal(await savedStatus.evaluate(element => element.scrollWidth <= element.clientWidth), true);
+        }
+        report.narrowLayout[stem + "quick"] = {
+          titleWidth: (await quick.locator("[data-resource-quick-title]").boundingBox()).width,
+          statusWidth: (await savedStatus.boundingBox()).width,
+          expandWidth: (await expand.boundingBox()).width,
+        };
         await control("quick-switch", quick).click();
         await page.getByRole("menuitemradio", { name: webTitle, exact: true }).click();
         await page.waitForFunction(() => resourceDescriptor(resourceVisibleKey())?.status === "ready" && !!JSON.parse(resourceViewPayload || "{}").bounds);
+        const hostStatus = quick.getByRole("status", { name: "127.0.0.1", exact: true });
+        assert.equal(await hostStatus.getAttribute("title"), "127.0.0.1");
+        assert.equal(await hostStatus.locator("svg").isVisible(), compact);
         await shot(stem + "web", true);
         assert.equal(report.metrics[stem + "web"].webBar.height, 34);
         assert.equal(report.metrics[stem + "web"].webBar.y, report.metrics[stem + "web"].previewBar.y + 38);

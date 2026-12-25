@@ -421,9 +421,10 @@ function renderResourceWorkbench() {
 function renderTaskResourceQuick(item, items) {
   const note = item.note;
   const source = note && shellKnowledgeMode(note.id) === "source";
-  const status = note ? resourceNoteSaveLabel(note) : item.local
-    ? resourceDrafts.get(item.key)?.unlocked ? "仅本机可写回" : "仅本机只读"
-    : new URL(item.url).hostname;
+  const unlocked = item.local && resourceDrafts.get(item.key)?.unlocked;
+  const status = note ? resourceNoteSavePresentation(note) : item.local
+    ? { text: unlocked ? "仅本机可写回" : "仅本机只读", state: unlocked ? "editable" : "readonly" }
+    : { text: new URL(item.url).hostname, state: "web" };
   const key = escAttr(item.key);
   return `<section class="resource-workbench resource-task-panel" data-resource-workbench aria-label="任务资料速览">
     <header class="resource-quick-bar">
@@ -431,7 +432,8 @@ function renderTaskResourceQuick(item, items) {
         aria-haspopup="menu" title="切换任务资料" ${items.length < 2 ? "disabled" : ""}>
         ${resourceKindIcon(item)}<span data-resource-quick-title>${esc(item.title)}</span>${items.length > 1 ? shellIcon("down") : ""}
       </button>
-      <span class="resource-quick-status" title="${escAttr(status)}" ${note ? "data-resource-note-status" : ""}>${esc(resourceQuickStatusLabel(status))}</span>
+      <span class="resource-quick-status" role="status" title="${escAttr(status.text)}" aria-label="${escAttr(status.text)}"
+        data-state="${status.state}" ${note ? "data-resource-note-status" : ""}>${resourceQuickStatusContents(status)}</span>
       <div class="resource-quick-tools">
         ${note ? resourceIconButton("source", "code", source ? "返回正文" : "切换 Markdown 源码", key, source) : ""}
         <button type="button" class="resource-quick-expand" data-resource-action="expand" data-key="${key}"
@@ -443,8 +445,9 @@ function renderTaskResourceQuick(item, items) {
   </section>`;
 }
 
-function resourceQuickStatusLabel(status) {
-  return status === "已保存在 Loop" ? "已保存" : status;
+function resourceQuickStatusContents({ text, state }) {
+  const icon = { saved: "check", failed: "alert", conflict: "alert", readonly: "lock", editable: "edit", web: "globe" }[state] || "clock";
+  return `${shellIcon(icon, "resource-quick-status-icon")}<span>${esc(text === "已保存在 Loop" ? "已保存" : text)}</span>`;
 }
 
 function resourceKind(item) {
@@ -546,21 +549,21 @@ function renderWorkbenchNoteHead(note, quick = false) {
     <input class="resource-doc-title" data-resource-title="${escAttr(note.id)}" aria-label="笔记标题" value="${escAttr(resourceNoteTitle(note))}" maxlength="160">
     ${quick ? (origin ? `<div class="resource-meta">${origin}</div>` : "") : `
       <div class="resource-meta"><span>${note.knowledgeNote.filePath ? "历史关联文件" : "Loop 笔记"}</span>
-        <span data-resource-note-status>${esc(resourceNoteSaveLabel(note))}</span>
+        <span data-resource-note-status>${esc(resourceNoteSavePresentation(note).text)}</span>
         <span data-resource-note-sync>${esc(resourceNoteSyncLabel())}</span><span class="resource-note-stamp">${esc(stamp)}</span>
       </div>
       ${origin || resourceLinkedTasks(key).length ? `<div class="resource-meta resource-note-links">${origin}${renderWorkbenchTaskLinks(key)}</div>` : ""}`}
   </header>`;
 }
 
-function resourceNoteSaveLabel(note) {
-  if (note.knowledgeNote.filePath) return knowledgeReceipt(note).text;
+function resourceNoteSavePresentation(note) {
+  if (note.knowledgeNote.filePath) return knowledgeReceipt(note);
   const draft = nodeNoteDrafts.get(noteDraftKey(note.id, ""));
   const acknowledged = persistedKnowledgeReceipts.get(note.id);
   const edited = knowledgeReceiptValue(note, draft?.markdown ?? note.notes);
-  if (acknowledged?.notes === edited.notes && acknowledged.attributes === edited.attributes) return "已保存在 Loop";
-  if (localSaveOutcome === "failed" || knowledgeSaveStatus(note)?.error) return "本地保存失败 · 当前内容仍在本页";
-  return saveInFlight ? "正在保留草稿…" : "等待保存…";
+  if (acknowledged?.notes === edited.notes && acknowledged.attributes === edited.attributes) return { text: "已保存在 Loop", state: "saved" };
+  if (localSaveOutcome === "failed" || knowledgeSaveStatus(note)?.error) return { text: "本地保存失败 · 当前内容仍在本页", state: "failed" };
+  return { text: saveInFlight ? "正在保留草稿…" : "等待保存…", state: "pending" };
 }
 
 function resourceNoteSyncLabel() {
@@ -1092,6 +1095,10 @@ function keepResourceTabVisible(tabs, tab) {
   }
 }
 
+function updateResourceTabOverflow(tabs) {
+  tabs.toggleAttribute("data-overflow-right", tabs.scrollWidth - tabs.clientWidth - tabs.scrollLeft > 1);
+}
+
 function reuseResourceTabs(strip) {
   const next = new Map();
   for (const tab of [...strip.children]) {
@@ -1129,6 +1136,7 @@ function bindResourceWorkbench() {
   if (tabs) {
     reuseResourceTabs(tabs);
     keepResourceTabVisible(tabs, tabs.querySelector("[aria-selected='true']"));
+    updateResourceTabOverflow(tabs);
   } else resourceTabElements.clear();
   if (tabs && !tabs.dataset.resourceScrollBound) {
     tabs.dataset.resourceScrollBound = "true";
@@ -1139,6 +1147,7 @@ function bindResourceWorkbench() {
       if (tabs.scrollLeft !== before) event.preventDefault();
     }, { passive: false });
     tabs.addEventListener("focusin", event => keepResourceTabVisible(tabs, event.target));
+    tabs.addEventListener("scroll", () => updateResourceTabOverflow(tabs), { passive: true });
   }
   bindResourceQuickDivider();
   bindWorkbenchFiles();
@@ -1148,8 +1157,15 @@ function bindResourceWorkbench() {
     if (key && !resourceViews.has(key)) void loadWorkbenchResource(key);
   }
   if (typeof ResizeObserver === "function") {
-    resourceResizeObserver = new ResizeObserver(scheduleWorkbenchView);
+    resourceResizeObserver = new ResizeObserver(() => {
+      if (tabs) updateResourceTabOverflow(tabs);
+      scheduleWorkbenchView();
+    });
     resourceResizeObserver.observe(element);
+    if (tabs) {
+      resourceResizeObserver.observe(tabs);
+      for (const tab of tabs.children) resourceResizeObserver.observe(tab);
+    }
     for (const viewport of element.querySelectorAll("[data-resource-view]")) resourceResizeObserver.observe(viewport);
   }
   scheduleWorkbenchView();
