@@ -33,7 +33,8 @@ const { _electron: electron } = require('../tools/guarded-electron.cjs');
     const { root } = await cdp.send('DOM.getDocument');
     const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: '.nav-button' });
     const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
-    assert.ok(fonts.some(font => font.postScriptName === 'NotoSansCJKsc-Regular' && font.isCustomFont),
+    assert.ok(fonts.some(font => font.isCustomFont && (native.platform === 'win32'
+      ? font.familyName === 'Source Han Sans CN VF' : font.postScriptName === 'NotoSansCJKsc-Regular')),
       'Default blackface must use the bundled outlines, including when YaHei is installed: ' + JSON.stringify(fonts));
     console.log('Native text rendering passed:', JSON.stringify(native));
   } finally {

@@ -21,6 +21,9 @@ body .app:has(.work-head) {
   --task-work-right: calc(var(--task-work-inset) - 5px);
   --task-work-title-size: calc(20px * var(--font-scale, 1));
 }
+html[data-os="windows"] .work-head {
+  --task-work-title-size: calc(20px * var(--ui-scale));
+}
 body .task-work-main { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 body .task-work-main > .tab-content { flex: 1; min-height: 0; }
 body .task-resource-split .task-work-main > .tab-content {
@@ -570,6 +573,9 @@ body[data-brief21-enabled] .workspace .brief21-input {
   font-size: calc(13.5px * var(--ui-scale));
   line-height: calc(22px * var(--ui-scale));
 }
+html[data-os="windows"][data-brief-sans] .workspace .brief21-input {
+  letter-spacing: .01em;
+}
 body .brief21-docked .brief-rows {
   /* Three 28px rows at rest. Each field can wrap once without pushing
      the conclusion below a shared scrollport. Longer fields scroll locally. */
@@ -598,6 +604,7 @@ body .task-work-main .brief21-input::placeholder {
 body .workspace > .task-heading { padding: 18px 32px 10px; gap: 10px 16px; }
 body .workspace .task-title { font-size: calc(22px * var(--font-scale, 1)); line-height: 1.4; letter-spacing: -0.02em; }
 body .workspace .work-head .task-title { font-size: var(--task-work-title-size); }
+html[data-os="windows"] .workspace .work-head .task-title { letter-spacing: -.005em; }
 body .workspace .title-edit { color: var(--text); }
 body .workspace .title-edit svg { opacity: 0; flex-shrink: 0; }
 body .workspace .title-edit:is(:hover, :focus-visible) svg { opacity: 0.65; }
@@ -673,6 +680,8 @@ body .workspace .pane-tab {
   transition: color 100ms ease;
 }
 body .workspace .pane-tab:hover { color: var(--text); }
+html[data-os="windows"] .workspace .pane-tab { padding-inline: 0; }
+html[data-os="windows"] .task-work-main > .tabs-bar.compact-top { margin-top: 10px; }
 body .workspace .pane-tab.active {
   color: var(--text);
   font-weight: 580;
@@ -1162,6 +1171,11 @@ body .workspace .flow-row :is(.node-title, .node-title-input) {
   color: var(--text);
 }
 body .flow-row.is-parent :is(.node-title, .node-title-input) { font-weight: 500; }
+html[data-os="windows"] .flow-row :is(.node-title, .node-title-input) { letter-spacing: .01em; }
+html[data-os="windows"] .flow-row.is-parent:not(.done) :is(.node-title, .node-title-input) {
+  --dense-label-weight: 460;
+  font-weight: var(--dense-label-weight);
+}
 body .workspace .flow-row.done.is-parent :is(.node-title, .node-title-input) { font-weight: 400; min-height: 28px; }
 body .flow-row:not(.is-parent) :is(.node-title, .node-title-input) { font-weight: 400; }
 body .workspace .flow-row.done .node-title { color: var(--workspace-muted); }

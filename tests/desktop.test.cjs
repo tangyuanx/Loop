@@ -4904,6 +4904,25 @@ test("v0.1.190 visual repair keeps update, typography, Today, and filter control
   assert.ok(surfaces.row.indexOf("render") >= 0 || surfaces.row.indexOf("task-deadline-badge") < surfaces.row.indexOf("task-priority-control"));
 });
 
+test("only Windows packages contain the variable Source Han font and its license", async () => {
+  const { getFileMatchers } = require("app-builder-lib/out/fileMatcher");
+  const { build } = require("../package.json");
+  const root = path.resolve(__dirname, "..");
+  const out = path.join(root, "release");
+  for (const platform of ["mac", "win"]) {
+    const matchers = getFileMatchers(build, "files", out, {
+      defaultSrc: root, globalOutDir: out, macroExpander: value => value, customBuildOptions: build[platform],
+    });
+    const filters = matchers.map(matcher => matcher.createFilter());
+    for (const name of ["SourceHanSansCN-VF.woff2", "SourceHanSans-OFL.txt"]) {
+      const file = path.join(root, "app", "renderer", "windows-fonts", name);
+      const stat = await fs.stat(file);
+      assert.ok(stat.size > 0);
+      assert.equal(filters.some(filter => filter(file, stat)), platform === "win", `${platform}: ${name}`);
+    }
+  }
+});
+
 test("typography clarity pass uses native rasterization, consistent fonts, and readable compact text", async () => {
   const [styles, approved] = await Promise.all([
     rendererStyles(),

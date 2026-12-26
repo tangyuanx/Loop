@@ -105,14 +105,15 @@ async function toolbarGeometry(pane) {
       const left = document.querySelector('.workspace').getBoundingClientRect().left;
       const offset = selector => Math.round(document.querySelector(selector).getBoundingClientRect().left - left);
       const title = document.querySelector('.ws-title-row .task-title');
-      const check = document.querySelector('.ws-complete-check').getBoundingClientRect();
-      return { offsets: ['.ws-complete-check', '.brief', '.pane-tabs', '.flow-pathbar .fp-crumbs > :first-child', '.add-node'].map(offset),
+      const check = document.querySelector('.ws-complete-check')?.getBoundingClientRect();
+      return { offsets: [check ? '.ws-complete-check' : '.ws-title-row .task-title', '.brief', '.pane-tabs', '.flow-pathbar .fp-crumbs > :first-child', '.add-node'].map(offset),
         titleHeight: title.getBoundingClientRect().height, line: parseFloat(getComputedStyle(title).lineHeight),
-        centerDelta: check.top + check.height / 2 - title.getBoundingClientRect().top };
+        centerDelta: check ? check.top + check.height / 2 - title.getBoundingClientRect().top : null };
     });
     console.log('minimum width and axes', { minimal, axes });
     assert.ok(axes.titleHeight > axes.line);
-    assert.ok(Math.abs(axes.centerDelta - axes.line / 2) < 0.5);
+    if (process.platform === 'win32') assert.equal(axes.centerDelta, null);
+    else assert.ok(axes.centerDelta !== null && Math.abs(axes.centerDelta - axes.line / 2) < 0.5);
     assert.deepEqual(axes.offsets, [32, 32, 32, 32, 32]);
     await shot('1024-flow-axis');
     await page.locator('[data-pane="history"]').click();

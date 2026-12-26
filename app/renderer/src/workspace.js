@@ -1571,6 +1571,16 @@ function renderTaskPropertyDock(task, materialCount) {
   </div>`;
 }
 
+function shellWindowsWorkspace() {
+  // The desktop bridge is available even before the deferred display probe runs.
+  return desktopPlatform === "win32" || document.documentElement?.dataset?.os === "windows";
+}
+
+function shellCompletionFocusTarget(taskId) {
+  const control = shellWindowsWorkspace() ? '[data-action="open-task-menu"]' : '[data-complete-source="detail"]';
+  return document.querySelector(`${control}[data-task-id="${CSS.escape(taskId)}"]`);
+}
+
 function renderShellWorkspaceHead(task, materials) {
   const done = shellTaskDone(task);
   const exampleBanner = task.isExample === true && !state.uiPreferences.dismissedExampleBanners?.includes(task.id)
@@ -1583,7 +1593,7 @@ function renderShellWorkspaceHead(task, materials) {
   return `<header class="ws-task-head work-head">
     ${exampleBanner}
     <div class="ws-title-row">
-      <button class="ws-complete-check ${done ? "done" : ""}" type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}" aria-pressed="${done}" ${taskCompletionAttributes(task, "detail")}>${done ? shellIcon("check") : ""}</button>
+      ${shellWindowsWorkspace() ? "" : `<button class="ws-complete-check ${done ? "done" : ""}" type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}" aria-pressed="${done}" ${taskCompletionAttributes(task, "detail")}>${done ? shellIcon("check") : ""}</button>`}
       ${renderShellTaskTitle(task)}
       ${renderShellTaskActions(task)}
     </div>

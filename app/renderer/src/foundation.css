@@ -902,70 +902,40 @@ body :is(button[aria-busy="true"], button[data-loading="true"], [aria-busy="true
   }
 }
 
-/* Windows system faces keep their original hinting. Map intermediate CJK
- * requests to regular, and keep the bundled outlines as an offline fallback. */
-@font-face {
-  font-family: "Loop Windows Latin";
-  src: local("Segoe UI Variable Text"), local("Segoe UI"), local("SegoeUI");
-  font-weight: 1 549;
-  unicode-range: U+0000-024F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF;
-}
-
-@font-face {
-  font-family: "Loop Windows Latin";
-  src: local("Segoe UI Variable Text Semibold"), local("Segoe UI Semibold"), local("SegoeUI-Semibold"), local("Segoe UI");
-  font-weight: 550 649;
-  unicode-range: U+0000-024F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF;
-}
-
-@font-face {
-  font-family: "Loop Windows Latin";
-  src: local("Segoe UI Bold"), local("SegoeUI-Bold");
-  font-weight: 650 1000;
-  unicode-range: U+0000-024F, U+1E00-1EFF, U+2000-206F, U+20A0-20CF;
-}
-
+/* Windows only. Adobe Source Han Sans CN VF, SIL OFL 1.1.
+ * adobe-fonts/source-han-sans@a4f7cf94, Variable/WOFF2/TTF/Subset/SourceHanSansCN-VF.ttf.woff2
+ * Keep user-selected alternatives in applyLoopAppearance. */
 @font-face {
   font-family: "Loop Windows CJK";
-  src: local("Microsoft YaHei UI"), local("MicrosoftYaHeiUI"), local("Microsoft YaHei"), url("assets/fonts/NotoSansCJKsc-Regular.otf") format("opentype");
-  font-weight: 1 649;
-  unicode-range: U+2E80-2FFF, U+3000-30FF, U+3100-312F, U+31A0-31BF, U+31F0-33FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE1F, U+FE30-FE4F, U+FF00-FFEF, U+20000-323AF;
-}
-
-@font-face {
-  font-family: "Loop Windows CJK";
-  src: local("Microsoft YaHei UI Bold"), local("MicrosoftYaHeiUI-Bold"), local("Microsoft YaHei Bold"), url("assets/fonts/NotoSansCJKsc-Bold.otf") format("opentype");
-  font-weight: 650 1000;
-  unicode-range: U+2E80-2FFF, U+3000-30FF, U+3100-312F, U+31A0-31BF, U+31F0-33FF, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF, U+FE10-FE1F, U+FE30-FE4F, U+FF00-FFEF, U+20000-323AF;
+  src: url("../windows-fonts/SourceHanSansCN-VF.woff2") format("woff2");
+  font-weight: 250 900;
+  font-display: swap;
 }
 
 html[data-os="windows"] {
   --windows-heiti: "Loop Windows CJK", "Microsoft YaHei UI", "TaskTrack Chinese Heiti";
-  --windows-ui-sans: "Loop Windows Latin", "Loop Windows CJK", "Segoe UI", "Microsoft YaHei UI", "TaskTrack Chinese System", sans-serif;
+  --windows-ui-sans: "TaskTrack English Inter", var(--windows-heiti), sans-serif;
   --sans: var(--windows-ui-sans);
   --font-mono: "Cascadia Mono", Consolas, "Loop Windows CJK", monospace;
-  --workspace-secondary: #4f5563;
-  --ui-emphasis-weight: 400;
+  --type-12: calc(12px * var(--ui-scale));
+  --type-13: calc(13px * var(--ui-scale));
 }
 
-html[data-os="windows"][data-theme="dark"] {
-  --workspace-secondary: #afb5c3;
+html[data-os="windows"] body {
+  letter-spacing: .01em;
 }
-
-html[data-os="windows"] body :is(.task-title, .task-title .title-edit, .list-heading h2) { font-weight: 600; }
 
 html[data-os="windows"] body :is(.settings-document h2,
   .knowledge-pane :is(.kn-rendered, .kn-tiptap-content) :is(h1, h2)) {
   font-weight: 700;
 }
 
-html[data-os="windows"] body :is(.topbar .brand strong, .pane-tab.active, .filter-tab.active) {
-  font-weight: 400;
+html[data-os="windows"] body :is(.pane-tab.active, .filter-tab.active) {
+  font-weight: var(--ui-emphasis-weight);
 }
 
 html[data-os="windows"][data-density="standard"] {
-  --type-12: max(round(up, 12px, var(--text-pixel, 1px)),
-    round(nearest, calc(12px * var(--ui-scale)), var(--text-pixel, 1px)));
+  --type-12: max(12px, calc(12px * var(--ui-scale)));
   --type-11: var(--type-12);
   --type-10: var(--type-12);
 }

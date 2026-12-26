@@ -32,7 +32,8 @@ process.env.LOOP_UI_TEST_HIDDEN = "1";
     await page.screenshot({ path: path.join(output, name + ".png") });
   };
   const setTheme = theme => page.evaluate(theme => { state.theme = theme; render(); }, theme);
-  const complete = () => page.locator('.ws-complete-check[data-task-id="delivery"]').click();
+  const source = process.platform === "win32" ? "list" : "detail";
+  const complete = () => page.locator(`[data-complete-source="${source}"][data-task-id="delivery"]`).click();
   const away = () => page.mouse.move(5, 5);
   const getClock = () => page.evaluate(() => ({
     deadline: workspaceFeedback?.deadline,

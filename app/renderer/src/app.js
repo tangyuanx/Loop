@@ -10631,9 +10631,8 @@ async function runTaskCompletion(taskId, { trigger, force = false, calendar = fa
   if (widget && blocker && !force) {
     openTaskFromGlobalList(taskId);
     render();
-    const target = CSS.escape(taskId);
-    trigger = document.querySelector(`[data-complete-source="detail"][data-task-id="${target}"]`)
-      || document.querySelector(`.task-select[data-task-id="${target}"]`);
+    trigger = shellCompletionFocusTarget(taskId)
+      || document.querySelector(`.task-select[data-task-id="${CSS.escape(taskId)}"]`);
   }
   const result = toggleTaskDone(taskId, { trigger, force, readiness });
   if (!result.success) {

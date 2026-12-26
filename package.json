@@ -1,6 +1,6 @@
 {
   "name": "loop",
-  "version": "0.2.140",
+  "version": "0.2.141",
   "description": "Loop is a local-first personal task flow tracker for closing work from creation to completion.",
   "private": true,
   "license": "UNLICENSED",
@@ -115,6 +115,10 @@
       ]
     },
     "win": {
+      "files": [
+        "app/renderer/windows-fonts/SourceHanSansCN-VF.woff2",
+        "app/renderer/windows-fonts/SourceHanSans-OFL.txt"
+      ],
       "executableName": "Loop",
       "artifactName": "Loop-${version}-${arch}-setup.${ext}",
       "target": [
