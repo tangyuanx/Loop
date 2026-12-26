@@ -168,7 +168,7 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
     await page.evaluate(() => render());
     await page.locator('[data-action="return-global-page"]').click();
     assert.equal(await page.evaluate(() => shellRoute()), 'calendar');
-    await page.locator('.navigation [data-action="toggle-review"]').click();
+    await page.locator('[data-action="toggle-review"]').first().click();
     await page.evaluate(() => { openTaskFromGlobalList('today'); render(); });
     await page.locator('[data-action="return-global-page"]').click();
     assert.equal(await page.evaluate(() => shellRoute()), 'review');
@@ -180,7 +180,7 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
       const rows = await page.locator('.task-rows > .task-item').evaluateAll(es => es.map(e => ({ height: e.getBoundingClientRect().height, width: e.getBoundingClientRect().width, parent: e.parentElement.getBoundingClientRect().width })));
       assert.ok(rows.length > 0);
       for (const row of rows) {
-        assert.ok(row.height >= 54 && row.height < 55, `row height: ${row.height}`);
+        assert.ok(row.height >= 34 && row.height <= 42, `row height: ${row.height}`);
         assert.equal(row.width, row.parent);
       }
       const taskButton = page.locator('.task-rows > .task-item:not(.selected) > .task-select').first();

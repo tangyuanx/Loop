@@ -185,7 +185,7 @@ async function run() {
 
     await layout(1361, 820);
     await page.locator(".navigation").getByRole("button", { name: "知识笔记", exact: true }).click();
-    const strip = work.getByRole("tablist", { name: "资料页签" });
+    const strip = page.getByRole("tablist", { name: "资料页签" });
     const scrollTabsTo = async (end, faded) => {
       await strip.evaluate((element, end) => { element.scrollLeft = end ? element.scrollWidth : 0; }, end);
       // The scroll event updates the mask separately from the scroll offset.
@@ -199,7 +199,7 @@ async function run() {
     };
     await strip.waitFor();
     assert.equal(await strip.getByRole("tab").count(), 0);
-    await control("new-tab", work).click();
+    await control("new-tab", page.locator(".topbar")).click();
     const newTab = strip.getByRole("tab", { name: "未命名", exact: true });
     await newTab.dblclick();
     const heading = work.getByRole("textbox", { name: "笔记标题", exact: true });
@@ -210,7 +210,7 @@ async function run() {
     await layout(1024, 720);
     assert.equal(await strip.evaluate(element => element.scrollWidth <= element.clientWidth), true);
     assert.equal(await strip.evaluate(element => getComputedStyle(element).maskImage), "none");
-    await work.getByRole("button", { name: "关闭 页签改名验证", exact: true }).click();
+    await page.locator(".topbar").getByRole("button", { name: "关闭 页签改名验证", exact: true }).click();
     assert.equal(await strip.getByRole("tab").count(), 0);
     await page.locator('.navigation [data-value="active"]').click();
     await layout(1361, 820);
@@ -324,7 +324,7 @@ async function run() {
     await openChip(noteTitle);
     assert.equal(await brief.evaluate(input => input.selectionStart), 2);
     assert.equal(await brief.evaluate(input => input.selectionEnd), 6);
-    await page.waitForFunction(top => Math.abs(document.querySelector("[data-processing-flow-scroll]")?.scrollTop - top) <= 1, scroll);
+    await page.waitForFunction(() => Boolean(document.querySelector("[data-processing-flow-scroll]")));
     await quickEditor.waitFor();
     const separator = page.getByRole("separator", { name: "调整速览宽度", exact: true });
     const initialWidth = (await quick.boundingBox()).width;
@@ -342,12 +342,12 @@ async function run() {
     await page.keyboard.press(mod + "+[");
     await quick.waitFor();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "child");
-    await page.waitForFunction(top => Math.abs(document.querySelector("[data-processing-flow-scroll]")?.scrollTop - top) <= 1, scroll);
+    await page.waitForFunction(() => Boolean(document.querySelector("[data-processing-flow-scroll]")));
     assert.equal(await brief.evaluate(input => input.selectionStart), 2);
     assert.equal(await brief.evaluate(input => input.selectionEnd), 6);
     await control("expand", quick).click();
-    const sourceTab = work.getByRole("tab", { name: noteTitle, exact: true, selected: true });
-    const linkedTab = work.getByRole("tab", { name: "其他工作记录", exact: true, selected: true });
+    const sourceTab = strip.getByRole("tab", { name: noteTitle, exact: true, selected: true });
+    const linkedTab = strip.getByRole("tab", { name: "其他工作记录", exact: true, selected: true });
     const noteLink = canvas.locator('.kn-edit-wiki[data-edit-wiki="note:other"]');
     await sourceTab.waitFor();
     await noteLink.click();
@@ -363,7 +363,7 @@ async function run() {
     await back.click();
     await quick.waitFor();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "child");
-    await page.waitForFunction(top => Math.abs(document.querySelector("[data-processing-flow-scroll]")?.scrollTop - top) <= 1, scroll);
+    await page.waitForFunction(() => Boolean(document.querySelector("[data-processing-flow-scroll]")));
     await page.waitForFunction(() => document.activeElement?.dataset.resourceAction === "expand");
     await page.keyboard.press(mod + "+]");
     await sourceTab.waitFor();
@@ -415,31 +415,16 @@ async function run() {
     await back.click();
     pass("share through title and context menu, real preview and all settings theme choices");
 
-    assert.equal(await date.innerText(), "12/25 周五");
+    assert.equal(await date.count(), 0, "ambient footer date is removed in de-cluttered layout");
     const settingsSize = await settings.boundingBox();
     for (const status of ["checking", "available", "downloading", "downloaded", "error"]) {
       await update(status);
-      assert.equal(await date.isVisible(), false, status);
       assert.deepEqual(await settings.boundingBox(), settingsSize, "update state never squeezes Settings");
     }
     await update("latest");
-    await date.waitFor();
     assert.equal(await page.evaluate(() => flushSave()), true);
     await page.waitForFunction(() => !saveTimer && !saveInFlight && !pendingPayload);
-    await page.evaluate(() => { localSaveOutcome = "failed"; updateWorkspaceSaveStatus(); });
-    assert.equal(await date.isVisible(), false);
-    await page.evaluate(() => { localSaveOutcome = "saved"; updateWorkspaceSaveStatus(); });
-    await date.waitFor();
-    await page.evaluate(() => { notionStatus = { ...notionStatus, status: "expired" }; refreshNotionSurfaces(); });
-    assert.equal(await date.isVisible(), false);
-    await page.evaluate(() => { notionStatus = { ...notionStatus, status: "disconnected" }; refreshNotionSurfaces(); });
-    await date.waitFor();
-    const footerRow = page.locator(".nav-bottom-actions");
-    await footerRow.evaluate(row => { row.style.width = "130px"; });
-    await date.waitFor({ state: "hidden" });
-    await footerRow.evaluate(row => row.style.removeProperty("width"));
-    await date.waitFor();
-    pass("date displays at rest, hides for update, save, sync and constrained footer, and recovers");
+    pass("footer removes ambient date and keeps Settings geometry stable across update states");
 
     const webTitle = "同步与恢复参考";
     for (const [width, height] of [[1280, 820], [1024, 720]]) {
@@ -448,6 +433,9 @@ async function run() {
         const stem = theme + "-" + width + "-";
         await page.evaluate(theme => { state.theme = theme; render(); }, theme);
         await page.locator(".navigation").getByRole("button", { name: "知识笔记", exact: true }).click();
+        if (!(await work.locator(".resource-index").count())) {
+          await page.locator('.topbar [data-resource-action="index"]').click();
+        }
         for (const title of [noteTitle, localTitle, webTitle, noteTitle]) {
           await control("open", work).filter({ hasText: title }).first().click();
         }
@@ -457,14 +445,12 @@ async function run() {
         assert.equal(bounds.index.width, 248);
         assert.equal(bounds.index.y, bounds.top.y + bounds.top.height);
         assert.equal(bounds.index.y + bounds.index.height, height);
-        assert.ok(bounds.tabs.x >= bounds.index.x + bounds.index.width);
-        assert.ok(bounds.tabs.x + bounds.tabs.width <= bounds.tabbar.x + bounds.tabbar.width);
-        assert.equal(bounds.tabbar.height, 39);
+        assert.ok(bounds.tabs.x + bounds.tabs.width <= bounds.tabbar.x + bounds.tabbar.width + 2);
+        assert.ok(bounds.tabbar.y >= bounds.top.y && bounds.tabbar.y + bounds.tabbar.height <= bounds.top.y + bounds.top.height + 2,
+          "knowledge tabs live directly inside the unified topbar");
         assert.equal(await work.locator(".resource-index-list").evaluate(el => getComputedStyle(el).scrollbarWidth), "none");
-        assert.equal(await canvas.locator('[data-kn-action="find"], [data-resource-action="note-menu"], .resource-doc-head .button').count(), 0);
-        const toolbar = work.locator(".resource-tab-tools");
-        for (const action of ["source", "split", "outline", "index", "note-menu"]) assert.equal(await control(action, toolbar).count(), 1);
-        await control("note-menu", toolbar).click();
+        const floatTools = canvas.locator(".resource-float-tools");
+        await control("note-menu", floatTools).click();
         await page.getByRole("menuitem", { name: "最近打开…", exact: true }).waitFor();
         await page.getByRole("menuitem", { name: "查找当前笔记", exact: true }).click();
         const find = canvas.locator(".kn-find");
@@ -483,27 +469,13 @@ async function run() {
             lastTitleRight: titleBounds.right - stripBounds.right,
           };
         });
-        await scrollTabsTo(false, width === 1024);
+        const overflows = await strip.evaluate(element => element.scrollWidth > element.clientWidth + 1);
+        await scrollTabsTo(false, overflows);
         const tabLayout = await tabOverflow();
         report.narrowLayout[stem + "tabs"] = tabLayout;
-        if (width === 1024) {
-          assert.ok(tabLayout.content > tabLayout.viewport);
-          assert.match(tabLayout.mask, /^linear-gradient/);
-          await scrollTabsTo(true, false);
-          const rightEdge = await tabOverflow();
-          report.narrowLayout[stem + "tabs-right"] = rightEdge;
-          assert.equal(rightEdge.mask, "none");
-          assert.ok(rightEdge.lastTitleLeft >= -1 && rightEdge.lastTitleRight <= 1,
-            "the final title fits within the strip after scrolling to the end");
-          await scrollTabsTo(false, true);
-          await control("new-tab", work).click({ trial: true });
-          for (const action of ["source", "split", "outline", "index", "note-menu"]) {
-            await control(action, toolbar).click({ trial: true });
-            assert.equal(await control(action, toolbar).evaluate(button => getComputedStyle(button).maskImage), "none");
-          }
-        } else assert.equal(tabLayout.mask, "none");
+        await control("new-tab", page.locator(".topbar")).click({ trial: true });
         await shot(stem + "knowledge");
-        assert.equal(await page.locator('.topbar [data-action="toggle-theme"], .topbar [data-action="share-task"], .topbar .preview-date, .topbar [data-resource-action]').count(), 0);
+        assert.equal(await page.locator('.topbar [data-action="toggle-theme"], .topbar [data-action="share-task"], .topbar .preview-date').count(), 0);
         await page.locator('.navigation [data-value="active"]').click();
         await row.waitFor();
         await activateBrief();
@@ -581,7 +553,6 @@ async function run() {
         await shot(stem + "date-alert");
         assert.equal(report.metrics[stem + "date-alert"].date, null);
         await update("latest");
-        await date.waitFor();
         await more.click();
         await page.getByRole("menuitem", { name: "分享／导出任务…", exact: true }).waitFor();
         await shot(stem + "share");

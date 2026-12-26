@@ -156,8 +156,8 @@ function notionNeedsFooterAttention() {
 }
 
 function renderNotionNavigation() {
-  if (!desktopNotionSync) return "";
-  return `<div class="notion-nav" ${notionNeedsFooterAttention() ? "data-notion-attention" : ""}>
+  if (!desktopNotionSync || !notionNeedsFooterAttention()) return "";
+  return `<div class="notion-nav" data-notion-attention>
     <button class="nav-button" type="button" id="notion-side" data-notion-action="side" aria-haspopup="dialog" aria-expanded="false" aria-label="Notion 同步 · ${escAttr(notionLabel())}">
       ${shellIcon("notionCloud")}<span class="notion-brand">Notion</span><span data-notion-side-label>${esc(notionLabels[notionStatus.status])}</span>
     </button>
@@ -233,7 +233,8 @@ function openNotionPopover(button) {
     document.body.append(popup);
   }
   updateNotionMarkup(popup, notionPopoverContent());
-  const anchor = button.getBoundingClientRect();
+  const target = button || document.querySelector('.nav-bottom [data-action="toggle-settings"]') || document.querySelector(".topbar");
+  const anchor = target ? target.getBoundingClientRect() : { left: 16, top: window.innerHeight - 44 };
   popup.style.left = `${Math.min(anchor.left, window.innerWidth - 310)}px`;
   popup.style.bottom = `${window.innerHeight - anchor.top + 8}px`;
   popup.showPopover();

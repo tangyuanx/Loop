@@ -146,7 +146,7 @@ function renderTaskMaterials(task, items) {
 }
 
 function resourceIndexVisible() {
-  return resourceWorkbench.index !== false;
+  return resourceWorkbench.index === true;
 }
 
 function resourceSourceNotes(taskId, nodeId) {
@@ -382,35 +382,33 @@ function resourceIconButton(action, icon, label, key = "", pressed) {
     title="${escAttr(label)}" aria-label="${escAttr(label)}" ${pressed === undefined ? "" : `aria-pressed="${pressed}"`}>${shellIcon(icon)}</button>`;
 }
 
-function renderResourceWorkbench() {
+function renderResourceTopbarTabs() {
   const item = resourceDescriptor(resourceWorkbench.active) || resourceDescriptor(startResourceKey);
   const key = item.key;
-  const other = key !== resourceWorkbench.companion ? resourceDescriptor(resourceWorkbench.companion) : null;
-  const source = item.note && shellKnowledgeMode(item.note.id) === "source";
   const tabs = resourceWorkbench.tabs.map(resourceDescriptor).filter(Boolean).map(tab => {
     const selected = key === tab.key;
     return `<div class="resource-tab" role="presentation" draggable="true" data-resource-kind="${resourceKind(tab)}" data-resource-drag="${escAttr(tab.key)}">
       <button type="button" role="tab" data-resource-tab="${escAttr(tab.key)}" aria-selected="${selected}" tabindex="${selected ? 0 : -1}" title="${escAttr(tab.title)}">${resourceKindIcon(tab)}<span>${esc(tab.title)}</span></button>
       <button type="button" data-resource-action="close-tab" data-key="${escAttr(tab.key)}" aria-label="关闭 ${escAttr(tab.title)}">${shellIcon("close")}</button></div>`;
   }).join("");
+  return `<div class="resource-tabbar resource-tabbar-inline">
+    <div class="resource-tabstrip" role="tablist" aria-label="资料页签">${tabs}</div>
+    ${resourceIconButton("new-tab", "plus", "新建笔记")}
+  </div>`;
+}
+
+function renderResourceWorkbench() {
+  const item = resourceDescriptor(resourceWorkbench.active) || resourceDescriptor(startResourceKey);
+  const key = item.key;
+  const other = key !== resourceWorkbench.companion ? resourceDescriptor(resourceWorkbench.companion) : null;
   return `<section class="resource-workbench" data-resource-workbench aria-label="知识笔记工作台">
     ${resourceIndexVisible() ? renderWorkbenchIndex() : ""}
     <div class="resource-workbench-main">
-      <header class="resource-tabbar">
-        <div class="resource-tabstrip" role="tablist" aria-label="资料页签">${tabs}</div>
-        ${resourceIconButton("new-tab", "plus", "新建笔记")}
-        <div class="resource-tab-tools">
-          ${item.note ? resourceIconButton("source", "code", source ? "返回正文" : "切换 Markdown 源码", key, source) : ""}
-          ${item.local && item.kind === "markdown" && resourceDrafts.get(key)?.unlocked && !item.mixedLineEndings
-            ? resourceIconButton("file-source", "code", "切换 Markdown 源码", key, resourceModes.get(key) === "source") : ""}
-          ${resourceIconButton(other ? "exit-dual" : "split", "columns", other ? "退出分屏" : "开启分屏", key, Boolean(other))}
-          ${item.note && !source ? resourceIconButton("outline", "note23Outline", "大纲", key, knowledgePanels.has(item.note.id)) : ""}
-          ${resourceIconButton("index", "panel", "资料索引", "", resourceIndexVisible())}
+      <div class="resource-canvas${other ? " resource-dual" : ""}">
+        <div class="resource-float-tools" aria-label="笔记工具">
           <button type="button" class="icon-button" data-resource-action="note-menu" data-key="${escAttr(key)}"
             title="更多笔记操作" aria-label="更多笔记操作" aria-haspopup="menu" aria-expanded="false">${shellIcon("moreHorizontal")}</button>
         </div>
-      </header>
-      <div class="resource-canvas${other ? " resource-dual" : ""}">
         ${other ? `<div class="resource-reader">${renderWorkbenchItem(other, { primary: false })}</div>` : ""}
         <div class="resource-reader">${renderWorkbenchItem(item)}</div>
       </div>
@@ -544,15 +542,17 @@ function renderWorkbenchNoteHead(note, quick = false) {
   const task = state.tasks.find(task => task.id === note.creatorTaskId);
   const node = task && findNode(task.nodes, note.sourceNodeId);
   const stamp = knowledgeDetail(note).split(" · ").at(-1);
-  const origin = node ? `<button class="resource-pill" type="button" data-resource-action="origin" data-key="${escAttr(key)}">来源 · ${esc(node.title)}</button>` : "";
-  return `<header class="resource-doc-head">
+  const status = resourceNoteSavePresentation(note);
+  const showStatus = status.state !== "saved";
+  const origin = node ? `<button class="resource-pill" type="button" data-resource-action="origin" data-key="${escAttr(key)}">${esc(node.title)}</button>` : "";
+  return `<header class="resource-doc-head resource-doc-head-lite">
     <input class="resource-doc-title" data-resource-title="${escAttr(note.id)}" aria-label="笔记标题" value="${escAttr(resourceNoteTitle(note))}" maxlength="160">
     ${quick ? (origin ? `<div class="resource-meta">${origin}</div>` : "") : `
-      <div class="resource-meta"><span>${note.knowledgeNote.filePath ? "历史关联文件" : "Loop 笔记"}</span>
-        <span data-resource-note-status>${esc(resourceNoteSavePresentation(note).text)}</span>
-        <span data-resource-note-sync>${esc(resourceNoteSyncLabel())}</span><span class="resource-note-stamp">${esc(stamp)}</span>
-      </div>
-      ${origin || resourceLinkedTasks(key).length ? `<div class="resource-meta resource-note-links">${origin}${renderWorkbenchTaskLinks(key)}</div>` : ""}`}
+      <div class="resource-meta resource-meta-single">
+        <span data-resource-note-status data-state="${escAttr(status.state)}">${esc(status.text)}</span>
+        ${origin}${renderWorkbenchTaskLinks(key)}
+        <span class="resource-note-stamp">${esc(stamp)}</span>
+      </div>`}
   </header>`;
 }
 
@@ -1037,14 +1037,24 @@ function resourceReturnToTask(taskId, nodeId) {
 
 function showResourceNoteMenu(button, key) {
   const item = (action, label) => `<button type="button" role="menuitem" data-resource-action="${action}" data-key="${escAttr(key)}"><span>${label}</span></button>`;
+  const desc = resourceDescriptor(key);
   const note = resourceNote(key);
+  const source = note && shellKnowledgeMode(note.id) === "source";
+  const other = key !== resourceWorkbench.companion ? resourceDescriptor(resourceWorkbench.companion) : null;
   const groups = [
-    [item("create", "新建笔记"), item("file", "打开本地文件…"), item("index-open-address", "打开网页…"), item("open-recent", "最近打开…")],
+    [item("create", "新建笔记"), item("file", "打开本地文件…"), item("index-open-address", "打开网页…"), item("open-recent", "最近打开…"), item("index", resourceIndexVisible() ? "收起资料索引" : "显示资料索引")],
+    [
+      ...(note ? [item("source", source ? "返回正文排版" : "切换 Markdown 源码")] : []),
+      ...(desc?.local && desc.kind === "markdown" && resourceDrafts.get(key)?.unlocked && !desc.mixedLineEndings
+        ? [item("file-source", resourceModes.get(key) === "source" ? "返回正文排版" : "切换 Markdown 源码")] : []),
+      item(other ? "exit-dual" : "split", other ? "退出分屏对照" : "开启左右双栏对照"),
+      ...(note && !source ? [item("outline", knowledgePanels.has(note.id) ? "隐藏目录大纲" : "显示目录大纲")] : []),
+    ],
     ...(note ? [[item("find", "查找当前笔记"), item("link-task", "关联任务"),
       item("companion", "设为对照笔记"), item("copy-note", "复制 Markdown"),
       item("export-note", "导出笔记…")]] : []),
     ...(key !== startResourceKey || resourceWorkbench.tabs.includes(key) ? [[item("close-tab", "关闭页签")]] : []),
-  ];
+  ].filter(group => group.length);
   shellMountSurface(`<div class="surface-popover wb-menu resource-menu" role="menu" aria-label="更多笔记操作"><div class="wb-menu-list">
     ${groups.map(group => group.join("")).join('<div class="menu-divider"></div>')}</div></div>`, button, 220, { alignRight: true });
 }
@@ -1132,7 +1142,7 @@ function bindResourceWorkbench() {
     }
     return;
   }
-  const tabs = element.querySelector(".resource-tabstrip");
+  const tabs = element.querySelector(".resource-tabstrip") || document.querySelector(".topbar .resource-tabstrip");
   if (tabs) {
     reuseResourceTabs(tabs);
     keepResourceTabVisible(tabs, tabs.querySelector("[aria-selected='true']"));
@@ -1172,6 +1182,9 @@ function bindResourceWorkbench() {
 }
 
 async function resourceClick(command, button) {
+  if (button?.closest?.(".resource-menu") && command !== "link-task") {
+    shellCloseOverlay({ restoreFocus: false });
+  }
   const { key = resourceVisibleKey(), taskId } = button.dataset;
   const note = resourceNote(key);
   switch (command) {

@@ -237,7 +237,7 @@ function renderShellNavDate() {
   const preview = typeof loopClockIsPreview === "function" && loopClockIsPreview();
   return preview
     ? `<button class="nav-footer-date is-preview" type="button" data-action="time18-clock" title="正在预览界面时间，点击修改或恢复">预览 ${esc(loopStamp().slice(0, 10))}</button>`
-    : `<span class="nav-footer-date" aria-label="当前日期">${esc(shellNavDateLabel())}</span>`;
+    : "";
 }
 
 function shellOverdueCount() {
@@ -265,13 +265,9 @@ function shellNavButton(route, text, image) {
           ? 'data-action="toggle-review"'
           : 'data-action="toggle-settings"';
   const overdue = route === "calendar" ? shellOverdueCount() : 0;
-  const count = route === "today"
-    ? `<span class="count">${shellTodayCount()}</span>`
-    : route === "tasks"
-      ? `<span class="count">${shellGroupOpenCount(ALL_TASKS_GROUP_ID)}</span>`
-      : route === "calendar" && overdue > 0
-        ? `<span class="count overdue-badge">${overdue} 逾期</span>`
-        : "";
+  const count = route === "calendar" && overdue > 0
+    ? `<span class="count overdue-badge">${overdue} 逾期</span>`
+    : "";
   return `<button class="nav-button ${active ? (scoped ? "parent-active" : "active") : ""}" type="button" ${attributes} title="${escAttr(text)}" aria-label="${escAttr(text)}" aria-current="${active && !scoped ? "page" : "false"}">${shellIcon(image)}<span>${esc(text)}</span>${count}</button>`;
 }
 
@@ -301,8 +297,6 @@ function renderShellGroupNavigation() {
         <i class="group-mark"></i><span>未分组</span><span class="count">${shellGroupOpenCount(UNGROUPED_TASKS_GROUP_ID)}</span>
       </button>
     </div>`;
-  const trashCount = Array.isArray(state.recentlyDeleted) ? state.recentlyDeleted.length : 0;
-  const trashBtn = `<div class="nav-trash-slot"><button class="nav-button" type="button" data-recovery26="open" title="最近删除" aria-label="最近删除">${shellIcon("trash")}<span>最近删除</span><span class="count">${trashCount}</span></button></div>`;
   return `
     <div class="nav-groups">
       <div class="nav-section-heading">
@@ -312,7 +306,6 @@ function renderShellGroupNavigation() {
       ${rows}
       ${editing && !editingGroup ? draft : ""}
       ${ungrouped}
-      ${trashBtn}
     </div>`;
 }
 
@@ -331,7 +324,6 @@ function renderShellNavigation() {
       ${shellNavButton("tasks", "任务", "tasks")}
       ${shellNavButton("knowledge", "知识笔记", "note")}
       ${shellNavButton("calendar", "日历", "calendar")}
-      ${shellNavButton("review", "回顾", "history")}
       ${renderShellGroupNavigation()}
       ${typeof renderNotionNavigation === "function" ? renderNotionNavigation() : ""}
       <div class="nav-bottom">
@@ -356,22 +348,25 @@ function renderShellTopbar(task = shellActiveTask()) {
   const crumb = grouped ? shellGroupTitle(state.activeGroupId) : routeNames[route];
   const workspaceTask = !shellIsWide() ? task : null;
   const groupTitle = workspaceTask ? shellGroupTitle(workspaceTask.groupId) : crumb;
+  const kbTabsHtml = route === "knowledge" && typeof renderResourceTopbarTabs === "function" ? renderResourceTopbarTabs() : "";
+  const settingsBackHtml = route === "settings" ? `<button class="text-button topbar-back-btn" type="button" data-setting-button="task-filter" data-value="active">${shellIcon("arrowBack")}<span>返回工作区</span></button>` : "";
   return `
     <header class="topbar">
       ${!shellIsWide() ? '<div class="shell-list-header" aria-hidden="true"></div>' : ""}
-      <div class="breadcrumb">
+      <div class="breadcrumb${kbTabsHtml ? " is-kb-tabs" : ""}">
         ${workspaceTask && !shellTaskIsNote(workspaceTask) ? `<button class="kn-focus-exit" type="button" data-wb-action="focus-exit">${shellIcon("knPrevious")}退出全屏</button><button class="kn-focus-side" type="button" data-kn-action="focus-side" hidden></button>` : ""}
-        ${renderShellSidebarToggle(false)}
+        ${route === "settings" ? settingsBackHtml : renderShellSidebarToggle(false)}
         ${!shellIsWide() ? renderShellTaskListToggle(false) : ""}
+        ${route === "knowledge" ? `<button class="icon-button topbar-util-btn" type="button" data-resource-action="index" title="资料索引" aria-label="资料索引" aria-pressed="${typeof resourceIndexVisible === "function" ? resourceIndexVisible() : false}">${shellIcon("taskList")}</button>` : ""}
         <div class="workspace-navigation" role="group" aria-label="浏览历史">
           <button type="button" class="icon-button topbar-util-btn" data-action="workspace-back" aria-label="后退" title="${escAttr(workspaceBackLabel())}" ${workspaceCanMove(-1) ? "" : "disabled"}>${shellIcon("arrowBack")}</button>
           <button type="button" class="icon-button topbar-util-btn" data-action="workspace-forward" aria-label="前进" title="前进" ${workspaceCanMove(1) ? "" : "disabled"}>${shellIcon("arrow")}</button>
         </div>
         ${route === "tasks" && state.globalListReturn ? `<button class="text-button" type="button" data-action="return-global-page">返回${state.globalListReturn.route === "calendar" ? "日历" : "回顾"}</button>${shellIcon("chevron")}` : ""}
-        ${workspaceTask ? `<span class="shell-task-path" aria-label="任务分组：${escAttr(groupTitle)}" title="${escAttr(groupTitle)}"><span class="shell-group-context">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span></span><span class="topbar-focus-title">${shellIcon("chevron")}${renderShellTaskTitle(workspaceTask, "topbar")}</span>` : `<b>${esc(crumb)}</b>`}
+        ${kbTabsHtml ? kbTabsHtml : workspaceTask ? `<span class="shell-task-path" aria-label="任务分组：${escAttr(groupTitle)}" title="${escAttr(groupTitle)}"><span class="shell-group-context">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span></span><span class="topbar-focus-title">${shellIcon("chevron")}${renderShellTaskTitle(workspaceTask, "topbar")}</span>` : `<b>${esc(crumb)}</b>`}
       </div>
       <div class="shell-actions">
-        <button class="tb-cmdk" type="button" data-action="open-command-palette" title="全局搜索与命令" aria-label="全局搜索与命令" aria-haspopup="dialog" aria-expanded="false">${shellIcon("search")}<span>搜索或命令</span></button>
+        <button class="icon-button topbar-util-btn tb-cmdk" type="button" data-action="open-command-palette" title="全局搜索与命令 (⌘K)" aria-label="全局搜索与命令" aria-haspopup="dialog" aria-expanded="false">${shellIcon("search")}</button>
         <button class="icon-button topbar-util-btn" type="button" data-action="toggle-today-widget-visibility" aria-label="今日浮窗" title="今日浮窗">${shellIcon("widget")}</button>
       </div>
     </header>`;
@@ -403,8 +398,11 @@ function shellSetTaskListCollapsed(collapsed, { persist = true } = {}) {
 }
 
 function shellSyncPaneVisibility() {
-  const sidebarClosed = state.navCollapsed === true;
-  const listClosed = state.taskListCollapsed === true;
+  const route = shellRoute();
+  const autoHideSide = route === "settings";
+  const autoHideList = !shellIsWide() && state.taskPane === "history";
+  const sidebarClosed = state.navCollapsed === true || autoHideSide;
+  const listClosed = state.taskListCollapsed === true || autoHideList;
   const sidebar = document.querySelector(".navigation");
   const pane = document.querySelector(".task-list-pane");
   const closeNav = document.querySelector(".brand .nav-toggle");
@@ -436,6 +434,15 @@ function shellSyncPaneVisibility() {
       list.scrollLeft = shellTaskListViewport.left;
     }
     shellTaskListViewport = null;
+  }
+  const unified = document.querySelector(".task-work-main.is-unified-scroll");
+  if (unified && unified.dataset.stickyBound !== "1") {
+    unified.dataset.stickyBound = "1";
+    const syncSticky = () => {
+      document.querySelector(".topbar-focus-title")?.classList.toggle("is-scrolled", unified.scrollTop > 48);
+    };
+    unified.addEventListener("scroll", syncSticky, { passive: true });
+    syncSticky();
   }
 }
 
@@ -491,45 +498,31 @@ function shellCompactRecurLabel(recurrence) {
 
 function shellTaskRowMeta(task) {
   if (shellTaskIsNote(task)) return "";
-  const parts = [];
-  if (task.status === "done") {
-    if (task.resolvedAt) {
-      const rd = safeDate(task.resolvedAt);
-      const label = rd ? `${rd.getMonth() + 1}/${String(rd.getDate()).padStart(2, "0")} 完成` : `${shellDisplayDate(task.resolvedAt)} 完成`;
-      parts.push(`<span class="task-meta-due">${esc(label)}</span>`);
-    }
-    if (task.conclusion?.trim()) parts.push(`<span class="task-meta-concl">${esc(task.conclusion.trim())}</span>`);
-    return parts.length ? `<span class="task-row-sub">${parts.join("")}</span>` : "";
-  }
-  if (state.activeGroupId === ALL_TASKS_GROUP_ID || shellRoute() === "today") {
-    parts.push(`<span class="task-meta-group">${esc(shellGroupTitle(task.groupId))}</span>`);
-  }
-  const due = shellCompactDueLabel(task);
-  if (due) parts.push(`<span class="task-meta-due ${due.classes}">${esc(due.text)}</span>`);
-  const recur = shellCompactRecurLabel(task.recurrence);
-  if (recur) parts.push(`<span class="task-meta-recur">${shellIcon("repeat")}${esc(recur)}</span>`);
-  const tags = normalizeTaskTags(task.tags);
-  if (tags.blocked) parts.push('<span class="task-meta-tag is-blocked">卡住</span>');
-  if (tags.later) parts.push('<span class="task-meta-tag is-later">稍后</span>');
   const nodes = typeof shellNodeList === "function" ? shellNodeList(task) : [];
-  if (nodes.length) {
-    if (shellShowsTodayList()) {
-      const reviewCount = nodes.filter((node) => node.status === "review").length;
-      if (reviewCount) parts.push(`<span class="task-meta-review">${reviewCount} 待确认</span>`);
-    }
-    const doneN = nodes.filter((node) => node.status === "done").length;
-    parts.push(`<span class="task-row-progress">${doneN}/${nodes.length}</span>`);
+  const doneN = nodes.filter((node) => node.status === "done").length;
+  const reviewCount = nodes.filter((node) => node.status === "review").length;
+  const hoverProg = task.status !== "done" && nodes.length
+    ? `<span class="task-row-hover-prog">${doneN}/${nodes.length}</span>` : "";
+  if (task.status === "done") {
+    const rd = task.resolvedAt ? safeDate(task.resolvedAt) : null;
+    const label = rd ? `${rd.getMonth() + 1}/${String(rd.getDate()).padStart(2, "0")}` : "";
+    return label ? `<span class="task-row-inline-meta"><span class="task-meta-due">${esc(label)}</span></span>` : "";
   }
-  const nextAction = LoopTaskClosure.nextActionSummary(task);
-  const meta = parts.length ? `<span class="task-row-sub">${parts.join("")}</span>` : "";
-  return meta + (nextAction ? `<span class="task-row-sub task-meta-next-action" title="${escAttr(nextAction)}">下一步 · ${esc(nextAction)}</span>` : "");
+  const tags = normalizeTaskTags(task.tags);
+  const due = shellCompactDueLabel(task);
+  let badge = "";
+  if (tags.blocked) badge = '<span class="task-meta-tag is-blocked">卡住</span>';
+  else if (due?.classes === "overdue") badge = `<span class="task-meta-due overdue">${esc(due.text)}</span>`;
+  else if (reviewCount) badge = `<span class="task-meta-review">${reviewCount} 待确认</span>`;
+  else if (due && due.text.startsWith("今天")) badge = '<span class="task-meta-due">今天</span>';
+  return (hoverProg || badge) ? `<span class="task-row-inline-meta">${hoverProg}${badge}</span>` : "";
 }
 
 function shellTaskRowSignals(task) {
   if (task.status === "done" || shellTaskIsNote(task)) return "";
   const p = normalizePriority(task.priority);
-  const rank = p === "high" ? 3 : p === "medium" ? 2 : 1;
-  return `<span class="task-pri-bars p${rank}" aria-hidden="true" title="优先级 ${p === "high" ? "高" : p === "medium" ? "中" : "低"}"><i></i><i></i><i></i></span>`;
+  if (p !== "high") return "";
+  return '<span class="pri-dot-hi" aria-hidden="true" title="高优先级"></span>';
 }
 
 function shellTodayRowAction(task, section, at) {
@@ -665,35 +658,22 @@ function renderShellTaskRows(list, todaySections, at) {
   return `<ol class="task-rows" aria-label="任务列表">${list.map((task, index) => renderShellTaskRow(task, index + 1)).join("")}</ol>`;
 }
 
-function renderShellTodayStrip({ overdue, dueToday, planned, done }, quickButton) {
-  const open = overdue.length + dueToday.length + planned.length;
-  const completed = done.length;
-  const total = open + completed;
-  const progress = `<span class="mono">${completed}/${total}</span>`;
-  let summary = "<span>今日暂无安排</span>";
-  if (open) {
-    summary = `${overdue.length ? `<span class="over-tag">${overdue.length} 逾期</span><span class="sep">·</span>` : ""}<span>${open} 项待办</span>${completed ? `<span class="sep">·</span><span>已完成 ${progress}</span>` : ""}`;
-  } else if (completed) {
-    summary = `<span class="all-done">${shellIcon("check")}今日已闭环</span>${progress}`;
-  }
-  return `<div class="list-filter today-strip">
-    <div class="today-strip-top"><div class="today-stat">${summary}</div>${quickButton}</div>
-    ${total ? `<div class="today-bar" role="progressbar" aria-label="今日闭环进度" aria-valuemax="${total}" aria-valuenow="${completed}" title="今日闭环进度 ${completed}/${total}"><i style="width:${Math.round(completed / total * 100)}%"></i></div>` : ""}
-  </div>`;
+function renderShellTodayStrip() {
+  return "";
 }
 
 function renderShellListFilter(todaySections) {
   const quickCount = state.tasks.filter(task => shellTaskIsNote(task) && task.status !== "done").length;
   const showQuick = quickCount && !state.query.trim() && state.captureSourceFilter !== "quick";
   const quickButton = showQuick ? shellQuickInboxButton(quickCount) : "";
-  if (todaySections) return renderShellTodayStrip(todaySections, quickButton);
+  if (todaySections) return "";
   const options = shellRoute() === "today" ? [] : [["active", "进行中"], ["all", "全部"], ["done", "已完成"]];
   return `<div class="list-filter">${options.map(([value, text]) => `<button class="filter-tab ${state.taskFilter === value ? "active" : ""}" type="button" data-setting-button="task-filter" data-value="${value}" aria-pressed="${state.taskFilter === value}">${text}</button>`).join("")}
     ${quickButton}</div>`;
 }
 
 function shellQuickInboxButton(count) {
-  return `<button class="icon-button quick-inbox-button" type="button" data-action="toggle-quick-inbox" aria-label="速记 ${count}" title="${state.quickInboxOpen ? "关闭速记" : "打开速记"}" aria-pressed="${state.quickInboxOpen}">${shellIcon("bolt")}${count}</button>`;
+  return `<button class="icon-button quick-inbox-button" type="button" data-action="toggle-quick-inbox" aria-label="速记 ${count}" title="${state.quickInboxOpen ? "关闭速记" : "打开速记"}" aria-pressed="${state.quickInboxOpen}">${shellIcon("bolt")}<span>速记</span><span class="mono">${count}</span></button>`;
 }
 
 function renderShellQuickInbox() {
@@ -737,6 +717,7 @@ function renderShellTaskList(list) {
           </span>
         </div>
         <div class="heading-list-actions">
+          ${shellRoute() === "today" ? `<button class="icon-button" type="button" data-action="toggle-review" aria-label="回顾" title="查看回顾">${shellIcon("history")}</button>` : ""}
           <button class="icon-button list-search-trigger" type="button" data-action="open-list-search" aria-label="搜索任务" title="搜索任务">${shellIcon("search")}</button>
           <button class="icon-button scope-filter ${chips.length ? "fdot on" : ""}" type="button" data-action="open-combined-filter" aria-label="筛选记录" aria-haspopup="menu" title="${chips.length ? escAttr(`筛选记录：${chips.map(([, label]) => label).join(" · ")}`) : "筛选记录"}">${shellIcon("filter")}</button>
           <button class="icon-button" type="button" data-action="add-task" aria-label="新建${note ? "速记" : "任务"}" title="新建${note ? "速记" : "任务"}">${shellIcon("plus")}</button>
@@ -748,7 +729,7 @@ function renderShellTaskList(list) {
       <div id="task-results" class="tasks-scroll" data-context="task-list">${renderShellQuickInbox()}${renderShellTaskRows(list, shellShowsTodayList() ? todaySections : null, at)}</div>
       ${shellBulk.active
         ? `<footer class="list-foot bulk-dock batch" aria-label="批量操作">${shellBulkFooter()}</footer>`
-        : `<footer class="list-foot">${shellBulkFooter()}</footer>`}
+        : `<footer class="list-foot">${todaySections && state.tasks.some(t => shellTaskIsNote(t) && t.status !== "done") && !state.query.trim() && state.captureSourceFilter !== "quick" ? shellQuickInboxButton(state.tasks.filter(t => shellTaskIsNote(t) && t.status !== "done").length) : ""}${shellBulkFooter()}</footer>`}
     </aside>`;
 }
 

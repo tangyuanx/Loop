@@ -1042,3 +1042,242 @@ body :is(.notion-form, .notion-select) {
   --in-border-focus: var(--focus-line-strong);
   --in-ring: inset 0 0 0 0 transparent;
 }
+
+/* ============================================================
+   v0.2.139 全局去拥挤与信息层级收敛层
+   4 档字号（12/13/14/20）· 2 档字重（400/600）· 统一滚动 · 顶栏页签一体化
+   所有输入框严格保持中性焦点，零绿色外框
+   ============================================================ */
+
+/* 1. 顶栏搜索按钮纯放大镜 + 返回工作区按钮 + 滚动吸顶标题 */
+body .topbar .shell-actions .tb-cmdk {
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--workspace-secondary);
+  justify-content: center;
+}
+body .topbar .shell-actions .tb-cmdk:hover {
+  background: var(--workspace-hover);
+  box-shadow: none;
+  color: var(--workspace-text);
+}
+body .topbar .topbar-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  margin-right: 4px;
+  font-size: 13px;
+  color: var(--workspace-secondary);
+}
+body .topbar .topbar-back-btn:hover { color: var(--workspace-text); }
+body .topbar .topbar-focus-title.is-scrolled {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* 2. 任务列表清爽单行 + 今日底栏速记对称 */
+body .task-rows > .task-item:not(.qrow):not(.bulk-row) {
+  min-height: 36px;
+  height: 36px;
+  padding-block: 4px;
+  align-items: center;
+}
+body .task-rows > .task-item:not(.qrow):not(.bulk-row) > .task-select {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  padding-block: 2px;
+}
+body .task-rows > .task-item:not(.qrow):not(.bulk-row) .task-select-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+body .task-rows > .task-item .pri-dot-hi {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--status-block, #b6402e);
+  flex: none;
+  opacity: .85;
+  order: -1;
+}
+body .task-rows > .task-item .task-row-inline-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: 12px;
+  white-space: nowrap;
+}
+body .task-rows > .task-item .task-row-hover-prog {
+  display: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--workspace-secondary);
+  font-variant-numeric: tabular-nums;
+}
+body .task-rows > .task-item:hover .task-row-hover-prog { display: inline; }
+body .task-rows > .task-item.has-row-qact:hover .task-row-inline-meta { display: none; }
+body .list-foot > .quick-inbox-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 7px;
+  margin-right: auto;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--workspace-secondary);
+  width: auto;
+}
+body .list-foot > .quick-inbox-button:hover,
+body .list-foot > .quick-inbox-button[aria-pressed="true"] {
+  background: var(--workspace-hover);
+  color: var(--workspace-text);
+}
+
+/* 3. 任务工作区统一滚动（打破固定头部锁死） */
+body .task-work-main.is-unified-scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+body .task-work-main.is-unified-scroll > .ws-task-head,
+body .task-work-main.is-unified-scroll > .tabs-bar {
+  flex: none;
+}
+body .task-work-main.is-unified-scroll > .tab-content {
+  flex: 1 0 auto;
+  overflow: visible;
+  min-height: 0;
+}
+body .task-work-main.is-unified-scroll .flow-shell,
+body .task-work-main.is-unified-scroll .flow-scroll {
+  overflow: visible;
+  height: auto;
+}
+
+/* 4. 知识笔记顶栏页签一体化 + 右上角透明悬浮菜单 + 单行淡色文档头 */
+body .topbar .breadcrumb.is-kb-tabs {
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+}
+body .topbar .resource-tabbar.resource-tabbar-inline {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+body .topbar .resource-tabbar-inline .resource-tabstrip {
+  flex: 0 1 auto;
+  min-width: 4px;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+body .topbar .resource-tabbar-inline .resource-tabstrip::-webkit-scrollbar { display: none; }
+body .resource-canvas { position: relative; }
+body .resource-float-tools {
+  position: absolute;
+  top: 10px;
+  right: 16px;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: transparent;
+  transition: background .15s ease, box-shadow .15s ease;
+}
+body .resource-float-tools:hover {
+  background: var(--workspace-canvas);
+  box-shadow: 0 0 0 .5px var(--workspace-line-strong), 0 4px 12px -4px rgba(0, 0, 0, .1);
+}
+body .resource-canvas:has(.kn-find:not([hidden])) > .resource-float-tools {
+  display: none;
+}
+body .resource-doc-head.resource-doc-head-lite {
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+}
+body .resource-doc-head-lite .resource-meta-single {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--workspace-secondary);
+}
+body .resource-doc-head-lite .resource-note-stamp {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+/* 5. 日历默认全宽，右栏按需滑出 */
+body .calendar-layout.calendar-v2.is-full-width {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 6. 回顾单行摘要条 + 尚未闭环右对齐与悬停操作 */
+body .review-kpis.ledger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: var(--surface-navigation);
+  border: 1px solid var(--workspace-line);
+}
+body .review-kpis.ledger > .review-kpi {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  min-width: 0;
+}
+body .review-kpis.ledger > .review-kpi b { font-size: 14px; font-weight: 600; }
+body .review-kpis.ledger > .review-kpi span { font-size: 13px; }
+body .openloop.openloop-lite {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+body .openloop.openloop-lite > .ol-title { flex: 1; min-width: 0; }
+body .openloop.openloop-lite > .ol-why { flex: none; }
+body .openloop.openloop-lite > .ol-acts { display: none; flex: none; }
+body .openloop.openloop-lite:is(:hover, :focus-within) > .ol-why { display: none; }
+body .openloop.openloop-lite:is(:hover, :focus-within) > .ol-acts { display: inline-flex; }

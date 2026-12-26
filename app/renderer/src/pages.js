@@ -135,21 +135,24 @@ function renderShellCalendar() {
   const timeTop = minute => (minute - from) / 60 * rowHeight;
   const shownPhases = phases.filter(phase => workNavigationModel.minutes(phase.end) > from && workNavigationModel.minutes(phase.start) < to);
   const weekEnd = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+  const agendaOpen = state.calendarAgendaOpen === true;
   return `<div class="month-controls calendar-header">
       <h2>${month.getFullYear()}年${month.getMonth() + 1}月${week ? ` <small>· ${shellCalendarShortDate(start)} – ${shellCalendarShortDate(weekEnd)}</small>` : ""}</h2>
       <button class="icon-button" type="button" data-action="shift-calendar-month" data-direction="-1" aria-label="上一${week ? "周" : "个月"}" style="transform:rotate(180deg)">${shellIcon("chevron")}</button>
       <button class="icon-button" type="button" data-action="shift-calendar-month" data-direction="1" aria-label="下一${week ? "周" : "个月"}">${shellIcon("chevron")}</button>
       <button class="button" type="button" data-action="calendar-today" title="回到今天">今天</button>
+      <button class="button ghost" type="button" data-action="toggle-review" style="margin-left:auto">${shellIcon("history")}回顾</button>
+      <button class="button ghost ${agendaOpen ? "active" : ""}" type="button" data-action="toggle-calendar-agenda" aria-pressed="${agendaOpen}">${shellIcon("clock")}当日日程</button>
       <div class="segmented calendar-view-picker" aria-label="日历视图">${[["month", "月"], ["week", "周"]].map(([value, text]) => `<button class="${value === state.calendarView ? "active" : ""}" type="button" data-action="set-calendar-view" data-value="${value}" aria-pressed="${value === state.calendarView}">${text}</button>`).join("")}</div>
     </div>
-    <div class="calendar-layout calendar-v2">
+    <div class="calendar-layout calendar-v2${agendaOpen ? "" : " is-full-width"}">
       <section class="calendar-main" aria-label="截止日期日历">
         ${week ? `<div class="cal-week">${days}</div>` : `<div class="calendar-weekdays" aria-hidden="true">${SHELL_CALENDAR_WEEKDAYS.map(day => `<span>周${day}</span>`).join("")}</div>
         <div class="calendar-grid" style="--calendar-weeks:${weeks}">${days}</div>`}
       </section>
-      <aside class="agenda" aria-label="当天截止与日程">
+      ${agendaOpen ? `<aside class="agenda" aria-label="当天截止与日程">
         <div class="agenda-head"><div class="agenda-head-title"><h2>${shellDisplayDate(selected).replaceAll(" ", "")}${selectedKey === todayKey ? " · 今天" : ""}</h2>
-          ${shellCalendarNewButton(selectedKey, "agenda-add")}</div>
+          ${shellCalendarNewButton(selectedKey, "agenda-add")}<button class="icon-button" type="button" data-action="toggle-calendar-agenda" aria-label="收起当日日程" title="收起当日日程">${shellIcon("close")}</button></div>
           <p>${agenda.length} 项截止 · ${shownPhases.length} 段日程</p></div>
         <div class="agenda-scroll">
           <h3>截止</h3>
@@ -167,7 +170,7 @@ function renderShellCalendar() {
             ${selectedKey === todayKey && minutes >= from && minutes <= to ? `<div class="agenda-now" style="top:${timeTop(minutes)}px" title="${escAttr(shellTimeLabel(now))}"></div>` : ""}
           </div>
         </div>
-      </aside>
+      </aside>` : ""}
     </div>`;
 }
 
@@ -285,10 +288,14 @@ function shellReviewPendingRow({ task, blocked, overdue, pending, missing, stale
   const id = escAttr(task.id);
   const today = normalizeTaskTags(task.tags).today;
   const detail = (action, label) => `<button class="ol-act" type="button" data-action="${action}" data-task-id="${id}">${label}</button>`;
-  return `<div class="review-pending openloop" role="button" tabindex="0" data-action="open-review-task" data-task-id="${id}">
-    ${shellTaskRowSignals(task)}<span class="ol-title">${esc(task.title)}</span>
-    <span class="ol-why">${blocked ? '<span class="cal-overdue">卡住</span>' : ""}${overdue ? '<span class="cal-overdue">逾期</span>' : ""}
-      ${pending ? `<span class="cal-pending">${pending} 待确认</span>` : ""}${stale ? "<span>停滞</span>" : ""}${missing ? "<span>缺结论</span>" : ""}</span>
+  const primaryWhy = blocked ? '<span class="cal-overdue">卡住</span>'
+    : overdue ? '<span class="cal-overdue">逾期</span>'
+    : pending ? `<span class="cal-pending">${pending} 待确认</span>`
+    : stale ? "<span>停滞</span>"
+    : missing ? "<span>缺结论</span>" : "";
+  return `<div class="review-pending openloop openloop-lite" role="button" tabindex="0" data-action="open-review-task" data-task-id="${id}">
+    <span class="ol-title">${esc(task.title)}</span>
+    <span class="ol-why">${primaryWhy}</span>
     <div class="ol-acts">
       ${pending ? detail("review-process-pending", "处理待确认") : missing ? detail("review-edit-conclusion", "去补结论") : ""}
       ${overdue ? detail("review-defer-task", "顺延今天") : ""}

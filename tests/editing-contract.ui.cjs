@@ -16,6 +16,7 @@ const {launchRepository,task} = require('./electron-ui-helpers.cjs');
   const fail=()=>p.evaluate(async()=>{await flushSave();globalThis.__editingFlush=flushSave;flushSave=async()=>false;});
   const restore=()=>p.evaluate(async()=>{flushSave=__editingFlush;await flushSave();});
   try{
+    if(await p.locator('#brief21-flow-toggle').getAttribute('aria-expanded')==='false')await p.locator('#brief21-flow-toggle').click();
     const brief=p.locator('[data-brief21-key="editing:description"]');
     await brief.fill('第一行');await brief.press('Shift+Enter');await brief.pressSequentially('second');
     assert.equal(await brief.inputValue(),'第一行\nsecond');

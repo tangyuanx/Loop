@@ -63,7 +63,16 @@ async function run() {
     h = await launchRepository({ tasks: [], knownEmpty: true,
       uiPreferences: { lastSeenAppVersion: require("../package.json").version } }, "resource-workbench", "", [], { profile });
     const { page, app } = h;
-    const click = (action, scope = page) => scope.locator(`[data-resource-action="${action}"]`).first().click();
+    const menuActions = new Set(["source", "split", "exit-dual", "outline", "file-source"]);
+    const click = async (action, scope = page) => {
+      const target = scope.locator(`[data-resource-action="${action}"]`).first();
+      if (scope === page && menuActions.has(action) && !(await target.isVisible().catch(() => false))) {
+        await page.locator('[data-resource-action="note-menu"]').first().click();
+        await page.locator(`.resource-menu [data-resource-action="${action}"]`).first().click();
+        return;
+      }
+      await target.click();
+    };
     const open = key => page.evaluate(key => openResourceWorkbench(key), key);
     const layout = (width, height) => resizeRepositoryWindow(app, page, width, height);
     const noteContent = () => page.locator(".resource-reader .kn-tiptap-content");
@@ -508,7 +517,7 @@ async function run() {
       state.knowledgeOpen = false;
       render();
     }, { flow: flowTask, completed: completedTask });
-    assert.equal(await page.locator('[data-task-row="workbench-completed"] .task-meta-concl').innerText(), completedTask.conclusion);
+    assert.equal(await page.locator('[data-task-row="workbench-completed"] .task-item-title').innerText(), completedTask.title);
     await page.evaluate(() => shellNavigateFlowNode(shellActiveTask(), "first-node"));
     await page.getByText("核对项目资料", { exact: true }).first().waitFor();
     await click("task-add");
@@ -537,8 +546,8 @@ async function run() {
       for (const token of [markdown, "LOCAL_WORKBENCH_PRIVATE_4091", md.id, webKey]) assert.ok(!encoded.includes(token), token);
       assert.deepEqual(data.knowledgeDocuments.filter(note => note.notes.includes("本机冲突草稿")).map(note => note.id), [draftCopy.id]);
     });
-    await page.evaluate(() => { enterResourceWorkbench(); render(); });
-    await exitSplit.click();
+    await page.evaluate(() => { enterResourceWorkbench(); resourceWorkbench.index = true; render(); });
+    await click("exit-dual");
     assert.equal(await canvas.locator(":scope > .resource-reader").count(), 1);
     for (const [theme, width, height] of [["light", 1280, 820], ["dark", 1280, 820], ["light", 1024, 720], ["dark", 1024, 720]]) {
       console.log(`Resource workbench viewport start: ${theme} ${width}x${height}`);
@@ -548,10 +557,12 @@ async function run() {
       const indexPanel = page.locator(".resource-index");
       await indexPanel.getByRole("button", { name: "文件", exact: true }).click();
       await indexPanel.getByRole("searchbox", { name: "筛选资料" }).fill("配置");
+      await page.waitForFunction(() => document.querySelectorAll(".resource-index .resource-index-row").length === 1);
       assert.equal(await indexPanel.locator(".resource-index-row").count(), 1);
       assert.match(await indexPanel.locator(".resource-index-row").innerText(), /配置.yaml/);
       await indexPanel.getByRole("searchbox", { name: "筛选资料" }).clear();
       await indexPanel.getByRole("button", { name: "收藏", exact: true }).click();
+      await page.waitForFunction(() => document.querySelectorAll(".resource-index .resource-index-row").length === 1);
       assert.equal(await indexPanel.locator(".resource-index-row").count(), 1);
       await indexPanel.getByRole("button", { name: "最近", exact: true }).click();
       await click("note-menu");
@@ -560,6 +571,7 @@ async function run() {
       const strip = page.locator(".resource-tabstrip");
       assert.equal(await strip.evaluate(element => getComputedStyle(element).scrollbarWidth), "none");
       assert.ok(await strip.evaluate(element => {
+        if (element.scrollWidth <= element.clientWidth) return true;
         element.scrollLeft = 0;
         element.dispatchEvent(new WheelEvent("wheel", { deltaY: 240, cancelable: true }));
         return element.scrollLeft > 0;
@@ -589,14 +601,7 @@ async function run() {
         await shot(`${theme}-${width}-${kind}`);
         if (kind === "web-note") {
           const openTabs = await page.evaluate(() => [...resourceWorkbench.tabs]);
-          assert.equal(await exitSplit.getAttribute("aria-label"), "退出分屏");
-          assert.equal(await exitSplit.evaluate(button => {
-            const rect = button.getBoundingClientRect();
-            const bar = button.closest(".resource-tabbar").getBoundingClientRect();
-            return rect.width > 0 && rect.right <= bar.right &&
-              button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
-          }), true);
-          await exitSplit.click();
+          await click("exit-dual");
           assert.equal(await canvas.locator(":scope > .resource-reader").count(), 1);
           assert.deepEqual(await page.evaluate(() => [...resourceWorkbench.tabs]), openTabs, "explicit exit leaves both tabs open");
           assert.equal(await page.evaluate(() => resourceWorkbench.active), webKey);

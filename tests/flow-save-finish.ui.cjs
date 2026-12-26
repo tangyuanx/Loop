@@ -64,6 +64,7 @@ const {launchRepository, task} = require('./electron-ui-helpers.cjs');
     await p.evaluate(() => shellCloseOverlay({restoreFocus:false}));
 
     // The active brief uses direct inputs and Ctrl/Cmd+Enter, not legacy drafts.
+    if (await p.locator('#brief21-flow-toggle').getAttribute('aria-expanded') === 'false') await p.locator('#brief21-flow-toggle').click();
     const brief = p.locator('[data-brief21-key="save:conclusion"]');
     await brief.fill('任务结论：保存失败也保留');
     await fail(); await brief.press('ControlOrMeta+Enter'); await waitSaved('[data-brief21-key="save:conclusion"]');

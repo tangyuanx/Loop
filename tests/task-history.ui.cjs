@@ -28,6 +28,7 @@ const oldRows = Array.from({ length: 42 }, (_, index) => ({
   const undo = () => page.getByRole("button", { name: "撤销", exact: true }).click();
   try {
     await resizeRepositoryWindow(app, page, 1024, 740);
+    if (await page.locator("#brief21-flow-toggle").getAttribute("aria-expanded") === "false") await page.locator("#brief21-flow-toggle").click();
     const conclusion = page.locator('[data-brief21-key="history-test:conclusion"]');
     await conclusion.fill("当前结论");
     await conclusion.press("ControlOrMeta+Enter");

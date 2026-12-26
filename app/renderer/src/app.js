@@ -9480,8 +9480,12 @@ async function action(data, event = null) {
   if (data.action === "select-calendar-date") {
     const selected = normalizeTaskDateFilter(data.date);
     if (selected) {
+      state.calendarAgendaOpen = true;
       shellSelectCalendarDate(selected);
     }
+  }
+  if (data.action === "toggle-calendar-agenda") {
+    state.calendarAgendaOpen = !state.calendarAgendaOpen;
   }
   if (data.action === "apply-calendar-date") {
     rememberGlobalListReturn('[data-action="apply-calendar-date"]');

@@ -189,17 +189,13 @@ function renderShellEditActions(key) {
 // ------------------------------------------------------------
 
 function renderShellTabs(task, flowToolbar = "") {
-  const nodes = shellNodeList(task);
-  const total = nodes.length;
-  const doneCount = shellCountDoneNodes(task);
-  const historyCount = Array.isArray(task.history) ? task.history.length : 0;
   const panes = [
-    ["flow", "处理流", total ? `${doneCount}/${total}` : "0"],
-    ["history", "处理历史", historyCount ? String(historyCount) : ""],
+    ["flow", "处理流"],
+    ["history", "处理历史"],
   ];
   return `<div class="tabs-bar ${typeof brief21Open === "function" && !brief21Open(task.id) ? "compact-top" : ""}">
     <nav class="pane-tabs" aria-label="任务内容">
-      ${panes.map(([pane, label, count]) => `<button class="pane-tab ${state.taskPane === pane ? "active" : ""}" type="button" data-action="switch-task-pane" data-pane="${pane}" aria-pressed="${state.taskPane === pane}">${label}${count ? `<span class="pane-count">${count}</span>` : ""}</button>`).join("")}
+      ${panes.map(([pane, label]) => `<button class="pane-tab ${state.taskPane === pane ? "active" : ""}" type="button" data-action="switch-task-pane" data-pane="${pane}" aria-pressed="${state.taskPane === pane}">${label}</button>`).join("")}
     </nav>
     ${flowToolbar}
   </div>`;
@@ -455,7 +451,7 @@ function renderShellFlowPathbar(task) {
   </div>`;
 }
 
-function renderShellFlow(task) {
+function renderShellFlow(task, { unifiedScroll = false } = {}) {
   const list = shellNodeList(task);
   const scopeLocked = Boolean(shellPendingFlow || shellFlowReveal?.returnView);
   const mode = shellFlowMode();
@@ -498,7 +494,7 @@ function renderShellFlow(task) {
       </div>
     </div>`;
   const content = `<section class="flow-pane${empty ? " flow-empty" : ""}" aria-label="层级处理流">
-    <div class="flow-scroll" data-context="flow-root" data-task-id="${escAttr(task.id)}" data-processing-flow-scroll data-processing-flow-view="${escAttr(processingFlowViewKey(task))}">
+    <div class="flow-scroll" data-context="flow-root" data-task-id="${escAttr(task.id)}"${unifiedScroll ? "" : ` data-processing-flow-scroll data-processing-flow-view="${escAttr(processingFlowViewKey(task))}"`}>
       ${empty ? "" : renderShellFlowPathbar(task)}
       <div class="flow-outline${maxDepth === 0 ? " flow-flat" : ""}" style="--flow-depth:${maxDepth};${shellFlowIndentStyle(maxDepth)};--flow-title-track:${state.flowWidths.title}fr;--flow-note-track:${state.flowWidths.note}fr">
       <ol class="flow-tree">
@@ -1644,12 +1640,13 @@ function renderShellWorkspace(task, visibleTaskCount) {
   if (!task) return renderShellEmptyWorkspace(visibleTaskCount);
   if (shellTaskIsNote(task)) return renderShellQuickWorkspace(task);
   const pane = state.taskPane === "notes" ? "notes" : state.taskPane === "history" ? "history" : "flow";
-  const flow = pane === "flow" ? renderShellFlow(task) : null;
   const materials = resourceTaskItems(task);
   const quick = resourceQuickItem(task, materials);
+  const unifiedScroll = pane === "flow" && !quick;
+  const flow = pane === "flow" ? renderShellFlow(task, { unifiedScroll }) : null;
   const content = flow ? flow.content : pane === "notes" ? renderShellNotes(task) : renderShellHistory(task);
   return `<section class="task-work-area ${shellTaskInfoCollapsed.has(task.id) ? "task-info-collapsed" : ""}${quick ? " task-resource-split" : ""}">
-      <div class="task-work-main">
+      <div class="task-work-main${unifiedScroll ? " is-unified-scroll" : ""}"${unifiedScroll ? ` data-processing-flow-scroll data-processing-flow-view="${escAttr(processingFlowViewKey(task))}"` : ""}>
         ${renderShellWorkspaceHead(task, materials)}
         ${renderShellTabs(task, flow?.toolbar)}
         <div class="tab-content"${quick ? ` style="--resource-quick-left:${resourceQuickRatio}%"` : ""}>

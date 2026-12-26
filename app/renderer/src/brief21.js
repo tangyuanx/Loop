@@ -49,11 +49,7 @@ function brief21ResizeAll() {
 
 function brief21Open(taskId) {
   if (state.taskPane === "flow") {
-    if (!BRIEF21_EXPANDED.has(taskId)) {
-      const task = state.tasks.find(item => item.id === taskId);
-      if (task) BRIEF21_EXPANDED.set(taskId, brief21HasContent(task));
-    }
-    return BRIEF21_EXPANDED.get(taskId) ?? true;
+    return BRIEF21_EXPANDED.get(taskId) ?? false;
   }
   return brief21OtherPane?.taskId === taskId && brief21OtherPane?.pane === state.taskPane && brief21OtherPane.open;
 }

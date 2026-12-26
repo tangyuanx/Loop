@@ -4491,7 +4491,7 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
   // still reachable from advanced filtering and the workspace.
   assert.match(rendererApp, /function shellCompletedToday\(at = loopNow\(\)\)/);
   assert.match(rendererApp, /todayFilter: "all",\s*todayDoneOpen: true/);
-  assert.match(shellSource2, /class="list-filter today-strip"/);
+  assert.match(shellSource2, /function renderShellTodayStrip\(/);
   assert.match(shellSource2, /data-action="toggle-today-done" aria-expanded=/);
   assert.match(workspaceSource, /renderShellEmptyPrompt\("check", "TODAY", "今天暂无完成任务"[\s\S]*?data-action="show-today-active"/);
   assert.match(workspaceSource, /renderShellEmptyPrompt\("check", "TODAY", "今日任务已完成"[\s\S]*?data-action="show-today-completed"/);
@@ -6314,11 +6314,10 @@ test("calendar owns one global navigation entry, fills the workspace, and keeps 
     fs.readFile(path.join(rendererDir, "shell.css"), "utf8"),
   ]);
 
-  // Exactly one global navigation entry each, emitted from the shared helper.
+  // Calendar keeps one global navigation entry; review is demoted to secondary entry points.
   assert.equal((shell.match(/toggle-calendar/g) || []).length, 1);
-  assert.equal((shell.match(/toggle-review/g) || []).length, 1);
+  assert.ok((shell.match(/toggle-review/g) || []).length >= 1);
   assert.match(shell, /\["today", "日历", "calendar"\]|shellNavButton\("calendar", "日历", "calendar"\)/);
-  assert.match(shell, /shellNavButton\("review", "回顾", "history"\)/);
 
   // Wide routes hide the task-list column and let the workspace take the row.
   // render() builds the list markup once so it can be reused as a region, and
@@ -6400,11 +6399,14 @@ test("review ranges reject invalid bounds and include the entire end date; task 
 test("calendar uses local month boundaries, six-row months and a seven-day week", async () => {
   const harness = await rendererHarness();
   for (const month of ["2027-02-01","2026-10-01","2026-08-01"]) {
-    harness.evaluate(`state.calendarMonth=${JSON.stringify(month)};state.calendarSelectedDate=${JSON.stringify(month)}`);
+    harness.evaluate(`state.calendarMonth=${JSON.stringify(month)};state.calendarSelectedDate=${JSON.stringify(month)};state.calendarAgendaOpen=false`);
     assert.equal(harness.evaluate("shellCalendarMonth().getDate()"), 1);
     assert.equal(harness.evaluate("shellCalendarMonth().getHours()"), 0, "date-only months must parse at local midnight, not UTC");
+    const fullHtml = harness.evaluate("renderShellCalendar()");
+    assert.equal((fullHtml.match(/data-action="select-calendar-date"/g) || []).length, 42);
+    assert.doesNotMatch(fullHtml, /<aside class="agenda"/);
+    harness.evaluate("state.calendarAgendaOpen=true");
     const html = harness.evaluate("renderShellCalendar()");
-    assert.equal((html.match(/data-action="select-calendar-date"/g) || []).length, 42);
     const agenda = html.match(/<aside class="agenda"[\s\S]*?<\/aside>/)[0];
     assert.match(agenda, /当天没有截止的任务/);
     assert.doesNotMatch(agenda, /在任务中查看|个任务截止|尚未记录进展/);
