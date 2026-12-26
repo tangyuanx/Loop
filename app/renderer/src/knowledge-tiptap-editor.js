@@ -299,7 +299,10 @@ function independentColumnResizing() {
           const startWidth = widths[column];
           const win = view.dom.ownerDocument.defaultView;
           const widthAt = x => Math.max(cellMinWidth, Math.round(startWidth + x - startX));
-          const display = width => updateColumnsOnResize(fixedTable, colgroup, element, cellMinWidth, column, width);
+          const display = width => {
+            updateColumnsOnResize(fixedTable, colgroup, element, cellMinWidth, column, width);
+            syncTableColSized(element, colgroup);
+          };
 
           function finish(width, resetHandle = true) {
             win.removeEventListener('mousemove', move);
@@ -314,7 +317,10 @@ function independentColumnResizing() {
                 ? widths.map((size, index) => index === column ? width : size)
                 : { [column]: width });
             }
-            if (unchanged && !tr.docChanged) updateColumnsOnResize(table.node, colgroup, element, cellMinWidth);
+            if (unchanged && !tr.docChanged) {
+              updateColumnsOnResize(table.node, colgroup, element, cellMinWidth);
+              syncTableColSized(element, colgroup);
+            }
             if (resetHandle) {
               tr.setMeta(columnResizingPluginKey, { setDragging: null });
               view.dispatch(tr.docChanged ? closeHistory(tr) : tr.setMeta('skipTrailingNode', true));
@@ -354,6 +360,25 @@ function moveTableCaret(direction) {
   }));
 }
 
+function syncTableColSized(table, colgroup) {
+  if (!table?.setAttribute) return;
+  const sized = Array.from(colgroup?.children || []).some(col => Boolean(col.style?.width));
+  if (sized) table.setAttribute('data-col-sized', 'true');
+  else table.removeAttribute?.('data-col-sized');
+}
+
+class LoopTableView extends TableView {
+  constructor(node, defaultCellMinWidth) {
+    super(node, defaultCellMinWidth);
+    syncTableColSized(this.table, this.colgroup);
+  }
+  update(node) {
+    if (!super.update(node)) return false;
+    syncTableColSized(this.table, this.colgroup);
+    return true;
+  }
+}
+
 const KnowledgeTable = Table.extend({
   addCommands() {
     return {
@@ -365,7 +390,7 @@ const KnowledgeTable = Table.extend({
   addProseMirrorPlugins() {
     return [independentColumnResizing(), ...this.parent()];
   },
-}).configure({ resizable: true, lastColumnResizable: true, allowTableNodeSelection: true, cellMinWidth, View: TableView });
+}).configure({ resizable: true, lastColumnResizable: true, allowTableNodeSelection: true, cellMinWidth, View: LoopTableView });
 
 const KnowledgeRow = TableRow.extend({
   addNodeView() {
@@ -2585,6 +2610,7 @@ function readingWithTables(renderer, source, options, safeURL, core) {
     }
     if (measured) {
       table.prepend(columns);
+      table.setAttribute('data-col-sized', 'true');
       if (automatic) table.style.minWidth = measured + automatic * cellMinWidth + 'px';
       else table.style.width = measured + 'px';
     }

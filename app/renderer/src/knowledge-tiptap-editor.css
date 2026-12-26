@@ -153,8 +153,8 @@
 }
 .kn-tiptap-host .kn-rendered .kn-tiptap-reading-table col { width: auto; }
 .kn-tiptap-host .kn-tiptap-content table { font-size: .94em; }
-.kn-tiptap-host .kn-tiptap-content table:not(:has(> colgroup > col[style*="width:"])),
-.kn-tiptap-host .kn-reading .kn-tiptap-reading-table > table:not(:has(> colgroup > col[style*="width:"])) {
+.kn-tiptap-host .kn-tiptap-content table:not([data-col-sized]),
+.kn-tiptap-host .kn-reading .kn-tiptap-reading-table > table:not([data-col-sized]) {
   table-layout: auto;
 }
 :is(.kn-tiptap-host .kn-tiptap-content, .kn-tiptap-host .kn-reading.kn-rendered .kn-tiptap-reading-table) :is(th, td) {
