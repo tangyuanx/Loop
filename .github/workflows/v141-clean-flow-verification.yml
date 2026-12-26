@@ -1,0 +1,63 @@
+name: v0.2.141 clean patch Intel verification
+
+on:
+  push:
+    branches: [codex/v141-intel-flow-full]
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE_SHA: 7976a613b4356c58ff8baab01bcee131300a38d7
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15-intel
+            check: full-flow
+          - os: ubuntu-latest
+            check: source
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Verify the clean checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            services/bug-report/package-lock.json
+      - run: npm ci
+      - name: Run the project checks
+        if: matrix.check == 'source'
+        run: npm run check
+      - name: Build the real desktop renderer
+        if: matrix.check == 'full-flow'
+        run: |
+          npm run build:milkdown
+          npm run build:knowledge
+          sw_vers
+          node -p 'process.version + " " + process.arch'
+          node -p 'require("electron")'
+      - name: Run the complete native flow navigation test
+        if: matrix.check == 'full-flow'
+        env:
+          DEBUG: pw:browser
+        shell: bash
+        run: npm run test:ui:flow-navigation 2>&1 | tee "$RUNNER_TEMP/flow-navigation-x64.log"
+      - name: Preserve the complete native flow test log
+        if: ${{ !cancelled() && matrix.check == 'full-flow' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: clean-flow-navigation-x64
+          path: ${{ runner.temp }}/flow-navigation-x64.log
