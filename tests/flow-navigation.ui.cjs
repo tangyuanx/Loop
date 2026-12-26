@@ -61,8 +61,8 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await p.keyboard.press('ControlOrMeta+f');
     await p.locator('#flow-locator-query').fill('待确认');
     await p.locator('#flow-locator-query').press('Enter');
-    await p.waitForFunction(()=>state.selectedNodeId==='review-child');
-    assert.equal(await row('review-child').evaluate(el=>el.classList.contains('jump-flash')),true);
+    await p.waitForFunction(() => state.selectedNodeId === 'review-child' &&
+      Boolean(document.querySelector('.flow-row[data-node-id="review-child"]')?.classList.contains('jump-flash')));
     await checkPinned();
     await bar.getByRole('button',{name:'全部',exact:true}).click();
     assert.equal(await nav.isVisible(),false);
