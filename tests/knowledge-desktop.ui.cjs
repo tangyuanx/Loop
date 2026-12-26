@@ -624,6 +624,14 @@ async function exportedWindow(file, fn) {
           await target.hover();
           await audit(`${theme}-${label}-hover`);
           await target.click();
+          // On refocus ProseMirror can restore its cell selection before Chromium
+          // moves the DOM caret out of the first paragraph. Wait for both to agree.
+          await page.waitForFunction(el => {
+            const view = knowledgeCurrentEntry().tiptap.view;
+            const sel = window.getSelection();
+            return document.activeElement === view.dom && sel.isCollapsed && el.contains(sel.anchorNode) &&
+              view.state.selection.empty && view.state.selection.head === view.posAtDOM(sel.anchorNode, sel.anchorOffset);
+          }, await target.elementHandle(), { timeout: 4000 });
           assert.ok(await target.evaluate(el => {
             const selection = window.getSelection();
             return document.activeElement === el.closest('.kn-tiptap-content') &&
