@@ -1,0 +1,48 @@
+name: v0.2.141 Intel macOS flow diagnostics
+
+on:
+  push:
+    branches: [codex/v141-intel-flow-diagnostics]
+
+permissions:
+  contents: read
+
+jobs:
+  flow:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [native, hidden]
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:milkdown && npm run build:knowledge
+      - name: Run the original preceding native tests
+        if: matrix.mode == 'native'
+        run: |
+          npm run test:ui:widget
+          node tests/completion-readiness.ui.cjs
+          node tests/flow-outline.ui.cjs
+      - name: Reproduce flow navigation and retain renderer evidence
+        env:
+          LOOP_UI_TEST_HIDDEN: ${{ matrix.mode == 'hidden' && '1' || '0' }}
+          LOOP_FLOW_DRAFT_TRACE_FILE: ${{ runner.temp }}/flow-draft-${{ matrix.mode }}.log
+        shell: bash
+        run: |
+          sw_vers
+          node -p 'process.arch'
+          npm run test:ui:flow-navigation 2>&1 | tee "$LOOP_FLOW_DRAFT_TRACE_FILE"
+      - name: Retain the flow trace
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: flow-draft-${{ matrix.mode }}
+          path: ${{ runner.temp }}/flow-draft-${{ matrix.mode }}.log

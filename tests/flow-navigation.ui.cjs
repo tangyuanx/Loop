@@ -19,6 +19,9 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     ...Array.from({length:1000},(_,i)=>node('bulk-'+i)),
   ]}),task('empty')]},'flow-navigation');
   const {app,page:p,errors,profile}=h;
+  p.on('console', message => {
+    if (message.text().startsWith('FLOW_DRAFT_TRACE ')) console.log(message.text());
+  });
   const row=id=>p.locator(`.flow-row[data-node-id="${id}"]`);
   const title=id=>p.locator(`.node-title[data-node-id="${id}"]`);
   const nav=p.locator('[data-flow-breadcrumb]');
@@ -138,6 +141,46 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     const draft = p.locator('[data-shell-node-draft]');
     const nodeCount = await p.evaluate(() => shellNodeList(shellActiveTask()).length);
     const created = await draft.getAttribute('data-node-id');
+    await p.evaluate(id => {
+      const original = document.querySelector('[data-shell-node-draft]');
+      const inputData = element => element && ({
+        tag: element.tagName, nodeId: element.dataset.nodeId, connected: element.isConnected,
+        draft: element.matches('[data-shell-node-draft]'), same: element === original,
+        committing: element.dataset.committing, invalid: element.getAttribute('aria-invalid'),
+        value: element.matches('[data-shell-node-draft]') ? element.value : undefined,
+      });
+      globalThis.traceFlowDraft = (phase, details) => console.log('FLOW_DRAFT_TRACE ' + JSON.stringify({
+        time: Math.round(performance.now()), phase, details, taskId: shellActiveTask()?.id,
+        activeNodeId: state.selectedNodeId, stateDraft: state.focusNodeTitleId, pane: state.taskPane,
+        draftModelTitle: findNode(shellActiveTask()?.nodes || [], id)?.title,
+        draft: inputData(document.querySelector('[data-shell-node-draft]')), original: inputData(original),
+        active: inputData(document.activeElement), hasFocus: document.hasFocus(), visibility: document.visibilityState,
+        saveInFlight, queued: Boolean(pendingPayload), saveTimer, localSaveOutcome, localSaveError, renderViewportEpoch,
+      }));
+      for (const name of ['keydown', 'input', 'focus', 'blur', 'compositionstart', 'compositionend']) {
+        document.addEventListener(name, event => {
+          if (event.target !== original && !event.target.matches?.('[data-shell-node-draft]')) return;
+          traceFlowDraft(name, { target: inputData(event.target), key: event.key, keyCode: event.keyCode,
+            isComposing: event.isComposing, ctrl: event.ctrlKey, meta: event.metaKey, shift: event.shiftKey,
+            trusted: event.isTrusted, inputType: event.inputType });
+        }, true);
+      }
+      const commit = shellCommitNodeDraft;
+      shellCommitNodeDraft = (...args) => {
+        traceFlowDraft('commit-enter', args);
+        try { return commit(...args); }
+        finally { traceFlowDraft('commit-exit'); }
+      };
+      const persist = shellPersistInput;
+      shellPersistInput = async (...args) => {
+        if (!args[0].matches('[data-shell-node-draft]')) return persist(...args);
+        traceFlowDraft('persist-enter', { input: inputData(args[0]) });
+        const result = await persist(...args);
+        traceFlowDraft('persist-exit', { input: inputData(args[0]), result });
+        return result;
+      };
+      traceFlowDraft('before-fill');
+    }, created);
     await draft.fill('键盘新建的下级');
     await draft.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
     assert.equal(await draft.count(), 1);
@@ -147,16 +190,37 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
       const gate = new Promise(resolve => {
         globalThis.finishFlowDraftWrite = () => { flushSave = write; resolve(); };
       });
-      flushSave = async () => { await gate; return write(); };
+      flushSave = async () => {
+        traceFlowDraft('write-await-gate');
+        await gate;
+        traceFlowDraft('write-start');
+        const result = await write();
+        traceFlowDraft('write-end', { result });
+        return result;
+      };
     });
     await draft.press('ControlOrMeta+Enter');
     await p.locator('[data-shell-node-draft][data-committing]').waitFor();
     await p.evaluate(() => {
+      traceFlowDraft('before-redraw');
       retainedRegionMarkup.delete('workspace');
       render();
+      traceFlowDraft('after-redraw');
       globalThis.finishFlowDraftWrite();
     });
-    await draft.waitFor({ state: 'detached' });
+    await draft.waitFor({ state: 'detached' }).catch(async error => {
+      const fixture = JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8'));
+      console.log('FLOW_DRAFT_TRACE disk', JSON.stringify(fixture.tasks.find(task=>task.id==='flow')?.nodes.find(node=>node.id==='branch-b')));
+      let timer;
+      try {
+        await Promise.race([
+          p.evaluate(() => traceFlowDraft('timeout')).catch(traceError => console.log('Trace snapshot failed', traceError.message)),
+          new Promise(resolve => { timer = setTimeout(() => { console.log('Trace snapshot did not return'); resolve(); }, 2500); }),
+        ]);
+      } finally { clearTimeout(timer); }
+      throw error;
+    });
+    await p.evaluate(() => traceFlowDraft('draft-detached'));
     assert.equal(await p.evaluate(() => shellNodeList(shellActiveTask()).length), nodeCount);
     assert.equal(await p.evaluate(id => findNode(shellActiveTask().nodes, id).parentId, created), 'branch-b');
     assert.equal(await title(created).getAttribute('aria-pressed'), 'true');
