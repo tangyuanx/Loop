@@ -672,7 +672,7 @@ async function exportedWindow(file, fn) {
         for (const field of await settings.locator(':is(input:not([type="hidden"]), textarea, select):enabled:visible').all()) {
           await focusField(field, `${theme}-settings-field`);
         }
-        await page.locator('[data-action="toggle-settings"]').click();
+        await page.locator('[data-action="workspace-back"]').click();
         await settings.waitFor({ state: 'hidden' });
       }
       await page.evaluate(() => { state.theme = 'light'; render(); });

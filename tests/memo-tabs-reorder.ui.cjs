@@ -104,7 +104,7 @@ const { openLegacyTaskNotes, showNoteDirectory } = require('./workbench-helpers.
     assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),markdown);
     await page.evaluate(() => flushSave()); await page.reload();
     const workbench = page.getByRole('region', { name: '知识笔记工作台', exact: true });
-    await workbench.locator('[data-resource-tab="note:a"][aria-selected="true"]').waitFor();
+    await page.locator('[data-resource-tab="note:a"][aria-selected="true"]').waitFor();
     await page.waitForFunction(text => knowledgeCurrentEntry('a')?.getMarkdown() === text, markdown);
     await openLegacyTaskNotes(page);
     await showNoteDirectory(page);
