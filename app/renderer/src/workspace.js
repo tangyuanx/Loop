@@ -1565,7 +1565,7 @@ function renderTaskPropertyDock(task, materialCount) {
     ${slot("priority", "flag", priorityLabel, priority === "high" ? "high" : "", `优先级：${priorityLabel}`)}
     ${slot("today", "sun", today ? "今日" : "", today ? "today" : "", today ? "已在今日，点击移出" : "加入今日")}
     ${slot("marks", "pause", marksValue, blocked ? "stuck" : "", marks ? [`标记：${marks}`, context].filter(Boolean).join(" · ") : "标记卡住 / 稍后")}
-    ${materialCount
+    ${task.kind === "light" ? "" : materialCount
       ? `<button type="button" class="brief-materials" data-resource-action="quick-switch" aria-haspopup="menu">${shellIcon("folderOutline")}<span>资料 ${materialCount}</span></button>`
       : renderTaskMaterialAdd(task, true)}
   </div>`;
@@ -1612,7 +1612,7 @@ function renderShellQuickWorkspace(task) {
       <span class="note-ws-tag">${shellIcon("bolt")}速记${stamp ? ` · ${shellTimeLabel(stamp)}` : ""}</span>
       <span class="note-ws-count mono" data-quick-word-count>${text.length} 字</span>
       <button class="button" type="button" data-action="quick-merge" data-task-id="${taskId}" ${disabled}>${shellIcon("folderOutline")}归入已有任务…</button>
-      <button class="button primary" type="button" data-action="quick-convert" data-task-id="${taskId}" ${disabled}>${shellIcon("plus")}升级为任务</button>
+      <button class="button primary" type="button" data-action="quick-convert" data-task-id="${taskId}" ${disabled}>${shellIcon("plus")}升级为轻事项</button>
       <button class="button ghost danger" type="button" data-action="quick-delete" data-task-id="${taskId}">删除</button>
     </header>
     <div class="note-ws-field"><textarea id="quickBody" data-task-id="${taskId}" aria-label="速记内容" placeholder="随手记录，稍后整理">${esc(text)}</textarea></div>

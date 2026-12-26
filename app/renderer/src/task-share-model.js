@@ -141,6 +141,8 @@
       records,
       task: {
         title: label || fallbackTitle,
+        ...(task.kind ? { kind: task.kind } : {}),
+        ...(brief && task.memo ? { memo: task.memo } : {}),
         status: task.status === 'done' ? 'done' : 'active',
         ...(enabled(selection.priority, full) && priorities.has(task.priority) ? { priority: task.priority } : {}),
         ...(enabled(selection.deadline, full) && text(task.deadlineAt) ? { deadlineAt: task.deadlineAt } : {}),

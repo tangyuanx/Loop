@@ -43,6 +43,7 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
     await page.locator('[data-action="add-task"]').click();
     assert.deepEqual(await form.locator('.entry16-attributes button').allTextContents(), ['从模板创建', '未分组', '优先级 · 中', '截止日期', '加入今日', '卡住', '稍后', '循环']);
     await section.waitFor({ state: 'hidden' });
+    await page.locator('.cr-upgrade-toggle').click();
     await page.locator('#create-title').fill('创建草稿');
     await page.locator('#create-description').fill('保留第一行\n背景第二行');
     await attribute('group').press('Enter');
@@ -60,6 +61,7 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
     await page.locator('[data-entry16-frequency="weekly"]').click();
     await page.keyboard.press('Escape');
     await page.locator('[data-action="add-task"]').click();
+    assert.equal(await page.locator('.cr-upgrade-toggle').getAttribute('aria-checked'), 'true');
     assert.equal(await page.locator('#create-title').inputValue(), '创建草稿');
     assert.equal(await page.locator('#create-description').inputValue(), '保留第一行\n背景第二行');
     await section.waitFor({ state: 'hidden' });
@@ -114,7 +116,7 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
     await page.evaluate(async () => { await flushSave(); });
     const disk = JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8'));
     const created = disk.tasks.find(t => t.title === '创建草稿');
-    assert.ok(created); assert.equal(created.description, '保留第一行\n背景第二行');
+    assert.equal(created.kind, 'complex'); assert.equal(created.description, '保留第一行\n背景第二行');
     assert.equal(created.groupId, 'work'); assert.equal(created.priority, 'high'); assert.equal(created.tags.today, true);
     assert.equal(created.deadlineAt, new Date(`${deadline}T${deadlineTime}:00`).toISOString()); assert.equal(created.recurrence.frequency, 'weekly');
     await page.locator('[data-action="add-task"]').click();

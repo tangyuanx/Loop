@@ -366,7 +366,8 @@ function rendererHarness(personalTaskTrack = undefined) {
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "feature-guides.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "desktop.js"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "resource-workbench.js"), "utf8"),
-  ]).then(([documentSource, recoverySource, navigationSource, workspaceSessionSource, clockSource, shellSource, workspaceSource, paletteSource, actionsSource, bulkSource, knowledgeSource, pagesSource, settingsSource, source, workbenchSource, guideSource, desktopSource, resourceSource]) => {
+    fs.readFile(path.join(__dirname, "../app/renderer/src/light-task.js"), "utf8"),
+  ]).then(([documentSource, recoverySource, navigationSource, workspaceSessionSource, clockSource, shellSource, workspaceSource, paletteSource, actionsSource, bulkSource, knowledgeSource, pagesSource, settingsSource, source, workbenchSource, guideSource, desktopSource, resourceSource, lightTaskSource]) => {
       vm.runInContext(documentSource, context, {
         filename: "app/renderer/src/knowledge-document.js",
       });
@@ -414,6 +415,7 @@ function rendererHarness(personalTaskTrack = undefined) {
       vm.runInContext(desktopSource, context, {
         filename: "app/renderer/src/desktop.js",
       });
+      vm.runInContext(lightTaskSource, context, { filename: "app/renderer/src/light-task.js" });
       vm.runInContext(source.replace(/\nbootstrap\(\);\s*$/, "\nworkspaceLoaded = true;\n"), context, {
         filename: "app/renderer/src/app.js",
       });

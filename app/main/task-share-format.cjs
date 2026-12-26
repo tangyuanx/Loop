@@ -30,7 +30,8 @@ function validateTask(value) {
   requireFormat(record(value) && Object.hasOwn(scopeNames, value.scope) && typeof value.records === 'boolean');
   const { task, notes, nodeStates, resources } = value;
   requireFormat(record(task) && isText(task.title, 1024) && task.title.trim() && ['active', 'done'].includes(task.status));
-  for (const field of ['description', 'hypothesis', 'conclusion']) requireFormat(task[field] === undefined || isText(task[field]));
+  requireFormat(task.kind === undefined || ['light', 'complex'].includes(task.kind));
+  for (const field of ['memo', 'description', 'hypothesis', 'conclusion']) requireFormat(task[field] === undefined || isText(task[field]));
   requireFormat(task.deadlineAt === undefined || dateValue(task.deadlineAt));
   requireFormat(task.priority === undefined || ['high', 'medium', 'low'].includes(task.priority));
   requireFormat(Array.isArray(nodeStates) && Array.isArray(notes) && Array.isArray(resources));

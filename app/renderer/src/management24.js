@@ -825,15 +825,18 @@
 
   renderShellTaskMenu = function manage24TaskMenu(task) {
     return `<div class="popover" data-task-menu role="menu" aria-label="任务操作">
+      ${task.kind === "light"
+        ? `<button type="button" role="menuitem" data-action="upgrade-light-task">${shellIcon("arrow")}升级为复杂事项</button>`
+        : `<button type="button" role="menuitem" data-action="downgrade-complex-task">${shellIcon("note")}转为轻事项</button>`}
       <button type="button" role="menuitem" data-manage24="task-move-menu" data-task-id="${manage24Attr(task.id)}">${manage24Icon("folder")}移动到分组…</button>
       <button type="button" role="menuitem" data-action="share-task" data-task-id="${manage24Attr(task.id)}">${shellIcon("share")}分享／导出任务…</button>
       <button type="button" role="menuitem" data-action="copy-task-link">${shellIcon("loop")}复制任务链接</button>
       <button type="button" role="menuitem" data-action="copy-task-markdown">${shellIcon("note")}复制为 Markdown</button>
-      ${!shellTaskIsNote(task) ? renderSaveTaskTemplateAction(task) : ""}
+      ${task.kind !== "light" && !shellTaskIsNote(task) ? renderSaveTaskTemplateAction(task) : ""}
       <div class="menu-divider"></div>
-      <button type="button" role="menuitem" data-action="show-task-history">${shellIcon("history")}查看处理历史</button>
+      ${task.kind === "light" ? "" : `<button type="button" role="menuitem" data-action="show-task-history">${shellIcon("history")}查看处理历史</button>
       <button type="button" role="menuitem" data-action="toggle-task-focus">${shellIcon("expandRecord")}${state.taskFocus ? "退出专注模式" : "专注模式"}</button>
-      <button type="button" role="menuitem" data-action="show-task-metadata">${shellIcon("info")}任务信息</button>
+      <button type="button" role="menuitem" data-action="show-task-metadata">${shellIcon("info")}任务信息</button>`}
       <div class="menu-divider"></div>
       <button class="danger-action" type="button" role="menuitem" data-action="delete-task" data-task-id="${manage24Attr(task.id)}">${manage24Icon("remove")}删除任务…</button>
     </div>`;
@@ -1070,7 +1073,7 @@
     const current = task.groupId || UNGROUPED_TASKS_GROUP_ID;
     state.taskMenuOpen = false;
     render();
-    const trigger = manage24Node('[data-action="open-task-menu"]');
+    const trigger = shellTaskMenuTrigger();
     manage24Mount(`<div class="surface-popover flow-view-options" role="menu" aria-label="移动到分组" data-light-dismiss>
       <p class="compact-menu-label">移动到分组</p>
       ${choices.map(choice => `<button type="button" role="menuitemradio" aria-checked="${choice.id === current}" data-manage24="move-to-group" data-task-id="${manage24Attr(task.id)}" data-group-id="${manage24Attr(choice.id)}"><span>${manage24Esc(choice.title)}</span>${choice.id === current ? shellIcon("check") : ""}</button>`).join("")}
@@ -1082,6 +1085,13 @@
   function manage24AfterMove(task) {
     manage24RetainedTaskId = task.id;
     state.taskMenuOpen = false;
+    if (state.lightFloatId === task.id) {
+      clearFilteredTasksCache();
+      if (!filteredTasks().includes(task)) {
+        state.lightFloatId = "";
+        state.activeTaskId = findVisibleComplexFallback()?.id || null;
+      }
+    }
     render();
     manage24Receipt(`已移至「${manage24GroupTitle(task.groupId)}」，今日安排保留`, "view-moved", "查看");
   }
@@ -1254,7 +1264,9 @@
   function manage24NameTarget(target) {
     if (typeof shellBulk !== "undefined" && shellBulk?.active) return null;
     const task = target.closest?.(".task-select[data-task-id]");
-    if (task && task.closest(".task-item")) return { kind: "task", id: task.dataset.taskId };
+    if (task && task.closest(".task-item") && manage24Task(task.dataset.taskId)?.kind !== "light") {
+      return { kind: "task", id: task.dataset.taskId };
+    }
     const group = target.closest?.(".nav-groups .group-nav-row [data-action='select-nav-group']");
     if (group?.dataset.groupId && group.dataset.groupId !== UNGROUPED_TASKS_GROUP_ID && manage24Group(group.dataset.groupId)) {
       return { kind: "group", id: group.dataset.groupId };

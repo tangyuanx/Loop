@@ -252,8 +252,9 @@ const records = [
     if (!await page.locator('.today-quick-inbox').isVisible()) await button('toggle-quick-inbox').click();
     await row(promotedId).locator('.task-select').click();
     await page.locator('.note-ws [data-action="quick-convert"]').click();
-    await page.waitForFunction(id => state.activeTaskId === id && !shellQuickTriageBusy, promotedId);
-    assert.deepEqual(await page.evaluate(() => [shellActiveTask().captureSource, shellActiveTask().notes]), ['', '升级验收\n保留附加正文']);
+    await page.waitForFunction(id => state.lightFloatId === id && !shellQuickTriageBusy, promotedId);
+    assert.deepEqual(await page.evaluate(() => [lightFloatTask().captureSource, lightFloatTask().kind]), ['', 'light']);
+    assert.equal(await page.locator('.lt-memo-textarea').inputValue(), '升级验收\n保留附加正文');
     const removedId = await page.evaluate(() => createQuickCapture('删除验收').id);
     await page.locator('.navigation [data-value="today"]').click();
     if (!await page.locator('.today-quick-inbox').isVisible()) await button('toggle-quick-inbox').click();

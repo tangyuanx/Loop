@@ -684,6 +684,20 @@ body #knowledge-source:is(:focus, :focus-visible) {
   box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 
+body[data-foundation-enabled] .lt-float-sheet .lt-float-title { font-weight: 600; }
+body[data-foundation-enabled] .lt-float-sheet textarea,
+body[data-foundation-enabled] .lt-float-sheet textarea:is(:hover, :focus, :focus-visible) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  caret-color: var(--text);
+}
+body[data-foundation-enabled] .lt-float-sheet textarea:focus {
+  box-shadow: inset 0 -1px var(--focus-line);
+}
+
 /* Processing flow and the docked brief use one neutral surface behind transparent editors. */
 body[data-foundation-enabled] { --flow-edit-surface: rgb(19 23 31 / 2.5%); }
 :root[data-theme="dark"] body[data-foundation-enabled] { --flow-edit-surface: rgb(255 255 255 / 4%); }

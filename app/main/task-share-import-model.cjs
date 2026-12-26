@@ -187,6 +187,8 @@ function prepareImport(data, pack, options = {}, idFactory = prefix => `${prefix
     deadlineReminderMinutes: null,
     recurrence: { frequency: 'none', weekdays: [], time: '09:00', lastCompletedOccurrence: '' },
     tags: { today: false, later: false, blocked: false },
+    kind: source.kind === 'light' && !source.nodes?.length && !pack.notes?.length ? 'light' : 'complex',
+    memo: source.memo ?? '',
     description: source.description ?? '',
     hypothesis: source.hypothesis ?? '',
     conclusion: source.conclusion ?? '',

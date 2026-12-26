@@ -444,6 +444,8 @@ function normalizeTasks(tasks, documents = []) {
           createdAt,
           updatedAt,
         }),
+        kind: task.kind === "light" ? "light" : "complex",
+        memo: normalizeText(task.memo),
         description: normalizeText(task.description),
         status: TASK_STATUSES.has(task.status) ? task.status : "active",
         priority: PRIORITIES.has(task.priority) ? task.priority : "medium",

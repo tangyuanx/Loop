@@ -9,7 +9,7 @@ const { managedAsset, newAssetId } = require('./task-share-assets.cjs');
 const { stagedCopy, assertSize } = require('./task-share-archive.cjs');
 
 const assetRef = /^loop-asset:([a-z][a-z0-9_-]*)(#.*)?$/;
-const fields = ['description', 'hypothesis', 'conclusion'];
+const fields = ['memo', 'description', 'hypothesis', 'conclusion'];
 const builtInStatus = new Set(['todo', 'done', 'review']);
 const allowedLink = /^(?:https?:\/\/|mailto:|#)/i;
 const imageData = /^data:image\/(png|jpeg|gif|webp|avif|bmp);base64,([a-z0-9+/=\s]+)$/i;
@@ -247,6 +247,7 @@ async function prepareContent(data, source, { directory, signal, userData, appro
   }
 
   const task = { title: source.task.title, status: source.task.status, priority: source.task.priority, deadlineAt: source.task.deadlineAt };
+  if (source.task.kind) task.kind = source.task.kind;
   for (const field of fields) if (source.task[field] !== undefined) task[field] = await body(source.task[field], source.taskId, sourceTitle);
   task.nodes = await nodes(source.task.nodes);
   if (source.task.nextActionNodeId && nodeMap.has(source.task.nextActionNodeId)) {
@@ -313,6 +314,7 @@ function markdownDocuments(pack, { statusMarkers = true } = {}) {
   if (task.nextActionNodeId) lines.push(`- 下一步行动：${escapeMarkdown(index.get(task.nextActionNodeId))}`);
   if (task.blockedReason) lines.push(`- 卡住原因：${escapeMarkdown(task.blockedReason)}`);
   if (task.blockedFollowUpAt) lines.push(`- 下次跟进：${task.blockedFollowUpAt}`);
+  if (task.memo && task.memo !== task.description) lines.push('', '## 备注', '', portableBody(task.memo, pack, '', standalone));
   for (const [field, title] of [['description', '背景'], ['hypothesis', '进展'], ['conclusion', '结论']]) {
     if (task[field] !== undefined) lines.push('', `## ${title}`, '', portableBody(task[field], pack, '', standalone));
   }

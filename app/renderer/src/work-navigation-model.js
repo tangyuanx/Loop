@@ -621,6 +621,8 @@
       order: integer(raw.order, index + 1, 1, 100000),
       title,
       estimateMinutes,
+      kind: raw.kind === "light" && !nodes.length ? "light" : "complex",
+      memo: typeof raw.memo === "string" ? raw.memo : "",
       description: text(raw.description, 20000).trim(),
       nodes,
     } : null;

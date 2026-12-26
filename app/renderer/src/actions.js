@@ -226,6 +226,7 @@ function shellCreateDraftFresh() {
     recurrence: { frequency: "none", time: "09:00", weekdays: [1, 2, 3, 4, 5], lastCompletedOccurrence: "" },
     sectionOpen: "",
     templateId: "",
+    asComplex: false,
   };
 }
 
@@ -245,6 +246,7 @@ function shellCreateDraftValues(draft) {
   return {
     title: draft.title.trim(),
     templateId: draft.templateId,
+    asComplex: draft.asComplex,
     description: draft.description.trim(),
     quickText: draft.quickText.trim(),
     blocked: draft.blocked,
@@ -363,10 +365,17 @@ function shellRenderCreateDialog(focusSelector) {
       <div class="entry16-body">
         ${quick
           ? `<textarea id="create-title" name="quickText" rows="4" aria-label="速记内容" aria-required="true" aria-describedby="entry16-error" aria-invalid="${error === "请输入标题后再保存"}" placeholder="记下想法或待办…">${esc(draft.quickText)}</textarea><p class="error" role="status" id="entry16-error">${error === "请输入标题后再保存" ? "请先填写速记内容" : ""}</p>`
-          : `<textarea id="create-description" name="description" rows="3" aria-label="任务背景（可选）" placeholder="补充背景（可选）">${esc(draft.description)}</textarea>`}
+          : `<textarea id="create-description" name="description" rows="3" aria-label="${draft.asComplex || template ? "任务背景" : "备注"}（可选）" placeholder="补充${draft.asComplex || template ? "背景" : "备注"}（可选）">${esc(draft.description)}</textarea>`}
         <div class="entry16-attributes" role="group" aria-label="${quick ? "速记属性" : "任务属性"}">
           ${attributes.map((attribute) => shellCreateAttribute(draft, attribute)).join("")}
         </div>
+        ${quick ? "" : `<div class="cr-upgrade-row">
+          <button type="button" class="cr-upgrade-toggle" data-entry16="as-complex" role="switch"
+            aria-checked="${Boolean(draft.asComplex || template)}" ${template ? "disabled" : ""}>
+            ${shellIcon(draft.asComplex || template ? "check" : "plus")}同时启用处理流（复杂事项）
+          </button>
+          <span class="cr-upgrade-hint">${template ? "模板包含处理流" : draft.asComplex ? "直接进入处理流" : "默认创建轻事项"}</span>
+        </div>`}
         <div class="entry16-section" id="entry16-section" ${draft.sectionOpen ? "" : "hidden"}>
           ${shellCreateSection(draft, groups, error)}
         </div>
@@ -574,7 +583,9 @@ async function shellSubmitCreateDialog(event) {
     Object.assign(task, template.brief);
     task.nodes = LoopTaskTemplates.instantiate(template.nodes, task.id, task.createdAt, id);
   }
-  task.description = quick ? "" : draft.description.trim();
+  task.kind = quick || template || draft.asComplex ? "complex" : "light";
+  task.memo = task.kind === "light" ? draft.description : "";
+  task.description = !quick && task.kind === "complex" ? draft.description.trim() : "";
   task.groupId = state.taskGroups.some((group) => group.id === draft.groupId) ? draft.groupId : "";
   task.priority = quick ? "low" : draft.priority;
   task.tags = normalizeTaskTags({ today: !quick && draft.today, blocked: !quick && draft.blocked, later: !quick && draft.later });
@@ -649,7 +660,9 @@ async function shellSubmitCreateDialog(event) {
   if (!form.isConnected) { render(); return; }
   const fromCalendar = Boolean(shellCreateReturnFocus && state.calendarOpen);
   shellCloseOverlay({ restoreFocus: fromCalendar });
-  if (!fromCalendar) {
+  if (!fromCalendar || task.kind === "light") {
+    if (fromCalendar) state.calendarOpen = false;
+    if (task.kind === "light" && !task.memo.trim()) state.focusLightMemoId = task.id;
     revealCreatedTask(task);
     state.taskPane = "flow";
   }
@@ -696,6 +709,7 @@ function shellCaptureJourneyContext() {
     taskFilter: state.taskFilter,
     activeGroupId: state.activeGroupId,
     activeTaskId: state.activeTaskId,
+    lightFloatId: state.lightFloatId,
     selectedNodeId: state.selectedNodeId,
     taskPane: state.taskPane,
     query: state.query,
@@ -819,7 +833,7 @@ function shellJourneyFeedback() {
   const actions = completed
     ? `${completion.missingConclusion && !task.conclusion.trim()
       ? `<button type="button" data-journey17="conclusion" data-record="${escAttr(task.id)}">补充结论</button>`
-      : !completion.pendingCount ? '<button type="button" data-journey17="result">查看结果</button>' : ""}
+      : !completion.pendingCount && task.kind !== "light" ? '<button type="button" data-journey17="result">查看结果</button>' : ""}
       ${!completion.pendingCount ? '<button type="button" data-journey17="review">查看回顾</button>' : ""}
       <button type="button" data-journey17="undo">撤销</button>`
     : `${!quick && isTaskScheduledForToday(task) ? '<button type="button" data-journey17="today">查看今日</button>' : ""}${task.deadlineAt ? '<button type="button" data-journey17="calendar">查看日历</button>' : ""}`;
@@ -975,6 +989,9 @@ function shellBindCreateDialog() {
       draft.kind = button.dataset.composerType;
       draft.sectionOpen = "";
       focus = "#create-title";
+    } else if (action === "as-complex") {
+      draft.asComplex = !draft.asComplex;
+      focus = '[data-entry16="as-complex"]';
     } else if (button.hasAttribute("data-template-select")) {
       const template = state.taskTemplates.find(item => item.id === button.dataset.templateSelect);
       shellApplyCreateTemplate(draft, template);
@@ -2078,9 +2095,7 @@ async function shellConvertQuickNotes(ids, currentId, dialog) {
   recovery26Capture();
   const result = await recovery26Transaction(() => {
     for (const task of selected) {
-      task.notes = shellQuickText(task);
-      task.captureSource = "";
-      task.todayQuickCaptureOrder = 0;
+      promoteQuickToLight(task);
       task.updatedAt = now();
     }
     return { ok: true };
@@ -2092,8 +2107,8 @@ async function shellConvertQuickNotes(ids, currentId, dialog) {
   const nextId = shellQuickNext(quickIds, selected.map(task => task.id), currentId);
   dialog?.removeAttribute("aria-busy");
   shellCloseOverlay({ restoreFocus: false });
-  if (!shellSelectQuickNext(nextId, quickIds)) shellRevealQuickDestination(selected[0].id);
-  showWorkspaceFeedback(selected.length === 1 ? "已转为任务，补充背景后开始拆解" : `已将 ${selected.length} 条速记转为任务`);
+  if (selected.length === 1 || !shellSelectQuickNext(nextId, quickIds)) shellRevealQuickDestination(selected[0].id);
+  showWorkspaceFeedback(selected.length === 1 ? "已转为轻事项" : `已将 ${selected.length} 条速记转为轻事项`);
   return result;
 }
 
@@ -2657,8 +2672,10 @@ function shellDockPanelMarkup(task, mode, custom) {
 }
 
 function shellLayoutDockPanel(surface) {
-  const trigger = document.querySelector(surface.dataset.returnFocus);
-  if (!trigger || shellActiveTask()?.id !== surface.dataset.taskId || !trigger.getClientRects().length) {
+  const task = lightFloatTask() || shellActiveTask();
+  const scope = task?.kind === "light" ? document.querySelector(".lt-float-sheet") : document;
+  const trigger = scope?.querySelector(surface.dataset.returnFocus);
+  if (!trigger || task?.id !== surface.dataset.taskId || !trigger.getClientRects().length) {
     shellCloseOverlay({ restoreFocus: false });
     return;
   }
@@ -2682,7 +2699,7 @@ function shellOpenDockPanel(task, mode, trigger) {
   if (!surface.contains(document.activeElement)) surface.querySelector("button:not([hidden]), input, select")?.focus({ preventScroll: true });
 
   const commit = (source, update, repaint = true) => {
-    const current = shellActiveTask();
+    const current = lightFloatTask() || shellActiveTask();
     if (current?.id !== task.id) { shellCloseOverlay({ restoreFocus: false }); return; }
     update(current);
     current.updatedAt = now();
@@ -2765,7 +2782,7 @@ function shellOpenDockPanel(task, mode, trigger) {
   if (mode === "marks") {
     surface.addEventListener("input", event => {
       const input = event.target.closest("[data-blocked-field]");
-      const current = shellActiveTask();
+      const current = lightFloatTask() || shellActiveTask();
       if (!input || input.validity.badInput || current?.id !== task.id) return;
       if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) return;
       const field = input.dataset.blockedField;
@@ -2951,9 +2968,14 @@ function shellStartTaskMenu() {
   shellTaskMenuNeedsFocus = true;
 }
 
+function shellTaskMenuTrigger() {
+  return document.querySelector('.lt-float-head [data-action="open-task-menu"]')
+    || document.querySelector('[data-action="open-task-menu"]');
+}
+
 function shellLayoutTaskMenu() {
   const menu = document.querySelector("[data-task-menu]");
-  const trigger = document.querySelector('[data-action="open-task-menu"]');
+  const trigger = shellTaskMenuTrigger();
   if (!state.taskMenuOpen || !menu || !trigger) return;
   trigger.setAttribute("aria-expanded", "true");
   const rect = trigger.getBoundingClientRect();
@@ -2970,7 +2992,7 @@ function shellCloseTaskMenu({ restoreFocus = false } = {}) {
   state.taskMenuOpen = false;
   shellTaskMenuNeedsFocus = false;
   document.querySelector("[data-task-menu]")?.remove();
-  const trigger = document.querySelector('[data-action="open-task-menu"]');
+  const trigger = shellTaskMenuTrigger();
   trigger?.setAttribute("aria-expanded", "false");
   if (restoreFocus) trigger?.focus({ preventScroll: true });
 }
@@ -3261,8 +3283,19 @@ function shellTemporalAction(data, trigger) {
 async function shellAction(data, event) {
   const trigger = event?.target?.closest?.("[data-action]") || event?.currentTarget || event?.target;
   if (shellTemporalAction(data, trigger)) return true;
-  const task = shellActiveTask();
+  const task = lightFloatTask() || shellActiveTask();
   switch (data.action) {
+    case "close-light-float":
+      closeLightFloat();
+      return true;
+    case "upgrade-light-task":
+    case "downgrade-complex-task":
+      shellCloseTaskMenu();
+      await changeTaskKind(task);
+      return true;
+    case "undo-task-kind":
+      await undoTaskKindChange();
+      return true;
     case "open-dock-schedule":
     case "open-dock-priority":
     case "open-dock-marks":

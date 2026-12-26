@@ -1509,6 +1509,11 @@ body .workspace-save-alert .workspace-save-alert-message[role="alert"] { color: 
   container-type: inline-size;
   pointer-events: none;
 }
+body:has(.lt-float-sheet) .workspace-toast {
+  inset-block-end: auto;
+  inset-block-start: calc(anchor(--light-sheet bottom, 100%) + 10px);
+  position-try-fallbacks: flip-block;
+}
 @media (min-width: 760px) {
   .workspace-toast { inset-inline-start: calc(anchor(--feedback-workspace start, 0px) + 12px); }
 }
@@ -1665,3 +1670,28 @@ body .workspace-feedback-dismiss { display: inline-grid; place-items: center; wi
 .notion-conflict legend { margin-bottom: 6px; }
 .notion-conflict pre { margin: 0; white-space: pre-wrap; color: var(--muted); max-height: 14rem; overflow: auto; }
 .notion-conflict fieldset { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0; border: 0; padding: 0; }
+
+.cr-upgrade-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.cr-upgrade-toggle {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 4px 9px;
+  font-size: 12px;
+  color: var(--text);
+  border-radius: 7px;
+  background: var(--list);
+  transition: background .12s, color .12s;
+}
+.cr-upgrade-toggle svg { width: 13px; height: 13px; }
+.cr-upgrade-toggle:hover { background: var(--hover); }
+.cr-upgrade-toggle[aria-checked="true"] { background: var(--selected); color: var(--accent-position); }
+.cr-upgrade-hint { font-size: 11.5px; color: var(--secondary); }

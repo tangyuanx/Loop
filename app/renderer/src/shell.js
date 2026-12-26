@@ -539,7 +539,7 @@ function shellTodayRowAction(task, section, at) {
 }
 
 function renderShellTaskRow(task, displayOrder, section = "", at) {
-  const selected = task.id === state.activeTaskId;
+  const selected = task.id === (state.lightFloatId || state.activeTaskId);
   const done = task.status === "done";
   const note = shellTaskIsNote(task);
   const inbox = section === "quick";

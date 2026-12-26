@@ -282,6 +282,8 @@ let state = {
   activeGroupId: ALL_TASKS_GROUP_ID,
   editingGroupId: "",
   activeTaskId: "",
+  lightFloatId: "",
+  focusLightMemoId: "",
   selectedNodeId: "",
   flowFocusBranchNodeId: "",
   taskActivityCompareMode: "prev",
@@ -775,6 +777,8 @@ function normalizeTasks(tasks, documents = []) {
           createdAt,
           updatedAt,
         }),
+        kind: task.kind === "light" ? "light" : "complex",
+        memo: normalizeText(task.memo),
         description: normalizeText(task.description),
         status: taskStatusValues.has(task.status) ? task.status : "active",
         priority: normalizePriority(task.priority),
@@ -2331,7 +2335,7 @@ function persistedStateRevision() {
       + `${task.title}\u0001${task.updatedAt}\u0001${task.createdAt}\u0001${task.deadlineAt}\u0001`
       + `${task.deadlineReminderMinutes}\u0001${task.resolvedAt}\u0001${task.captureSource || ""}\u0001`
       + `${task.estimateMinutes}\u0001${task.todayTaskOrder || 0}\u0001${task.todayQuickCaptureOrder || 0}\u0001`
-      + `${task.description.length}\u0001${task.hypothesis.length}\u0001${task.conclusion.length}\u0001`
+      + `${task.kind}\u0001${task.memo?.length || 0}\u0001${task.description.length}\u0001${task.hypothesis.length}\u0001${task.conclusion.length}\u0001`
       + `${task.notes.length}\u0001${JSON.stringify(task.tags)}\u0001${task.nextActionNodeId || ""}\u0001`,
     );
     for (const node of flatten(task.nodes)) {
@@ -2716,6 +2720,7 @@ function render() {
   const locatingFlowNode = shellLocatingFlowNode;
   clearFilteredTasksCache();
   if (typeof shellBulkPrune === "function") shellBulkPrune();
+  resolveLightFloatSelection();
   if (typeof shellBeforeRender === "function") shellBeforeRender();
   reconcileWorkNavigationRuntime();
   const task = activeTask();
@@ -2781,7 +2786,13 @@ function render() {
   const topbarMarkup = renderShellTopbar(task);
   const visibleTasks = shellWide ? [] : filteredTasks();
   const listMarkup = shellWide ? "" : renderShellTaskList(visibleTasks);
-  const workspaceBody = state.trashOpen ? renderShellTrash() : state.calendarOpen ? renderShellCalendar() : state.reviewOpen ? renderShellReview() : state.settingsOpen ? renderShellSettings() : state.knowledgeOpen ? renderResourceWorkbench() : renderShellWorkspace(task, visibleTasks.length);
+  const workspaceBody = state.trashOpen ? renderShellTrash()
+    : state.calendarOpen ? renderShellCalendar()
+    : state.reviewOpen ? renderShellReview()
+    : state.settingsOpen ? renderShellSettings()
+    : state.knowledgeOpen ? renderResourceWorkbench()
+    : !task && state.lightFloatId ? ""
+    : renderShellWorkspace(task, visibleTasks.length);
   const workspaceMarkup = `<section data-region="workspace" class="workspace ${shellWide ? "workspace-wide" : ""}${!shellWide && task && state.taskPane === "notes" && !shellTaskIsNote(task) ? " knowledge-workspace" : ""}" data-task-id="${escAttr(task?.id || "")}" aria-label="${shellWide ? "全屏页面" : "任务工作台"}">
     <div data-workspace-save-alert></div>
     ${workspaceBody}
@@ -2801,7 +2812,7 @@ function render() {
       <div data-region="topbar"></div>
       ${shellWide ? "" : '<div data-region="task-list"></div>'}
       <div data-region="workspace"></div>
-      ${!shellWide && task && state.taskMenuOpen ? renderShellTaskMenu(task) : ""}
+      ${!shellWide && state.taskMenuOpen && (task || state.lightFloatId) ? renderShellTaskMenu(lightFloatTask() || task) : ""}
       <div id="context-menu-root">${renderContextMenu()}</div>
       ${renderTaskPriorityPopover()}
       ${state.feedbackOpen ? renderBugReportPanel() : ""}
@@ -2814,6 +2825,7 @@ function render() {
   retainRegion("topbar", topbarMarkup);
   retainRegion("task-list", listMarkup);
   retainRegion("workspace", workspaceMarkup);
+  mountLightFloatOverlay();
   if (committingNodeDraft && !committingNodeDraft.isConnected && committingNodeDraft.closest(".workspace")?.dataset.taskId === task?.id) {
     const nextDraft = document.querySelector("[data-shell-node-draft]");
     if (nextDraft?.dataset.nodeId === committingNodeDraft.dataset.nodeId) {
@@ -4454,7 +4466,7 @@ function computeFilteredTasks({ includeQuery = true, at = loopNow() } = {}) {
         || (shellShowsQuickInbox() && task.status !== "done"))) return false;
       if (!isNote && !repositoryTypes.includeTask) return false;
       if (includeQuery && q) {
-        const taskText = `${task.title} ${task.description} ${task.hypothesis} ${task.conclusion}`.toLowerCase();
+        const taskText = `${task.title} ${task.memo || ""} ${task.description} ${task.hypothesis} ${task.conclusion}`.toLowerCase();
         const nodeHit = flatten(task.nodes).some((node) => `${node.title} ${node.note} ${node.conclusion}`.toLowerCase().includes(q));
         return taskText.includes(q) || nodeHit;
       }
@@ -4868,6 +4880,8 @@ function makeImportedTask(item, groupId, order) {
     order,
     groupId,
     title: item.title,
+    kind: item.kind === "light" && !item.nodes.length ? "light" : "complex",
+    memo: item.memo || "",
     description: item.description,
     status: "active",
     priority: "medium",
@@ -7245,6 +7259,10 @@ function bindTaskRepositoryRows(scope = document) {
           return;
         }
         if (event.target.closest(".task-row-qact, .qrow .acts, [data-bulk-id]")) return;
+        if (state.lightFloatId === element.dataset.taskId && !event.target.closest("[data-action]")) {
+          closeLightFloat();
+          return;
+        }
         if (!activateRepositoryTask(element.dataset.taskId)) return;
         syncRepositoryTaskSelection();
 
@@ -8071,7 +8089,11 @@ function isRepositoryGroupInteraction(target) {
 }
 
 function activateRepositoryTask(taskId) {
-  if (!taskId || !state.tasks.some((task) => task.id === taskId) || state.activeTaskId === taskId) return false;
+  if (!taskId || !state.tasks.some((task) => task.id === taskId)) return false;
+  if (state.lightFloatId === taskId) return false;
+  if (!state.lightFloatId && state.activeTaskId === taskId) return false;
+  state.lightFloatId = "";
+  state.taskMenuOpen = false;
   state.activeTaskId = taskId;
   state.selectedNodeId = "";
   state.recordDraft = "";
@@ -8082,7 +8104,7 @@ function activateRepositoryTask(taskId) {
 
 function syncRepositoryTaskSelection() {
   document.querySelectorAll(".task-item[data-task-id]").forEach((element) => {
-    const active = element.dataset.taskId === state.activeTaskId;
+    const active = element.dataset.taskId === (state.lightFloatId || state.activeTaskId);
     element.classList.toggle("selected", active);
     element.classList.toggle("active", active);
   });
@@ -9969,6 +9991,8 @@ function makeTask(title) {
         ? ""
         : normalizeActiveGroupId(state.activeGroupId, state.taskGroups),
     title,
+    kind: "complex",
+    memo: "",
     description: "",
     status: "active",
     priority: state.newTaskPriority,
@@ -10006,7 +10030,12 @@ function revealCreatedTask(task) {
   state.priorityFilter = "all";
   state.captureSourceFilter = "all";
   state.query = "";
-  state.focusTaskTitleId = task.id;
+  if (task.kind === "light") {
+    state.taskListState = "";
+    state.taskListTag = "";
+    if (!tasksInActiveGroup().includes(task)) state.activeGroupId = task.groupId || UNGROUPED_TASKS_GROUP_ID;
+  }
+  state.focusTaskTitleId = task.kind === "light" ? "" : task.id;
   state.revealTaskId = task.id;
 }
 
@@ -10059,7 +10088,9 @@ function createQuickCapture(title, description = "", addToToday = false, { rende
       task.todayQuickCaptureOrder = 1;
     }
   }
-  task.description = String(description || "").trim();
+  task.kind = asTodayTask ? "light" : "complex";
+  task.memo = asTodayTask ? String(description || "").trim() : "";
+  task.description = asTodayTask ? "" : String(description || "").trim();
   task.tags = normalizeTaskTags({ today: asTodayTask });
   task.updatedAt = now();
   state.activeGroupId = previousActiveGroupId;
@@ -10111,8 +10142,7 @@ function promoteQuickCaptureFromWidget(taskId, groupId) {
   if (!task) return { success: false, code: "TASK_NOT_FOUND" };
   if (!group) return { success: false, code: "GROUP_NOT_FOUND" };
   task.groupId = group.id;
-  task.captureSource = "";
-  task.todayQuickCaptureOrder = 0;
+  promoteQuickToLight(task);
   task.updatedAt = now();
   save();
   render();
@@ -10601,7 +10631,7 @@ function toggleTaskDone(taskId, { force = false, trigger = document.activeElemen
 function taskCompletionState(task) {
   const nodes = flatten(task.nodes || [], sort);
   return {
-    missingConclusion: task.captureSource !== "today-widget" && !task.conclusion?.trim(),
+    missingConclusion: task.kind !== "light" && task.captureSource !== "today-widget" && !task.conclusion?.trim(),
     remaining: nodes.filter((node) => node.status !== "done"),
   };
 }
@@ -11416,6 +11446,7 @@ function moveTodayWidgetItem(taskId, sourceLane, targetLane, targetTaskId, posit
     : anchorIndex + (position === "after" ? 1 : 0);
 
   if (sourceLane !== targetLane) {
+    if (targetLane === "task") promoteQuickToLight(task);
     task.captureSource = targetLane === "quick" ? "today-widget" : "";
     task.tags = normalizeTaskTags({
       ...task.tags,
@@ -12086,6 +12117,11 @@ window.addEventListener("keydown", (event) => {
     if (state.contextMenu) {
       event.preventDefault();
       closeContextMenu(true);
+      return;
+    }
+    if (state.lightFloatId && !shellOverlayIsOpen() && !state.taskMenuOpen) {
+      event.preventDefault();
+      closeLightFloat();
       return;
     }
     if (state.taskFocus && !shellOverlayIsOpen() && !state.taskMenuOpen) {
