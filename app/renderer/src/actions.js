@@ -1878,7 +1878,8 @@ function shellBindFlowNavigation() {
         if (selected) runtime?.reveal(selected);
         else {
           const bar = document.querySelector("#flowPathbar");
-          if (bar) scroll.scrollTop = 0;
+          const scroller = bar?.closest("[data-processing-flow-scroll]") || bar?.closest(".flow-scroll");
+          if (scroller) scroller.scrollTop = 0;
           (bar?.querySelector("button") || document.querySelector(".flow-options-trigger"))?.focus({ preventScroll: true });
         }
       });

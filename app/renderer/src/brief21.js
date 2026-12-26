@@ -35,6 +35,7 @@ function brief21IsBriefKey(key) {
 }
 
 function brief21Resize(el) {
+  if (el.closest("[hidden]")) return;
   const top = el.scrollTop;
   el.style.height = "0px";
   const needed = Math.ceil(el.scrollHeight);
