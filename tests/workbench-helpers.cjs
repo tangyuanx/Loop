@@ -5,7 +5,7 @@ async function minimizeTaskInfo(page){
   const toggle=page.locator('[data-action="toggle-task-info"][aria-expanded="true"]');
   if(await toggle.count() && await toggle.isVisible()){
     try {
-      await toggle.click({timeout:2000});
+      await toggle.click({timeout:2000,noWaitAfter:true});
     } catch (error) {
       // A resize can auto-collapse the card after count() but before click().
       // Accept only the requested final state; a genuinely blocked click fails.
@@ -92,8 +92,10 @@ async function removeNoteFromTask(page, id) {
   await page.getByRole('menuitem', { name: '移出本任务', exact: true }).click();
 }
 async function openFlowOptions(page){
-  await page.getByRole('button',{name:/^处理流视图/}).click();
-  return page.getByRole('dialog',{name:'处理流视图'});
+  const dialog = page.getByRole('dialog',{name:'处理流视图'});
+  await page.getByRole('button',{name:/^处理流视图/}).click({noWaitAfter:true});
+  await dialog.waitFor();
+  return dialog;
 }
 module.exports={setTheme,minimizeTaskInfo,mode,more,context,format,panels,width,showNoteDirectory,closeNoteDirectory,selectNote,openWorkbenchNote,openLegacyTaskNotes,removeNoteFromTask,openFlowOptions};
 
