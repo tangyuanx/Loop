@@ -96,7 +96,7 @@ async function main() {
   const finish = async () => { await editor.press('Enter'); await editor.waitFor({ state:'detached' }); };
   const pass = message => console.log('PASS '+message);
   try {
-    await page.locator('[data-pane=notes]').click();
+    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
     await page.waitForFunction(() => knowledgeCurrentEntry()?.getEditorText().includes('普通表格'));
     await firstTable.waitFor();
     assert.equal(await markdown(), initial);

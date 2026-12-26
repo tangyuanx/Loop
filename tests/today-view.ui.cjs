@@ -29,7 +29,7 @@ async function verifyToday(theme) {
   const row = id => page.locator(`#task-results [data-task-row="${id}"]`);
   const section = label => page.getByRole('list', { name: label, exact: true });
   const sectionIds = label => section(label).locator('[data-task-row]').evaluateAll(rows => rows.map(row => row.dataset.taskRow));
-  const quick = page.locator('.list-filter .quick-inbox-button');
+  const quick = page.locator('.list-foot .quick-inbox-button');
   const feedback = page.locator('.workspace-feedback-message');
   const saved = async () => {
     assert.equal(await page.evaluate(() => flushSave()), true);
@@ -38,12 +38,12 @@ async function verifyToday(theme) {
   };
   try {
     await page.evaluate(() => loopSetPreviewClock('2026-11-28T12:00'));
-    const taskQuickBounds = await quick.boundingBox();
+    assert.equal(await quick.count(), 0);
     const todayNav = page.locator('.navigation [data-value="today"]');
     await todayNav.click();
-    assert.deepEqual(await quick.boundingBox(), taskQuickBounds, `${theme}: 速记与任务页同位`);
+    assert.ok(await quick.isVisible());
     assert.equal(await page.locator('.list-filter .filter-tab').count(), 0);
-    assert.deepEqual(await page.locator('.list-foot button').allTextContents(), ['定位当前', '多选']);
+    assert.equal(await page.locator('.list-foot .bulk-entry').innerText(), '多选');
     assert.deepEqual(await page.locator('.list-section-head > span:first-child').allTextContents(), ['已逾期', '今日到期', '今日安排', '今天完成']);
     assert.deepEqual(await sectionIds('已逾期'), ['overdue', 'other-overdue']);
     assert.deepEqual(await sectionIds('今日到期'), ['due']);
@@ -51,55 +51,21 @@ async function verifyToday(theme) {
     assert.deepEqual(await sectionIds('今天完成'), ['completed']);
     assert.equal(await row('due').locator('.task-row-qact, .task-meta-due.overdue').count(), 0);
     assert.equal(await row('recurring').locator('.task-row-qact').count(), 0);
-    assert.equal(await row('overdue').locator('.task-meta-review').innerText(), '1 待确认');
+    assert.ok(await row('overdue').locator('.task-meta-due.overdue').isVisible());
 
-    const geometry = await page.locator('.today-strip').evaluate(strip => {
-      const stat = strip.querySelector('.today-stat');
-      const [over, , open, , done] = stat.children;
-      const overStyle = getComputedStyle(over);
-      const bar = strip.querySelector('.today-bar');
-      const baseline = element => {
-        const marker = document.createElement('span');
-        marker.style.cssText = 'display:inline-block;width:0;height:0';
-        element.append(marker);
-        const top = marker.getBoundingClientRect().top;
-        marker.remove();
-        return top;
-      };
-      const flaggedRow = document.querySelector('[data-task-row="overdue"]');
-      const anchor = getComputedStyle(flaggedRow, '::before');
-      const review = getComputedStyle(flaggedRow.querySelector('.task-meta-review'));
-      const resolveColor = value => {
-        const marker = document.createElement('i');
-        marker.style.color = value;
-        strip.append(marker);
-        const color = getComputedStyle(marker).color;
-        marker.remove();
-        return color;
-      };
-      return {
-        labels: [over, open, done].map(element => element.innerText),
-        baselines: [over, open, done].map(baseline),
-        plain: [overStyle.backgroundColor, overStyle.padding, overStyle.borderRadius, overStyle.fontSize],
-        colors: [overStyle.color, anchor.backgroundColor, review.color],
-        statusColors: [resolveColor('var(--status-danger)'), resolveColor('var(--status-review-ink)')],
-        trackHeight: bar.getBoundingClientRect().height,
-        fill: bar.firstElementChild.getBoundingClientRect().width / bar.getBoundingClientRect().width,
-        anchorWidth: anchor.width,
-        anchorPosition: [anchor.display, anchor.top, anchor.left],
-        reviewBackground: review.backgroundColor,
-      };
-    });
-    assert.deepEqual(geometry.labels, ['2 逾期', '5 项待办', '已完成 1/6']);
-    assert.ok(geometry.baselines.every(top => Math.abs(top - geometry.baselines[0]) <= 0.5));
-    assert.deepEqual(geometry.plain.slice(0, 3), ['rgba(0, 0, 0, 0)', '0px', '0px']);
-    assert.equal(geometry.plain[3], '12px');
-    assert.deepEqual(geometry.colors, [geometry.statusColors[0], geometry.statusColors[0], geometry.statusColors[1]]);
-    assert.equal(geometry.trackHeight, 2);
-    assert.ok(Math.abs(geometry.fill - 0.17) < 0.01);
-    assert.equal(geometry.anchorWidth, '2px');
-    assert.deepEqual(geometry.anchorPosition, ['block', '9px', '1px']);
-    assert.equal(geometry.reviewBackground, 'rgba(0, 0, 0, 0)');
+    assert.equal(await page.locator('.list-section-head:not(.is-done-toggle) .n').count(), 0);
+    assert.equal(await page.locator('.is-done-toggle .n').innerText(), '1');
+    await page.locator('.bulk-entry').click();
+    assert.deepEqual(await page.locator('.list-section-head > span:first-child').allTextContents(), ['已逾期', '今日到期', '今日安排', '今天完成']);
+    assert.deepEqual(await sectionIds('今日到期'), ['due']);
+    assert.deepEqual(await sectionIds('今天完成'), ['completed']);
+    assert.deepEqual(await page.locator('.bulk-row').evaluateAll(rows => rows.map(r => r.offsetHeight)), Array(6).fill(34));
+    await row('pinned').locator('.bulk-check').click();
+    assert.equal(await row('pinned').locator('.bulk-check').getAttribute('aria-checked'), 'true');
+    await page.locator('[data-bulk-action="all"]').click();
+    assert.equal(await page.locator('.bulk-check[aria-checked="true"]').count(), 6);
+    await page.locator('[data-bulk-action="exit"]').click();
+    assert.equal(await page.locator('.bulk-row').count(), 0);
 
     const toggleDone = action('toggle-today-done');
     const arrow = toggleDone.locator('svg');
@@ -179,17 +145,17 @@ async function verifyToday(theme) {
     await page.mouse.move(0, 0);
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.quick-inbox-button')).backgroundColor === 'rgba(0, 0, 0, 0)');
     const quickBounds = await quick.boundingBox();
-    assert.equal(quickBounds.height, 24);
+    assert.equal(quickBounds.height, 26);
     assert.ok(quickBounds.width >= 32);
     assert.equal(await row('quick').count(), 0);
     const selection = await page.evaluate(() => state.activeTaskId);
-    const summary = await page.locator('.today-stat').innerText();
+    const summary = await page.locator('.is-done-toggle').innerText();
     await quick.click();
     assert.equal(await quick.getAttribute('aria-pressed'), 'true');
     assert.equal(await quick.getAttribute('title'), '关闭速记');
     assert.deepEqual(await quick.boundingBox(), quickBounds);
     assert.equal(await page.locator('.list-heading .list-title').innerText(), '今日');
-    assert.equal(await page.locator('.today-stat').innerText(), summary);
+    assert.equal(await page.locator('.is-done-toggle').innerText(), summary);
     assert.equal(await page.evaluate(() => state.activeTaskId), selection);
     assert.equal(await row('quick').locator('time').innerText(), '10:36');
     assert.ok((await row('quick').boundingBox()).y < (await row('overdue').boundingBox()).y);
@@ -200,7 +166,7 @@ async function verifyToday(theme) {
     await page.mouse.move(0, 0);
     const [red, green, blue, alpha] = (await quickBackground()).match(/[\d.]+/g).map(Number);
     assert.deepEqual([red, green, blue], theme === 'light' ? [24, 26, 32] : [255, 255, 255]);
-    assert.ok(Math.abs(alpha - (theme === 'light' ? 0.065 : 0.08)) < 1 / 255);
+    assert.ok(Math.abs(alpha - (theme === 'light' ? 0.04 : 0.045)) < 1 / 255);
     await page.locator('.list-heading [data-action="add-task"]').click();
     assert.equal(await page.evaluate(() => state.createDraft?.kind), 'task');
     await page.keyboard.press('Escape');
@@ -211,10 +177,10 @@ async function verifyToday(theme) {
     assert.equal(await quick.getAttribute('title'), '打开速记');
     assert.deepEqual(await quick.boundingBox(), quickBounds);
     assert.equal(await row('quick').count(), 0);
-    assert.equal(await page.locator('.today-stat').innerText(), summary);
+    assert.equal(await page.locator('.is-done-toggle').innerText(), summary);
     await page.mouse.move(0, 0);
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.quick-inbox-button')).backgroundColor === 'rgba(0, 0, 0, 0)');
-    await action('open-list-search').click();
+    await require('./workbench-helpers.cjs').openListSearch(page);
     await page.locator('#search').fill('今天已完成');
     assert.equal(await quick.count(), 0);
     assert.equal(await page.locator('.today-clear').count(), 0);
@@ -227,7 +193,7 @@ async function verifyToday(theme) {
       render();
       return tasks;
     });
-    assert.equal(await page.locator('.today-stat .all-done').innerText(), '今日已闭环');
+    assert.equal(await page.locator('.is-done-toggle .n').innerText(), '1');
     assert.equal(await page.locator('.today-clear').innerText(), '今日待办已全部完成');
     await page.evaluate(tasks => {
       state.tasks = tasks.filter(task => task.id === 'future');
@@ -236,7 +202,7 @@ async function verifyToday(theme) {
     }, todayData);
     const empty = page.locator('#task-results .today-empty');
     assert.equal(await empty.getByRole('status').innerText(), '今天还没有安排任务');
-    assert.equal(await page.locator('.today-stat').innerText(), '今日暂无安排');
+    assert.equal(await page.locator('.is-done-toggle').count(), 0);
     assert.equal(await page.locator('.today-bar, .list-section-head').count(), 0);
     await empty.getByRole('button', { name: '去任务挑选' }).click();
     assert.equal(await page.evaluate(() => shellRoute()), 'tasks');

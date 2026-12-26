@@ -189,8 +189,8 @@ const nodes = [
       await watchJump();
       await primary.press('Enter');
       await assertJump('pending', pendingIds, theme+'-node-destination');
-      const locate = p.getByRole('button', {name:'定位处理流节点', exact:true});
-      await locate.click();
+      const locate = p.locator('.flow-toolbar-add');
+      await p.keyboard.press('ControlOrMeta+f');
       await p.locator('#flow-locator-query').fill('复现并记录请求顺序');
       const pendingView = () => p.evaluate(() => ({
         selected: state.selectedNodeId, top: document.querySelector('[data-processing-flow-scroll]').scrollTop,

@@ -25,7 +25,12 @@ const tasks = [
   const h = await launchRepository({ tasks, uiPreferences: { workNavigationEnabled: true } }, 'calendar-review');
   const { app, page, profile } = h;
   const action = (name, id = '') => page.locator(`[data-action="${name}"]${id ? `[data-task-id="${id}"]` : ''}`);
-  const route = name => page.locator(`.navigation [data-action="toggle-${name}"]`).click();
+  const route = async name => {
+    if (name === 'review') {
+      await page.locator('.navigation [data-value="today"]').click();
+      await page.locator('.heading-list-actions [data-action="toggle-review"]').click();
+    } else await page.locator(`.navigation [data-action="toggle-${name}"]`).click();
+  };
   const day = date => page.locator(`[data-cal-drop="2026-11-${date}"]`);
   const selected = () => page.evaluate(() => state.calendarSelectedDate);
   const deadline = id => page.evaluate(id => state.tasks.find(task => task.id === id).deadlineAt, id);
@@ -143,17 +148,21 @@ const tasks = [
     await filter('conclusion').click();
     assert.ok((await rows()).includes('unscheduled'));
     await filter('all').click();
+    await page.locator('.openloop[data-task-id="pending"]').hover();
     await action('review-toggle-today', 'pending').click();
     assert.equal(await action('review-toggle-today', 'pending').getAttribute('aria-pressed'), 'true');
     await undo();
+    await page.locator('.openloop[data-task-id="pending"]').hover();
     await action('review-defer-task', 'pending').click();
     assert.equal(await deadline('pending'), at(26, '14:35:20'));
     await undo();
+    await page.locator('.openloop[data-task-id="pending"]').hover();
     await action('review-process-pending', 'pending').click();
     assert.equal(await page.evaluate(() => shellReviewOnly), true);
     await page.locator('.flow-row[data-node-id="review-node"]').waitFor();
     await action('return-global-page').click();
     assert.equal(await page.evaluate(() => shellReviewOnly), false);
+    await page.locator('.openloop[data-task-id="unscheduled"]').hover();
     await action('review-edit-conclusion', 'unscheduled').click();
     await page.waitForFunction(() => document.activeElement.dataset.brief21Key === 'unscheduled:conclusion');
     await action('return-global-page').click();

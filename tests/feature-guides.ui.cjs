@@ -94,6 +94,8 @@ const seed = {
 
     await run('released', undefined, firstGuide, async ({ page, ring, card, prefs, quietAbsence, finish }) => {
       const readiness = page.locator('.journey17-ready');
+      if (await page.locator('.topbar-back-btn').isVisible()) await page.locator('.topbar-back-btn').click();
+      await page.locator('.navigation [data-value="active"]').click();
       await ring('quick').click();
       await readiness.waitFor();
       assert.equal(await readiness.locator(linkSelector).count(), 0);
@@ -156,6 +158,8 @@ const seed = {
     await run('released', undefined, later, async ({ page, ring, prefs, quietAbsence }) => {
       assert.equal((await prefs()).lastSeenAppVersion, '0.3.4');
       assert.equal((await prefs()).pendingFeatureGuides, undefined);
+      if (await page.locator('.topbar-back-btn').isVisible()) await page.locator('.topbar-back-btn').click();
+      await page.locator('.navigation [data-value="active"]').click();
       await ring('quick').click();
       assert.equal(await page.locator(`.journey17-ready ${linkSelector}`).count(), 0);
       await page.keyboard.press('Escape');
@@ -225,6 +229,8 @@ const seed = {
       await quietAbsence('the fallback requires an in-progress task in the workbench');
       await page.evaluate(() => { state.taskFilter = 'all'; render(); });
       await card.waitFor();
+      if (await page.locator('.topbar-back-btn').isVisible()) await page.locator('.topbar-back-btn').click();
+      await page.locator('.navigation [data-value="active"]').click();
       await ring('quick').click();
       await page.locator('.journey17-ready').waitFor();
       await quietAbsence('readiness supersedes the visible fallback');

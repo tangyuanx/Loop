@@ -594,7 +594,7 @@ async function exportedWindow(file, fn) {
         assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
         await choose('f'); await mode('edit');
         await audit(`${theme}-default`);
-        await page.locator('[data-action="open-list-search"]').click();
+        await require('./workbench-helpers.cjs').openListSearch(page);
         const listSearch = page.locator('.task-list-pane .list-search input');
         await focusField(listSearch, `${theme}-search`);
         await listSearch.press('Escape');

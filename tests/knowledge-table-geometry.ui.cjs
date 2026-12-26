@@ -76,7 +76,7 @@ async function main(){
   const run=await launchRepository({activeTaskId:'geometry',taskPane:'notes',tasks:[task('geometry',{title:'表格对齐',notes,knowledgeNote:{...disk,title:'表格对齐',documentState:'SAVED',dirty:false}})]},'table-geometry');
   const {page,app,errors}=run;
   try{
-    await page.locator('[data-pane=notes]').click();
+    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
     await page.waitForFunction(count=>document.querySelectorAll('.kn-table-widget tbody tr').length===count,samples.length);
     await page.waitForFunction(()=>[...document.querySelectorAll('.kn-table-widget img')].filter(el=>el.complete&&el.naturalWidth).length===6);
     const results=[];

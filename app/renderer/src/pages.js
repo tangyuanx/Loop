@@ -140,9 +140,9 @@ function renderShellCalendar() {
       <h2>${month.getFullYear()}年${month.getMonth() + 1}月${week ? ` <small>· ${shellCalendarShortDate(start)} – ${shellCalendarShortDate(weekEnd)}</small>` : ""}</h2>
       <button class="icon-button" type="button" data-action="shift-calendar-month" data-direction="-1" aria-label="上一${week ? "周" : "个月"}" style="transform:rotate(180deg)">${shellIcon("chevron")}</button>
       <button class="icon-button" type="button" data-action="shift-calendar-month" data-direction="1" aria-label="下一${week ? "周" : "个月"}">${shellIcon("chevron")}</button>
-      <button class="button" type="button" data-action="calendar-today" title="回到今天">今天</button>
-      <button class="button ghost" type="button" data-action="toggle-review" style="margin-left:auto">${shellIcon("history")}回顾</button>
-      <button class="button ghost ${agendaOpen ? "active" : ""}" type="button" data-action="toggle-calendar-agenda" aria-pressed="${agendaOpen}">${shellIcon("clock")}当日日程</button>
+      <button class="calendar-link" type="button" data-action="calendar-today" title="回到今天">今天</button>
+      <button class="calendar-link" type="button" data-action="toggle-review">${shellIcon("history")}回顾</button>
+      <button class="calendar-link ${agendaOpen ? "active" : ""}" type="button" data-action="toggle-calendar-agenda" aria-pressed="${agendaOpen}">${shellIcon("clock")}当日日程</button>
       <div class="segmented calendar-view-picker" aria-label="日历视图">${[["month", "月"], ["week", "周"]].map(([value, text]) => `<button class="${value === state.calendarView ? "active" : ""}" type="button" data-action="set-calendar-view" data-value="${value}" aria-pressed="${value === state.calendarView}">${text}</button>`).join("")}</div>
     </div>
     <div class="calendar-layout calendar-v2${agendaOpen ? "" : " is-full-width"}">

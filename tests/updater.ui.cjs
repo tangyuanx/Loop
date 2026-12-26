@@ -41,6 +41,7 @@ const { _electron: electron } = require("../tools/guarded-electron.cjs");
     await page.waitForFunction(() => appUpdateState.releaseNotesStatus === "ready");
     await page.locator(".set-nav-dot").waitFor();
     assert.equal(await settingsCheck.isEnabled(), true, "manual check remains available after automatic detection");
+    await page.locator('.topbar-back-btn').click();
     await page.locator('[data-action="open-update-panel"]').click();
     const popover = page.locator(".utility-popover");
     const popoverCheck = popover.locator('[data-update-action="check"]');

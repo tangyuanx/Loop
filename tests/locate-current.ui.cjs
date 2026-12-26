@@ -20,16 +20,16 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     const todayNav = page.locator('.navigation [data-value="today"]');
     await todayNav.click();
     const footer = page.locator('.list-foot');
-    assert.deepEqual(await footer.locator('button').allTextContents(), ['定位当前', '多选']);
-    assert.equal(await page.locator('.list-heading .count').textContent(), '90');
+    assert.deepEqual(await footer.locator('button:not(.quick-inbox-button)').allTextContents(), ['定位当前', '多选']);
+    assert.equal(await page.locator('.list-heading .count').count(), 0);
     assert.equal(await footer.locator('.list-foot-count').count(), 0);
-    assert.equal(await page.locator('.today-strip').count(), 1);
+    assert.equal(await page.locator('.list-section-head.is-done-toggle').count(), 1);
     assert.equal(await page.locator('[data-action="toggle-today-done"]').getAttribute('aria-expanded'), 'true');
-    assert.deepEqual(await footer.locator('button').allTextContents(), ['定位当前', '多选']);
+    assert.deepEqual(await footer.locator('button:not(.quick-inbox-button)').allTextContents(), ['定位当前', '多选']);
     const list = page.locator('#task-results');
     const selected = list.locator('[data-task-row="locate-27"] .task-select');
     await selected.click();
-    await page.locator('[data-action="switch-task-pane"][data-pane="notes"]').click();
+    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
     await page.waitForFunction(() => knowledgeCurrentEntry()?.view);
     await page.evaluate(() => {
       window.locateEditor = knowledgeCurrentEntry();
@@ -44,7 +44,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
       const offsets = await footer.evaluate(footer => {
         const rect = footer.getBoundingClientRect();
         const style = getComputedStyle(footer);
-        const locate = footer.querySelector('.scale20-locate').getBoundingClientRect();
+        const locate = footer.querySelector('button').getBoundingClientRect();
         const bulk = footer.querySelector('.bulk-entry').getBoundingClientRect();
         return {
           left: locate.left - rect.left - parseFloat(style.paddingLeft),
@@ -118,14 +118,14 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await assertFooterEdges();
     assert.deepEqual(await bulk.boundingBox(), narrowBulkBounds);
 
-    await page.locator('.list-filter [data-action="toggle-quick-inbox"]').click();
+    await page.locator('.list-foot [data-action="toggle-quick-inbox"]').click();
     assert.equal(await page.locator('.quick-inbox-button').getAttribute('aria-pressed'), 'true');
     assert.equal(await list.locator('.today-quick-inbox [data-task-row="quick-note"]').isVisible(), true);
     assert.equal(await page.evaluate(() => state.activeTaskId), 'pending-26');
     assert.equal(await list.locator('[data-task-row="pending-26"]').count(), 1);
     await page.locator('.quick-inbox-button').click();
     assert.equal(await list.locator('[data-task-row="quick-note"]').count(), 0);
-    assert.equal(await page.locator('.today-strip').count(), 1);
+    assert.equal(await page.locator('.list-section-head.is-done-toggle').count(), 1);
     assert.deepEqual(run.errors, []);
     console.log('PASS: locating scrolls only the task list and preserves footer actions, note draft, and Today navigation.');
   } finally {

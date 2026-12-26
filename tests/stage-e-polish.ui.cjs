@@ -140,8 +140,8 @@ async function main() {
       await page.keyboard.press('Escape');
       await assertFocused(add);
 
-      const search = action(page, 'open-list-search');
-      await search.click();
+      const search = page.locator('.tb-cmdk');
+      await require('./workbench-helpers.cjs').openListSearch(page);
       const searchField = page.locator('.task-list-pane #search');
       await searchField.fill('任务模板');
       await page.keyboard.press('Escape');

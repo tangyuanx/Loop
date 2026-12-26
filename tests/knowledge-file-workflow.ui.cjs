@@ -71,7 +71,7 @@ const source=path.resolve(__dirname,'..'),pause=ms=>new Promise(resolve=>setTime
   const documentsBeforeCreate=await page.evaluate(()=>state.knowledgeDocuments.length);
   await page.locator('[data-action=add-task]').click();await page.locator('#create-title').fill('刚刚创建的新任务');await page.locator('#create-form button[type=submit]').click();
   await page.waitForFunction(()=>state.tasks.some(task=>task.title==='刚刚创建的新任务'));
-  const createdTask=await page.evaluate(()=>state.activeTaskId);assert.equal(await page.evaluate(()=>state.knowledgeDocuments.length),documentsBeforeCreate);await page.locator('[data-pane=notes]').click();
+  const createdTask=await page.evaluate(()=>state.activeTaskId);assert.equal(await page.evaluate(()=>state.knowledgeDocuments.length),documentsBeforeCreate);await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
   const createdNote=await current();await ready(createdNote);assert.notEqual(createdNote,external);assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),'');
   assert.equal(await page.locator('.kn-document-tabs [role=tab]').count(),1);assert.deepEqual(await page.evaluate(()=>state.knowledgeWorkspace.openIds),[createdNote]);await page.screenshot({path:path.join(out,'new-task-single-tab.png')});
   assert.equal(await page.evaluate(()=>state.knowledgeDocuments.length),documentsBeforeCreate+1);

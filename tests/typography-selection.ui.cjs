@@ -77,12 +77,11 @@ async function verifySelection(page, dpr, theme) {
     assert.ok(Number(label.weight) < 650, `${label.selector} stays in the regular Windows font range`);
     assert.ok(label.size >= 12, `${dpr}x: ${JSON.stringify(label)}`);
   }
-  assert.equal(await page.locator('.ws-task-head .task-title').evaluate(element => getComputedStyle(element).fontWeight), '700');
+  assert.equal(await page.locator('.ws-task-head .task-title').evaluate(element => getComputedStyle(element).fontWeight), '600');
 }
 
 async function verifySearchFocus(page) {
-  const openSearch = page.locator('[data-action="open-list-search"]');
-  if (await openSearch.isVisible()) await openSearch.click();
+  await require('./workbench-helpers.cjs').openListSearch(page);
   const input = page.locator('.list-search input');
   const surface = input.locator('..');
   const background = await input.evaluate(element => getComputedStyle(element).backgroundColor);

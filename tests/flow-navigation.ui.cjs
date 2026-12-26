@@ -45,7 +45,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     const tools=p.locator('.flow-toolbar .flow-tools');
     assert.equal(await nav.isVisible(),false);
     assert.equal(await progress.count(),0);
-    assert.deepEqual(await tools.locator(':scope > button').evaluateAll(buttons=>buttons.map(button=>button.dataset.action)),['open-flow-options','open-flow-locator','set-all-nodes-collapsed','add-root-node']);
+    assert.deepEqual(await tools.locator(':scope > button').evaluateAll(buttons=>buttons.map(button=>button.dataset.action)),['open-flow-options','set-all-nodes-collapsed','add-root-node']);
     assert.equal(await p.locator('.flow-line-number').count(),0);
     const checkPinned=async()=>{
       const geometry=await p.evaluate(()=>{
@@ -58,7 +58,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
       assert.ok(geometry.top>=geometry.scrollTop-0.5,JSON.stringify(geometry));
     };
     const original=await p.evaluate(()=>structuredClone(shellActiveTask().nodes));
-    await p.locator('[data-action="open-flow-locator"]').click();
+    await p.keyboard.press('ControlOrMeta+f');
     await p.locator('#flow-locator-query').fill('待确认');
     await p.locator('#flow-locator-query').press('Enter');
     await p.waitForFunction(()=>state.selectedNodeId==='review-child');
@@ -222,7 +222,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
       await resize(width,720);
       await minimizeTaskInfo(p);await go('deep-15');await settle();
       const geometry=await p.evaluate(()=>{
-        const scroll=document.querySelector('.flow-scroll'),bar=document.querySelector('.flow-pathbar'),nav=document.querySelector('[data-flow-breadcrumb]');
+        const scroll=document.querySelector('[data-processing-flow-scroll]'),bar=document.querySelector('.flow-pathbar'),nav=document.querySelector('[data-flow-breadcrumb]');
         const title=document.querySelector('.node-title[data-node-id="deep-15"]');
         return {viewport:scroll.clientWidth,content:scroll.scrollWidth,title:title.clientWidth,bar:bar.getBoundingClientRect().height,barFits:bar.scrollWidth<=bar.clientWidth+1,navFits:nav.scrollWidth<=nav.clientWidth+1,bodyFits:document.documentElement.scrollWidth<=innerWidth,offset:getComputedStyle(title.closest('.flow-item')).getPropertyValue('--node-offset')};
       });

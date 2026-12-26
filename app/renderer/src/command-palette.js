@@ -41,6 +41,7 @@ function shellCommandActions(owner) {
     ["trash", "前往「最近删除」", "查看可恢复的条目", "trash", () => recovery26Open()],
     ["backup", "导出加密备份", "导出 .loopbak 文件", "download", run("open-encrypted-backup")],
   ];
+  if (!shellIsWide()) items.push(["list-search", "搜索当前列表", "在当前任务或今日列表中查找", "search", run("open-list-search")]);
   if (window.personalTaskTrack?.taskShare?.importDefaultExample) {
     items.push(["example", "载入经典示例任务（#127）", "导入完整示例，含 20 节点与 4 篇知识笔记", "note", run("import-default-example")]);
   }

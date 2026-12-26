@@ -33,9 +33,9 @@ for (const width of [1280, 1024]) {
     const run = await launchRepository(fixture(), 'flow-locator');
     const { app, page } = run;
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const open = page.locator('[data-action="open-flow-locator"]');
+    const open = () => page.keyboard.press('ControlOrMeta+f');
     const query = page.locator('#flow-locator-query');
-    const scroll = page.locator('.flow-scroll');
+    const scroll = page.locator('[data-processing-flow-scroll]');
     const settle = () => page.evaluate(() => new Promise(resolve =>
       requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
     const setTop = async top => {
@@ -43,7 +43,7 @@ for (const width of [1280, 1024]) {
       await settle();
     };
     const measure = nodeId => page.evaluate(id => {
-      const scroller = document.querySelector('.flow-scroll');
+      const scroller = document.querySelector('[data-processing-flow-scroll]');
       const title = scroller.querySelector(`.node-title[data-node-id="${id}"]`);
       const target = title?.getBoundingClientRect();
       const bounds = scroller.getBoundingClientRect();
@@ -63,7 +63,7 @@ for (const width of [1280, 1024]) {
       };
     }, nodeId);
     const locate = async (id, value, keyboard = false) => {
-      await open.click();
+      await open();
       await query.fill(value);
       const result = page.locator(`.flow-search .flow-result[data-node-id="${id}"]`);
       assert.equal(await result.count(), 1);
@@ -140,7 +140,7 @@ for (const width of [1280, 1024]) {
 
       await (await openFlowOptions(page)).getByRole('button', { name: '待处理', exact: true }).click();
       await settle();
-      await open.click();
+      await open();
       await query.fill('已完成的筛除项');
       assert.equal(await page.locator('.flow-search .flow-result').count(), 1);
       await query.press('Enter');

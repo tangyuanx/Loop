@@ -19,7 +19,7 @@ async function main(){
  let run=await launchRepository({activeTaskId:'sizing',taskPane:'notes',tasks:[task('sizing',{title:'表格尺寸',notes:source,knowledgeNote:{...disk,documentState:'SAVED',dirty:false}})]},'table-sizing');
  try{
   const {page,app}=run;
-  await page.locator('[data-pane=notes]').click();await wb.minimizeTaskInfo(page);
+  await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);await wb.minimizeTaskInfo(page);
   const widget=()=>page.locator('.kn-table-widget').first();
   await widget().waitFor();
   await page.waitForFunction(()=>document.querySelector('.kn-table-widget img')?.naturalWidth>0);
@@ -107,7 +107,7 @@ async function main(){
   assert.deepEqual(saved.tasks[0].knowledgeNote.tableRowHeights,retained.rows);assert.equal(await fs.readFile(file,'utf8'),expected);
   // Recreate through desktop normalization with the saved session, then inspect.
   const errors=run.errors.slice();await run.close();run=await launchRepository(saved,'table-sizing-reopen');
-  await run.page.locator('[data-pane=notes]').click();await run.page.locator('.kn-table-widget').first().waitFor();
+  await require('./workbench-helpers.cjs').openLegacyTaskNotes(run.page);await run.page.locator('.kn-table-widget').first().waitFor();
   assert.deepEqual(await run.page.evaluate(()=>knowledgeCurrentEntry().options.tableRowHeights),retained.rows);
   assert.equal(await run.page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),expected);
   assert.deepEqual(errors.concat(run.errors),[]);

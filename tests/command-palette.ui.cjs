@@ -52,7 +52,7 @@ const { launchRepository, resizeRepositoryWindow, task } = require("./electron-u
     await input.press(shortcut);
     await palette.waitFor({ state: "detached" });
     assert.equal(await focusIs(entry), true);
-    await page.locator('[data-action="open-list-search"]').click();
+    await require('./workbench-helpers.cjs').openListSearch(page);
     const local = page.locator("#search");
     await local.fill("开始");
     await local.press(shortcut);

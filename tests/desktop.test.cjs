@@ -3594,7 +3594,7 @@ test("settings use the v2 categorized workspace with card groups and desktop con
     fs.readFile(path.join(__dirname, "..", "app", "renderer", "src", "settings.js"), "utf8"),
   ]);
 
-  assert.match(app, /activeSettingsPage = "data"/);
+  assert.match(app, /activeSettingsPage = "tasks"/);
   assert.match(app, /data-settings-page="\$\{value\}"/);
   assert.match(settings, /\["tasks", "通用与任务"[\s\S]*\["appearance", "外观"[\s\S]*\["data", "数据与备份"[\s\S]*\["updates", "软件更新"[\s\S]*\["help", "帮助与反馈"/);
   assert.match(settings, /class="set" data-current-settings=/);

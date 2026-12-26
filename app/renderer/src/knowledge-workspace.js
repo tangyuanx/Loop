@@ -1419,6 +1419,7 @@ function knowledgeUpdateChrome(task, { pane = knowledgePane(task?.id), refreshWo
         localStatus.innerHTML = resourceQuickStatusContents(status);
       }
     } else {
+      localStatus.dataset.state = status.state;
       localStatus.title = localStatus.textContent = status.text;
     }
   }

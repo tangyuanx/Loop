@@ -79,7 +79,7 @@ const groups = [{ id: 'work', title: '工作', order: 1 }, { id: 'growth', title
     console.log('Hidden Electron:', await app.evaluate(({ app }) => ({
       appPath: app.getAppPath(), profile: app.getPath('userData'), version: app.getVersion(), pid: process.pid,
     })));
-    assert.match(await ring('missing').getAttribute('title'), /长按.*Shift\+点击/);
+    assert.match(await ring('missing').getAttribute('title'), /点击检查完成条件/);
     await ring('missing').click();
     await ready.getByRole('button', { name: '直接完成', exact: true }).waitFor();
     assert.doesNotMatch(await ready.innerText(), /长按|Shift|看演示/);
@@ -211,10 +211,12 @@ const groups = [{ id: 'work', title: '工作', order: 1 }, { id: 'growth', title
     await ring('week', 'calendar-week').click();
     await ring('week', 'calendar-week').and(page.locator('[aria-pressed="false"]')).waitFor();
     assert.equal((await diskTask('week')).status, 'active');
+    if (!await page.locator('.agenda').isVisible()) await page.locator('[data-action=toggle-calendar-agenda]').click();
     await ring('agenda', 'agenda').click();
     await ready.waitFor();
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => document.activeElement?.matches('[data-complete-source="agenda"][data-task-id="agenda"]'));
+    if (!await page.locator('.agenda').isVisible()) await page.locator('[data-action=toggle-calendar-agenda]').click();
     await ring('agenda', 'agenda').click();
     await journey('force').click();
     await waitReceipt('已强制完成（未填结论 · 含 2 个未完成节点）', 'agenda');

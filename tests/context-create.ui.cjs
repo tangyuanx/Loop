@@ -12,7 +12,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
       const target = page.locator(selector);
       const box = await target.boundingBox();
       // Left gutter is outside rows, inputs, and the inline add button.
-      const point = { x: box.x + 12, y: box.y + box.height - 8 };
+      const point = { x: box.x + 12, y: Math.min(box.y + box.height, await page.evaluate(() => innerHeight)) - 8 };
       const hit = await page.evaluate(({ x, y }) => ({ height: innerHeight, hit: document.elementFromPoint(x, y)?.outerHTML.slice(0, 500) }), point);
       await page.mouse.click(point.x, point.y, { button: 'right' });
       await page.getByRole('menu', { name, exact: true }).waitFor()
@@ -21,7 +21,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     const addNode = async title => {
       await page.getByRole('menuitem', { name: '新增节点', exact: true }).click();
       await page.locator('[data-shell-node-draft]').fill(title);
-      await page.keyboard.press('Enter');
+      await page.keyboard.press('ControlOrMeta+Enter');
       await page.waitForFunction(() => !state.focusNodeTitleId);
     };
 
@@ -29,21 +29,21 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await page.locator('.node-title[data-node-id="n35"]').scrollIntoViewIfNeeded();
     await settle();
     const before = await page.evaluate(() => {
-      window.__createFlow = document.querySelector('.flow-scroll');
+      window.__createFlow = document.querySelector('[data-processing-flow-scroll]');
       window.__createList = document.querySelector('.tasks-scroll');
       window.__createInspector = document.querySelector('.inspector');
       return { task: state.activeTaskId, node: state.selectedNodeId, draft: state.recordDraft, top: window.__createFlow.scrollTop };
     });
     // Rebinding retained regions must not duplicate menu activation.
     await page.evaluate(() => { bind(); bind(); });
-    for (const [selector, name] of [['.flow-scroll', '处理流操作'], ['.tasks-scroll', '任务列表操作'], ['.nav-groups', '任务列表操作']]) {
+    for (const [selector, name] of [['.flow-scroll', '处理流操作'], ['.tasks-scroll', '任务列表操作'], ['.nav-groups', '分组操作']]) {
       await blankMenu(selector, name);
       assert.deepEqual(await page.evaluate(() => ({ task: state.activeTaskId, node: state.selectedNodeId,
-        draft: state.recordDraft, top: document.querySelector('.flow-scroll').scrollTop })), before);
-      assert.equal(await page.evaluate(() => document.querySelector('.flow-scroll') === window.__createFlow
+        draft: state.recordDraft, top: document.querySelector('[data-processing-flow-scroll]').scrollTop })), before);
+      assert.equal(await page.evaluate(() => document.querySelector('[data-processing-flow-scroll]') === window.__createFlow
         && document.querySelector('.tasks-scroll') === window.__createList
         && document.querySelector('.inspector') === window.__createInspector), true);
-      await page.getByRole('menu', { name, exact: true }).locator('button').focus();
+      await page.getByRole('menu', { name, exact: true }).locator('button').first().focus();
       await page.keyboard.press('Escape');
       assert.equal(await page.locator('#context-menu-root .context-menu').count(), 0);
     }
@@ -60,12 +60,12 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await page.locator('.task-context-menu').waitFor();
     assert.equal(await page.getByRole('menuitem', { name: '新增任务', exact: true }).count(), 0);
 
-    await blankMenu('.nav-groups', '任务列表操作');
+    await blankMenu('.tasks-scroll', '任务列表操作');
     await page.getByRole('menuitem', { name: '新增任务', exact: true }).click();
     await page.locator('#create-title').fill('取消的任务');
     await page.keyboard.press('Escape');
     assert.equal(await page.evaluate(() => state.tasks.length), 1, 'canceling navigation creation does not add a task');
-    await blankMenu('.nav-groups', '任务列表操作');
+    await blankMenu('.tasks-scroll', '任务列表操作');
     await page.getByRole('menuitem', { name: '新增任务', exact: true }).click();
     await page.locator('#create-title').fill('右键创建任务');
     await page.locator('#create-form button[type="submit"]').click();
@@ -78,7 +78,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await blankMenu('.flow-scroll', '处理流操作');
     await addNode('空处理流首个节点');
     await page.evaluate(() => { state.tasks = []; state.activeTaskId = ''; state.selectedNodeId = ''; render(); });
-    await blankMenu('.nav-groups', '任务列表操作');
+    await blankMenu('.tasks-scroll', '任务列表操作');
     await page.keyboard.press('Escape');
     await blankMenu('.tasks-scroll', '任务列表操作');
     await page.getByRole('menuitem', { name: '新增任务', exact: true }).click();

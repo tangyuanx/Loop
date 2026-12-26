@@ -9,7 +9,7 @@ const { _electron: electron } = require('../tools/guarded-electron.cjs');
   const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'loop-native-text-'));
   let instance;
   try {
-    instance = await electron.launch({ executablePath: require('electron'), args: [path.resolve(__dirname, '..')],
+    instance = await electron.launch({ executablePath: require('electron'), cwd: path.resolve(__dirname, '..'), args: [path.resolve(__dirname, '..'), ...(process.env.LOOP_UI_TEST_HIDDEN === '1' ? ['--loop-ui-test-hidden'] : [])],
       env: { ...process.env, LOOP_USER_DATA_DIR: profile, ELECTRON_RUN_AS_NODE: undefined } });
     const page = await instance.firstWindow();
     await page.waitForSelector('.nav-button');

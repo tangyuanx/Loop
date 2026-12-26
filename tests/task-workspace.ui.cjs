@@ -17,14 +17,16 @@ const settle = page => page.evaluate(async()=>{
   const {app,page,profile,errors}=run;
   const title=id=>page.locator(`.node-title[data-node-id="${id}"]`),collapse=id=>page.locator(`.collapse[data-node-id="${id}"]`);
   const brief=page.locator('[data-brief21-key="work:description"]');
+  await page.locator("[data-brief21-toggle]").click();
   await brief.focus();await page.keyboard.insertText('会话第一段');
   await page.evaluate(()=>render());await page.keyboard.insertText('，第二段');await page.evaluate(()=>render());
   assert.equal(await brief.inputValue(),'会话第一段，第二段');
   assert.equal(await page.evaluate(()=>shellActiveTask().history.filter(e=>e[1]==='更新任务背景').length),0,'rerenders keep the editing session open');
   await brief.dispatchEvent('keydown',{key:'Escape',isComposing:true});assert.equal(await brief.evaluate(e=>e===document.activeElement),true);
-  await page.keyboard.press('Escape');
+  await brief.press('Enter');
+  await page.waitForFunction(() => !document.activeElement.matches('.brief21-input'));
   assert.equal(await page.evaluate(()=>shellActiveTask().history.filter(e=>e[1]==='更新任务背景').length),1,'one changed session produces one history entry');
-  await brief.focus();await page.keyboard.press('Escape');assert.equal(await page.evaluate(()=>shellActiveTask().history.filter(e=>e[1]==='更新任务背景').length),1,'unchanged session leaves no history');
+  await brief.focus();await page.keyboard.press('Escape');await page.waitForFunction(() => !document.activeElement.matches('.brief21-input'));assert.equal(await page.evaluate(()=>shellActiveTask().history.filter(e=>e[1]==='更新任务背景').length),1,'unchanged session leaves no history');
   await title('child').focus();await page.keyboard.press('ArrowDown');assert.equal(await page.evaluate(()=>document.activeElement.dataset.nodeId),'grandchild');
   await page.evaluate(()=>{toggleNodeCollapse('work','parent');render();});
   assert.equal(await page.evaluate(()=>document.activeElement.classList.contains('collapse')&&document.activeElement.dataset.nodeId==='parent'),true,'collapsing a focused descendant returns focus to its parent');

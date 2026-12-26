@@ -26,15 +26,16 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
       await ungrouped.click();
       await page.mouse.move(900, 700);
-      assert.equal((await dotStyle(work)).backgroundColor, 'rgba(0, 0, 0, 0)');
+      const inactiveWork = await dotStyle(work);
+      assert.notEqual(inactiveWork.backgroundColor, 'rgba(0, 0, 0, 0)');
       const selectedUngrouped = await dotStyle(ungrouped);
-      assert.equal(selectedUngrouped.backgroundColor, selectedUngrouped.borderTopColor);
-      assert.notEqual(selectedUngrouped.backgroundColor, 'rgba(0, 0, 0, 0)');
+      assert.equal(selectedUngrouped.backgroundColor, 'rgba(0, 0, 0, 0)');
+      assert.notEqual(selectedUngrouped.borderTopColor, 'rgba(0, 0, 0, 0)');
 
       await work.click();
       await page.mouse.move(900, 700);
       const selectedWork = await dotStyle(work);
-      assert.equal(selectedWork.backgroundColor, selectedWork.borderTopColor);
+      assert.notEqual(selectedWork.backgroundColor, inactiveWork.backgroundColor);
       assert.notEqual(selectedWork.backgroundColor, 'rgba(0, 0, 0, 0)');
       assert.equal((await dotStyle(ungrouped)).backgroundColor, 'rgba(0, 0, 0, 0)');
       const countBounds = await count.boundingBox();

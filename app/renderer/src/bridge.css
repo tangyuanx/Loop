@@ -326,10 +326,10 @@ body .inspector.inspector-record-only .record-editor { background:transparent; }
    分组分隔线同一视觉语言；宽度写入既有的 sidebarWidth 偏好，不改数据格式。 */
 .list-resizer {
   position: absolute;
-  top: 0;
-  right: -5px;
-  width: 9px;
-  height: 100%;
+  top: var(--shell-header-height, 48px);
+  right: 0;
+  width: 5px;
+  bottom: 0;
   cursor: col-resize;
   z-index: 3;
   background: transparent;

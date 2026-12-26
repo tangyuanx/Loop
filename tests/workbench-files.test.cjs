@@ -82,3 +82,23 @@ test("reference URLs keep web credentials out of persisted workbench addressing"
   assert.throws(() => resolveResource("https://user:password@example.com/"), /登录凭据/);
   assert.equal(resolveResource("https://example.com/docs").kind, "web");
 });
+
+test("local search only reads approved text, skips missing references and drops forgotten grants", async t => {
+  const directory = await fixture(t);
+  const files = createWorkbenchFiles(directory);
+  const file = path.join(directory, "Example.ts");
+  await fs.writeFile(file, "const privateMarker = 1;");
+  assert.deepEqual(await files.search("privateMarker"), []);
+  const { id } = await files.approve(file);
+  assert.deepEqual(await files.search("privatemarker"), [id]);
+  assert.deepEqual(await files.search("EXAMPLE.ts"), [id]);
+  assert.deepEqual(await files.search(path.basename(directory)), [id]);
+  assert.equal((await files.save(id, "replace")).success, false);
+  await fs.rename(file, file + ".bak");
+  assert.deepEqual(await files.search("privateMarker"), []);
+  await fs.rename(file + ".bak", file);
+  await files.forget(id);
+  assert.deepEqual(await createWorkbenchFiles(directory).catalog(), []);
+  assert.deepEqual(await files.search("privateMarker"), []);
+  assert.equal(await fs.readFile(file, "utf8"), "const privateMarker = 1;");
+});

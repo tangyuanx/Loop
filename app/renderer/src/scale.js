@@ -102,7 +102,7 @@ function scale20Decorate() {
 
   const foot = document.querySelector(".list-foot:not(.bulk-dock)");
   if (foot && !foot.querySelector(".scale20-locate")) {
-    foot.querySelector(".bulk-entry").insertAdjacentHTML("beforebegin", `<button class="text-button scale20-locate" type="button" data-scale20="locate" title="定位当前任务" hidden>${scale20LocateIcon()}定位当前</button>`);
+    foot.querySelector(".bulk-entry").insertAdjacentHTML("beforebegin", `<button class="text-button scale20-locate" type="button" data-scale20="locate" aria-label="定位当前" title="定位当前任务" hidden>${scale20LocateIcon()}<span>定位当前</span></button>`);
   }
 
   // One horizontal scroll container per table keeps the header and the body aligned.

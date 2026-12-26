@@ -11,7 +11,7 @@ const long = Array.from({length:600},(_,i)=>`## 标题 ${i+1}\n\n第 ${i+1} 段�
 const results = {checks:[],inputs:[],performance:null,errors:[]};
 let h;
 async function settle(p) { await p.evaluate(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));}); }
-async function choose(p,id) { await p.locator(`[data-task-row="${id}"] .task-select`).click();await p.locator('[data-pane="notes"]').click();await p.waitForFunction(id=>state.activeTaskId===id&&knowledgeCurrentEntry()?.view&&document.querySelector('.knowledge-pane')?.dataset.taskId===knowledgeActiveDocument()?.id,id); }
+async function choose(p,id) { await p.locator(`[data-task-row="${id}"] .task-select`).click();await require('./workbench-helpers.cjs').openLegacyTaskNotes(p);await p.waitForFunction(id=>state.activeTaskId===id&&knowledgeCurrentEntry()?.view&&document.querySelector('.knowledge-pane')?.dataset.taskId===knowledgeActiveDocument()?.id,id); }
 function neutral(css,label) {
   for(const key of ['borderTopColor','borderBottomColor','outlineColor','boxShadow']) {
     if(key==='outlineColor'&&css.outlineStyle==='none')continue;
@@ -62,7 +62,7 @@ function neutral(css,label) {
   await p.keyboard.press('ControlOrMeta+/');
   await p.waitForFunction(()=>knowledgeCurrentEntry()?.mode==='edit');
   await p.locator('[data-wb-action="focus"]').click();assert.equal(await p.locator('.navigation').isVisible(),false);await p.keyboard.press('Escape');assert.equal(await p.locator('.navigation').isVisible(),true);
-  await p.locator('[data-pane="flow"]').click();await p.locator('[data-pane="notes"]').click();
+  await p.locator('[data-pane="flow"]').click();await require('./workbench-helpers.cjs').openLegacyTaskNotes(p);
   await choose(p,'other');await choose(p,'note');
   assert.equal(await p.evaluate(()=>knowledgeCurrentEntry()===globalThis.__stage4Editor&&knowledgeCurrentEntry().view===globalThis.__stage4View),true);
   assert.equal(await p.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),original);

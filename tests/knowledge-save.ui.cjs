@@ -39,7 +39,8 @@ async function main() {
       await page.waitForFunction(() => knowledgeReceiptState(knowledgeActiveDocument()).state === 'saved');
       assert.equal(await fs.readFile(file, 'utf8'), await text());
     };
-    await page.locator('[data-pane="notes"]').click();
+    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
+    await wb.mode(page, 'source');
     await page.waitForFunction(() => knowledgeCurrentEntry()?.view);
     await wb.minimizeTaskInfo(page);
     await page.evaluate(() => { window.saveView = knowledgeCurrentEntry().view; });

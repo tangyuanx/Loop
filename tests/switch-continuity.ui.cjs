@@ -50,10 +50,11 @@ const wb = require('./workbench-helpers.cjs');
         return instance;
       };
     });
-    const panes = ['flow', 'notes', 'history'];
+    await page.evaluate(() => document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+    const panes = ['flow', 'history'];
     const button = name => page.locator(`.pane-tab[data-pane="${name}"]`);
     const before = Object.fromEntries(await Promise.all(panes.map(async name => [name, await button(name).boundingBox()])));
-    for (const name of ['notes', 'history', 'flow', 'history', 'notes', 'flow', 'notes']) {
+    for (const name of ['history', 'flow', 'history', 'flow', 'history', 'flow']) {
       const rect = before[name];
       await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
       assert.equal(await button(name).getAttribute('aria-pressed'), 'true', 'the old hit target still activates its pane');
@@ -63,6 +64,7 @@ const wb = require('./workbench-helpers.cjs');
     const followed = await app.evaluate(() => global.__pointerRegression);
     if (await page.evaluate(() => LoopContinuity28.preferences().available)) assert.ok(followed.arms > 0);
     assert.equal(followed.starts, 0, 'stationary buttons never request a system cursor move');
+    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
     await page.waitForFunction(() => knowledgeCurrentEntry('a')?.view);
     await page.evaluate(() => { render(); window.__editorA = knowledgeCurrentEntry('a').view; });
     for (let i = 0; i < 4; i++) {

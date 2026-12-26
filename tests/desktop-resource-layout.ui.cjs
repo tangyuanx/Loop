@@ -199,6 +199,7 @@ async function run() {
     };
     await strip.waitFor();
     assert.equal(await strip.getByRole("tab").count(), 0);
+    await control("index", page.locator(".topbar")).click();
     await control("new-tab", page.locator(".topbar")).click();
     const newTab = strip.getByRole("tab", { name: "未命名", exact: true });
     await newTab.dblclick();
@@ -232,6 +233,7 @@ async function run() {
     assert.ok(createdKey.startsWith("note:"));
     assert.equal(await page.locator(".task-list-pane").isVisible(), true);
     await closeQuick();
+    await activateBrief();
     await row.getByRole("button", { name: "解除关联 未命名", exact: true }).focus();
     await page.keyboard.press("Enter");
     await row.waitFor({ state: "detached" });
@@ -241,6 +243,7 @@ async function run() {
     pass("empty slot, blank creation, body focus, persisted quick edit and non-destructive unlink");
 
     await selectTask(mainTask.id);
+    await activateBrief();
     await activateBrief();
     await add.click();
     await popup.locator("#resource-add-filter").fill("跨平台");
@@ -387,6 +390,7 @@ async function run() {
     assert.equal(await page.evaluate(() => state.activeTaskId), emptyTask.id);
     assert.equal(await quick.count(), 0);
     await selectTask(mainTask.id);
+    await activateBrief();
     pass("ordinary knowledge entry after switching tasks uses its own consecutive history and does not reuse the earlier preview origin");
 
     await more.click();
@@ -437,12 +441,14 @@ async function run() {
           await page.locator('.topbar [data-resource-action="index"]').click();
         }
         for (const title of [noteTitle, localTitle, webTitle, noteTitle]) {
+          if (!await work.locator(".resource-index").count()) await control("index", page.locator(".topbar")).click();
           await control("open", work).filter({ hasText: title }).first().click();
         }
         await canvas.locator(".kn-tiptap-content").waitFor();
         await delayFrame(page);
+        if (!await work.locator(".resource-index").count()) await control("index", page.locator(".topbar")).click();
         const bounds = await geometry(page);
-        assert.equal(bounds.index.width, 248);
+        assert.equal(bounds.index.width, 276);
         assert.equal(bounds.index.y, bounds.top.y + bounds.top.height);
         assert.equal(bounds.index.y + bounds.index.height, height);
         assert.ok(bounds.tabs.x + bounds.tabs.width <= bounds.tabbar.x + bounds.tabbar.width + 2);
@@ -451,8 +457,8 @@ async function run() {
         assert.equal(await work.locator(".resource-index-list").evaluate(el => getComputedStyle(el).scrollbarWidth), "none");
         const floatTools = canvas.locator(".resource-float-tools");
         await control("note-menu", floatTools).click();
-        await page.getByRole("menuitem", { name: "最近打开…", exact: true }).waitFor();
-        await page.getByRole("menuitem", { name: "查找当前笔记", exact: true }).click();
+        await page.getByRole("menuitem", { name: "打开 / 最近打开…", exact: true }).waitFor();
+        await page.getByRole("menuitem", { name: "页面内查找 (⌘F)", exact: true }).click();
         const find = canvas.locator(".kn-find");
         await find.filter({ visible: true }).waitFor();
         await find.getByRole("button", { name: "关闭查找" }).click();
@@ -470,7 +476,7 @@ async function run() {
           };
         });
         const overflows = await strip.evaluate(element => element.scrollWidth > element.clientWidth + 1);
-        await scrollTabsTo(false, overflows);
+        await scrollTabsTo(false, width <= 1100 && overflows);
         const tabLayout = await tabOverflow();
         report.narrowLayout[stem + "tabs"] = tabLayout;
         await control("new-tab", page.locator(".topbar")).click({ trial: true });
@@ -549,6 +555,7 @@ async function run() {
         assert.ok(Math.abs((materials.flowTabs.y - materials.brief.y - materials.brief.height) -
           (report.metrics[stem + "empty"].flowTabs.y - report.metrics[stem + "empty"].brief.y - report.metrics[stem + "empty"].brief.height) - 33) < 2);
         await selectTask(mainTask.id);
+    await activateBrief();
         await update("downloading");
         await shot(stem + "date-alert");
         assert.equal(report.metrics[stem + "date-alert"].date, null);

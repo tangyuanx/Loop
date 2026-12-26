@@ -220,6 +220,7 @@ test("#108 点击提醒定位、精确关联列表、草稿保护与失效目标
     console.log("PASS 处理流节点编辑可取消保留，也可保存后继续定位");
 
     const brief = page.locator('.brief21-input[data-k="bg"]');
+    if (!await brief.isVisible()) await page.locator("[data-brief21-toggle]").click();
     await brief.fill("保存或跳转前的简报修改");
     await sendOpen(delivery("brief-edit", ["target"]));
     await page.locator(".desk19-guard[open]").waitFor();
@@ -249,7 +250,7 @@ test("#108 点击提醒定位、精确关联列表、草稿保护与失效目标
     assert.equal(await page.evaluate(() => state.tasks.filter(task => task.title === "保存后从提醒跳转的任务").length), 1);
     console.log("PASS 创建草稿校验失败时留在原编辑，补全后保存一次并重试成功");
 
-    await click(page, '.pane-tab[data-pane="notes"]');
+    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
     await page.waitForFunction(() => knowledgeCurrentEntry()?.getMarkdown().includes("验收笔记"));
     await page.evaluate(() => knowledgeCurrentEntry().insertText("保留未写入文件的内容"));
     await sendOpen(delivery("knowledge-edit", ["target"]));

@@ -27,7 +27,6 @@ body .navigation {
   border-right: 0;
   box-shadow: none;
   padding-inline: 10px;
-  padding-top: 6px;
 }
 
 /* Clean crisp three-column dividers (Redesign v2) */
@@ -55,6 +54,7 @@ body[data-window25]:not(.wb-focus) .app:is(.app-wide, .list-collapsed):not(.task
   grid-template-columns: var(--shell-nav-track) minmax(0, 1fr);
 }
 body[data-window25] .app > .navigation {
+  padding-top: 6px;
   overflow: hidden;
   padding-inline: min(10px, calc(var(--shell-nav-track) / 2));
 }
@@ -297,7 +297,7 @@ body .breadcrumb .manage24-inline-error {
 }
 body .breadcrumb .manage24-inline-error:empty { display: none; }
 
-body .shell-actions { gap: 4px; flex-shrink: 0; padding: 0 16px 0 12px; }
+body .shell-actions { gap: 5px; flex-shrink: 0; padding: 0 11px 0 4px; }
 body .shell-actions .tb-cmdk {
   height: 26px;
   display: inline-flex;
@@ -332,7 +332,7 @@ body .shell-actions .topbar-util-btn {
   background: transparent;
 }
 body .shell-actions .topbar-util-btn:hover { background: var(--surface-navigation-hover); color: var(--workspace-text); }
-body .shell-actions .topbar-util-btn svg { width: 14px; height: 14px; }
+body .shell-actions .topbar-util-btn svg { width: 16px; height: 16px; }
 
 
 /* Column visibility transitions */
@@ -553,7 +553,7 @@ body .navigation .group-nav-row .nav-button.active .grp-dot.none {
   pointer-events: none;
 }
 .grp-slot :is(.grp-grip, .grp-dot) { transition: opacity .12s; }
-body .nav-groups [data-group-row]:is(:hover, .is-dragging) .grp-slot .grp-dot { opacity: 0; }
+body .navigation .nav-groups [data-group-row]:is(:hover, .is-dragging) .nav-button .grp-slot .grp-dot { opacity: 0; }
 [data-group-row]:is(:hover, .is-dragging) .grp-grip { opacity: 1; }
 [data-group-row] .grp-slot { cursor: grab; }
 body.grp-dragging, body.grp-dragging .nav-groups * { cursor: grabbing; user-select: none; }
@@ -617,6 +617,7 @@ body .navigation .notion-nav .nav-button { flex: 1; min-width: 0; margin: 0; }
 @container (max-width: 136px) { .notion-nav .notion-brand { display: none; } }
 .notion-nav .icon-button { flex: 0 0 26px; }
 body .navigation .nav-bottom {
+  margin-bottom: 2px;
   border-top: 0;
   height: var(--footer-height, 36px);
   min-height: var(--footer-height, 36px);
@@ -658,7 +659,7 @@ body .navigation .nav-bottom-actions .nav-button { width: auto; flex: none; min-
 .nav-bottom-actions:has([data-update-available], [data-update-attention], .sb-btn:is(.error, .conflict, .protected)) .nav-footer-date,
 .navigation:has([data-notion-attention]) .nav-footer-date { display: none; }
 @container nav-footer (max-width: 13.75em) { .nav-footer-date { display: none; } }
-@container nav-footer (max-width: 17em) { .nav-footer-date.is-preview { display: none; } }
+@container nav-footer (max-width: 17em) { .nav-footer-date.is-preview span { display: none; } }
 body .nav-bottom .sb-btn {
   anchor-name: --save-status-trigger;
   display: inline-grid;
@@ -764,7 +765,7 @@ body .list-heading h2 {
   display: flex;
   align-items: baseline;
   min-width: 0;
-  font-size: calc(13.5px * var(--ui-scale));
+  font-size: calc(13px * var(--font-scale, 1));
   font-weight: 600;
   letter-spacing: -0.012em;
   color: var(--workspace-text);
@@ -1109,7 +1110,7 @@ body .task-list-pane .task-item.selected:hover,
 body .task-list-pane.today-clean .task-item.selected,
 body .task-list-pane.today-clean .task-item.selected:hover {
   background: var(--surface-task-selected);
-  box-shadow: var(--shadow-xs);
+  box-shadow: 0 1px 2px rgba(0,0,0,.035);
 }
 :root[data-theme="dark"] body .task-list-pane .task-item.selected,
 :root[data-theme="dark"] body .task-list-pane.today-clean .task-item.selected {
@@ -1142,7 +1143,7 @@ body .task-item-title {
   margin-block: 0;
   color: var(--workspace-text);
 }
-body .task-item.selected .task-item-title { font-weight: 560; color: var(--workspace-text); }
+body .task-item.selected .task-item-title { font-weight: 600; color: var(--workspace-text); }
 body .task-pri-bars {
   display: inline-flex;
   gap: 1.5px;
@@ -1219,7 +1220,7 @@ body .task-meta-tag {
   font-size: 10.5px;
   line-height: 15px;
 }
-body .task-meta-tag.is-blocked { color: var(--status-danger); background: var(--status-danger-soft); }
+body .task-meta-tag.is-blocked { padding-inline: 7px; color: var(--status-danger); background: var(--status-danger-soft); }
 body .task-meta-tag.is-later { color: var(--workspace-muted); background: var(--hover); }
 body .task-meta-review { color: var(--status-review-ink); font-size: 11px; font-weight: 500; white-space: nowrap; flex: none; }
 body .task-meta-concl { font-family: var(--font-serif); color: var(--workspace-muted); overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
@@ -1317,7 +1318,7 @@ body .task-list-pane .today-quick-inbox {
 }
 body .task-list-pane .inbox .qrow {
   display: flex; align-items: flex-start; gap: 8px; min-height: 30px;
-  padding: 6px 6px 6px 10px; border-radius: 0;
+  padding: 5px 6px 5px 10px; border-radius: 0;
 }
 body .inbox .qrow + .qrow { border-top: 1px solid var(--workspace-line); }
 body .task-list-pane .inbox .qrow:hover { background: var(--workspace-hover); box-shadow: none; }
@@ -1341,6 +1342,7 @@ body .inbox .qrow .acts svg { width: 12px; height: 12px; }
 
 /* 5. Unified 36px List Footer */
 body .list-foot {
+  container-type: inline-size;
   height: var(--footer-height, 36px);
   min-height: var(--footer-height, 36px);
   flex-shrink: 0;
@@ -1365,6 +1367,10 @@ body[data-scale20-enabled] .list-foot .scale20-locate[hidden] {
   display: inline-flex;
   visibility: hidden;
 }
+@container (max-width: 250px) {
+  .quick-inbox-button ~ .scale20-locate > span { display: none; }
+  body[data-scale20-enabled] .list-foot:has(.quick-inbox-button) .scale20-locate { padding-inline: 2px; }
+}
 body .task-list-pane .empty { overflow-wrap: anywhere; }
 body .task-list-context-menu { width: max-content; min-width: 128px; }
 
@@ -1373,7 +1379,7 @@ body .task-list-context-menu { width: max-content; min-width: 128px; }
 @media (max-width: 1100px) {
   body .shell-route-name, body .shell-route-name + svg { display: none; }
   body .shell-pane-controls { margin-inline: 8px; }
-  body .shell-actions { gap: 4px; padding-inline: 8px 16px; }
+  body .shell-actions { gap: 5px; padding-inline: 3px 11px; }
   body .shell-group-context { max-width: 150px; }
   body .shell-actions .task-share-action > span { display: none; }
 }

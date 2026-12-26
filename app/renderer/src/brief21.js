@@ -38,8 +38,9 @@ function brief21Resize(el) {
   const top = el.scrollTop;
   el.style.height = "0px";
   const needed = Math.ceil(el.scrollHeight);
-  el.style.height = `${Math.max(22, Math.min(160, needed))}px`;
-  el.style.overflowY = needed > 160 ? "auto" : "hidden";
+  const limit = el.closest(".brief21-docked") ? Math.ceil(parseFloat(getComputedStyle(el).lineHeight) * 2 + 4) : 160;
+  el.style.height = `${Math.max(22, Math.min(limit, needed))}px`;
+  el.style.overflowY = needed > limit ? "auto" : "hidden";
   el.scrollTop = top;
 }
 
@@ -66,7 +67,7 @@ function brief21HasContent(task, filled = shellBriefFields(task).some(({ value }
 }
 
 function brief21FoldedPreview(task) {
-  const field = ["conclusion", "description", "hypothesis"].find(key => String(task[key] || "").trim());
+  const field = ["conclusion", "hypothesis", "description"].find(key => String(task[key] || "").trim());
   if (!field) {
     return task.status === "done"
       ? '<button class="brief-missing-conclusion" type="button" data-brief-preview-field="conclusion">未填结论 · 补写</button>'
@@ -76,7 +77,7 @@ function brief21FoldedPreview(task) {
   return `<button class="brief-preview" type="button" data-brief-preview-field="${field}" title="展开任务简报">${field === "conclusion" ? "<b>结论</b>" : ""}${esc(line)}</button>`;
 }
 
-renderShellBrief = function brief21Brief(task, { dock = false, emptyMaterials = false } = {}) {
+renderShellBrief = function brief21Brief(task, { dock = false, materialCount = 0 } = {}) {
   const fields = shellBriefFields(task);
   const rows = fields.map(({ field, label, placeholder, value }) => `
     <div class="brief-row" data-brief-field="${field}" data-brief-filled="${value.trim() ? "1" : "0"}">
@@ -89,15 +90,13 @@ ${esc(value)}</textarea></div>
     </div>`).join("");
   if (!dock) return `<section class="brief" aria-label="任务简报">${rows}</section>`;
   const open = brief21Open(task.id);
-  const filled = fields.filter(({ value }) => value.trim()).length;
-  const hasContent = brief21HasContent(task, filled);
   const rowsId = `brief21-task-${escAttr(task.id)}`;
   return `<section class="brief brief21-docked ${open ? "" : "is-folded"}" aria-label="任务简报">
     <div class="brief-h">
       <button id="brief21-flow-toggle" class="brief21-toggle" type="button" data-brief21-toggle aria-expanded="${Boolean(open)}" aria-controls="${rowsId}">${shellIcon("down")}<span>任务简报</span></button>
-      ${open || hasContent ? `<span class="brief21-meter" title="背景、进展、结论的填写情况">${filled}/3</span>` : ""}
       ${open ? "" : brief21FoldedPreview(task)}
-      ${renderTaskPropertyDock(task, emptyMaterials)}
+      ${materialCount ? `<button type="button" class="brief-materials" data-resource-action="quick-switch" aria-haspopup="menu">${shellIcon("folder")}资料 ${materialCount}</button>` : ""}
+      ${renderTaskPropertyDock(task, !materialCount)}
     </div>
     <div class="brief-rows" id="${rowsId}" ${open ? "" : "hidden"}>${rows}</div>
   </section>`;
@@ -120,8 +119,6 @@ function brief21Retain(el) {
   el.closest?.(".brief-row")?.setAttribute?.("data-brief-filled", el.value.trim() ? "1" : "0");
   delete state.shellDrafts[key]; // the explicit-save draft path no longer owns this field
   brief21Resize(el);
-  const meter = el.closest(".brief21-docked")?.querySelector(".brief21-meter");
-  if (meter) meter.textContent = `${shellBriefFields(task).filter(({ value }) => value.trim()).length}/3`;
 }
 
 /** Close the session: one history entry when the value actually changed. */
@@ -176,7 +173,7 @@ function brief21SetupFlowBrief() {
     const markup = open ? "" : brief21FoldedPreview(task);
     if (live.briefPreviewMarkup !== markup) {
       preview?.remove();
-      if (markup) live.querySelector(".pdock").insertAdjacentHTML("beforebegin", markup);
+      if (markup) live.querySelector(".brief-materials, .pdock").insertAdjacentHTML("beforebegin", markup);
       live.briefPreviewMarkup = markup;
     }
     live.closest(".task-work-main")?.querySelector(".tabs-bar")?.classList.toggle("compact-top", !open);

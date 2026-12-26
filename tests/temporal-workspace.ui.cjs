@@ -194,7 +194,8 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     assert.ok(!(await page.evaluate(() => filteredTasks().map(t => t.id))).includes('tomorrow'));
     await page.locator('[data-action="return-global-page"]').click();
     check('deadline calendar, recurrence label, keyboard, month-end clamp and exact return');
-    await page.locator('.navigation [data-action="toggle-review"]').click();
+    await page.locator('.navigation [data-value="today"]').click();
+    await page.locator('.heading-list-actions [data-action="toggle-review"]').click();
     for (const preset of ['week', 'month', 'year', 'all', 'custom']) {
       await page.locator(`[data-action="set-review-preset"][data-preset="${preset}"]`).first().click();
       assert.equal(await page.evaluate(() => state.reviewPreset), preset);
@@ -254,7 +255,8 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
         }
       }
       await page.keyboard.press('Escape');
-      await page.locator('.navigation [data-action="toggle-review"]').click();
+      await page.locator('.navigation [data-value="today"]').click();
+      await page.locator('.heading-list-actions [data-action="toggle-review"]').click();
     }
     check('28 theme/window layouts, input and parent default/hover/focus');
     await page.locator('.navigation [data-action="toggle-settings"]').click();

@@ -59,10 +59,10 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
       };
     }, path.join(profile, 'task-data.json.tmp-'));
 
-    const locate = page.locator('[data-action="open-flow-locator"]');
+    const locate = page.locator('[data-action="open-flow-options"]');
     const hiddenNode = page.locator('.node-title[data-node-id="node"]');
     assert.equal(await hiddenNode.isVisible(), false);
-    await locate.click();
+    await page.keyboard.press('ControlOrMeta+f');
     const query = page.locator('#flow-locator-query');
     await query.fill('已有');
     await query.press('Enter');

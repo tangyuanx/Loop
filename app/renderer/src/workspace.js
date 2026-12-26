@@ -483,14 +483,13 @@ function renderShellFlow(task, { unifiedScroll = false } = {}) {
   const toolbar = `<div class="flow-toolbar">
       <div class="flow-tools">
         <button class="icon-button flow-options-trigger" type="button" data-action="open-flow-options" aria-haspopup="dialog" aria-expanded="false" aria-label="处理流视图 · ${modeName}" ${scopeLocked ? "disabled" : ""}><span>${modeName}</span>${shellIcon("down")}</button>
-        <button class="icon-button" type="button" data-action="open-flow-locator" aria-label="定位处理流节点" title="定位节点">${shellIcon("search")}</button>
         <div class="flow-search" role="search" ${searchOpen ? "" : "hidden"}>
           <label for="flow-locator-query">${shellIcon("search")}<input id="flow-locator-query" type="search" aria-label="搜索当前任务的节点与记录" placeholder="搜索节点和结论" autocomplete="off" value="${escAttr(searchOpen ? shellLocatorQuery : "")}"></label>
           <button class="icon-button" type="button" data-action="close-flow-locator" aria-label="关闭搜索">${shellIcon("close")}</button>
           <div class="flow-locator-results" aria-live="polite"></div>
         </div>
         ${branches.length ? `<button class="icon-button" type="button" data-action="set-all-nodes-collapsed" data-value="${!expand}" aria-label="${foldLabel}" title="${foldLabel}" ${canFold ? "" : "disabled"}>${shellIcon(expand ? "expandBranches" : "collapseBranches")}</button>` : ""}
-        <button class="icon-button flow-toolbar-add" type="button" data-action="add-root-node" data-task-id="${escAttr(task.id)}" aria-label="新增节点" title="新增节点">${shellIcon("plus")}</button>
+        <button class="icon-button flow-toolbar-add" type="button" data-action="add-root-node" data-task-id="${escAttr(task.id)}" aria-label="新增节点" title="新增节点">${shellIcon("plus")}<span>节点</span></button>
       </div>
     </div>`;
   const content = `<section class="flow-pane${empty ? " flow-empty" : ""}" aria-label="层级处理流">
@@ -1586,7 +1585,7 @@ function renderShellWorkspaceHead(task, materials) {
       ${renderShellTaskTitle(task)}
       ${renderShellTaskActions(task)}
     </div>
-    ${renderShellBrief(task, { dock: true, emptyMaterials: !materials.length })}
+    ${renderShellBrief(task, { dock: true, materialCount: materials.length })}
     ${renderTaskMaterials(task, materials)}
   </header>`;
 }

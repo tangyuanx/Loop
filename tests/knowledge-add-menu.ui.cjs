@@ -5,7 +5,7 @@ async function main(){
  const folder=await fs.mkdtemp(path.join(os.tmpdir(),'loop-add-menu-')),file=path.join(folder,'打开笔记.md'),text='# 打开文件\r\n\r\nfoo_bar file.name\r\n';await fs.writeFile(file,text);
  const run=await launchRepository({activeTaskId:'owner',taskPane:'notes',tasks:[task('owner',{notes:'# 原笔记\n\n原文'})]},'add-note-menu');
  try{
-  const {app,page}=run;await page.locator('[data-pane=notes]').click();await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);
+  const {app,page}=run;await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);
   const plus=()=>page.locator('button.kn-document-new');
   assert.match(await page.locator('[data-wb-action="more"] use').getAttribute('href'),/#more-horizontal$/);
   const menu=page.getByRole('menu',{name:'更多笔记操作'});

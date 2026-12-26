@@ -189,7 +189,13 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
       catch(error){return {success:false,message:error.message};}
     }));
   });
-  localHandler('list-local',async()=>({success:true,items:await local.list()}));
+  localHandler('list-local',async()=>({success:true,items:await local.catalog()}));
+  localHandler('search-local',async(_win,{query})=>({success:true,ids:await local.search(query)}));
+  localHandler('forget-local',async(_win,{id})=>{
+    await local.forget(id);
+    fileWatcher.unwatch(id);
+    return {success:true};
+  });
   localHandler('read-local',async(win,{id})=>openLocal(await local.open(id),win));
   localHandler('open-local-link', async (win, { id, href }) => {
     const entry = await local.entryFor(id);
@@ -365,7 +371,7 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
       const key=input.key.toLowerCase();
       if(['[',']'].includes(key)){
         event.preventDefault();win.webContents.send('knowledge-resource:navigate-back',key===']'?1:-1);
-      }else if(['k','o'].includes(key)){
+      }else if(['k','o','n'].includes(key)){
         event.preventDefault();win.webContents.send('knowledge-resource:shortcut',key);
       }else if(item.local&&item.kind==='pdf'&&['s','p'].includes(key))event.preventDefault();
     });
