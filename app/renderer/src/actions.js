@@ -1781,6 +1781,7 @@ function shellBindFlowNavigation() {
   const controller = new AbortController();
   const task = () => shellActiveTask()?.id === taskId ? shellActiveTask() : null;
   let previous;
+  let flashFrame;
   let flashTimer;
 
   const refresh = () => {
@@ -1825,8 +1826,11 @@ function shellBindFlowNavigation() {
     title.focus({ preventScroll: true });
     pane.querySelector(".jump-flash")?.classList.remove("jump-flash");
     target.classList.add("jump-flash");
+    cancelAnimationFrame(flashFrame);
     clearTimeout(flashTimer);
-    flashTimer = setTimeout(() => target.classList.remove("jump-flash"), 1200);
+    flashFrame = requestAnimationFrame(() => {
+      flashTimer = setTimeout(() => target.classList.remove("jump-flash"), 1200);
+    });
   };
 
   const navigate = id => {
@@ -1903,6 +1907,7 @@ function shellBindFlowNavigation() {
   shellFlowNavigationRuntime = { pane, navigate, reveal, refresh, destroy() {
     observer?.disconnect();
     controller.abort();
+    cancelAnimationFrame(flashFrame);
     clearTimeout(flashTimer);
   } };
   refresh();
