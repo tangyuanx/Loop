@@ -833,7 +833,7 @@ function shellSettingsRestoreView(focus) {
   settings.querySelector(".set-body").scrollTop = setScroll.get(page) || 0;
   if (!focus || shellOverlayIsOpen()) return;
   const control = settings.querySelector(focus.page === page ? focus.control : `.set-nav [data-page="${CSS.escape(page)}"]`);
-  control?.focus({ preventScroll: true });
+  if (control && control !== document.activeElement) control.focus({ preventScroll: true });
   if (focus.selection && focus.page === page) control?.setSelectionRange?.(...focus.selection);
 }
 
@@ -870,12 +870,29 @@ function shellSettingsChoiceMenu(trigger, key) {
   }, true);
 }
 
-/** Work settings can refresh in place without disturbing the main route. */
-function shellSettingsSyncControls() {
+function shellSettingsSwitchPage(page) {
+  const settings = document.querySelector(".set[data-current-settings]");
+  if (shellRoute() !== "settings" || !settings || page === settings.dataset.currentSettings ||
+      !Object.hasOwn(SHELL_SETTINGS_BODIES, page)) return;
+
+  const focus = shellSettingsCaptureView();
+  activeSettingsPage = page;
+  settings.dataset.currentSettings = page;
+  for (const button of settings.querySelectorAll(".set-nav button[data-page]")) {
+    const current = button.dataset.page === page;
+    button.classList.toggle("on", current);
+    button.setAttribute("aria-current", current ? "page" : "false");
+  }
+  shellSettingsSyncControls(focus);
+}
+
+/** Refresh the live settings document without replacing its navigation or scroll container. */
+function shellSettingsSyncControls(focus = shellSettingsCaptureView()) {
   const body = document.querySelector("[data-settings-document]");
   if (!body || !Object.hasOwn(SHELL_SETTINGS_BODIES, activeSettingsPage)) return;
-  const focus = shellSettingsCaptureView();
   body.innerHTML = SHELL_SETTINGS_BODIES[activeSettingsPage]();
+  bindSettingButtons(body);
+  bindUpdateSettingsControls(body);
+  if (activeSettingsPage === "data" || activeSettingsPage === "tasks") bindDataBackupControls(body);
   shellSettingsRestoreView(focus);
-  if (activeSettingsPage === "data") bindDataBackupControls();
 }

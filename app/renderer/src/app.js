@@ -5894,8 +5894,8 @@ function refreshUpdateSettings() {
   bindUpdateSettingsControls();
 }
 
-function bindUpdateSettingsControls() {
-  const toggle = document.querySelector("[data-update-automatic]");
+function bindUpdateSettingsControls(scope = document) {
+  const toggle = scope.querySelector("[data-update-automatic]");
   if (toggle && toggle.dataset.updateBound !== "1") {
     toggle.dataset.updateBound = "1";
     toggle.addEventListener("click", async (event) => {
@@ -6069,15 +6069,15 @@ function refreshDataBackupOverview(force = false) {
   return dataBackupOverviewPending;
 }
 
-function bindDataBackupControls() {
+function bindDataBackupControls(scope = document) {
   syncDataBackupControls();
-  if (document.querySelector('[data-action="toggle-login-startup"]') && loginStartupStatus === null) void refreshLoginStartup();
+  if (scope.querySelector('[data-action="toggle-login-startup"]') && loginStartupStatus === null) void refreshLoginStartup();
   syncRecentlyDeletedRetentionControls();
   refreshDataBackupOverview();
-  document.querySelectorAll("[data-upgrade-action]").forEach(button => {
+  scope.querySelectorAll("[data-upgrade-action]").forEach(button => {
     button.onclick = () => desktopDataBackup?.upgradeAction?.(button.dataset.upgradeAction);
   });
-  document.querySelectorAll("[data-backup-action]").forEach((button) => {
+  scope.querySelectorAll("[data-backup-action]").forEach((button) => {
     if (button.dataset.backupBound === "1") return;
     button.dataset.backupBound = "1";
     button.addEventListener("click", async (event) => {
@@ -7163,6 +7163,36 @@ function bind() {
   return bindTaskRepositoryRows(document);
 }
 
+function bindSettingButtons(scope = document) {
+  scope.querySelectorAll("[data-setting-button]").forEach((element) => {
+    // Reused regions keep their nodes across renders, so this loop runs again
+    // over buttons that already carry the handler. Without the guard each
+    // navigation stacks another click listener, and one click then applies the
+    // setting - and renders - several times.
+    if (element.dataset.settingBound === "1") return;
+    element.dataset.settingBound = "1";
+    element.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (event.currentTarget.closest(".app-navigation-rail, .navigation")) {
+        state.searchOpen = false;
+        state.focusSearch = false;
+        state.searchCursor = 0;
+        state.query = "";
+        state.activeGroupId = ALL_TASKS_GROUP_ID;
+        state.priorityFilter = "all";
+        state.captureSourceFilter = "all";
+        state.taskListTag = "";
+        state.taskListState = "";
+        state.taskDeadlineFilter = "all";
+        state.taskDateFilter = "";
+      }
+      applySetting(event.currentTarget.dataset.settingButton, event.currentTarget.dataset.value);
+      save();
+      render();
+    });
+  });
+}
+
 function bindTaskRepositoryRows(scope = document) {
   const repositoryFilterMenu = scope.querySelector?.(".repository-filter-menu");
   repositoryFilterMenu?.addEventListener("toggle", () => {
@@ -7626,33 +7656,7 @@ function bindTaskRepositoryRows(scope = document) {
     });
   });
 
-  document.querySelectorAll("[data-setting-button]").forEach((element) => {
-    // Reused regions keep their nodes across renders, so this loop runs again
-    // over buttons that already carry the handler. Without the guard each
-    // navigation stacks another click listener, and one click then applies the
-    // setting - and renders - several times.
-    if (element.dataset.settingBound === "1") return;
-    element.dataset.settingBound = "1";
-    element.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (event.currentTarget.closest(".app-navigation-rail, .navigation")) {
-        state.searchOpen = false;
-        state.focusSearch = false;
-        state.searchCursor = 0;
-        state.query = "";
-        state.activeGroupId = ALL_TASKS_GROUP_ID;
-        state.priorityFilter = "all";
-        state.captureSourceFilter = "all";
-        state.taskListTag = "";
-        state.taskListState = "";
-        state.taskDeadlineFilter = "all";
-        state.taskDateFilter = "";
-      }
-      applySetting(event.currentTarget.dataset.settingButton, event.currentTarget.dataset.value);
-      save();
-      render();
-    });
-  });
+  bindSettingButtons();
 
   document.querySelectorAll("[data-deadline-reminder]").forEach((element) => {
     if (element.dataset.deadlineBound === "1") return;
@@ -9126,6 +9130,7 @@ async function pickEditorImageFile() {
  */
 async function action(data, event = null) {
   switch (data.action) {
+    case "set-settings-page": return shellSettingsSwitchPage(data.page);
     case "desk19-preview-open": return desktopReminderOpenEntry(data.index);
     case "desk19-preview-dismiss": return desktopReminderDismissEntry(data.index);
     case "desk19-scope-task": return desktopReminderOpenScopedTask(data.taskId);

@@ -3892,12 +3892,6 @@ async function shellAction(data, event) {
       settingsMotion = "page";
       shellCloseOverlay({ restoreFocus: false });
       return true;
-    case "set-settings-page":
-      if (SHELL_SETTINGS_CATEGORIES.some(([page]) => page === data.page)) {
-        activeSettingsPage = data.page;
-        settingsMotion = "page";
-      }
-      return true;
     case "toggle-knowledge-show-filename":
       LoopUiPreferences.update({ knowledgeShowFilename: !state.uiPreferences.knowledgeShowFilename });
       return true;
