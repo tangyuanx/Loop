@@ -2720,6 +2720,7 @@ function render() {
   reconcileWorkNavigationRuntime();
   const task = activeTask();
   const retainedActivity = state.taskPane === "history" ? document.querySelector("[data-task-activity]") : null;
+  const committingNodeDraft = document.querySelector("[data-shell-node-draft][data-committing]");
   const draftField = document.activeElement?.matches?.("[data-shell-node-draft]") ? document.activeElement : null;
   const draftSelection = draftField && draftField.dataset.nodeId === state.focusNodeTitleId
     ? { id: draftField.dataset.nodeId, start: draftField.selectionStart, end: draftField.selectionEnd, direction: draftField.selectionDirection }
@@ -2813,6 +2814,14 @@ function render() {
   retainRegion("topbar", topbarMarkup);
   retainRegion("task-list", listMarkup);
   retainRegion("workspace", workspaceMarkup);
+  if (committingNodeDraft && !committingNodeDraft.isConnected && committingNodeDraft.closest(".workspace")?.dataset.taskId === task?.id) {
+    const nextDraft = document.querySelector("[data-shell-node-draft]");
+    if (nextDraft?.dataset.nodeId === committingNodeDraft.dataset.nodeId) {
+      // The pending save owns this editor. Keep its value and submission state through the redraw.
+      committingNodeDraft.setAttribute("aria-label", nextDraft.getAttribute("aria-label"));
+      nextDraft.replaceWith(committingNodeDraft);
+    }
+  }
   if (typeof shellSettingsRestoreView === "function") shellSettingsRestoreView(settingsFocus);
   if (state.trashOpen && typeof recovery26RestoreView === "function") recovery26RestoreView(trashFocus);
   if (retainedActivity && !retainedActivity.isConnected && retainedActivity.taskActivityRecord === task) {

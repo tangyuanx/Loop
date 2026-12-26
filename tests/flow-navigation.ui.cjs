@@ -141,10 +141,28 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await draft.fill('键盘新建的下级');
     await draft.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
     assert.equal(await draft.count(), 1);
-    await draft.press('ControlOrMeta+Enter'); await draft.waitFor({ state: 'detached' });
+    // A workspace redraw while the real write is pending must not discard the save's editor.
+    await p.evaluate(() => {
+      const write = flushSave;
+      const gate = new Promise(resolve => {
+        globalThis.finishFlowDraftWrite = () => { flushSave = write; resolve(); };
+      });
+      flushSave = async () => { await gate; return write(); };
+    });
+    await draft.press('ControlOrMeta+Enter');
+    await p.locator('[data-shell-node-draft][data-committing]').waitFor();
+    await p.evaluate(() => {
+      retainedRegionMarkup.delete('workspace');
+      render();
+      globalThis.finishFlowDraftWrite();
+    });
+    await draft.waitFor({ state: 'detached' });
     assert.equal(await p.evaluate(() => shellNodeList(shellActiveTask()).length), nodeCount);
     assert.equal(await p.evaluate(id => findNode(shellActiveTask().nodes, id).parentId, created), 'branch-b');
     assert.equal(await title(created).getAttribute('aria-pressed'), 'true');
+    const savedFlow = JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8')).tasks.find(task=>task.id==='flow');
+    const savedChild = savedFlow.nodes.find(node=>node.id==='branch-b').children.find(node=>node.id===created);
+    assert.equal(savedChild?.title,'键盘新建的下级');
     await p.keyboard.press('e');
     const name = p.locator('[data-shell-node-rename]');
     await name.fill('未提交的标题'); await name.press('Escape');

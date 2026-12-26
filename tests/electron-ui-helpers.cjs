@@ -40,15 +40,21 @@ async function launchRepository(data, name = 'repository', executablePath = '', 
     page.setDefaultTimeout(10000);
     await page.locator('.app').waitFor();
     await page.waitForFunction(() => typeof workspaceLoaded === 'undefined' || workspaceLoaded || Boolean(protectedWorkspaceAtStartup));
-    const runtime = await app.evaluate(({ app }) => ({
+    const readRuntime = () => app.evaluate(({ app, BrowserWindow }, hidden) => ({
       profile: app.getPath('userData'), appPath: app.getAppPath(), version: app.getVersion(), pid: process.pid,
-    }));
+      ...(hidden && { hidden: BrowserWindow.getAllWindows().every(window => !window.isVisible() && !window.isFocused()) }),
+    }), hidden);
+    const runtime = await readRuntime().catch(error => {
+      // The Node inspector can lose the reply even for this synchronous read.
+      // Repeat only the read, on the same process, before checking its identity.
+      if (!/(?:^|: )Resulting promise was garbage collected\.?$/.test(error.message)) throw error;
+      console.warn('Retrying the Electron runtime read after a lost inspector reply');
+      return readRuntime();
+    });
     assert.equal(runtime.profile, profile);
     if (executablePath) assert.match(runtime.appPath, /app\.asar$/);
     else assert.equal(runtime.appPath, root);
-    if (hidden) assert.equal(await app.evaluate(({ BrowserWindow }) =>
-      BrowserWindow.getAllWindows().every(window => !window.isVisible() && !window.isFocused())), true,
-    'background mode keeps the Electron windows hidden and unfocused');
+    if (hidden) assert.equal(runtime.hidden, true, 'background mode keeps the Electron windows hidden and unfocused');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     if (hidden) console.log('Hidden Loop Electron', JSON.stringify(runtime));
