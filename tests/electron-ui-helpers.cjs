@@ -36,6 +36,11 @@ async function launchRepository(data, name = 'repository', executablePath = '', 
       page = app.windows().find(p => p.url().endsWith('/app/renderer/index.html'));
       if (!page) await new Promise(r => setTimeout(r, 100));
     }
+    if (!page && process.env.LOOP_FLOW_DRAFT_SCENARIO) {
+      const process = app.process();
+      console.error('FLOW_DRAFT_STARTUP', JSON.stringify({ pid: process.pid, exitCode: process.exitCode,
+        signal: process.signalCode, pageUrls: app.windows().map(window => window.url()) }));
+    }
     assert.ok(page, 'the real production main window opens');
     page.setDefaultTimeout(10000);
     await page.locator('.app').waitFor();

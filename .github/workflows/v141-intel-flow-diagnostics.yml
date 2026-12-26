@@ -15,6 +15,9 @@ jobs:
         mode: [native, hidden]
     runs-on: macos-15-intel
     timeout-minutes: 20
+    env:
+      LOOP_UI_TEST_HIDDEN: ${{ matrix.mode == 'hidden' && '1' || '0' }}
+      DEBUG: pw:browser
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,26 +26,30 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            services/bug-report/package-lock.json
       - run: npm ci
       - run: npm run build:milkdown && npm run build:knowledge
-      - name: Run the original preceding native tests
-        if: matrix.mode == 'native'
-        run: |
-          npm run test:ui:widget
-          node tests/completion-readiness.ui.cjs
-          node tests/flow-outline.ui.cjs
-      - name: Reproduce flow navigation and retain renderer evidence
-        env:
-          LOOP_UI_TEST_HIDDEN: ${{ matrix.mode == 'hidden' && '1' || '0' }}
-          LOOP_FLOW_DRAFT_TRACE_FILE: ${{ runner.temp }}/flow-draft-${{ matrix.mode }}.log
-        shell: bash
+      - name: Identify the runner and materialize the Electron binary
         run: |
           sw_vers
-          node -p 'process.arch'
-          npm run test:ui:flow-navigation 2>&1 | tee "$LOOP_FLOW_DRAFT_TRACE_FILE"
+          node -p 'process.version + " " + process.arch'
+          node -p 'require("electron")'
+      - name: Save a new child with the original keyboard shortcut
+        env:
+          LOOP_FLOW_DRAFT_SCENARIO: direct
+        shell: bash
+        run: node tests/flow-navigation.ui.cjs 2>&1 | tee "$RUNNER_TEMP/flow-draft-${{ matrix.mode }}-direct.log"
+      - name: Save a new child through the release test redraw
+        if: ${{ !cancelled() && (success() || failure()) }}
+        env:
+          LOOP_FLOW_DRAFT_SCENARIO: redraw
+        shell: bash
+        run: node tests/flow-navigation.ui.cjs 2>&1 | tee "$RUNNER_TEMP/flow-draft-${{ matrix.mode }}-redraw.log"
       - name: Retain the flow trace
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: flow-draft-${{ matrix.mode }}
-          path: ${{ runner.temp }}/flow-draft-${{ matrix.mode }}.log
+          path: ${{ runner.temp }}/flow-draft-${{ matrix.mode }}-*.log
