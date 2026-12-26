@@ -20,7 +20,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await page.locator('.task-info-body').waitFor({ state: 'visible' });
   };
   try {
-    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/app/renderer/index.html')); w.setSize(1280, 820); w.focus(); });
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/app/renderer/index.html')); w.setSize(1280, 820); if (!process.env.LOOP_UI_TEST_HIDDEN) w.focus(); });
     await expand();
     assert.deepEqual(await card.locator('.task-info-label').allTextContents(), ['分组', '优先级', '截止时间', '循环', '今日']);
     assert.doesNotMatch(await card.innerText(), /处理中|已完成/);

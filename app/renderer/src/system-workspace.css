@@ -867,6 +867,10 @@ body button.preview-date.is-preview { color: #3651d4; }
 [data-theme="dark"] body button.preview-date.is-preview { color: #8395f3; }
 
 .set[data-current-settings]{display:grid;grid-template-columns:208px minmax(0,1fr);flex:1;min-height:0}
+@media (max-width: 1100px) {
+  .set[data-current-settings] { grid-template-columns: 180px minmax(0, 1fr); }
+  .set .set-body { padding: 16px 24px 72px; }
+}
 .set-nav{display:flex;flex-direction:column;padding:10px 10px 12px;border-right:1px solid var(--line);background:var(--list-bg)}
 .set-nav .nav-item{margin-bottom:2px}
 .set-nav-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);margin-left:auto;flex:none}
@@ -1408,6 +1412,7 @@ body .help14-form .help14-field [aria-invalid="true"]:not(:focus) { box-shadow: 
   background: var(--status-done);
   flex: none;
 }
+.sb-btn.saved:not(:hover, :focus-visible, [aria-expanded="true"])::before { visibility: hidden; }
 .sb-btn.saving::before, .sb-pop-dot.saving { background: var(--accent-position); }
 .sb-btn.saving::before { animation: sbPulse 1s ease-in-out infinite; }
 .sb-btn.error::before, .sb-pop-dot.error { background: var(--status-danger); }

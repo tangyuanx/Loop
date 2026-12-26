@@ -109,9 +109,9 @@ const node = (id, title, children = [], links = [], order = 0) => ({ id, title, 
     for (const theme of ['light', 'dark']) for (const size of [[1024, 680], [1440, 900]]) {
       await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(...size), size);
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
-      await page.locator('[data-action=toggle-task-info]').click();
+      if (await page.locator('[data-brief21-toggle]').getAttribute('aria-expanded') === 'false') await page.locator('[data-brief21-toggle]').click();
       await page.screenshot({ path: path.join(evidence, `${theme}-${size[0]}-details.png`) });
-      await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).focus());
+      if (process.env.LOOP_UI_TEST_HIDDEN !== '1') await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).focus());
       await page.locator('.node-title[data-node-id=a]').click({ button: 'right' });
       await page.locator('.node-context-menu').waitFor();
       await page.screenshot({ path: path.join(evidence, `${theme}-${size[0]}-menu.png`) });
@@ -129,7 +129,13 @@ const node = (id, title, children = [], links = [], order = 0) => ({ id, title, 
       }
       const states = focusStates.slice(-3);
       assert.equal(states[0].styles[0].bg, states[2].styles[0].bg, 'search input stays transparent');
-      assert.equal(states[0].styles[1].bg, states[2].styles[1].bg, 'search parent keeps its surface');
+      for (const { styles } of states) {
+        for (const style of styles.slice(0, 2)) {
+          for (const [, r, g, b] of JSON.stringify(style).matchAll(/rgba?\((\d+), (\d+), (\d+)/g)) {
+            assert.ok(+g <= +r + 10 || +g <= +b + 8, 'focus and hover surfaces remain neutral');
+          }
+        }
+      }
       await page.keyboard.press('Tab');
       assert.equal(await page.evaluate(() => !!document.activeElement.closest('.node-share-dialog')), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
@@ -142,7 +148,7 @@ const node = (id, title, children = [], links = [], order = 0) => ({ id, title, 
     assert.deepEqual(errors, []);
     await app.close(); appClosed = true;
     const env = { ...process.env, LOOP_USER_DATA_DIR: profile }; delete env.ELECTRON_RUN_AS_NODE;
-    reopened = await _electron.launch({ executablePath: require('electron'), args: [path.resolve(__dirname, '..')], env });
+    reopened = await _electron.launch({ executablePath: require('electron'), cwd: path.resolve(__dirname, '..'), args: [path.resolve(__dirname, '..'), ...(env.LOOP_UI_TEST_HIDDEN === '1' ? ['--loop-ui-test-hidden'] : [])], env });
     const restored = await reopened.firstWindow();
     await restored.waitForFunction(() => typeof state !== 'undefined' && state.tasks[0]?.nodes?.length > 0);
     assert.deepEqual(await restored.evaluate(() => state.tasks[0].nodes[0].downstreamNodeIds), ['b']);

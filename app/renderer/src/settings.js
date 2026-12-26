@@ -319,6 +319,9 @@ function shellSettingsData() {
         'data-action="toggle-auto-snapshots" data-backup-automatic', !data?.automatic || restoreUnavailable)}
       <div class="snaps"><div class="snaps-h"><span>最近已校验快照</span><span class="mono" data-backup-overview>正在读取备份状态…</span></div><div data-verified-snapshots></div></div>
       <p class="set-inline-status" data-backup-status="export" role="status"></p>`)}
+    ${window.personalTaskTrack?.taskShare ? shellSettingsGroup("data-import", "任务导入", `
+      ${shellSettingsAction("导入分享任务包", "核对内容后导入任务和关联笔记", "导入任务包…", 'data-action="import-task-share"', { icon: "upload" })}
+      ${window.personalTaskTrack.taskShare.importDefaultExample ? shellSettingsAction("经典示例任务", "载入完整排障案例", "载入示例任务", 'data-action="import-default-example"', { icon: "note" }) : ""}`) : ""}
     ${shellSettingsGroup("data-deleted", "最近删除与保留策略", `
       ${shellSettingsRow("恢复单项内容", `${state.recentlyDeleted.length} 项可恢复`, '<button class="set-btn" type="button" data-recovery26="open">查看最近删除</button>', false, "data-retention-count")}
       ${shellSettingsChoice("recently-deleted-retention", "从删除时间起计算，仅在本机生效", retention === null || recentlyDeletedRetentionBusy)}

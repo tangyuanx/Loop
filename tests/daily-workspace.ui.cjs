@@ -77,9 +77,9 @@ for (const theme of ['light', 'dark']) {
       await page.waitForFunction(() => !shellStatusSaving && findNode(shellActiveTask().nodes, 'first').status === 'review');
 
       await (await openFlowOptions(page)).getByRole('button', { name: '待处理', exact: true }).click();
-      const flow = page.locator('.flow-scroll');
+      const flow = page.locator('[data-processing-flow-scroll]');
       const initialTop = await flow.evaluate(el => el.scrollTop);
-      await action(page, 'open-flow-locator').click();
+      await page.keyboard.press('ControlOrMeta+f');
       const query = page.locator('#flow-locator-query');
       await neutralInput(query);
       await inWindow(query);
@@ -154,13 +154,13 @@ test('workspace location and valid recent jumps survive a real restart, with his
     await page.locator('.navigation [data-action="select-nav-group"][data-group-id="work"]').click();
     await page.locator('[data-task-row="alpha"] .task-select').click();
     await row(page, 'step-4').locator('.node-title').click();
-    await page.locator('.flow-scroll').evaluate(el => { el.scrollTop = 600; });
+    await page.locator('[data-processing-flow-scroll]').evaluate(el => { el.scrollTop = 600; });
     await page.waitForFunction(() => workspaceSessionPosition?.scroll.flow === 600);
     await page.locator('[data-task-row="beta"] .task-select').click();
     await selected(page, 'beta', 'flow');
     await action(page, 'workspace-back').click();
     await selected(page, 'alpha', 'flow', 'step-4');
-    await page.waitForFunction(() => document.querySelector('.flow-scroll')?.scrollTop === 600);
+    await page.waitForFunction(() => document.querySelector('[data-processing-flow-scroll]')?.scrollTop === 600);
     await page.keyboard.press('Alt+ArrowRight');
     await selected(page, 'beta', 'flow');
     await page.keyboard.press('Meta+[');
@@ -168,7 +168,8 @@ test('workspace location and valid recent jumps survive a real restart, with his
     await go(page, '#定位节点 34');
     await selected(page, 'alpha', 'flow', 'step-34');
     await go(page, '@现场笔记');
-    await page.waitForFunction(() => state.taskPane === 'notes' && knowledgeCurrentEntry('memo')?.root?.isConnected);
+    await page.waitForFunction(() => state.knowledgeOpen && knowledgeCurrentEntry('memo')?.root?.isConnected);
+    await page.keyboard.press('ControlOrMeta+f');
     const find = page.locator('.kn-find [name=search]:visible');
     await find.waitFor();
     await find.press('Escape');
@@ -188,7 +189,7 @@ test('workspace location and valid recent jumps survive a real restart, with his
 
     run = await launchRepository(null, 'daily-session-restart', '', [], { profile });
     page = run.page;
-    await page.waitForFunction(() => state.activeTaskId === 'alpha' && state.taskPane === 'notes' && knowledgeActiveDocument()?.id === 'memo');
+    await page.waitForFunction(() => state.knowledgeOpen && resourceWorkbenchNote()?.id === 'memo');
     await page.waitForFunction(() => document.querySelector('[data-knowledge-scroll]')?.scrollTop === 720);
     assert.equal(await action(page, 'workspace-back').isDisabled(), true);
     await action(page, 'open-command-palette').click();
@@ -206,8 +207,11 @@ test('workspace location and valid recent jumps survive a real restart, with his
     await page.locator('.command-palette input').press('Escape');
     await go(page, '#定位节点 42');
     await selected(page, 'alpha', 'flow', 'step-42');
-    await page.waitForFunction(() => document.querySelector('.flow-scroll')?.scrollTop > 1000);
-    const top = await page.locator('.flow-scroll').evaluate(el => el.scrollTop);
+    await page.waitForFunction(() => {
+      const flow = document.querySelector('[data-processing-flow-scroll]');
+      return flow?.scrollTop > 1000 && workspaceSessionPosition?.scroll.flow === flow.scrollTop;
+    });
+    const top = await page.locator('[data-processing-flow-scroll]').evaluate(el => el.scrollTop);
     await page.waitForFunction(top => workspaceSessionPosition?.scroll.flow === top, top);
     assert.equal(await page.evaluate(() => state.activeGroupId), 'work');
     assert.deepEqual(run.errors, []);
@@ -217,7 +221,7 @@ test('workspace location and valid recent jumps survive a real restart, with his
     run = await launchRepository(null, 'daily-flow-restart', '', [], { profile });
     await selected(run.page, 'alpha', 'flow', 'step-42');
     assert.equal(await run.page.evaluate(() => state.activeGroupId), 'work');
-    await run.page.waitForFunction(() => document.querySelector('.flow-scroll')?.scrollTop > 1000);
+    await run.page.waitForFunction(() => document.querySelector('[data-processing-flow-scroll]')?.scrollTop > 1000);
     await run.page.evaluate(async () => {
       const owner = state.tasks.find(task => task.id === 'alpha');
       owner.nodes = owner.nodes.filter(node => node.id !== 'step-42');
@@ -246,6 +250,7 @@ test('quick notes continuously triage into child and root nodes, single and batc
   const { page } = run;
   const quickRow = id => page.locator(`.qrow[data-task-row="${id}"]`);
   try {
+    await page.locator('.navigation [data-value="today"]').click();
     await action(page, 'toggle-quick-inbox').click();
     await quickRow('quick-0').locator('.task-select').click();
     await page.locator('.note-ws [data-action="quick-merge"]').click();

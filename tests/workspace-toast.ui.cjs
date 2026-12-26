@@ -112,7 +112,8 @@ process.env.LOOP_UI_TEST_HIDDEN = "1";
     await page.evaluate(() => render());
     assert.equal(await toast.count(), 0);
     assert.equal(await page.evaluate(() => state.tasks.find(task => task.id === "delivery").status), "done");
-    await page.locator(".navigation").getByRole("button", { name: "回顾", exact: true }).click();
+    await page.locator('.navigation [data-value=today]').click();
+    await page.locator('.heading-list-actions [data-action="toggle-review"]').click();
     await page.getByText("发布核验", { exact: true }).first().waitFor();
 
     await page.evaluate(() => showWorkspaceError("磁盘写入失败，请重试。"));

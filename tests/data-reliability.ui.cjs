@@ -74,9 +74,10 @@ async function discardAndWaitForExit(app) {
       activeSettingsPage = "data";
       render();
     });
-    await page.locator("[data-backup-usage]").filter({ hasText: "任务数据" }).waitFor();
-    assert.deepEqual(await page.locator(".data-settings h3").allTextContents(),
-      ["数据概况", "备份与迁移", "最近删除", "恢复整个工作区"]);
+    await page.locator('[data-backup-usage][title*="任务数据"]').waitFor();
+    for (const label of ["数据概况", "备份与自动快照", "最近删除与保留策略", "更多恢复选项"]) {
+      await page.locator(".set-doc").getByText(label, { exact: true }).waitFor();
+    }
     for (const theme of ["light", "dark"]) {
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
       for (const input of await page.locator("[data-backup-password]").all()) {

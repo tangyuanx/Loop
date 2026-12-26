@@ -183,8 +183,8 @@ async function capture(app, name, surface = 'index') {
         const cmdk = getComputedStyle(document.querySelector('.tb-cmdk'));
         return { cmdkRadius: cmdk.borderRadius, cmdkShadow: cmdk.boxShadow };
       });
-      assert.equal(topbarCheck.cmdkRadius, '7px');
-      assert.match(topbarCheck.cmdkShadow, /0px 0px 0px 1px inset/);
+      assert.equal(topbarCheck.cmdkRadius, '6px');
+      assert.equal(topbarCheck.cmdkShadow, 'none');
 
       // Property dock color restraint (high priority keeps neutral text + red icon, overdue keeps soft danger pill)
       const pdCheck = await page.evaluate(() => {
@@ -210,11 +210,11 @@ async function capture(app, name, surface = 'index') {
           gutterSize: gutter.fontSize,
         };
       });
-      assert.match(flowCheck.revShadow, /2px 0px 0px 0px inset/);
-      assert.equal(flowCheck.tagRadius, '99px');
+      assert.equal(flowCheck.revShadow, 'none');
+      assert.equal(flowCheck.tagRadius, '4px');
       assert.equal(flowCheck.gutterSize, '10.5px');
 
-      // Node title inline editing must NOT overlap status ring, and must use unified focus
+      // Inline editing uses a neutral parent background and no focus ring.
       await page.locator('.node-title[data-node-id="n3"]').dblclick();
       const nodeRename = page.locator('[data-shell-node-rename]');
       await nodeRename.waitFor();
@@ -225,6 +225,7 @@ async function capture(app, name, surface = 'index') {
         const s = getComputedStyle(el);
         return {
           gap: r.left - dot.right,
+          surface: getComputedStyle(el.closest('.flow-title-column, .flow-title-edit')).backgroundColor,
           shadow: s.boxShadow,
           outline: s.outlineStyle,
           resize: s.resize,
@@ -235,46 +236,52 @@ async function capture(app, name, surface = 'index') {
       assert.ok(renameGeom.gap >= 3, `${theme}: inline node rename must not overlap status ring (gap=${renameGeom.gap})`);
       assert.equal(renameGeom.outline, 'none');
       assert.equal(renameGeom.resize, 'none');
-      assertUnifiedFocusShadow(renameGeom.shadow, `${theme} node rename`);
+      assert.equal(renameGeom.shadow, 'none');
+      assert.notEqual(renameGeom.surface, 'rgba(0, 0, 0, 0)');
+      assertNoGreen(renameGeom.surface, theme + ' node rename');
       await capture(app, `01-flow-and-inline-edit-${theme}`);
       await nodeRename.press('Escape');
       await nodeRename.waitFor({ state: 'detached' });
 
-      // Node conclusion inline Markdown editing: 8px rounded box + unified focus
+      // Node conclusion uses the same editing surface.
       await page.locator('.flow-row[data-node-id="n2"] .node-conclusion-text').dblclick();
       const conclEd = page.locator('[data-shell-node-conclusion]');
       await conclEd.waitFor();
       await waitAnimations(conclEd);
       const conclStyle = await conclEd.evaluate(el => {
         const s = getComputedStyle(el);
-        return { radius: s.borderRadius, shadow: s.boxShadow, resize: s.resize, outline: s.outlineStyle };
+        const parent = getComputedStyle(el.closest('.flow-conclusion.editing'));
+        return { radius: parent.borderRadius, surface: parent.backgroundColor, shadow: s.boxShadow, resize: s.resize, outline: s.outlineStyle };
       });
-      assert.equal(conclStyle.radius, '8px');
+      assert.equal(conclStyle.radius, '4px');
       assert.equal(conclStyle.resize, 'none');
       assert.equal(conclStyle.outline, 'none');
-      assertUnifiedFocusShadow(conclStyle.shadow, `${theme} node conclusion editor`);
+      assert.equal(conclStyle.shadow, 'none');
+      assert.notEqual(conclStyle.surface, 'rgba(0, 0, 0, 0)');
+      assertNoGreen(conclStyle.surface, theme + ' node conclusion editor');
       await capture(app, `02-flow-conclusion-edit-${theme}`);
       await conclEd.press('Escape');
       await conclEd.waitFor({ state: 'detached' });
 
-      // Task list narrow 1024px check: group name truncates and progress is never clipped
+      // Task list narrow 1024px check: the task title truncates and progress is never clipped
       await resizeRepositoryWindow(app, page, 1024, 720);
+      await page.locator('[data-task-row="main-task"] .task-item-title').hover();
       const listNarrow = await page.evaluate(() => {
-        const sub = document.querySelector('[data-task-row="main-task"] .task-row-sub');
-        const grp = sub.querySelector('.task-meta-group');
-        const prog = sub.querySelector('.task-row-progress');
+        const sub = document.querySelector('[data-task-row="main-task"]');
+        const grp = sub.querySelector('.task-item-title');
+        const prog = sub.querySelector('.task-row-hover-prog');
         return {
-          grpOverflow: getComputedStyle(grp).textOverflow,
-          progFlexShrink: getComputedStyle(prog).flexShrink,
+          titleOverflow: getComputedStyle(grp).textOverflow,
+          progFlexShrink: getComputedStyle(prog.closest('.task-row-inline-meta')).flexShrink,
           progFits: prog.getBoundingClientRect().right <= sub.getBoundingClientRect().right + 1,
         };
       });
-      assert.equal(listNarrow.grpOverflow, 'ellipsis');
+      assert.equal(listNarrow.titleOverflow, 'ellipsis');
       assert.equal(listNarrow.progFlexShrink, '0');
       assert.equal(listNarrow.progFits, true, `${theme}: task progress must not clip at 1024px`);
 
       // Knowledge notes at 1024px: H1 sans, single-layer 8px rounded table, find NEVER overlaps H1
-      await page.locator('[data-action="switch-task-pane"][data-pane="notes"]').click();
+      await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
       await page.locator('.kn-tiptap-content table').waitFor();
       await page.locator('[data-kn-action="find"]').click();
       const knFind = page.locator('.knowledge-note-actions .kn-find');
@@ -367,7 +374,8 @@ async function capture(app, name, surface = 'index') {
       await pal.waitFor({ state: 'detached' });
 
       // Review view: emerald heatmap, weekday ticks, aside stats, emerald coverage badge, de-weighted open loops
-      await page.locator('.navigation [data-action="toggle-review"]').click();
+      await page.locator('.navigation [data-value="today"]').click();
+      await page.locator('.heading-list-actions [data-action="toggle-review"]').click();
       await page.locator('.heat-card').waitFor();
       const reviewCheck = await page.evaluate(() => {
         const l2 = document.querySelector('.heat-cell.l2') || document.querySelector('.heat-cell.l1');
@@ -407,7 +415,7 @@ async function capture(app, name, surface = 'index') {
       await capture(app, `07-settings-form-${theme}`);
 
       // Recently deleted: recovery target inside .tr-detail-foot
-      await page.locator('.navigation [data-recovery26="open"]').click();
+      await require('./workbench-helpers.cjs').openTrash(page);
       await page.locator('.tr-detail-foot').waitFor();
       const trashInFoot = await page.locator('.tr-detail-foot [data-key="recovery-target"]').count();
       assert.equal(trashInFoot, 1, 'recovery-target choice must be integrated into .tr-detail-foot');

@@ -43,7 +43,7 @@ async function main(){
   const dismiss=async()=>{await page.keyboard.press('Escape');await page.locator('.kn-table-menu').waitFor({state:'detached'});};
   const outside=()=>page.locator('[data-note-metadata]').click();
   try{
-    await page.locator('[data-pane=notes]').click();await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);
+    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);
     await page.waitForFunction(()=>knowledgeCurrentEntry().getMarkdown().includes('阶段18'));
     if(review){
       runtime.title=await app.evaluate(({BrowserWindow})=>{const window=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html'));window.setTitle('Loop · 需求111 表格行菜单验收');window.setSize(1280,850);window.show();window.focus();return window.getTitle();});

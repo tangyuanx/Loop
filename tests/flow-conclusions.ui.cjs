@@ -155,7 +155,7 @@ const edge = task('edge', { title: '长内容与深层级验收', nodes: [
     assert.equal(disk.tasks[0].nodes[0].children[0].conclusion, savedConclusion);
     await page.reload(); await page.locator('.flow-scroll').waitFor();
     assert.equal(await value('reproduce'), savedConclusion);
-    await page.locator('[data-action="open-flow-locator"]').click();
+    await page.keyboard.press('ControlOrMeta+f');
     await page.locator('#flow-locator-query').fill('可搜索且持久保存');
     assert.equal(await page.locator('.flow-search .flow-result[data-node-id="reproduce"]').count(), 1);
     await page.keyboard.press('Escape');

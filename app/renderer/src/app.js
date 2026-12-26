@@ -397,7 +397,7 @@ let updatePreferenceInFlight = false;
 let workspaceLoaded = false;
 let saveTimer = 0;
 let nodeDetailSaveFeedbackTimer = 0;
-let activeSettingsPage = "data";
+let activeSettingsPage = "tasks";
 let settingsMotion = "none";
 let pendingPayload = null;
 // Phase C: fingerprint of the payload already queued, and of the last payload
@@ -2795,7 +2795,7 @@ function render() {
   cachedKnowledgePanes.forEach((_pane, taskId) => preservedEditors.add(noteDraftKey(taskId, "")));
   destroyMilkdownEditors(preservedEditors);
   document.querySelector("#root").innerHTML = `
-    <main class="app ${state.navCollapsed ? "sidebar-hidden " : ""}${state.taskListCollapsed ? "list-collapsed " : ""}${shellWide ? "app-wide" : state.taskFocus ? "task-focus" : ""}" style="--list-preferred-width:${normalizeSidebarWidth(state.sidebarWidth)}px">
+    <main class="app ${state.navCollapsed ? "sidebar-hidden " : ""}${state.taskListCollapsed ? "list-collapsed " : ""}${shellWide ? "app-wide" : state.taskFocus ? "task-focus" : ""}" style="--list-preferred-width:${normalizeSidebarWidth(state.sidebarWidth)}px;--resource-index-width:${state.knowledgeOpen ? resourceWorkbench.width : 276}px">
       <div data-region="navigation"></div>
       <div data-region="topbar"></div>
       ${shellWide ? "" : '<div data-region="task-list"></div>'}
@@ -3517,7 +3517,7 @@ function closeInlineWorkspacePopup() {
 }
 
 function closeGlobalSearch({ restoreFocus = false } = {}) {
-  const selector = '[data-action="open-list-search"], [data-action="toggle-global-search"], [data-gooey-search-trigger]';
+  const selector = '.tb-cmdk, [data-action="toggle-global-search"], [data-gooey-search-trigger]';
   state.searchOpen = false;
   state.focusSearch = false;
   state.searchCursor = 0;
@@ -4440,6 +4440,7 @@ function computeFilteredTasks({ includeQuery = true, at = loopNow() } = {}) {
       if (!matchesTaskListState(task, at) || !matchesTaskDeadlineFilter(task, at)) return false;
       if (state.priorityFilter !== "all" && task.priority !== state.priorityFilter) return false;
       const isNote = task.captureSource === "today-widget";
+      if (isNote && state.taskFilter === "active" && state.captureSourceFilter !== "quick" && !q) return false;
       if (isNote && (!repositoryTypes.includeNote
         || (shellShowsQuickInbox() && task.status !== "done"))) return false;
       if (!isNote && !repositoryTypes.includeTask) return false;
@@ -6912,7 +6913,7 @@ function updateFlowNodeDropIndicator(targetRow, placement, event) {
 }
 
 function autoScrollFlowDuringDrag(event) {
-  const viewport = flowNodeDragState?.sourceRow?.closest?.("[data-processing-flow-scroll], .flow-scroll") || document.querySelector("[data-processing-flow-scroll], .flow-scroll");
+  const viewport = flowNodeDragState?.sourceRow?.closest?.("[data-processing-flow-scroll]") || document.querySelector("[data-processing-flow-scroll]");
   if (!viewport) return;
   const bounds = viewport.getBoundingClientRect();
   const edge = 42;
@@ -7042,7 +7043,7 @@ function updateFlowNodePointerDrag(event) {
     return;
   }
 
-  const viewport = flowNodeDragState.sourceRow.closest("[data-processing-flow-scroll], .flow-scroll");
+  const viewport = flowNodeDragState.sourceRow.closest("[data-processing-flow-scroll]");
   if (viewport && hovered && viewport.contains(hovered)) {
     flowNodeDragState.root = true;
     viewport.classList.add("node-drag-over-root");
@@ -7103,7 +7104,8 @@ function bindFlowNodeDragAndDrop() {
     const sameGesture = Boolean(samePoint && (event.detail === 2 || stamp - previous.stamp <= 500));
     const resumingDoubleClick = Boolean(sameGesture && event.detail === 2 && !shellOverlayIsOpen() && stamp >= suppressFlowNodeClickUntil);
     if (!resumingDoubleClick && event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && stamp >= suppressFlowNodeClickUntil
-        && !event.target.closest?.(`.flow-pathbar, .flow-navigation-menu, .workspace-navigation, .task-quick-divider,
+        && !event.target.closest?.(`.flow-pathbar, .flow-search, .flow-navigation-menu, .workspace-navigation, .task-quick-divider,
+          [data-action="exit-flow-reveal"],
           [data-action="next-flow-pending"], [data-resource-action], [data-resource-workbench], .resource-menu`)) {
       const row = event.target.closest?.(".flow-row[data-node-id]");
       // Clear the selection in place so the destination still receives this click.
@@ -12020,7 +12022,18 @@ window.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
   const task = shellActiveTask();
   if (mod && !event.altKey && !shellOverlayIsOpen() && !state.contextMenu && !state.taskMenuOpen) {
+    if (!event.shiftKey && key === "f" && !shellIsWide() && state.taskPane === "flow" &&
+        document.querySelector(".flow-search") && !event.target.closest?.("[data-resource-workbench]")) {
+      event.preventDefault();
+      shellFlowLocator(document.querySelector(".flow-options-trigger"));
+      return;
+    }
     if (!event.shiftKey && key === "n") {
+      if (state.knowledgeOpen) {
+        event.preventDefault();
+        if (!event.repeat) createWorkbenchNote();
+        return;
+      }
       event.preventDefault();
       if (!event.repeat) {
         shellOverlayOrigin = shellFocusReference(document.activeElement);

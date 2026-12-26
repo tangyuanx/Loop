@@ -25,7 +25,12 @@ const tasks = [
   const h = await launchRepository({ tasks, uiPreferences: { workNavigationEnabled: true } }, 'calendar-review');
   const { app, page, profile } = h;
   const action = (name, id = '') => page.locator(`[data-action="${name}"]${id ? `[data-task-id="${id}"]` : ''}`);
-  const route = name => page.locator(`.navigation [data-action="toggle-${name}"]`).click();
+  const route = async name => {
+    if (name === 'review') {
+      await page.locator('.navigation [data-value="today"]').click();
+      await page.locator('.heading-list-actions [data-action="toggle-review"]').click();
+    } else await page.locator(`.navigation [data-action="toggle-${name}"]`).click();
+  };
   const day = date => page.locator(`[data-cal-drop="2026-11-${date}"]`);
   const selected = () => page.evaluate(() => state.calendarSelectedDate);
   const deadline = id => page.evaluate(id => state.tasks.find(task => task.id === id).deadlineAt, id);
@@ -47,6 +52,18 @@ const tasks = [
       render();
     });
     await route('calendar');
+    const checkHeader = async () => {
+      const layout = await page.locator('.calendar-header').evaluate(header => {
+        const box = selector => header.querySelector(selector).getBoundingClientRect();
+        const next = box('[data-direction="1"]');
+        const today = box('[data-action="calendar-today"]');
+        const review = box('[data-action="toggle-review"]');
+        const agenda = box('[data-action="toggle-calendar-agenda"]');
+        return [today.left - next.right, review.left > today.right, agenda.left - review.right];
+      });
+      assert.deepEqual(layout, [4, true, 4]);
+    };
+    await checkHeader();
     await day(24).click({ position: { x: 4, y: 7 } });
     assert.equal(await selected(), '2026-11-24');
     assert.ok(await page.locator('.agenda-block').count(), 'work navigation timeline');
@@ -59,6 +76,7 @@ const tasks = [
 
     await page.locator('[data-action="set-calendar-view"][data-value="week"]').click();
     assert.equal(await page.locator('.cal-wcol').count(), 7);
+    await checkHeader();
     assert.match(await page.locator('.calendar-header h2').innerText(), /11\/23 – 11\/29/);
     await page.locator('[data-action="shift-calendar-month"][data-direction="1"]').click();
     assert.equal(await selected(), '2026-12-02');
@@ -143,17 +161,21 @@ const tasks = [
     await filter('conclusion').click();
     assert.ok((await rows()).includes('unscheduled'));
     await filter('all').click();
+    await page.locator('.openloop[data-task-id="pending"]').hover();
     await action('review-toggle-today', 'pending').click();
     assert.equal(await action('review-toggle-today', 'pending').getAttribute('aria-pressed'), 'true');
     await undo();
+    await page.locator('.openloop[data-task-id="pending"]').hover();
     await action('review-defer-task', 'pending').click();
     assert.equal(await deadline('pending'), at(26, '14:35:20'));
     await undo();
+    await page.locator('.openloop[data-task-id="pending"]').hover();
     await action('review-process-pending', 'pending').click();
     assert.equal(await page.evaluate(() => shellReviewOnly), true);
     await page.locator('.flow-row[data-node-id="review-node"]').waitFor();
     await action('return-global-page').click();
     assert.equal(await page.evaluate(() => shellReviewOnly), false);
+    await page.locator('.openloop[data-task-id="unscheduled"]').hover();
     await action('review-edit-conclusion', 'unscheduled').click();
     await page.waitForFunction(() => document.activeElement.dataset.brief21Key === 'unscheduled:conclusion');
     await action('return-global-page').click();

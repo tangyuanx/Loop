@@ -7,7 +7,7 @@
   let preferences = { continuous: true, follow: true }, available = false, epoch = 0, viewportEpoch = 0, intent = null;
   try { const saved = JSON.parse(localStorage.getItem(storageKey)); if (saved) preferences = { continuous: saved.continuous !== false, follow: saved.follow !== false }; } catch {}
   const memory = new Map(), animations = new Set();
-  const selectors = ['.flow-scroll', '.inspector-body', '[data-shell-node-record]', '.knowledge-body', '#knowledge-source', '.knowledge-pane .cm-scroller', '.article-pane'];
+  const selectors = ['[data-processing-flow-scroll]', '.inspector-body', '[data-shell-node-record]', '.knowledge-body', '#knowledge-source', '.knowledge-pane .cm-scroller', '.article-pane'];
   const rect = el => el?.getClientRects().length ? el.getBoundingClientRect() : null;
   const one = selector => { try { const matches = document.querySelectorAll(selector); return matches.length === 1 ? matches[0] : null; } catch { return null; } };
   function context() {
@@ -30,7 +30,7 @@
   function restore(c, restoreFlow = true) {
     if (!c.task) return;
     for (const selector of selectors) {
-      if (!restoreFlow && selector === '.flow-scroll') continue;
+      if (!restoreFlow && selector === '[data-processing-flow-scroll]') continue;
       const el = document.querySelector(selector), saved = memory.get(key(c, selector)); if (!el||el.getClientRects?.().length===0) continue;
       el.scrollTop = Math.min(saved?.top || 0, Math.max(0, el.scrollHeight - el.clientHeight));
       el.scrollLeft = Math.min(saved?.left || 0, Math.max(0, el.scrollWidth - el.clientWidth));
@@ -113,7 +113,7 @@
     restore(next);
     const sameTask = old.task && old.task === next.task;
     if (sameTask && anchor) {
-      const button = one(anchorSelector), scroll = document.querySelector('.flow-scroll');
+      const button = one(anchorSelector), scroll = document.querySelector('[data-processing-flow-scroll]');
       if (button && scroll) { const before = scroll.scrollTop; scroll.scrollTop += button.getBoundingClientRect().top - anchor.top; scrollAdjustment = scroll.scrollTop - before; }
     }
     if (sameTask && old.node && !next.node && next.pane === 'flow' && ['close-node-detail', 'escape'].includes(interaction?.action)) {
@@ -122,7 +122,7 @@
     const restoreLater = () => {
       if (viewportEpoch !== viewportRevision || epoch !== renderEpoch || JSON.stringify(context()) !== JSON.stringify(next)) return;
       restore(next, !locatingFlowNode);
-      const scroll = document.querySelector('.flow-scroll'); if (scroll && scrollAdjustment) scroll.scrollTop += scrollAdjustment;
+      const scroll = document.querySelector('[data-processing-flow-scroll]'); if (scroll && scrollAdjustment) scroll.scrollTop += scrollAdjustment;
     };
     requestAnimationFrame(() => { restoreLater(); decorate(); requestAnimationFrame(restoreLater); });
     if (!preferences.continuous || reduced.matches) { intent = null; return; }

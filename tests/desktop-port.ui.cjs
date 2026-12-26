@@ -112,11 +112,12 @@ async function main() {
       assert.fail('Timed out waiting for task-data.json');
     };
 
+    await toggle.click();
     await row.waitFor();
-    assert.deepEqual(await dock.locator('button').evaluateAll(buttons => buttons.map(button => [button.dataset.slot, button.textContent.trim()])),
+    assert.deepEqual(await dock.locator('button[data-slot]').evaluateAll(buttons => buttons.map(button => [button.dataset.slot, button.textContent.trim()])),
       [['schedule', ''], ['priority', '中'], ['today', ''], ['marks', '']]);
     await page.locator('.breadcrumb').hover();
-    await page.waitForFunction(() => [...document.querySelectorAll('.pdock button:not(.set)')].every(button => +getComputedStyle(button).opacity < .6));
+    await page.waitForFunction(() => [...document.querySelectorAll('.pdock button[data-slot]:not(.set)')].every(button => +getComputedStyle(button).opacity < .6));
     assert.equal(await slot('priority').evaluate(button => getComputedStyle(button).opacity), '1');
     await page.locator('.work-head .task-title').hover();
     await page.waitForFunction(() => [...document.querySelectorAll('.pdock button')].every(button => getComputedStyle(button).opacity === '1'));
@@ -184,10 +185,10 @@ async function main() {
     await closePanel();
     console.log('PASS live deadline, all four recurrence units, storage readback, marks, priority and Today undo');
 
-    await tab('notes').click();
+    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
     await row.waitFor({ state: 'hidden' });
     assert.ok((await brief.boundingBox()).height <= 36);
-    assert.equal(await brief.locator('.brief-missing-conclusion').isVisible(), true);
+    assert.equal(await brief.locator('.brief-preview').isVisible(), true);
     await toggle.click();
     await row.waitFor();
     await toggle.click();
@@ -197,7 +198,7 @@ async function main() {
     await tab('flow').click();
     await row.waitFor();
     await toggle.click();
-    await tab('notes').click();
+    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
     await tab('flow').click();
     assert.equal(await row.isVisible(), false);
     await toggle.click();
@@ -210,10 +211,12 @@ async function main() {
         '.pdock', '.brief-rows .brief21-input', '.flow-toolbar-add', '.task-menu-action',
       ].map(selector => [selector, document.querySelector(selector).getBoundingClientRect().right]));
       const edges = await geometry();
-      const rights = edges.map(([, right]) => right);
+      // The two icon groups optically overhang the title/brief text by 5px.
+      const rights = edges.map(([selector, right]) =>
+        right - (['.pdock', '.flow-toolbar-add'].includes(selector) ? 5 : 0));
       assert.ok(Math.max(...rights) - Math.min(...rights) <= 2, JSON.stringify(edges));
       await page.mouse.move(100, 100);
-      for (const [mode, width] of [['priority', 244], ['marks', 244]]) {
+      for (const [mode, width] of [['priority', 244], ['marks', 280]]) {
         await slot(mode).click();
         assert.equal((await panel.boundingBox()).width, width);
         assert.equal(await panel.evaluate(element => {
@@ -227,17 +230,19 @@ async function main() {
         await closePanel();
       }
       await page.mouse.move(100, 100);
-      await page.waitForFunction(() => [...document.querySelectorAll('.pdock .high, .pdock .over, .pdock .stuck')]
-        .every(button => getComputedStyle(button).backgroundColor === 'rgba(0, 0, 0, 0)'));
+      await dock.evaluate(el => Promise.allSettled(el.getAnimations({ subtree: true }).map(a => a.finished)));
       const colors = await dock.locator('.high, .over, .stuck').evaluateAll(buttons => buttons.map(button => {
         const css = getComputedStyle(button);
-        return [css.backgroundColor, css.color, getComputedStyle(button.querySelector('svg')).color];
+        return [button.matches('.high'), css.backgroundColor, css.color, getComputedStyle(button.querySelector('svg')).color];
       }));
       assert.equal(colors.length, 3);
-      for (const [background, color, icon] of colors) {
-        assert.equal(background, 'rgba(0, 0, 0, 0)');
-        assert.equal(color, icon);
-        assert.match(color, theme === 'light' ? /182, 64, 46/ : /226, 115, 95/);
+      for (const [high, background, color, icon] of colors) {
+        if (high) assert.equal(background, 'rgba(0, 0, 0, 0)');
+        else {
+          assert.notEqual(background, 'rgba(0, 0, 0, 0)');
+          assert.equal(color, icon);
+        }
+        assert.match(icon, theme === 'light' ? /182, 64, 46/ : /226, 115, 95/);
       }
       await screen(theme, 'flow');
       await assertNeutral(page, '.brief-rows [data-brief21-key$=":description"]');
@@ -247,16 +252,16 @@ async function main() {
       await screen(theme, 'schedule');
       await closePanel();
 
-      await tab('notes').click();
+      await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
       await page.waitForFunction(() => knowledgeCurrentEntry()?.view);
-      const centers = await brief.locator('.brief21-toggle > span, .brief21-meter, .brief-missing-conclusion').evaluateAll(labels => labels.map(label => {
+      const centers = await brief.locator('.brief21-toggle > span, .brief-preview').evaluateAll(labels => labels.map(label => {
         const rect = label.getBoundingClientRect();
         return rect.top + rect.height / 2;
       }));
-      assert.equal(centers.length, 3);
-      const [titleCenter, countCenter, warningCenter] = centers;
-      assert.ok(Math.abs(titleCenter - warningCenter) <= 0.5, JSON.stringify(centers));
-      assert.ok(Math.abs(countCenter - titleCenter - 0.5) <= 0.1, JSON.stringify(centers));
+      assert.equal(centers.length, 2);
+      const [titleCenter, previewCenter] = centers;
+      assert.ok(Math.abs(titleCenter - previewCenter) <= 0.5, JSON.stringify(centers));
+      assert.equal(await brief.locator('.brief21-meter').count(), 0);
       const bar = page.locator('.kn-docbar');
       const outline = page.locator('.kn-outline');
       const body = page.locator('.knowledge-body');

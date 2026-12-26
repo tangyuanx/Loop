@@ -172,7 +172,43 @@ function createWorkbenchFiles(userData) {
       return { success: true, lastSavedHash, lastSavedMtime: Date.now() };
     });
   }
-  return { approve, open, unlock, save, entryFor, async list() { return (await list()).map(summary); },
+  // Only the existing approval list can supply a path. Searches never open a
+  // native view, establish an edit grant or persist a copy of the text.
+  let searchSequence = 0;
+  async function search(query) {
+    const sequence = ++searchSequence;
+    const term = typeof query === "string" ? query.trim().toLocaleLowerCase() : "";
+    const ids = [];
+    if (!term) return ids;
+    for (const entry of await list()) {
+      if (sequence !== searchSequence) return [];
+      if (entry.filePath.toLocaleLowerCase().includes(term)) ids.push(entry.id);
+      else if (["markdown", "code"].includes(workbenchFileKind(entry.filePath))) {
+        const file = await readWorkbenchFile(entry.filePath);
+        if (file.content?.toLocaleLowerCase().includes(term)) ids.push(entry.id);
+      }
+    }
+    return ids;
+  }
+  function forget(id) {
+    return serialize(async () => {
+      const current = await list();
+      const next = current.filter(entry => entry.id !== id);
+      if (next.length === current.length) return;
+      await atomic(indexPath, JSON.stringify(next));
+      index = next;
+      edits.delete(id);
+      searchSequence++;
+    });
+  }
+  async function catalog() {
+    return Promise.all((await list()).map(async entry => {
+      const stat = await fs.lstat(entry.filePath).catch(() => null);
+      return { ...summary(entry), displayPath: path.join(path.basename(path.dirname(entry.filePath)), path.basename(entry.filePath)),
+        lastSavedMtime: stat?.isFile() ? stat.mtimeMs : null };
+    }));
+  }
+  return { approve, open, unlock, save, entryFor, search, forget, catalog, async list() { return (await list()).map(summary); },
     lock(id) { edits.delete(id); }, reset() { edits.clear(); } };
 }
 

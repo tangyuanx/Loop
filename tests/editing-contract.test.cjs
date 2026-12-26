@@ -48,6 +48,7 @@ function harness() {
   };
   let writes=0, confirms=0, closed=0, result=true;
   const context = vm.createContext({document,console,Event,queueMicrotask,Date,
+    getComputedStyle: () => ({ lineHeight: '22px' }),
     window:{addEventListener:(name,fn)=>listeners.set(name,[...(listeners.get(name)||[]),fn]),setTimeout},
     localStorage:{getItem:()=>null}, CSS:{escape:s=>s},
     state:{tasks:[task],activeTaskId:'t',taskPane:'flow',selectedNodeId:'n',shellDrafts:{},nodeStates:[]},

@@ -76,7 +76,7 @@ async function toolbarGeometry(pane) {
     const outline = page.locator('.kn-outline');
     const directory = page.locator('.kn-directory');
     const modKey = key => page.keyboard.press(mod + '+' + key);
-    const note = () => page.locator('[data-pane="notes"]').click();
+    const note = () => require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
     const fitViewport = async () => {
       const result = await page.evaluate(() => ({
         viewport: innerWidth, scrollWidth: document.documentElement.scrollWidth,
@@ -468,7 +468,7 @@ async function toolbarGeometry(pane) {
     await page.locator('[data-recovery26="undo"]').click();
     await page.waitForFunction(() => state.tasks.some(task => task.id === 'restore-member') && !recovery26Busy);
     await deleteGroup();
-    await page.locator('.navigation [data-recovery26="open"]').press('Enter');
+    await require('./workbench-helpers.cjs').openTrash(page);
     await page.locator('.tr-wrap').waitFor();
     const entryId = await page.evaluate(() => r26Archive().find(item => item.objectId === 'parity-group').id);
     await page.locator(`[data-recovery26="select"][data-id="${entryId}"]`).click();

@@ -31,8 +31,9 @@ async function cleanCopy(scope) {
   }));
   const hint = /⌘|⇧|↵|\b(?:Ctrl|Shift|Alt|Esc|Enter|F2|Space)\b|方向键|回车|长按或/;
   assert.equal(result.keys, 0);
-  assert.doesNotMatch(result.text, hint);
-  for (const title of result.titles) assert.doesNotMatch(title, hint);
+  const withoutSearchShortcut = text => text.replace(/(全局搜索与命令|页面内查找) \((?:⌘|Ctrl\+)[FK]\)/g, '$1');
+  assert.doesNotMatch(withoutSearchShortcut(result.text), hint);
+  for (const title of result.titles) assert.doesNotMatch(withoutSearchShortcut(title), hint);
 }
 
 async function neutralFocus(field, { transparent = false, stableParent = false } = {}) {
@@ -106,7 +107,7 @@ async function withinViewport(locator) {
     await page.locator('.task-select[data-task-id="reference"]').click();
     await page.locator('[data-brief21-toggle]').click();
     assert.equal(await page.locator('.brief-preview, .brief-missing-conclusion').count(), 0);
-    assert.equal(await page.locator('.brief21-meter').innerText(), '0/3');
+    assert.equal(await page.locator('.brief21-meter').count(), 0);
     await pane('history').click();
     await page.getByText('暂无记录', { exact: true }).waitFor();
     await pane('flow').click();
@@ -203,21 +204,25 @@ async function withinViewport(locator) {
     assert.deepEqual(await entryCards.locator('button').allTextContents(), ['新建笔记', '打开本地文件', '打开网页']);
     await capture(run, 'minimal-empty-note-dark');
     await entryCards.getByRole('button', { name: '新建笔记', exact: true }).click();
-    await workbench.getByRole('tab', { name: '未命名', exact: true, selected: true }).waitFor();
+    await page.locator('.topbar').getByRole('tab', { name: '未命名', exact: true, selected: true }).waitFor();
     assert.equal(await workbench.locator('[data-note-save]').count(), 0);
-    await workbench.getByText('已保存在 Loop', { exact: true }).waitFor();
+    await workbench.getByText('已保存在 Loop', { exact: true }).waitFor({ state: 'attached' });
     const noteId = await page.evaluate(() => resourceWorkbenchNote().id);
     const saved = JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8'));
     assert.equal(saved.knowledgeDocuments.find(note => note.id === noteId)?.title, '未命名');
     await workbench.getByRole('button', { name: '更多笔记操作', exact: true }).click();
     const noteMenu = page.getByRole('menu', { name: '更多笔记操作', exact: true });
+    assert.equal(await noteMenu.getByRole('menuitem').count(), 9);
     await cleanCopy(noteMenu);
     await noteMenu.getByRole('menuitem', { name: '最近打开…' }).click();
+    await workbench.locator('.resource-index').waitFor();
+    await page.locator('.topbar [data-resource-action=index]').click();
+    await page.locator('.topbar [data-resource-action=new-tab]').click();
     await cleanCopy(noteEmpty);
     const documentsBefore = await page.evaluate(() => state.knowledgeDocuments.length);
     await noteEmpty.locator('[data-resource-omni]').fill('离屏打开.md');
     await noteEmpty.getByRole('button', { name: /离屏打开\.md/ }).click();
-    await workbench.getByRole('tab', { name: '离屏打开.md', exact: true, selected: true }).waitFor();
+    await page.locator('.topbar').getByRole('tab', { name: '离屏打开.md', exact: true, selected: true }).waitFor();
     await workbench.locator('.kn-reading').getByText('正式文件读取验收。', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => resourceDescriptor(resourceWorkbench.active).content), noteMarkdown);
     assert.equal(await page.evaluate(() => state.knowledgeDocuments.length), documentsBefore);
@@ -228,7 +233,7 @@ async function withinViewport(locator) {
     await back.click();
     await noteEmpty.waitFor();
     await back.click();
-    await workbench.getByRole('tab', { name: '未命名', exact: true, selected: true }).waitFor();
+    await page.locator('.topbar').getByRole('tab', { name: '未命名', exact: true, selected: true }).waitFor();
     await back.click();
     await noteEmpty.waitFor();
     await back.click();
@@ -244,7 +249,7 @@ async function withinViewport(locator) {
     await draft.press('Enter');
     await page.getByRole('button', { name: '第一个节点', exact: true }).waitFor();
     assert.equal(await page.locator('.workspace-toast').filter({ hasText: '可在节点右侧添加结论' }).count(), 0);
-    assert.equal(await page.locator('.brief21-meter').innerText(), '0/3');
+    assert.equal(await page.locator('.brief21-meter').count(), 0);
 
     await page.keyboard.press(mod + '+n');
     await form.getByRole('button', { name: '速记', exact: true }).click();

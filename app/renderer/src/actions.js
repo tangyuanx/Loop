@@ -1157,7 +1157,8 @@ function shellBindOverlayDelegation() {
     return false;
   };
   overlay.addEventListener("click", (event) => {
-    if (event.target.closest(".list-action-menu")) event.stopPropagation();
+    // Resource commands are delegated to the document by resource-workbench.
+    if (event.target.closest(".list-action-menu:not(.resource-menu)")) event.stopPropagation();
     void run(event.target, event);
   });
   overlay.addEventListener("keydown", (event) => {
@@ -1508,7 +1509,7 @@ function shellCloseFlowLocator(restoreFocus = true) {
   search.hidden = true;
   search.querySelector("input").value = "";
   search.querySelector(".flow-locator-results").replaceChildren();
-  if (restoreFocus) search.parentElement.querySelector('[data-action="open-flow-locator"]')?.focus({ preventScroll: true });
+  if (restoreFocus) search.parentElement.querySelector(".flow-options-trigger:enabled, .flow-toolbar-add")?.focus({ preventScroll: true });
 }
 
 function shellBindFlowLocator(search) {
@@ -1575,16 +1576,16 @@ function shellExitFlowReveal() {
   shellSelectFlowNode(previous.nodeId);
   shellRestoringFlowView = true;
   try { shellRenderFlowLocation(); } finally { shellRestoringFlowView = false; }
-  const scroll = document.querySelector(".flow-scroll");
+  const scroll = document.querySelector("[data-processing-flow-scroll]");
   if (scroll) scroll.scrollTop = previous.top;
-  document.querySelector('[data-action="open-flow-locator"]')?.focus({ preventScroll: true });
+  document.querySelector(".flow-options-trigger:enabled, .flow-toolbar-add")?.focus({ preventScroll: true });
 }
 
 function shellNavigateFlowNode(task, nodeId, { temporary = false, bodyMatch = false } = {}) {
   if (shellOverlayDismissBlocked()) return;
   const path = shellNodePath(task, nodeId);
   if (!path.length) return;
-  const previous = temporary ? { nodeId: state.selectedNodeId, top: document.querySelector(".flow-scroll")?.scrollTop || 0 } : null;
+  const previous = temporary ? { nodeId: state.selectedNodeId, top: document.querySelector("[data-processing-flow-scroll]")?.scrollTop || 0 } : null;
   shellCloseOverlay({ restoreFocus: false });
   shellCloseFlowLocator(false);
   shellFinishNodeConclusionEdit(true);
@@ -1609,7 +1610,7 @@ function shellStartPendingFlow(task, nodeId) {
   if (shellPendingFlow?.taskId !== task.id) shellPendingFlow = {
     taskId: task.id,
     nodeId: state.selectedNodeId,
-    top: document.querySelector(`.flow-scroll[data-task-id="${CSS.escape(task.id)}"]`)?.scrollTop || 0,
+    top: document.querySelector("[data-processing-flow-scroll]")?.scrollTop || 0,
   };
   shellNavigateFlowNode(task, nodeId);
 }
@@ -1621,7 +1622,7 @@ function shellReturnFlowCompletion(task, undoStatus = false) {
   shellSelectFlowNode(previous.nodeId);
   shellRestoringFlowView = true;
   try { shellRenderFlowLocation(); } finally { shellRestoringFlowView = false; }
-  const scroll = document.querySelector(".flow-scroll");
+  const scroll = document.querySelector("[data-processing-flow-scroll]");
   if (scroll) scroll.scrollTop = previous.top;
   shellCompletionReadiness(task.id,
     document.querySelector(`[data-complete-source="detail"][data-task-id="${CSS.escape(task.id)}"]`), undefined, { undoStatus });
@@ -1771,12 +1772,12 @@ function shellBindFlowNavigation() {
   shellFlowNavigationRuntime?.destroy();
   shellFlowNavigationRuntime = null;
   if (!pane) return;
-  const scroll = pane.querySelector(".flow-scroll");
+  const scroll = pane.closest("[data-processing-flow-scroll]") || pane.querySelector(".flow-scroll");
   const bar = pane.querySelector("#flowPathbar");
   const nav = bar?.querySelector("[data-flow-breadcrumb]");
   const acts = bar?.querySelector(".fp-acts");
   if (!scroll || !nav || !acts) return;
-  const taskId = scroll.dataset.taskId;
+  const taskId = pane.querySelector(".flow-scroll").dataset.taskId;
   const controller = new AbortController();
   const task = () => shellActiveTask()?.id === taskId ? shellActiveTask() : null;
   let previous;
@@ -1877,7 +1878,7 @@ function shellBindFlowNavigation() {
         if (selected) runtime?.reveal(selected);
         else {
           const bar = document.querySelector("#flowPathbar");
-          if (bar) bar.closest(".flow-scroll").scrollTop = 0;
+          if (bar) scroll.scrollTop = 0;
           (bar?.querySelector("button") || document.querySelector(".flow-options-trigger"))?.focus({ preventScroll: true });
         }
       });
@@ -1982,10 +1983,6 @@ function shellCombinedFilter(trigger) {
     group("状态与属性筛选", Object.entries(SHELL_TASK_LIST_STATES).map(([value, label]) => item(value === "review" ? "有待确认节点" : label, "set-list-state", value, state.taskListState === value, stateIcons[value]))),
     group("优先级", [["high", "高"], ["medium", "中"], ["low", "低"]].map(([value, label]) => item(label, "set-list-priority", value, state.priorityFilter === value, "flag"))),
     group("标记", Object.entries(SHELL_TASK_TAG_LABELS).map(([value, label]) => item(label, "set-list-tag", value, state.taskListTag === value, value === "blocked" ? "pauseCircle" : "clock"))),
-    group("更多", [
-      window.personalTaskTrack?.taskShare ? item("导入分享任务包…", "import-task-share", "", undefined, "upload") : "",
-      window.personalTaskTrack?.taskShare?.importDefaultExample ? item("载入经典示例任务", "import-default-example", "", undefined, "note") : "",
-    ]),
   ];
   shellMountSurface(`<section class="surface-popover list-action-menu filter-menu" role="menu" aria-label="筛选与更多" data-light-dismiss>${groups.join('<div class="menu-divider"></div>')}</section>`, trigger, 200, { alignRight: true });
 }

@@ -47,7 +47,7 @@ const data = {
   const rename = page.locator('[data-shell-node-rename]');
   const draft = page.locator('[data-shell-node-draft]');
   const brief = page.locator('[data-brief21-key="flow:description"]');
-  const scroll = page.locator('.flow-scroll');
+  const scroll = page.locator('[data-processing-flow-scroll]');
   const action = name => page.locator(`[data-action="${name}"]`);
   const result = id => page.locator(`.flow-search .flow-result[data-node-id="${id}"]`);
   const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -271,7 +271,7 @@ const data = {
     await scroll.evaluate(el => { el.scrollTop = 160; });
     await settle();
     const initialTop = await scroll.evaluate(el => el.scrollTop);
-    await action('open-flow-locator').click();
+    await page.keyboard.press('ControlOrMeta+f');
     await page.locator('#flow-locator-query').fill('已完成');
     assert.ok(await result('deep-8').isVisible(), 'status search traverses folded branches');
     await page.locator('#flow-locator-query').fill('全树搜索验收关键字');
@@ -295,7 +295,7 @@ const data = {
       assert.deepEqual(geometry.viewport, [width, height]);
       await scroll.evaluate(el => { el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }); });
       await page.waitForFunction(() => {
-        const el = document.querySelector('.flow-scroll');
+        const el = document.querySelector('[data-processing-flow-scroll]');
         return Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1;
       });
       await settle();

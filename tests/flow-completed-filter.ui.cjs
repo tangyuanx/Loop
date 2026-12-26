@@ -44,7 +44,7 @@ const { openFlowOptions } = require('./workbench-helpers.cjs');
     assert.equal(await page.locator('[data-flow-id="todo-child"]').getAttribute('data-flow-depth'), '1');
     assert.equal(await progress.count(), 0);
     assert.deepEqual(await page.evaluate(() => shellActiveTask().nodes), original, 'filtering never changes hierarchy, records or collapse state');
-    await page.locator('[data-action="open-flow-locator"]').click();
+    await page.keyboard.press('ControlOrMeta+f');
     await page.locator('#flow-locator-query').fill('done-parent');
     assert.equal(await page.locator('.flow-search [data-node-id="done-parent"]').count(), 1);
     await page.keyboard.press('Escape');

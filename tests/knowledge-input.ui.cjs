@@ -15,7 +15,8 @@ async function main() {
   const text = () => page.evaluate(() => knowledgeCurrentEntry().getMarkdown());
   const select = async id => {
     await page.locator(`[data-task-row="${id}"] .task-select`).click();
-    await page.locator('[data-pane="notes"]').click();
+    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
+    await wb.mode(page, 'source');
     await page.waitForFunction(id => knowledgeCurrentEntry()?.root.isConnected &&
       knowledgeActiveDocument()?.id === id, id);
     await wb.minimizeTaskInfo(page);
@@ -38,7 +39,7 @@ async function main() {
   });
   const assertStable = async () => assert.deepEqual(await page.evaluate(() => {
     const view = knowledgeCurrentEntry().view;
-    return { same: view === window.inputView, focus: view.hasFocus, renders: window.inputRenders };
+    return { same: view === window.inputView, focus: view.contentDOM === document.activeElement, renders: window.inputRenders };
   }), { same: true, focus: true, renders: 0 });
   const assertPersisted = async expected => {
     const id = await page.evaluate(() => knowledgeActiveDocument().id);

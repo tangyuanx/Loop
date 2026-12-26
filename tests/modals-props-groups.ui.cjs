@@ -146,7 +146,7 @@ async function main() {
       assert.equal(await states.getByText(label, { exact: true }).count(), 1);
       await screenshot(theme + '-states');
       await close();
-      await page.locator('[data-action="toggle-settings"]').click();
+      await page.locator('.topbar-back-btn').click();
       await page.locator('.node-status[data-node-id="node"]').click({ modifiers: ['Shift'] });
       await page.getByRole('menuitemradio').getByText(label, { exact: true }).waitFor();
       await close();
@@ -156,7 +156,7 @@ async function main() {
       await states.locator('[data-confirm-state-delete]').click();
       await states.getByText(label + '二', { exact: true }).waitFor({ state: 'detached' });
       await close();
-      await page.locator('[data-action="toggle-settings"]').click();
+      await page.locator('.topbar-back-btn').click();
     }
     assert.deepEqual(errors, []);
     console.log('PASS light and dark neutral fields, share preview/copy wiring, encrypted backup, node state add/edit menu synchronization and removal.');

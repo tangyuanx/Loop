@@ -617,7 +617,7 @@ function recovery26UndoUnlink(payload) {
 function recovery26ReviewRemoveNote(taskId) {
   recovery26Capture();
   const task = knowledgeFindDocument(taskId);
-  if (!task || !String(task.notes || "").trim()) return false;
+  if (!task || task.knowledgeNote?.isDeleted) return false;
   recovery26Pending = { mode: "note", ids: [task.id] };
   state.taskMenuOpen = false;
   state.contextMenu = null;
@@ -634,7 +634,10 @@ function recovery26ReviewRemoveNote(taskId) {
 function recovery26RemoveNote(taskId) {
   recovery26Capture();
   const task = knowledgeFindDocument(taskId);
-  if (!task || !String(task.notes || "").trim()) return { ok: false, message: "这篇笔记没有正文" };
+  if (!task || task.knowledgeNote?.isDeleted) return { ok: false, message: "笔记已移除" };
+  if (typeof knowledgeFileWriteBusy !== "undefined" && knowledgeFileWriteBusy.has(task.id)) {
+    return { ok: false, message: "文件正在保存，请稍后重试。" };
+  }
   const noteId = task.knowledgeNote?.noteId || task.id;
   discardMountedKnowledgeEditor(task.id);
   const entry = recovery26Archive({
@@ -750,6 +753,10 @@ async function recovery26CommitDelete() {
       return;
     }
     if (recovery26Pending === pending) recovery26Pending = null;
+    if (typeof removeResourceTabReferences === "function") {
+      removeResourceTabReferences(resourceNoteKey(pending.ids[0]));
+      saveResourceWorkbench();
+    }
     recovery26AfterRemoval(outcome.entries, "1 项已移到最近删除");
   }
 }

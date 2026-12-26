@@ -67,7 +67,7 @@ async function openWorkbenchNote(page, id, { preserveDocumentFocus = false } = {
       await activate(workbench.locator('[data-resource-action="note-menu"]').first());
       await activate(page.locator('.resource-menu [data-resource-action="index"]'));
     }
-    await activate(index.locator(`[data-resource-index-results] [data-key="note:${id}"]`));
+    await activate(index.locator(`[data-resource-index-results] .resource-index-row[data-key="note:${id}"]`));
   }
   await page.waitForFunction(id => resourceWorkbench.active === 'note:' + id && knowledgeCurrentEntry(id)?.root.isConnected, id);
 }
@@ -96,3 +96,16 @@ async function openFlowOptions(page){
   return page.getByRole('dialog',{name:'处理流视图'});
 }
 module.exports={setTheme,minimizeTaskInfo,mode,more,context,format,panels,width,showNoteDirectory,closeNoteDirectory,selectNote,openWorkbenchNote,openLegacyTaskNotes,removeNoteFromTask,openFlowOptions};
+
+module.exports.openListSearch = async page => {
+  await page.locator('.tb-cmdk').click();
+  const field = page.locator('.command-search input');
+  await field.fill('>搜索当前列表');
+  await field.press('Enter');
+  await page.locator('.task-list-pane #search').waitFor();
+};
+module.exports.openTrash = async page => {
+  if (!await page.locator('.set-nav').isVisible()) await page.locator('.nav-bottom [data-action="toggle-settings"]').click();
+  await page.locator('.set-nav [data-page="data"]').click();
+  await page.locator('.set [data-recovery26="open"]').press('Enter');
+};

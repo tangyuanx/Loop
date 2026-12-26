@@ -10,7 +10,7 @@ async function main(){
  let run=await launchRepository({activeTaskId:'inline',taskPane:'notes',tasks:await Promise.all([note('inline',codeFile),note('literals',literalFile)])},'input-literals');
  const cases=[];
  try{
-  let {page}=run;await page.locator('[data-pane=notes]').click();await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);
+  let {page}=run;await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);
   const cdp=await page.context().newCDPSession(page);
   for(const edited of [false,true])for(const inside of [false,true])for(const input of ['space','text','composition','composition-space']){
    await page.evaluate(()=>{const e=knowledgeCurrentEntry();e.view.dispatch({changes:{from:0,to:e.view.state.doc.length,insert:'`alpha_beta`'},selection:{anchor:0}});e.view.focus();});
@@ -56,7 +56,7 @@ async function main(){
   for(const theme of ['light','dark']){await page.evaluate(theme=>{state.theme=theme;render();},theme);await page.screenshot({path:path.join(evidence,theme+'.png')});}
   await page.evaluate(async()=>{save();await flushSave();});const saved=JSON.parse(await fs.readFile(path.join(run.profile,'task-data.json'),'utf8')),errors=run.errors.slice();
   await run.close();run=await launchRepository(saved,'input-literals-reopen');page=run.page;
-  await page.locator('[data-pane=notes]').click();await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),editedText);
+  await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),editedText);
   await page.evaluate(()=>knowledgeOpen(state.tasks.find(t=>t.id==='inline')));await page.waitForFunction(()=>knowledgeCurrentEntry()?.options.noteId==='inline');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),expectedCode);
   assert.deepEqual(errors.concat(run.errors),[]);await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify({passed:true,cases,files,checks:'native pointer/keyboard, CDP composition, code boundaries, undo/redo, literal punctuation, paths, original bytes on open, CRLF, disk and process reopen'},null,2));console.log(JSON.stringify({passed:true,evidence,cases:cases.length}));
  }finally{await run.close();}

@@ -952,12 +952,14 @@ html[data-os="windows"][data-theme="dark"] {
   --workspace-secondary: #afb5c3;
 }
 
-html[data-os="windows"] body :is(.task-title, .task-title .title-edit, .settings-document h2,
+html[data-os="windows"] body :is(.task-title, .task-title .title-edit, .list-heading h2) { font-weight: 600; }
+
+html[data-os="windows"] body :is(.settings-document h2,
   .knowledge-pane :is(.kn-rendered, .kn-tiptap-content) :is(h1, h2)) {
   font-weight: 700;
 }
 
-html[data-os="windows"] body :is(.topbar .brand strong, .list-heading h2, .pane-tab.active, .filter-tab.active) {
+html[data-os="windows"] body :is(.topbar .brand strong, .pane-tab.active, .filter-tab.active) {
   font-weight: 400;
 }
 
@@ -1073,6 +1075,7 @@ body .topbar .topbar-back-btn {
   align-items: center;
   gap: 4px;
   height: 28px;
+  min-height: 28px;
   padding: 0 8px 0 4px;
   margin-right: 4px;
   font-size: 13px;
@@ -1080,6 +1083,8 @@ body .topbar .topbar-back-btn {
 }
 body .topbar .topbar-back-btn:hover { color: var(--workspace-text); }
 body .topbar .topbar-focus-title.is-scrolled {
+  height: 20px;
+  min-height: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1089,13 +1094,13 @@ body .topbar .topbar-focus-title.is-scrolled {
 }
 
 /* 2. 任务列表清爽单行 + 今日底栏速记对称 */
-body .task-rows > .task-item:not(.qrow):not(.bulk-row) {
-  min-height: 36px;
-  height: 36px;
-  padding-block: 4px;
+body .task-rows > .task-item:not(.qrow) {
+  min-height: 34px;
+  height: 34px;
+  padding-block: 3px;
   align-items: center;
 }
-body .task-rows > .task-item:not(.qrow):not(.bulk-row) > .task-select {
+body .task-rows > .task-item:not(.qrow) > .task-select {
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -1104,13 +1109,14 @@ body .task-rows > .task-item:not(.qrow):not(.bulk-row) > .task-select {
   min-height: 28px;
   padding-block: 2px;
 }
-body .task-rows > .task-item:not(.qrow):not(.bulk-row) .task-select-main {
+body .task-rows > .task-item:not(.qrow) .task-select-main {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
   gap: 6px;
 }
+[data-theme="dark"] body .task-rows > .task-item .pri-dot-hi { background: #e2735f; }
 body .task-rows > .task-item .pri-dot-hi {
   width: 5px;
   height: 5px;
@@ -1130,6 +1136,7 @@ body .task-rows > .task-item .task-row-inline-meta {
 }
 body .task-rows > .task-item .task-row-hover-prog {
   display: none;
+  line-height: 18px;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--workspace-secondary);
@@ -1190,7 +1197,7 @@ body .topbar .resource-tabbar.resource-tabbar-inline {
   min-width: 0;
   height: 36px;
   min-height: 36px;
-  padding: 0 4px;
+  padding: 0;
   border: 0;
   background: transparent;
   display: flex;
@@ -1236,7 +1243,10 @@ body .resource-doc-head.resource-doc-head-lite {
 }
 body .resource-doc-head-lite .resource-meta-single {
   display: flex;
-  flex-wrap: wrap;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
   font-size: 12px;
@@ -1273,6 +1283,16 @@ body .review-kpis.ledger > .review-kpi {
   background: transparent;
   min-width: 0;
 }
+body .review-kpis.ledger > .review-kpi + .review-kpi::before {
+  content: "";
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  align-self: center;
+  background: var(--workspace-text);
+  opacity: .14;
+  margin-right: 12px;
+}
 body .review-kpis.ledger > .review-kpi b { font-size: 14px; font-weight: 600; }
 body .review-kpis.ledger > .review-kpi span { font-size: 13px; }
 body .openloop.openloop-lite {
@@ -1282,6 +1302,6 @@ body .openloop.openloop-lite {
 }
 body .openloop.openloop-lite > .ol-title { flex: 1; min-width: 0; }
 body .openloop.openloop-lite > .ol-why { flex: none; }
-body .openloop.openloop-lite > .ol-acts { display: none; flex: none; }
+body .openloop.openloop-lite > .ol-acts { display: none; flex: none; margin-left: auto; }
 body .openloop.openloop-lite:is(:hover, :focus-within) > .ol-why { display: none; }
 body .openloop.openloop-lite:is(:hover, :focus-within) > .ol-acts { display: inline-flex; }

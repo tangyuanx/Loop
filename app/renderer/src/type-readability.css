@@ -40,7 +40,7 @@ body { font-size: var(--type-13); line-height: 1.5; font-weight: 400; font-synth
    multi-DPI CJK glyphs never synthesize blurry strokes. Structural headings
    (task-title, list-heading h2, page-heading h1, dialog titles) retain weight. */
 body :is(button:where(:not(.title-edit, .pane-tab.active, .filter-tab.active, .kn-document-tab [role="tab"], .entry16-submit, .wg-fade-segment [aria-pressed="true"])),
-  input:where(:not(.kn-table-cell-editor, .manage24-title-input)),
+  input:where(:not(.kn-table-cell-editor, .manage24-title-input, .resource-doc-title)),
   select,
   textarea:where(:not(.kn-table-cell-editor, .flow-row .node-title-input)),
   .task-item-title:where(:not(.selected .task-item-title)),

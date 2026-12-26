@@ -160,7 +160,7 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     assert.equal(await page.locator('[data-recovery26="commit-delete"]').isDisabled(), true);
     await app.evaluate(() => { global.__s6Fault = {}; global.__s6Release?.(); });
     await page.waitForFunction(() => !recovery26Busy && !document.querySelector('.recovery26-confirm'));
-    assert.equal(await page.evaluate(() => workspaceFeedback.expiresAt === Infinity && typeof recovery26Undo === 'function'), true);
+    assert.equal(await page.evaluate(() => workspaceFeedback.source === "recovery" && workspaceFeedback.duration === WORKSPACE_ACTION_NOTICE_MS && typeof recovery26Undo === 'function'), true);
     await page.locator('[data-recovery26="undo"]').click();
     await page.waitForFunction(() => state.tasks.some(t => t.id === 'victim'));
     assert.match(await page.evaluate(() => r26Task('victim').notes), /恢复正文/);
@@ -179,6 +179,7 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     await page.waitForFunction(() => !recovery26Busy);
     assert.equal(await page.evaluate(id => r26Archive().some(e => e.id === id) && !r26Task('long'), entryId), true);
     assert.match(await page.locator('#recovery26-restore-error').innerText(), /内容保持不变/);
+    await page.evaluate(() => clearWorkspaceFeedback('error'));
     await fault({});
     await page.locator('[data-recovery26="purge"]').click();
     await page.locator('[data-recovery26="cancel"]').click();
@@ -219,7 +220,7 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     await page.locator('[data-recovery26="undo"]').click();
     await page.waitForFunction(() => workspaceFeedback?.source === 'error');
     assert.equal(await page.evaluate(() => Boolean(r26Task('keep').knowledgeNote.filePath)), false);
-    assert.equal(await page.evaluate(() => workspaceFeedback.expiresAt === Infinity), true);
+    assert.equal(await page.evaluate(() => workspaceFeedback.source), "error");
     assert.equal(await fs.readFile(bound,'utf8'), '# 受保护的外部笔记副本\n');
     await fault({}); await page.evaluate(() => flushSave());
     check('recovery returns to its live trigger; unlink failure retries and failed undo rolls back without claiming success or touching external content');

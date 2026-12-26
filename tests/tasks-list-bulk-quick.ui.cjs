@@ -160,7 +160,7 @@ const records = [
       assert.equal(await read('review', 'deadlineAt'), '');
       await bulk('undo').click();
       assert.equal(await read('review', 'deadlineAt'), initialDeadline);
-      await page.locator('.navigation [data-value="active"]').click();
+      await page.locator('.navigation [data-value="today"]').click();
       if (await page.locator('.quick-inbox-button').getAttribute('aria-pressed') === 'false') await button('toggle-quick-inbox').click();
       const quickId = theme === 'light' ? 'quick-node' : 'quick-note';
       await row(quickId).hover();
@@ -248,13 +248,15 @@ const records = [
     await page.waitForFunction(() => !state.tasks.some(task => task.id === 'ready'));
     await page.waitForFunction(() => !shellBulk.active && state.recentlyDeleted.some(entry => entry.objectId === 'ready'));
     const promotedId = await page.evaluate(() => createQuickCapture('升级验收', '保留附加正文').id);
-    await button('toggle-quick-inbox').click();
+    await page.locator('.navigation [data-value="today"]').click();
+    if (!await page.locator('.today-quick-inbox').isVisible()) await button('toggle-quick-inbox').click();
     await row(promotedId).locator('.task-select').click();
     await page.locator('.note-ws [data-action="quick-convert"]').click();
     await page.waitForFunction(id => state.activeTaskId === id && !shellQuickTriageBusy, promotedId);
     assert.deepEqual(await page.evaluate(() => [shellActiveTask().captureSource, shellActiveTask().notes]), ['', '升级验收\n保留附加正文']);
     const removedId = await page.evaluate(() => createQuickCapture('删除验收').id);
-    await button('toggle-quick-inbox').click();
+    await page.locator('.navigation [data-value="today"]').click();
+    if (!await page.locator('.today-quick-inbox').isVisible()) await button('toggle-quick-inbox').click();
     await row(removedId).hover();
     await row(removedId).locator('[data-action="quick-delete"]').click();
     await page.locator('[data-recovery26="commit-delete"]').click();

@@ -245,7 +245,7 @@ async function main() {
     check('fullscreen remembers its directory separately and retains both split document switchers');
 
     await page.locator('[data-task-row="one"] .task-select').click();
-    if (await page.locator('[data-pane="notes"]').getAttribute('aria-pressed') !== 'true') await page.locator('[data-pane="notes"]').click();
+    if (await page.locator('[data-pane="notes"]').getAttribute('aria-pressed') !== 'true') await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
     await active('one');
     await visible(nav, false);
     await visible(docbar, true);

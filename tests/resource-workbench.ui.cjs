@@ -181,7 +181,8 @@ async function run() {
     await page.locator("[data-resource-title]").fill("研发笔记 · 主文档");
     await page.locator("[data-resource-title]").press("Enter");
     const receipt = key => page.locator(`.knowledge-pane[data-task-id="${key.slice(5)}"] [data-resource-note-status]`);
-    await receipt(noteKey).getByText("已保存在 Loop", { exact: true }).waitFor();
+    await receipt(noteKey).getByText("已保存在 Loop", { exact: true }).waitFor({ state: "attached" });
+    assert.equal(await receipt(noteKey).isVisible(), false);
     await click("source");
     await page.locator(".resource-reader .cm-content").filter({ visible: true }).waitFor();
     await click("source");
@@ -305,7 +306,8 @@ async function run() {
     await shot("light-1280-outline");
     await page.getByRole("button", { name: "关闭大纲" }).click();
     await page.getByRole("navigation", { name: "笔记大纲" }).waitFor({ state: "detached" });
-    await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor();
+    await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor({ state: "attached" });
+    assert.equal(await receipt(wiki.second).isVisible(), false);
 
     await page.evaluate(() => flushSave());
     const storeFile = dataFilePath(profile);
@@ -356,12 +358,14 @@ async function run() {
       await flushNoteDrafts();
       await app.evaluate(() => reviewWriteState.release());
       await waitForWrite(2);
-      await receipt(wiki.first).getByText("已保存在 Loop", { exact: true }).waitFor();
+      await receipt(wiki.first).getByText("已保存在 Loop", { exact: true }).waitFor({ state: "attached" });
+    assert.equal(await receipt(wiki.first).isVisible(), false);
       assert.notEqual(await receipt(wiki.second).innerText(), "已保存在 Loop");
       assert.match(await readStoredNote(wiki.first), /^(?:## )?并发写入甲$/);
       assert.equal(await readStoredNote(wiki.second), secondBeforeWrite);
       await app.evaluate(() => { reviewWriteState.mode = "normal"; reviewWriteState.release(); });
-      await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor();
+      await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor({ state: "attached" });
+    assert.equal(await receipt(wiki.second).isVisible(), false);
       const secondAfterWrite = await readStoredNote(wiki.second);
       assert.match(secondAfterWrite, /^(?:## )?并发写入乙$/);
       await app.evaluate(() => { reviewWriteState.mode = "fail"; });
@@ -373,7 +377,8 @@ async function run() {
       assert.equal(await readStoredNote(wiki.second), secondAfterWrite);
       await app.evaluate(() => { reviewWriteState.mode = "normal"; });
       await page.evaluate(() => flushSave());
-      await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor();
+      await receipt(wiki.second).getByText("已保存在 Loop", { exact: true }).waitFor({ state: "attached" });
+    assert.equal(await receipt(wiki.second).isVisible(), false);
       assert.match(await readStoredNote(wiki.second), /^(?:## )?失败但仍在本页$/);
       console.log("Resource workbench passed queued writes, failed write and retry on disk.");
       await click("exit-dual");
@@ -386,7 +391,7 @@ async function run() {
     await open(picture.id);
     await page.locator("img.resource-image").waitFor();
     await open(noteKey);
-    await click("note-menu");
+    await page.locator('[data-resource-tab][aria-selected="true"]').click({ button: "right" });
     await click("companion");
     await page.evaluate(url => openWorkbenchWeb(url), url);
     await page.waitForFunction(() => resourceDescriptor(resourceWorkbench.active)?.status === "ready");
@@ -459,7 +464,7 @@ async function run() {
     await shot("light-1280-web-restricted");
     await open(webKey);
 
-    // Opening recent resources gives the start page the entire canvas.
+    // The tab plus with the index closed gives the start page the entire canvas.
     const splitTabs = await page.evaluate(() => [...resourceWorkbench.tabs]);
     const canvas = page.locator(".resource-canvas");
     const splitNote = canvas.locator(".kn-tiptap-content");
@@ -476,10 +481,9 @@ async function run() {
       return body.scrollTop;
     }, retainedParagraph);
     assert.ok(savedScroll > 0);
-    await click("note-menu");
-    await click("open-recent");
+    await click("new-tab");
     await page.getByRole("heading", { name: "打开资料" }).waitFor();
-    assert.equal(await canvas.locator(":scope > .resource-reader").count(), 1, "opening recent resources gives the start page the entire canvas");
+    assert.equal(await canvas.locator(":scope > .resource-reader").count(), 1, "opening the start page gives the start page the entire canvas");
     assert.equal(await page.evaluate(() => resourceWorkbench.companion), "");
     const startLayout = await canvas.evaluate(element => {
       const bounds = element.getBoundingClientRect();
@@ -505,7 +509,7 @@ async function run() {
       });
     await page.evaluate(() => knowledgeCurrentEntry().tiptap.commands.undo());
     await page.waitForFunction(markdown => knowledgeCurrentEntry()?.getMarkdown() === markdown, originalNote);
-    await click("note-menu");
+    await page.locator('[data-resource-tab][aria-selected="true"]').click({ button: "right" });
     await click("companion");
     await open(webKey);
     await canvas.locator(".kn-tiptap-content").waitFor();
@@ -553,19 +557,25 @@ async function run() {
       console.log(`Resource workbench viewport start: ${theme} ${width}x${height}`);
       await layout(width, height);
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
+      if (!await page.locator(".resource-index").isVisible()) await click("index");
       assert.equal(await page.locator(".resource-index").isVisible(), true);
       const indexPanel = page.locator(".resource-index");
       await indexPanel.getByRole("button", { name: "文件", exact: true }).click();
-      await indexPanel.getByRole("searchbox", { name: "筛选资料" }).fill("配置");
+      await click("index-search");
+      await page.getByRole("searchbox", { name: "搜索资料" }).fill("配置");
       await page.waitForFunction(() => document.querySelectorAll(".resource-index .resource-index-row").length === 1);
       assert.equal(await indexPanel.locator(".resource-index-row").count(), 1);
       assert.match(await indexPanel.locator(".resource-index-row").innerText(), /配置.yaml/);
-      await indexPanel.getByRole("searchbox", { name: "筛选资料" }).clear();
-      await indexPanel.getByRole("button", { name: "收藏", exact: true }).click();
+      await click("index-search");
+      await indexPanel.getByRole("button", { name: "网页", exact: true }).click();
+      await click("index-task-filter");
+      await click("only-starred");
       await page.waitForFunction(() => document.querySelectorAll(".resource-index .resource-index-row").length === 1);
       assert.equal(await indexPanel.locator(".resource-index-row").count(), 1);
-      await indexPanel.getByRole("button", { name: "最近", exact: true }).click();
-      await click("note-menu");
+      await click("index-task-filter");
+      await click("only-starred");
+      await indexPanel.getByRole("button", { name: "全部", exact: true }).click();
+      await click("create-index-note");
       await page.getByRole("menuitem", { name: "打开本地文件…" }).waitFor();
       await page.keyboard.press("Escape");
       const strip = page.locator(".resource-tabstrip");
@@ -578,7 +588,7 @@ async function run() {
       }));
       await strip.getByRole("tab", { selected: true }).press("End");
       assert.equal(await page.evaluate(() => resourceWorkbench.active), await page.evaluate(() => resourceWorkbench.tabs.at(-1)));
-      await click("index");
+      if (await indexPanel.isVisible()) await click("index");
       await indexPanel.waitFor({ state: "detached" });
       await click("index");
       await indexPanel.waitFor();
@@ -587,8 +597,8 @@ async function run() {
         if (kind === "web-note") {
           await open(noteKey);
           if (!await page.evaluate(key => resourceWorkbench.companion === key, noteKey)) {
-            await click("note-menu");
-            await click("companion");
+            await page.locator('[data-resource-tab][aria-selected="true"]').click({ button: "right" });
+    await click("companion");
           }
         }
         await open(key);
@@ -621,7 +631,8 @@ async function run() {
       await click("file-lock");
       await page.locator(".resource-local-editor .kn-reading").filter({ visible: true }).waitFor();
       await page.locator('.navigation [data-value="active"]').click();
-      await page.locator(`[data-resource-action="quick-open"][data-key="${webKey}"]`).click();
+      if (await page.locator('.brief-materials').isVisible()) await page.locator('.brief-materials').click();
+      await page.locator(`[data-resource-action="quick-open"][data-key="${webKey}"]:visible`).click();
       await page.locator(".task-resource-split").waitFor();
       await page.waitForFunction(() => resourceDescriptor(resourceVisibleKey())?.status === "ready");
       await shot(`${theme}-${width}-task-split`);

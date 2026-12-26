@@ -63,8 +63,11 @@ async function run() {
     page.on('pageerror', error => errors.push(error.message));
     page.setDefaultTimeout(8500);
     const open = async id => {
+      await page.locator('.app').waitFor();
+      if (await page.evaluate(() => state.settingsOpen)) await page.keyboard.press('Escape');
+      if (!await page.locator('.task-list-pane').isVisible()) await page.locator('.navigation [data-value="active"]').click();
       await page.locator(`[data-task-row="${id}"] .task-select`).click();
-      await page.locator('[data-pane=notes]').click();
+      await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
       await page.waitForFunction(id => knowledgeCurrentEntry()?.options.noteId === id + '-note', id);
     };
     const markdown = () => page.evaluate(() => knowledgeCurrentEntry().getMarkdown());
@@ -138,6 +141,8 @@ async function run() {
     await wb.mode(page,'source');
     await wb.more(page);
     await page.locator('[data-action=open-knowledge-settings]').click();
+    const moreLook = page.locator('.set-adv[data-adv="look"]:not([open]) summary');
+    if (await moreLook.isVisible()) await moreLook.click();
     const toggle=page.getByRole('switch',{name:'中英文自动加空格'});
     assert.equal(await toggle.getAttribute('aria-checked'),'false');
     await toggle.click();

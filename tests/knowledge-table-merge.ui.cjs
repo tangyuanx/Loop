@@ -37,7 +37,7 @@ async function main() {
     run = await launchRepository({ activeTaskId:'merged', taskPane:'notes', tasks:[task('merged', {
       title:'合并表格', notes:disk.content, knowledgeNote:{ ...disk, title:'合并表格', documentState:'SAVED', dirty:false },
     })] }, 'table-merge');
-    await run.page.locator('[data-pane=notes]').click();
+    await require('./workbench-helpers.cjs').openLegacyTaskNotes(run.page);
     await run.page.locator('.kn-table-widget').first().waitFor();
     return run.page;
   }

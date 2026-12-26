@@ -48,14 +48,16 @@ const { chromium } = require('playwright-core');
             .filter(e => e.getBoundingClientRect().height).map(e => {
               const s = getComputedStyle(e); c.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
               const ink = c.measureText('版本管理系统');
-              return { text: e.textContent, size: parseFloat(s.fontSize), weight: s.fontWeight,
+              return { selected: e.matches('.task-item.selected .task-item-title'), base: e.matches('.task-item-title') ? 13.5 : e.matches('.node-title') ? 14 : 0,
+                scale: parseFloat(s.getPropertyValue('--font-scale')) / 1.08, text: e.textContent, size: parseFloat(s.fontSize), weight: s.fontWeight,
                 height: e.getBoundingClientRect().height, ink: ink.actualBoundingBoxAscent + ink.actualBoundingBoxDescent };
             });
         });
         assert.ok(labels.some(x => x.text === '版本管理系统'));
         for (const label of labels) {
-          assert.equal(label.weight, '400', JSON.stringify({ dpr, scale, label }));
-          assert.ok(Math.abs(label.size * dpr - Math.round(label.size * dpr)) < 0.002, JSON.stringify({ dpr, scale, label }));
+          assert.equal(label.weight, label.selected ? '600' : '400', JSON.stringify({ dpr, scale, label }));
+          if (label.base) assert.ok(Math.abs(label.size - label.base * label.scale) < 0.002, JSON.stringify({ dpr, scale, label }));
+          else assert.ok(Math.abs(label.size * dpr - Math.round(label.size * dpr)) < 0.002, JSON.stringify({ dpr, scale, label }));
           assert.ok(label.height >= label.ink, JSON.stringify({ dpr, scale, label }));
         }
       }

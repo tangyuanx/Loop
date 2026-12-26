@@ -13,7 +13,7 @@ function renderer(options = {}) {
     elements.set('.workspace', { dataset: { taskId: requested.task } });
     elements.set('.pane-tab.active', { dataset: { pane: requested.pane } });
     if (requested.node) elements.set(options.inline ? '.node-record-window' : '.inspector', { dataset: { nodeId: requested.node } });
-    if (requested.pane === 'flow') elements.set('.flow-scroll', makeViewport(0, requested.height));
+    if (requested.pane === 'flow') elements.set('[data-processing-flow-scroll]', makeViewport(0, requested.height));
     if (requested.node) elements.set(options.inline ? '[data-shell-node-record]' : '.inspector-body', makeViewport());
     if (requested.pane === 'notes') { elements.set('.knowledge-body', makeViewport()); elements.set('#knowledge-source', makeViewport()); }
     if (requested.pane === 'history') elements.set('.article-pane', makeViewport());
@@ -34,53 +34,53 @@ function renderer(options = {}) {
     get: selector => elements.get(selector) };
 }
 test('flow, notes/source and history keep separate per-task reading positions', () => {
-  const r = renderer(); r.get('.flow-scroll').scrollTop = 320;
+  const r = renderer(); r.get('[data-processing-flow-scroll]').scrollTop = 320;
   r.go('A', 'notes'); r.flush(); assert.equal(r.get('.knowledge-body').scrollTop, 0);
   r.get('.knowledge-body').scrollTop = 210; r.get('#knowledge-source').scrollTop = 170;
   r.go('A', 'history'); r.flush(); r.get('.article-pane').scrollTop = 330;
-  r.go('A', 'flow'); r.flush(); assert.equal(r.get('.flow-scroll').scrollTop, 320);
+  r.go('A', 'flow'); r.flush(); assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 320);
   r.go('A', 'notes'); r.flush(); assert.equal(r.get('.knowledge-body').scrollTop, 210); assert.equal(r.get('#knowledge-source').scrollTop, 170);
   r.go('A', 'history'); r.flush(); assert.equal(r.get('.article-pane').scrollTop, 330);
   r.go('B', 'history'); r.flush(); assert.equal(r.get('.article-pane').scrollTop, 0);
   r.go('A', 'history'); r.flush(); assert.equal(r.get('.article-pane').scrollTop, 330);
 });
 test('node selection shares the task flow position while records keep independent positions', () => {
-  const r = renderer(); r.get('.flow-scroll').scrollTop = 300;
+  const r = renderer(); r.get('[data-processing-flow-scroll]').scrollTop = 300;
   r.go('A', 'flow', 'n1');
-  assert.equal(r.get('.flow-scroll').scrollTop, 300, 'opening a node preserves the visible flow immediately');
-  r.flush(); assert.equal(r.get('.flow-scroll').scrollTop, 300);
-  r.get('.flow-scroll').scrollTop = 140; r.get('.inspector-body').scrollTop = 270;
+  assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 300, 'opening a node preserves the visible flow immediately');
+  r.flush(); assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 300);
+  r.get('[data-processing-flow-scroll]').scrollTop = 140; r.get('.inspector-body').scrollTop = 270;
   r.go('A', 'flow', 'n2'); r.flush();
-  assert.equal(r.get('.flow-scroll').scrollTop, 140, 'switching nodes preserves the flow');
+  assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 140, 'switching nodes preserves the flow');
   assert.equal(r.get('.inspector-body').scrollTop, 0, 'new records start at the top');
   r.get('.inspector-body').scrollTop = 110;
   r.go('A', 'flow', 'n1'); r.flush();
-  assert.equal(r.get('.flow-scroll').scrollTop, 140);
+  assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 140);
   assert.equal(r.get('.inspector-body').scrollTop, 270, 'record positions remain per-node');
   r.handlers.get('pointerdown')({ isTrusted: true, button: 0, target: { closest: () => ({ dataset: { action: 'close-node-detail' } }) } });
-  r.go('A', 'flow'); r.flush(); assert.equal(r.get('.flow-scroll').scrollTop, 140); assert.equal(r.focus.at(-1).preventScroll, true);
-  r.go('A', 'flow', 'n1'); r.flush(); assert.equal(r.get('.flow-scroll').scrollTop, 140); assert.equal(r.get('.inspector-body').scrollTop, 270);
+  r.go('A', 'flow'); r.flush(); assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 140); assert.equal(r.focus.at(-1).preventScroll, true);
+  r.go('A', 'flow', 'n1'); r.flush(); assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 140); assert.equal(r.get('.inspector-body').scrollTop, 270);
   r.go('A', 'flow', 'n2'); r.flush(); assert.equal(r.get('.inspector-body').scrollTop, 110);
-  r.go('B', 'flow', 'n2'); r.flush(); assert.equal(r.get('.flow-scroll').scrollTop, 0);
-  r.go('A', 'flow', 'n2'); r.flush(); assert.equal(r.get('.flow-scroll').scrollTop, 140);
+  r.go('B', 'flow', 'n2'); r.flush(); assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 0);
+  r.go('A', 'flow', 'n2'); r.flush(); assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 140);
 
   r.context.shellLocatingFlowNode = true;
   r.go('A', 'flow', 'n1');
   r.context.shellLocatingFlowNode = false;
-  assert.equal(r.get('.flow-scroll').scrollTop, 140, 'locating starts from the remembered flow position');
-  r.get('.flow-scroll').scrollTop = 620;
+  assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 140, 'locating starts from the remembered flow position');
+  r.get('[data-processing-flow-scroll]').scrollTop = 620;
   r.get('.inspector-body').scrollTop = 0;
   r.flush();
-  assert.equal(r.get('.flow-scroll').scrollTop, 620, 'deferred restoration respects the locator scroll');
+  assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 620, 'deferred restoration respects the locator scroll');
   assert.equal(r.get('.inspector-body').scrollTop, 270, 'deferred restoration still applies to the record');
   r.go('B', 'flow'); r.flush();
   r.go('A', 'flow'); r.flush();
-  assert.equal(r.get('.flow-scroll').scrollTop, 620, 'returning to the task remembers the locator scroll');
+  assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 620, 'returning to the task remembers the locator scroll');
 });
 test('stale render callbacks cannot restore another task; offsets clamp to actual boundaries', () => {
-  const r = renderer(); r.get('.flow-scroll').scrollTop = 700;
-  r.go('A', 'notes'); r.go('B', 'flow'); r.flush(); assert.equal(r.get('.flow-scroll').scrollTop, 0);
-  r.go('A', 'flow', '', 450); r.flush(); assert.equal(r.get('.flow-scroll').scrollTop, 250);
+  const r = renderer(); r.get('[data-processing-flow-scroll]').scrollTop = 700;
+  r.go('A', 'notes'); r.go('B', 'flow'); r.flush(); assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 0);
+  r.go('A', 'flow', '', 450); r.flush(); assert.equal(r.get('[data-processing-flow-scroll]').scrollTop, 250);
 });
 test('original mode and follow preferences persist independently of task data', () => {
   const r = renderer();
@@ -93,7 +93,7 @@ test('original mode and follow preferences persist independently of task data', 
 
 test('deferred viewport restoration yields immediately to new user input', () => {
   for (const event of ['wheel', 'keydown', 'pointerdown', 'beforeinput', 'touchmove']) {
-    const r = renderer(); r.get('.flow-scroll').scrollTop = 320;
+    const r = renderer(); r.get('[data-processing-flow-scroll]').scrollTop = 320;
     r.go('A', 'notes');
     r.get('.knowledge-body').scrollTop = 90;
     r.handlers.get(event)?.({ key: 'ArrowDown', button: 0, target: { closest: () => null } });

@@ -8,7 +8,7 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
   const run = await launchRepository({ taskGroups: [{ id: 'work', title: '开发工作', order: 1 }, { id: 'other', title: '另一分组', order: 2 }], tasks: [
     task('today', { title: '定位缓存一致性问题', priority: 'high', groupId: 'work', tags: { today: true }, deadlineAt: new Date(Date.now() - 86400000).toISOString(),
       nodes: [{ id: 'first', title: '收集现场日志', status: 'todo', children: [] }, { id: 'second', title: '验证修复', status: 'blocked', children: [] }] }),
-    task('later', { title: '整理学习资料', groupId: 'work', order: 2 }),
+    task('later', { title: '整理学习资料', conclusion: '资料已归档', groupId: 'work', order: 2 }),
     task('done', { title: '完成记录', groupId: 'work', status: 'done', resolvedAt: new Date().toISOString(), order: 3 }),
     task('foreign', { title: '其他分组逾期任务', groupId: 'other', deadlineAt: new Date(Date.now() - 86400000).toISOString(), order: 4 }),
     task('long', { title: '这是一个很长的任务标题，用于确认长标题不会撑宽任务列表，也不会改变其他任务的行高'.repeat(4), order: 5 }),
@@ -58,7 +58,7 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
     await page.locator('.navigation [data-value="active"]').click();
     assert.equal(await page.evaluate(() => state.activeGroupId), 'group_all');
     await filter('kind', 'quick'); assert.deepEqual(await ids(), ['note']); await clear();
-    const openSearch = () => page.locator('[data-action="open-list-search"]').click();
+    const openSearch = () => require('./workbench-helpers.cjs').openListSearch(page);
     const settledSearchBounds = async () => {
       const input = page.locator('#search');
       await input.waitFor();
@@ -150,14 +150,16 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
     await page.waitForFunction(() => filteredTasks()[0].id === 'long');
     await page.waitForFunction(() => Date.now() >= suppressTaskClickUntil);
     await page.locator('[data-bulk-action="start"]').click();
-    await page.locator('.bulk-check[data-bulk-id="today"]').click(); await page.locator('.bulk-check[data-bulk-id="note"]').click();
+    assert.equal(await page.locator('.bulk-check[data-bulk-id="note"]').count(), 0);
+    await page.locator('.bulk-check[data-bulk-id="today"]').click();
+    await page.locator('.bulk-check[data-bulk-id="later"]').click();
     await page.locator('[data-bulk-action="complete"]').click();
     assert.match(await page.locator('.bulk-review-count').innerText(), /1 项可直接完成.*1 项未满足闭环条件将保持原状/);
     await page.locator('[data-bulk-action="confirm-complete"]').click();
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'today').status), 'active');
-    assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'note').status), 'done');
+    assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'later').status), 'done');
     await page.locator('[data-bulk-action="undo"]').click();
-    assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'note').status), 'active');
+    assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'later').status), 'active');
     await page.keyboard.press('Escape');
     await page.evaluate(() => { state.taskDateFilter = '2030-01-15'; render(); });
     await page.locator('[data-action="clear-list-date-filter"]').click();

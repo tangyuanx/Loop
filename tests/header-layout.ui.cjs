@@ -96,7 +96,7 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
       assert.equal(await page.locator('.list-heading [data-action="toggle-nav"]').isVisible(),true);
       await page.screenshot({path:path.join(evidence,`${theme}-nav-collapsed.png`)});
       await toggleNav.click();
-      await page.locator('[data-pane="notes"]').click();await page.locator('.knowledge-pane .cm-content').waitFor();
+      await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);await page.locator('.knowledge-pane .cm-content').waitFor();
       if(await page.locator('[data-action="toggle-task-info"]').getAttribute('aria-expanded')==='true')await toggleInfo();
       const editor=page.locator('.knowledge-pane .cm-content');await editor.click();await page.keyboard.press('ControlOrMeta+End');await page.keyboard.insertText('新增笔记');
       await page.evaluate(()=>{window.__headerView=knowledgeCurrentEntry().view;window.__headerEditor=document.querySelector('.cm-content');});

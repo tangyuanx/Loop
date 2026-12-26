@@ -13,15 +13,15 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
     run = await launchRepository({tasks}, 'node-context-menu');
     const {app,page,errors}=run;
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(1280,820));
-    await page.waitForSelector('.flow-scroll');
+    await page.waitForSelector('[data-processing-flow-scroll]');
     const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.evaluate(() => flushSave());
     await settle();
     const open = async id => {
       // The desktop closes context menus on native window blur. Bring this
       // test's main window forward before exercising a right-click.
-      await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).focus());
-      await page.waitForFunction(()=>document.hasFocus());
+      if (process.env.LOOP_UI_TEST_HIDDEN !== '1') await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).focus());
+      if (process.env.LOOP_UI_TEST_HIDDEN !== '1') await page.waitForFunction(()=>document.hasFocus());
       await page.locator(`.node-title[data-node-id="${id}"]`).evaluate(el => el.scrollIntoView({ block: 'nearest' }));
       await settle();
       await page.locator(`.node-title[data-node-id="${id}"]`).click({ button: 'right', position: { x: 25, y: 20 } });
@@ -48,14 +48,14 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
     await page.locator('.node-title[data-node-id="n35"]').scrollIntoViewIfNeeded();
     await settle();
     const before = await page.evaluate(() => {
-      window.__flowMenuDOM = document.querySelector('.flow-scroll');
+      window.__flowMenuDOM = document.querySelector('[data-processing-flow-scroll]');
       window.__flowMenuInspector = document.querySelector('.inspector');
       return { top: window.__flowMenuDOM.scrollTop, node: state.selectedNodeId };
     });
     await open('n35');
-    assert.deepEqual(await page.evaluate(() => ({ top: document.querySelector('.flow-scroll').scrollTop,
+    assert.deepEqual(await page.evaluate(() => ({ top: document.querySelector('[data-processing-flow-scroll]').scrollTop,
       node: state.selectedNodeId })), before);
-    assert.equal(await page.evaluate(() => document.querySelector('.flow-scroll') === window.__flowMenuDOM &&
+    assert.equal(await page.evaluate(() => document.querySelector('[data-processing-flow-scroll]') === window.__flowMenuDOM &&
       document.querySelector('.inspector') === window.__flowMenuInspector), true);
     await page.locator('.node-context-menu button').first().focus();
     await page.keyboard.press('Escape');
@@ -69,7 +69,7 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
     let nodes = await tree();
     assert.deepEqual(nodes.slice(35, 38).map(n => n.title), ['处理步骤 35', '新增兄弟', '处理步骤 36']);
     assert.equal(nodes[36].parentId, null);
-    assert.ok(await page.locator('.flow-scroll').evaluate(el => el.scrollTop) > 0);
+    assert.ok(await page.locator('[data-processing-flow-scroll]').evaluate(el => el.scrollTop) > 0);
 
     // Collapsed parents expand; child creation never leaks a draft at root.
     await page.locator('[data-action="toggle-node-collapse"][data-node-id="n35"]').click();
@@ -103,7 +103,7 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
       await page.waitForFunction(() => !state.focusNodeTitleId);
       assert.equal(await page.locator('[data-shell-node-draft]').count(), 0);
       assert.deepEqual(await tree(), nodes);
-      assert.equal(await page.locator('[data-pane="flow"] .pane-count').innerText(),
+      assert.equal(await page.locator('.task-item.selected .task-row-hover-prog').textContent(),
         `${await page.evaluate(() => shellCountDoneNodes(shellActiveTask()))}/${await page.evaluate(() => shellNodeList(shellActiveTask()).length)}`);
     };
     await page.locator('.add-node').click();
@@ -121,10 +121,10 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
 
     await open('child');
     await page.getByRole('menuitem', { name: '添加子节点' }).click();
-    await page.getByRole('button', { name: '搜索任务', exact: true }).click();
+    await page.getByRole('button', { name: '全局搜索与命令', exact: true }).click();
     await expectCancelled();
-    await page.waitForFunction(() => document.activeElement.id === 'search');
-    assert.equal(await page.evaluate(() => document.activeElement.id), 'search', 'outside input retains focus');
+    await page.waitForFunction(() => document.activeElement.matches('.command-palette input'));
+    assert.ok(await page.locator('.command-palette input').evaluate(el => el === document.activeElement), 'outside input retains focus');
     await page.keyboard.press('Escape');
 
     await open('n44');
@@ -173,7 +173,7 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
     await page.evaluate(() => { state.taskPane = 'flow'; render(); });
     await page.locator('.add-node').click();
     await page.evaluate(() => flushSave());
-    await page.reload(); await page.locator('.flow-scroll').waitFor();
+    await page.reload(); await page.locator('[data-processing-flow-scroll]').waitFor();
     assert.deepEqual(await tree(), nodes, 'a blank draft cannot return after restart');
 
     await page.locator('.add-node').click();
@@ -200,7 +200,7 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
     const saved = await tree();
     await page.waitForFunction(async () => (await window.personalTaskTrack.storage.read()).tasks[0].nodes
       .find(n => n.id === 'n35').children[0].children.some(n => n.title === '快捷添加'));
-    await page.evaluate(()=>flushSave()); await page.reload(); await page.waitForSelector('.flow-scroll');
+    await page.evaluate(()=>flushSave()); await page.reload(); await page.waitForSelector('[data-processing-flow-scroll]');
     assert.deepEqual(await tree(), saved, 'names and hierarchy survive a reload');
 
     // Keyboard menu navigation, viewport clamping, and theme tokens.

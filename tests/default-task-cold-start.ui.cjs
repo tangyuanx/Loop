@@ -121,7 +121,7 @@ async function main() {
     assert.deepEqual(await page.evaluate(() => filteredTasks().map(task => task.id)), []);
     assert.equal(await page.locator('.workspace-empty [data-action="import-default-example"]').count(), 0);
 
-    await page.locator('.navigation [data-recovery26="open"]').click();
+    await require('./workbench-helpers.cjs').openTrash(page);
     await page.getByRole('heading', { name: '最近没有删除的内容' }).waitFor();
     assert.equal(await page.locator('[data-recovery26="purge-page-all"]').count(), 0);
     await page.locator('.navigation [data-value="active"]').click();
@@ -162,7 +162,11 @@ async function main() {
     await assertImported(page, 2);
 
     await page.locator('[data-action="open-combined-filter"]').click();
-    await page.getByRole('menuitem', { name: '载入经典示例任务', exact: true }).click();
+    assert.equal(await page.locator('.filter-menu [data-action="import-default-example"]').count(), 0);
+    await page.keyboard.press('Escape');
+    await page.locator('.navigation [data-action="toggle-settings"]').click();
+    await page.locator('.set-nav [data-page="data"]').click();
+    await page.locator('.set [data-action="import-default-example"]').click();
     await assertImported(page, 3);
 
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
