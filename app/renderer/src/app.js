@@ -4214,7 +4214,7 @@ function openNodeContextMenu(taskId, nodeId, event, row) {
   // Let it dispatch before mounting the menu, unless this click became stale.
   requestAnimationFrame(() => {
     if (epoch !== renderViewportEpoch || state.contextMenu || state.activeTaskId !== taskId || !row.isConnected
-      || row.closest(".flow-scroll") !== scroll || scroll.scrollTop !== scrollTop || scroll.scrollLeft !== scrollLeft) return;
+      || (row.closest("[data-processing-flow-scroll]") || row.closest(".flow-scroll")) !== scroll || scroll.scrollTop !== scrollTop || scroll.scrollLeft !== scrollLeft) return;
     open();
   });
 }

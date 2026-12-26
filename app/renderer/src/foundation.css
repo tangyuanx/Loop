@@ -1174,6 +1174,10 @@ body .task-work-main.is-unified-scroll .flow-scroll {
   overflow: visible;
   height: auto;
 }
+body .task-work-main.is-unified-scroll .flow-float-dock {
+  position: sticky;
+  inset: auto 0 10px;
+}
 
 /* 4. 知识笔记顶栏页签一体化 + 右上角透明悬浮菜单 + 单行淡色文档头 */
 body .topbar .breadcrumb.is-kb-tabs {

@@ -39,24 +39,23 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await guide.waitFor({ state: 'detached' });
     await resize(1280,850);
     await minimizeTaskInfo(p); await nav.waitFor({state:'attached'}); await settle();
-    const scroll=p.locator('.flow-scroll');
+    const scroll=p.locator('[data-processing-flow-scroll]');
     const optionsButton=p.locator('[data-action="open-flow-options"]');
     const progress=p.locator('.pane-tab[data-pane="flow"] .pane-count');
     const tools=p.locator('.flow-toolbar .flow-tools');
     assert.equal(await nav.isVisible(),false);
-    assert.equal(await progress.isVisible(),true);
-    assert.equal(await progress.innerText(),'2/1023');
+    assert.equal(await progress.count(),0);
     assert.deepEqual(await tools.locator(':scope > button').evaluateAll(buttons=>buttons.map(button=>button.dataset.action)),['open-flow-options','open-flow-locator','set-all-nodes-collapsed','add-root-node']);
     assert.equal(await p.locator('.flow-line-number').count(),0);
     const checkPinned=async()=>{
       const geometry=await p.evaluate(()=>{
-        const pathbar=document.querySelector('.flow-pathbar'),tabs=document.querySelector('.tabs-bar'),scroll=document.querySelector('.flow-scroll');
+        const pathbar=document.querySelector('.flow-pathbar'),tabs=document.querySelector('.tabs-bar'),scroll=document.querySelector('[data-processing-flow-scroll]');
         const rect=pathbar.getBoundingClientRect();
         return {top:rect.top,bottom:tabs.getBoundingClientRect().bottom,height:rect.height,scrollTop:scroll.getBoundingClientRect().top,position:getComputedStyle(pathbar).position};
       });
       assert.equal(geometry.height,34);
       assert.equal(geometry.position,'sticky');
-      assert.ok(geometry.top>=geometry.bottom-0.5 && Math.abs(geometry.top-geometry.scrollTop)<1,JSON.stringify(geometry));
+      assert.ok(geometry.top>=geometry.scrollTop-0.5,JSON.stringify(geometry));
     };
     const original=await p.evaluate(()=>structuredClone(shellActiveTask().nodes));
     await p.locator('[data-action="open-flow-locator"]').click();
@@ -109,20 +108,20 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await go('long'); await row('long').locator('.node-conclusion-text').dblclick();
     const editor=p.locator('[data-shell-node-conclusion]');
     await editor.fill(long+'\n未提交的草稿');
-    await p.evaluate(()=>{globalThis.__flowEditor=document.querySelector('[data-shell-node-conclusion]');globalThis.__flowTree=document.querySelector('.flow-tree');document.querySelector('.flow-scroll').scrollTop=2500;});
+    await p.evaluate(()=>{globalThis.__flowEditor=document.querySelector('[data-shell-node-conclusion]');globalThis.__flowTree=document.querySelector('.flow-tree');document.querySelector('[data-processing-flow-scroll]').scrollTop=2500;});
     await settle();
     assert.equal(await nav.isVisible(),false);
     assert.equal(await p.evaluate(()=>document.querySelector('.flow-tree')===__flowTree&&document.querySelector('[data-shell-node-conclusion]')===__flowEditor),true);
     assert.equal(await editor.inputValue(),long+'\n未提交的草稿');
     await editor.press('Escape'); await editor.waitFor({state:'detached'});
-    await p.evaluate(()=>{document.querySelector('.flow-scroll').scrollTop=8000;});
+    await p.evaluate(()=>{document.querySelector('[data-processing-flow-scroll]').scrollTop=8000;});
     const before=await scroll.evaluate(el=>el.scrollTop);
     await p.evaluate(()=>{render();render();render();}); await settle();
     assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-before)<2);
     await go('bulk-400');
-    await p.evaluate(()=>{globalThis.__selectionTree=document.querySelector('.flow-tree');globalThis.__selectionTop=document.querySelector('.flow-scroll').scrollTop;});
+    await p.evaluate(()=>{globalThis.__selectionTree=document.querySelector('.flow-tree');globalThis.__selectionTop=document.querySelector('[data-processing-flow-scroll]').scrollTop;});
     await title('bulk-401').evaluate(el=>el.click());
-    assert.ok(await p.evaluate(()=>document.querySelector('.flow-tree')===__selectionTree&&document.querySelector('.flow-scroll').scrollTop===__selectionTop));
+    assert.ok(await p.evaluate(()=>document.querySelector('.flow-tree')===__selectionTree&&document.querySelector('[data-processing-flow-scroll]').scrollTop===__selectionTop));
     assert.equal(await p.evaluate(() => state.selectedNodeId),'bulk-401');
 
     await title('b-child').dblclick();

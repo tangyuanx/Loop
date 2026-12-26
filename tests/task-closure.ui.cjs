@@ -142,29 +142,24 @@ async function shot(page, name) {
     assert.equal(await widgetSummary.count(), 0);
     await setNext(page, 'later');
     await row(page, 'later').locator('.node-next-action').waitFor();
-    await waitForSummary(taskSummary(page), '回执归档');
+    await waitForSummary(widgetSummary, '回执归档');
     await setNext(page, 'later', true);
-    await taskSummary(page).waitFor({ state: 'detached' });
+    await widgetSummary.waitFor({ state: 'detached' });
 
     await setNext(page, 'later');
     await row(page, 'parent').locator('.collapse').click();
     await setNext(page, 'child');
     assert.equal(await page.locator('.node-next-action').count(), 1);
     await row(page, 'child').locator('.node-next-action').waitFor();
-    await waitForSummary(taskSummary(page), longTitle);
     await waitForSummary(widgetSummary, longTitle);
-    for (const summary of [taskSummary(page), widgetSummary]) {
-      assert.equal(await summary.evaluate(el => {
-        const style = getComputedStyle(el);
-        return style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && el.scrollWidth > el.clientWidth;
-      }), true);
-    }
+    assert.equal(await widgetSummary.evaluate(el => {
+      const style = getComputedStyle(el);
+      return style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && el.scrollWidth > el.clientWidth;
+    }), true);
 
     await row(page, 'child').locator('.node-status').click();
-    await taskSummary(page).waitFor({ state: 'detached' });
     await widgetSummary.waitFor({ state: 'detached' });
     await action(page, 'undo-flow-status').click();
-    await waitForSummary(taskSummary(page), longTitle);
     await waitForSummary(widgetSummary, longTitle);
 
     const marks = page.locator('[data-action="open-dock-marks"]');
@@ -199,7 +194,7 @@ async function shot(page, name) {
     assert.equal(await quick.getByRole('textbox', { name: '笔记标题', exact: true }).inputValue(), '发布核对');
     await quick.getByRole('button', { name: '在知识笔记中打开', exact: true }).click();
     const workbench = page.getByRole('region', { name: '知识笔记工作台' });
-    await workbench.getByRole('tab', { name: '发布核对', selected: true }).waitFor();
+    await page.getByRole('tab', { name: '发布核对', selected: true }).waitFor();
     assert.equal(await workbench.getByRole('textbox', { name: '笔记标题' }).inputValue(), '发布核对');
     const { id: subtreeId, notes: subtree, creatorTaskId, sourceNodeId } = await page.evaluate(() => resourceWorkbenchNote());
     assert.equal(creatorTaskId, 'work');
@@ -220,6 +215,7 @@ async function shot(page, name) {
     await page.reload();
     await page.waitForFunction(() => workspaceLoaded);
     await page.evaluate(() => loopSetPreviewClock('2026-11-26T11:00'));
+    await page.locator('.navigation [data-setting-button="task-filter"][data-value="today"]').click();
     await action(page, 'toggle-review').click();
     assert.match(await page.locator('.openloop[data-task-id="work"] .ol-blocked-context').textContent(), /等待合作方.*2026-11-30/);
     await action(page, 'open-review-range').click();
@@ -275,7 +271,7 @@ async function shot(page, name) {
     await run.page.locator('.navigation [data-setting-button="task-filter"][data-value="active"]').click();
     await run.page.locator('.task-select[data-task-id="work"]').click();
     if (await tab(run.page, 'flow').getAttribute('aria-pressed') !== 'true') await tab(run.page, 'flow').click();
-    await waitForSummary(taskSummary(run.page), longTitle);
+    await run.page.waitForFunction(() => state.tasks.find(item => item.id === 'work')?.nextActionNodeId === 'child');
     assert.match(await run.page.locator('[data-action="open-dock-marks"]').getAttribute('title'), new RegExp(followUp));
     const parentTitle = row(run.page, 'parent').locator('.node-title');
     await parentTitle.click({ button: 'right' });
@@ -284,7 +280,7 @@ async function shot(page, name) {
     assert.equal(await deleteMenu.getByRole('menuitem', { name: '整理为知识笔记' }).count(), 1);
     await deleteMenu.getByRole('menuitem', { name: '删除节点…' }).click();
     await run.page.getByRole('button', { name: '移到最近删除' }).click();
-    await taskSummary(run.page).waitFor({ state: 'detached' });
+    await run.page.waitForFunction(() => state.tasks.find(item => item.id === 'work')?.nextActionNodeId === '');
     await assertFlush(run.page);
     const restarted = await readProfile(profile);
     assert.equal(restarted.tasks.find(item => item.id === 'work').nextActionNodeId, '');

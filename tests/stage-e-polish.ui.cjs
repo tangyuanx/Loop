@@ -291,7 +291,7 @@ async function main() {
     // Restart migrates the persisted legacy note session into the workbench;
     // verify the relocated note restored there, then return to the task list.
     const workbench = again.getByRole('region', { name: '知识笔记工作台', exact: true });
-    await workbench.locator('[data-resource-tab="note:unavailable"][aria-selected="true"]').waitFor();
+    await again.locator('[data-resource-tab="note:unavailable"][aria-selected="true"]').waitFor();
     await again.locator('.navigation').getByRole('button', { name: '任务', exact: true }).click();
     await workbench.waitFor({ state: 'detached' });
     await again.locator('.task-list-pane [data-action="add-task"]').first().click();

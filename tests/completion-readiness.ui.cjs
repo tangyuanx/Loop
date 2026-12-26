@@ -35,7 +35,7 @@ const nodes = [
   const dialog = p.locator('.journey17-ready');
   const primary = dialog.locator('.modal-f .primary');
   const dock = p.locator('.flow-float-dock');
-  const flowScroll = p.locator('.flow-scroll');
+  const flowScroll = p.locator('[data-processing-flow-scroll]');
   const options = p.locator('.flow-options-trigger');
   const row = id => flowScroll.locator(`.flow-row[data-node-id="${id}"]`);
   const renderedIds = () => flowScroll.locator('.flow-row[data-node-id]').evaluateAll(rows => rows.map(row => row.dataset.nodeId));
@@ -88,7 +88,7 @@ const nodes = [
     await row(id).and(p.locator('.jump-flash')).waitFor();
     await p.waitForFunction(id => document.activeElement?.matches(`.node-title[data-node-id="${id}"]`),id);
     const readView = id => {
-      const pane = document.querySelector('.flow-scroll');
+      const pane = document.querySelector('[data-processing-flow-scroll]');
       const row = pane.querySelector(`.flow-row[data-node-id="${id}"]`);
       const viewport = pane.getBoundingClientRect();
       const line = row.getBoundingClientRect();
@@ -99,7 +99,7 @@ const nodes = [
       };
     };
     await p.waitForFunction(({id}) => {
-      const pane = document.querySelector('.flow-scroll');
+      const pane = document.querySelector('[data-processing-flow-scroll]');
       const row = pane.querySelector(`.flow-row[data-node-id="${id}"]`).getBoundingClientRect();
       const viewport = pane.getBoundingClientRect();
       return row.top >= viewport.top + pane.querySelector('#flowPathbar').offsetHeight - 1 && row.bottom <= viewport.bottom + 1;
@@ -147,7 +147,7 @@ const nodes = [
         BRIEF21_EXPANDED.set('blocked',false); render();
       },theme);
       await settle();
-      await p.locator('.flow-scroll').evaluate(view => { view.scrollTop=0; });
+      await p.locator('[data-processing-flow-scroll]').evaluate(view => { view.scrollTop=0; });
       if (usesThreePlaneLight) {
         for (const [selector, expected] of [
           ['.app > header.topbar', 'rgb(255, 255, 255)'],
@@ -157,7 +157,7 @@ const nodes = [
         ]) assert.equal(await p.locator(selector).evaluate(el => getComputedStyle(el).backgroundColor), expected);
       }
       assert.equal(await p.locator('.flow-row[data-node-id="parent"]').evaluate(el =>
-        el.getBoundingClientRect().top > el.closest('.flow-scroll').getBoundingClientRect().bottom),true);
+        el.getBoundingClientRect().top > el.closest('[data-processing-flow-scroll]').getBoundingClientRect().bottom),true);
       assert.equal(await p.locator('.flow-row[data-node-id="pending"]').count(),0);
       await complete('blocked');
       await assertDialog('还有 2 项未完成','强制完成','去写结论');
@@ -193,7 +193,7 @@ const nodes = [
       await locate.click();
       await p.locator('#flow-locator-query').fill('复现并记录请求顺序');
       const pendingView = () => p.evaluate(() => ({
-        selected: state.selectedNodeId, top: document.querySelector('.flow-scroll').scrollTop,
+        selected: state.selectedNodeId, top: document.querySelector('[data-processing-flow-scroll]').scrollTop,
       }));
       const beforeReveal = await pendingView();
       await p.locator('.flow-search .flow-result[data-node-id="done-child"]').click();

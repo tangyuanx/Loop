@@ -58,12 +58,15 @@ async function openWorkbenchNote(page, id, { preserveDocumentFocus = false } = {
   const workbench = page.getByRole('region', { name: '知识笔记工作台', exact: true });
   if (!await workbench.isVisible()) await activate(page.locator('.navigation [data-resource-action="enter"]'));
   await workbench.waitFor();
-  const tab = workbench.locator(`[data-resource-tab="note:${id}"]`);
+  const tab = page.locator(`[data-resource-tab="note:${id}"]`);
   if (await tab.count()) {
     await activate(tab);
   } else {
     const index = workbench.getByRole('complementary', { name: '资料索引' });
-    if (!await index.isVisible()) await activate(workbench.getByRole('button', { name: '资料索引', exact: true }));
+    if (!await index.isVisible()) {
+      await activate(workbench.locator('[data-resource-action="note-menu"]').first());
+      await activate(page.locator('.resource-menu [data-resource-action="index"]'));
+    }
     await activate(index.locator(`[data-resource-index-results] [data-key="note:${id}"]`));
   }
   await page.waitForFunction(id => resourceWorkbench.active === 'note:' + id && knowledgeCurrentEntry(id)?.root.isConnected, id);

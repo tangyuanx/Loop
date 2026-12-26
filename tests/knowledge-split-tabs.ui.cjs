@@ -92,8 +92,8 @@ const wb = require('./workbench-helpers.cjs');
     assert.deepEqual(disk.knowledgeWorkspace.splitsByTask.owner.rightTabs, ['d', 'c', 'b']);
     await page.reload();
     const workbench = page.getByRole('region', { name: '知识笔记工作台', exact: true });
-    await workbench.locator('[data-resource-tab="note:b"][aria-selected="true"]').waitFor();
-    assert.deepEqual(await workbench.locator('[data-resource-tab]').evaluateAll(tabs => tabs.map(tab => tab.dataset.resourceTab)),
+    await page.locator('[data-resource-tab="note:b"][aria-selected="true"]').waitFor();
+    assert.deepEqual(await page.locator('[data-resource-tab]').evaluateAll(tabs => tabs.map(tab => tab.dataset.resourceTab)),
       disk.knowledgeWorkspace.tabsByTask.owner.map(id => 'note:' + id));
     // Reload migrates the active surface. Re-enter the legacy session to
     // exercise its persisted pane ordering and the original merge behavior.

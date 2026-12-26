@@ -141,7 +141,7 @@ const {openLegacyTaskNotes}=require('./workbench-helpers.cjs');
   await p.locator('[data-action="set-settings-page"][data-page="tasks"]').click();
   await p.locator('[data-current-settings=tasks] [data-settings-document]').getByRole('button',{name:'管理状态'}).waitFor();
   assert.deepEqual(await p.evaluate(()=>state.nodeStates),[legacyState]);
-  await p.locator('[data-action="toggle-settings"]').click();await flush();
+  await p.locator('[data-action="workspace-back"]').click();await flush();
   assert.deepEqual((await disk()).nodeStates,[legacyState]);
   await done('task settings expose the status manager and preserve existing definitions');
   await select('b');

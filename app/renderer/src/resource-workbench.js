@@ -544,7 +544,7 @@ function renderWorkbenchNoteHead(note, quick = false) {
   const stamp = knowledgeDetail(note).split(" · ").at(-1);
   const status = resourceNoteSavePresentation(note);
   const showStatus = status.state !== "saved";
-  const origin = node ? `<button class="resource-pill" type="button" data-resource-action="origin" data-key="${escAttr(key)}">${esc(node.title)}</button>` : "";
+  const origin = node ? `<button class="resource-pill" type="button" data-resource-action="origin" data-key="${escAttr(key)}">来源 · ${esc(node.title)}</button>` : "";
   return `<header class="resource-doc-head resource-doc-head-lite">
     <input class="resource-doc-title" data-resource-title="${escAttr(note.id)}" aria-label="笔记标题" value="${escAttr(resourceNoteTitle(note))}" maxlength="160">
     ${quick ? (origin ? `<div class="resource-meta">${origin}</div>` : "") : `

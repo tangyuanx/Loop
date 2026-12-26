@@ -19,7 +19,7 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
   const {app,page,errors,profile}=run;
   const title=id=>page.locator(`.node-title[data-node-id="${id}"]`);
   const row=id=>page.locator(`.flow-row[data-node-id="${id}"]`);
-  const scroll=page.locator('.flow-scroll');
+  const scroll=page.locator('[data-processing-flow-scroll]');
   const text=id=>row(id).locator('.node-conclusion-text');
   const field=page.locator('[data-shell-node-conclusion]');
   const model=id=>page.evaluate(id=>structuredClone(findNode(shellActiveTask().nodes,id)),id);
@@ -86,6 +86,9 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     // Right-click creation delegates to the production hierarchy code.
     const compactSize=await resizeRepositoryWindow(app,page,1280,680);
     assert.deepEqual(compactSize.viewport,[1280,680]);
+    if (await page.locator('#brief21-flow-toggle[aria-expanded="false"]').count()) {
+      await page.locator('#brief21-flow-toggle').click();
+    }
     await selectNodeMenuItem(await openNodeMenu('blank'),'blank','添加子节点');
     const childDraft=page.locator('[data-shell-node-draft]');
     await childDraft.fill('真实子节点');
@@ -107,7 +110,7 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     await conclusionMenu.waitFor();
     await childDraft.waitFor({state:'detached'});
     const settledScrollTop=await scroll.evaluate(el=>el.scrollTop);
-    assert.ok(settledScrollTop<draftScrollTop,'dismissing the blank draft clamps the viewport scroll position');
+    assert.ok(draftScrollTop > 0 && settledScrollTop < draftScrollTop,'dismissing the blank draft clamps the viewport scroll position');
     assert.equal(await conclusionMenu.getAttribute('aria-label'),'没有结论的节点的操作');
     await selectNodeMenuItem(conclusionMenu,'blank','添加结论');
     await field.fill('右键添加的结论');await saveEnter(field);
@@ -118,7 +121,7 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     const bounds=await scroll.boundingBox();
     await page.mouse.move(bounds.x+5,bounds.y+bounds.height/2);
     await page.mouse.wheel(0,scrollTop>0 ? -180 : 180);
-    await page.waitForFunction(top=>document.querySelector('.flow-scroll').scrollTop!==top,scrollTop);
+    await page.waitForFunction(top=>document.querySelector('[data-processing-flow-scroll]').scrollTop!==top,scrollTop);
     await scrollMenu.waitFor({state:'detached'});
     console.log('Compact viewport:',compactSize,'draft scroll clamp:',draftScrollTop,'→',settledScrollTop,'then ordinary wheel dismissed the next menu');
     await resizeRepositoryWindow(app,page,1280,900);

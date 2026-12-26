@@ -26,7 +26,7 @@ const {launchRepository,task} = require('./electron-ui-helpers.cjs');
   await p.locator('[data-action="toggle-settings"]').click();
   await p.locator('[data-action="set-settings-page"][data-page="tasks"]').click();
   await p.locator('[data-current-settings=tasks] [data-settings-document]').getByRole('button',{name:'管理状态'}).waitFor();
-  await p.locator('[data-action="toggle-settings"]').click();
+  await p.locator('[data-action="workspace-back"]').click();
   await p.evaluate(()=>flushSave());await p.reload();await status.waitFor();
   assert.deepEqual(await p.evaluate(()=>state.nodeStates),[legacy]);
   assert.equal(await p.evaluate(()=>findNode(shellActiveTask().nodes,'child').status),'custom_legacy');
