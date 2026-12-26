@@ -170,6 +170,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     const savedFlow = JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8')).tasks.find(task=>task.id==='flow');
     const savedChild = savedFlow.nodes.find(node=>node.id==='branch-b').children.find(node=>node.id===created);
     assert.equal(savedChild?.title,'键盘新建的下级');
+    console.log('Flow draft saved, detached and focused at the new node.');
     await p.keyboard.press('e');
     const name = p.locator('[data-shell-node-rename]');
     await name.fill('未提交的标题'); await name.press('Escape');
@@ -192,15 +193,45 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     assert.equal(await p.evaluate(id => shellActiveTask().nodes.findIndex(node => node.id === id), created), originalIndex - 1);
     await p.waitForFunction(previous=>Boolean(recovery26Undo)&&recovery26Undo!==previous,previousUndo);
     await previousUndo.dispose();
-    await p.locator('.workspace-feedback').filter({hasText:'已移动节点'}).locator('[data-recovery26="undo"]').click();
-    await p.waitForFunction(({ id, index }) => shellActiveTask().nodes[index].id === id, { id: created, index: originalIndex });
+    const undo = async (button, message) => {
+      const receipt = await p.evaluateHandle(message => {
+        const host = document.querySelector('[data-workspace-status]');
+        const received = new Promise(resolve => {
+          const shown = () => host.querySelector('.workspace-feedback-message > span')?.textContent === message;
+          const observer = new MutationObserver(() => {
+            if (!shown()) return;
+            clearTimeout(timer);
+            observer.disconnect();
+            resolve(true);
+          });
+          observer.observe(host, { childList: true, subtree: true });
+          const timer = setTimeout(() => { observer.disconnect(); resolve(shown()); }, 10000);
+        });
+        return { received };
+      }, message);
+      try {
+        // Undo stays on this page. The app reports success after the write.
+        await button.click({ noWaitAfter: true });
+        assert.equal(await receipt.evaluate(({ received }) => received), true, message);
+      } finally { await receipt.dispose(); }
+    };
+    const persistedNodeAtOriginalIndex = async () => {
+      const data = JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8'));
+      return data.tasks.find(task => task.id === 'flow').nodes[originalIndex]?.id;
+    };
+    const moveUndo = p.locator('.workspace-feedback').filter({hasText:'已移动节点'}).locator('[data-recovery26="undo"]');
+    await undo(moveUndo, '已撤销节点移动');
+    assert.equal(await p.evaluate(index => shellActiveTask().nodes[index]?.id, originalIndex), created);
+    assert.equal(await persistedNodeAtOriginalIndex(), created);
+    console.log('Flow move undo restored the original position in memory and on disk.');
     await title(created).click();
     const next = await p.evaluate(id => shellVisibleFlowTitles()[shellVisibleFlowTitles().findIndex(el => el.dataset.nodeId === id) + 1].dataset.nodeId, created);
     await p.keyboard.press('Delete');
     await row(created).waitFor({ state: 'detached' });
     assert.equal(await p.evaluate(() => document.activeElement.dataset.nodeId), next);
-    await p.locator('[data-recovery26="undo"]').click();
+    await undo(p.locator('[data-recovery26="undo"]'), '节点已恢复');
     await row(created).waitFor();
+    assert.equal(await persistedNodeAtOriginalIndex(), created);
     await p.evaluate(id => { shellActiveTask().nodes = removeNode(shellActiveTask().nodes, id); render(); }, created);
 
     // Hidden completed ancestors are navigable without deleting their history.
