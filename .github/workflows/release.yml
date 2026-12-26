@@ -16,6 +16,10 @@ on:
         description: "Verify the full candidate without mutating releases or tags"
         type: boolean
         default: true
+      intel_macos:
+        description: "Use a hosted Intel Mac when Apple Silicon runners are unavailable"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -65,7 +69,7 @@ jobs:
     uses: ./.github/workflows/release-platform.yml
     with:
       platform: macOS
-      os: macos-latest
+      os: ${{ inputs.intel_macos && 'macos-15-intel' || 'macos-latest' }}
 
   windows:
     name: Windows release gates
