@@ -131,7 +131,7 @@ const groups = [{ id: 'work', title: '工作', order: 1 }, { id: 'growth', title
     await page.keyboard.press('Escape');
 
     await page.evaluate(() => { state.activeTaskId = 'both'; render(); });
-    await ring('both', 'detail').click({ modifiers: ['Shift'] });
+    await ring('both', process.platform === 'win32' ? 'list' : 'detail').click({ modifiers: ['Shift'] });
     await waitReceipt('已强制完成（未填结论 · 含 2 个未完成节点）', 'both');
     assert.deepEqual(await receipt.locator('.workspace-feedback-actions button').allTextContents(), ['补充结论', '撤销']);
     await undo('both');
@@ -140,7 +140,7 @@ const groups = [{ id: 'work', title: '工作', order: 1 }, { id: 'growth', title
     await ring('ready').click();
     await waitStatus('ready', 'active');
     assert.equal(await ready.count(), 0);
-    console.log('PASS strict click, right-click shortcuts, detail Shift, node preservation on disk and undo/reopen');
+    console.log('PASS strict click, right-click shortcuts, Shift completion, node preservation on disk and undo/reopen');
 
     const hold = ring('hold');
     const progress = hold.locator('.task-completion-progress');

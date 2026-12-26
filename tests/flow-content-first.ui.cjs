@@ -287,7 +287,8 @@ const data = {
 
     await setMode('全部');
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.locator('[data-complete-source="detail"]').click();
+    const complete = page.locator(process.platform === 'win32' ? '.task-item.selected [data-complete-source="list"]' : '[data-complete-source="detail"]');
+    await complete.click();
     await page.locator('.journey17-ready [data-journey17="node"]').first().click();
     assert.match(await page.locator('.flow-context').innerText(), /完成检查/);
     for (const [width, height] of [[1024, 720], [1280, 820]]) {
@@ -317,7 +318,7 @@ const data = {
     await page.locator('[data-task-row="second"] .task-select').click();
     await title('other').waitFor();
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.locator('[data-complete-source="detail"]').click();
+    await complete.click();
     await page.getByRole('button', { name: '查看未完成节点' }).click();
     await row('other').locator('.node-status').click();
     await row('other').waitFor({ state: 'detached' });

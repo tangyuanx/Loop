@@ -1,7 +1,5 @@
-/* Production typography override · Graphite Logbook hierarchy.
-   Keep bundled Noto Sans CJK outlines consistent across platforms, physical-pixel
-   aligned sizes, and regular (400) weight on dense list/tree labels while
-   allowing structural headings and active tabs to carry clear hierarchy. */
+/* Shared typography. Windows selects its variable CJK face and adjusts
+   dense label weights in foundation.css and the relevant component styles. */
 @font-face {
   font-family: "TaskTrack Chinese Heiti";
   src: url("assets/fonts/NotoSansCJKsc-Regular.otf") format("opentype");
@@ -48,7 +46,7 @@ body :is(button:where(:not(.title-edit, .pane-tab.active, .filter-tab.active, .k
   .nav-button:not(.active) > span:first-of-type,
   .nav-label,
   .node-badge,
-  .inspector-head) { font-weight: 400 !important; }
+  .inspector-head) { font-weight: var(--dense-label-weight, 400) !important; }
 
 body :is(.brand strong, .list-heading h2, .breadcrumb > b, .page-heading h1,
   .settings-document h2, .settings-document h3, .dialog-head h2) {

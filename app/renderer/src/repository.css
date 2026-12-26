@@ -91,6 +91,10 @@ body[data-window25] .app .topbar .brand {
   margin-bottom: -1px;
   height: calc(var(--shell-header-height) + 1px);
 }
+/* The list already paints its left edge through the Windows title bar. */
+html[data-os="windows"] body[data-window25] .app:not(.app-wide):not(.list-collapsed):not(.task-focus) .topbar .brand {
+  box-shadow: none;
+}
 body[data-window25]:not(.wb-focus) .app:not(.app-wide):not(.list-collapsed) .task-list-pane {
   grid-column: 2;
   grid-row: 1 / 3;
@@ -385,6 +389,9 @@ body .navigation .nav-button[data-value="today"].active svg {
   color: var(--workspace-text);
 }
 body .navigation .nav-button.active::before { display: none; }
+html[data-os="windows"] .navigation .nav-button.active {
+  --dense-label-weight: var(--ui-emphasis-weight);
+}
 body .navigation .nav-button.parent-active {
   color: var(--workspace-text);
   background: transparent;
@@ -455,6 +462,11 @@ body[data-scale20-enabled] .navigation .nav-section-heading {
   min-height: 28px;
 }
 body .nav-section-heading > span:first-child { white-space: nowrap; }
+html[data-os="windows"] body .navigation .nav-section-heading {
+  font-size: var(--type-12);
+  color: var(--workspace-faint);
+  letter-spacing: .04em;
+}
 body .nav-section-heading .icon-button {
   width: 22px;
   height: 22px;
@@ -772,6 +784,11 @@ body .list-heading h2 {
   gap: 6px;
 }
 body .list-heading .list-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-os="windows"] body .list-heading h2 {
+  font-size: var(--type-13);
+  line-height: 1.5;
+  letter-spacing: .01em;
+}
 body .list-heading h2 .count {
   flex-shrink: 0;
   color: var(--workspace-muted);
@@ -1116,6 +1133,9 @@ body .task-list-pane.today-clean .task-item.selected:hover {
 :root[data-theme="dark"] body .task-list-pane.today-clean .task-item.selected {
   box-shadow: none;
 }
+html[data-os="windows"][data-theme="light"] body .task-list-pane .task-item.selected {
+  box-shadow: 0 0 0 .5px var(--workspace-line-strong), 0 1px 2px rgb(0 0 0 / 3.5%);
+}
 body .task-item .task-select {
   display: flex;
   flex-direction: column;
@@ -1144,6 +1164,11 @@ body .task-item-title {
   color: var(--workspace-text);
 }
 body .task-item.selected .task-item-title { font-weight: 600; color: var(--workspace-text); }
+html[data-os="windows"] body .task-rows .task-item-title {
+  font-size: var(--type-13);
+  line-height: 20px;
+  letter-spacing: .01em;
+}
 body .task-pri-bars {
   display: inline-flex;
   gap: 1.5px;

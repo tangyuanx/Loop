@@ -1624,8 +1624,7 @@ function shellReturnFlowCompletion(task, undoStatus = false) {
   try { shellRenderFlowLocation(); } finally { shellRestoringFlowView = false; }
   const scroll = document.querySelector("[data-processing-flow-scroll]");
   if (scroll) scroll.scrollTop = previous.top;
-  shellCompletionReadiness(task.id,
-    document.querySelector(`[data-complete-source="detail"][data-task-id="${CSS.escape(task.id)}"]`), undefined, { undoStatus });
+  shellCompletionReadiness(task.id, shellCompletionFocusTarget(task.id), undefined, { undoStatus });
 }
 
 let shellUndoFlowStatus = null;
