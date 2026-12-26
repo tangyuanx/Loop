@@ -1,0 +1,59 @@
+name: v0.2.141 native flow undo verification
+
+on:
+  push:
+    branches: [codex/v141-intel-flow-undo]
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE_SHA: 5f07b80a3563688e539d987c440255a0e8232e66
+
+jobs:
+  intel-flow:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Verify the clean checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            services/bug-report/package-lock.json
+      - run: npm ci
+      - name: Build the real desktop renderer
+        run: |
+          npm run build:milkdown
+          npm run build:knowledge
+          sw_vers
+          node -p 'process.version + " " + process.arch'
+          node -p 'require("electron")'
+      - name: Run the complete native flow navigation test
+        env:
+          DEBUG: pw:browser
+        shell: bash
+        run: npm run test:ui:flow-navigation 2>&1 | tee "$RUNNER_TEMP/flow-navigation-x64.log"
+      - name: Preserve the complete native flow test log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: clean-flow-navigation-x64
+          path: ${{ runner.temp }}/flow-navigation-x64.log
+
+  availability:
+    name: Check standard macOS runner availability
+    runs-on: macos-latest
+    timeout-minutes: 3
+    steps:
+      - run: |
+          sw_vers
+          uname -m
