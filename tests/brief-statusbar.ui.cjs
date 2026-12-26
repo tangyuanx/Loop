@@ -237,7 +237,10 @@ process.env.LOOP_UI_TEST_HIDDEN = "1";
     });
     await banner.waitFor({ state: "detached" });
     await page.locator(".topbar-back-btn").click();
-    if (!await anchor.isVisible()) await toggleNav();
+    if (!await anchor.isVisible()) {
+      await toggleNav();
+      await page.waitForFunction(() => !document.getAnimations().some(a => a.playState === "running" && a.effect.getComputedTiming().endTime !== Infinity));
+    }
 
     await clickStatus();
     const snapshot = pop.getByRole("button", { name: "立即创建保护快照" });

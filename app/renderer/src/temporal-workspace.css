@@ -931,7 +931,7 @@ body .calendar-header .calendar-link {
   border-radius: 5px;
   background: transparent;
 }
-body .calendar-link[data-action="calendar-today"] { margin-left: auto; }
+body .calendar-header [data-action="toggle-review"] { margin-left: auto; }
 body .calendar-link:is(:hover, :focus-visible) { background: var(--workspace-hover); }
 body .calendar-layout.calendar-v2 {
   display: grid;

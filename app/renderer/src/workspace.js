@@ -1540,7 +1540,7 @@ function shellSetTaskInfoCollapsed(taskId, collapsed) {
   if (!collapsed) brief21ResizeAll?.();
 }
 
-function renderTaskPropertyDock(task, emptyMaterials) {
+function renderTaskPropertyDock(task, materialCount) {
   const { today, blocked, later } = normalizeTaskTags(task.tags);
   const priority = normalizePriority(task.priority);
   const priorityLabel = SHELL_PRIORITY_LABELS[priority].replace("优先", "");
@@ -1565,7 +1565,9 @@ function renderTaskPropertyDock(task, emptyMaterials) {
     ${slot("priority", "flag", priorityLabel, priority === "high" ? "high" : "", `优先级：${priorityLabel}`)}
     ${slot("today", "sun", today ? "今日" : "", today ? "today" : "", today ? "已在今日，点击移出" : "加入今日")}
     ${slot("marks", "pause", marksValue, blocked ? "stuck" : "", marks ? [`标记：${marks}`, context].filter(Boolean).join(" · ") : "标记卡住 / 稍后")}
-    ${emptyMaterials ? renderTaskMaterialAdd(task, true) : ""}
+    ${materialCount
+      ? `<button type="button" class="brief-materials" data-resource-action="quick-switch" aria-haspopup="menu">${shellIcon("folderOutline")}<span>资料 ${materialCount}</span></button>`
+      : renderTaskMaterialAdd(task, true)}
   </div>`;
 }
 

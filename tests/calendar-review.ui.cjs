@@ -52,6 +52,18 @@ const tasks = [
       render();
     });
     await route('calendar');
+    const checkHeader = async () => {
+      const layout = await page.locator('.calendar-header').evaluate(header => {
+        const box = selector => header.querySelector(selector).getBoundingClientRect();
+        const next = box('[data-direction="1"]');
+        const today = box('[data-action="calendar-today"]');
+        const review = box('[data-action="toggle-review"]');
+        const agenda = box('[data-action="toggle-calendar-agenda"]');
+        return [today.left - next.right, review.left > today.right, agenda.left - review.right];
+      });
+      assert.deepEqual(layout, [4, true, 4]);
+    };
+    await checkHeader();
     await day(24).click({ position: { x: 4, y: 7 } });
     assert.equal(await selected(), '2026-11-24');
     assert.ok(await page.locator('.agenda-block').count(), 'work navigation timeline');
@@ -64,6 +76,7 @@ const tasks = [
 
     await page.locator('[data-action="set-calendar-view"][data-value="week"]').click();
     assert.equal(await page.locator('.cal-wcol').count(), 7);
+    await checkHeader();
     assert.match(await page.locator('.calendar-header h2').innerText(), /11\/23 – 11\/29/);
     await page.locator('[data-action="shift-calendar-month"][data-direction="1"]').click();
     assert.equal(await selected(), '2026-12-02');

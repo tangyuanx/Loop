@@ -95,8 +95,7 @@ ${esc(value)}</textarea></div>
     <div class="brief-h">
       <button id="brief21-flow-toggle" class="brief21-toggle" type="button" data-brief21-toggle aria-expanded="${Boolean(open)}" aria-controls="${rowsId}">${shellIcon("down")}<span>任务简报</span></button>
       ${open ? "" : brief21FoldedPreview(task)}
-      ${materialCount ? `<button type="button" class="brief-materials" data-resource-action="quick-switch" aria-haspopup="menu">${shellIcon("folder")}资料 ${materialCount}</button>` : ""}
-      ${renderTaskPropertyDock(task, !materialCount)}
+      ${renderTaskPropertyDock(task, materialCount)}
     </div>
     <div class="brief-rows" id="${rowsId}" ${open ? "" : "hidden"}>${rows}</div>
   </section>`;
@@ -173,7 +172,7 @@ function brief21SetupFlowBrief() {
     const markup = open ? "" : brief21FoldedPreview(task);
     if (live.briefPreviewMarkup !== markup) {
       preview?.remove();
-      if (markup) live.querySelector(".brief-materials, .pdock").insertAdjacentHTML("beforebegin", markup);
+      if (markup) live.querySelector(".pdock").insertAdjacentHTML("beforebegin", markup);
       live.briefPreviewMarkup = markup;
     }
     live.closest(".task-work-main")?.querySelector(".tabs-bar")?.classList.toggle("compact-top", !open);

@@ -57,13 +57,24 @@ async function run() {
     assert.equal((await typography('.flow-row.done.is-parent .node-title'))[1], '400');
     assert.equal((await page.locator('.flow-row.done.is-parent .node-title').first().boundingBox()).height, 28);
     assert.equal(await page.locator('.task-material-row').boundingBox(), null);
-    assert.equal(await page.locator('.brief-materials').innerText(), '资料 1');
+    const materials = page.locator('.brief-h .brief-materials');
+    assert.equal(await materials.innerText(), '资料 1');
+    assert.deepEqual(await page.locator('.pdock > button').evaluateAll(buttons =>
+      buttons.map(button => button.dataset.slot || button.dataset.resourceAction)),
+      ['schedule', 'priority', 'today', 'marks', 'quick-switch']);
+    assert.equal((await page.locator('.brief-h').boundingBox()).height, 26);
+    assert.ok(await materials.evaluate(button => {
+      const marks = button.previousElementSibling.getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      return rect.left >= marks.right && rect.right === button.parentElement.getBoundingClientRect().right;
+    }));
     assert.match(await page.locator('.brief-preview').innerText(), /最终结论/);
-    await page.locator('.brief-materials').click();
+    await materials.click();
     await menu.getByRole('menuitemradio').click();
     await page.locator('.resource-task-panel').waitFor();
     await control('quick-close').click();
     await page.locator('[data-brief21-toggle]').click();
+    assert.equal(await materials.boundingBox(), null);
     assert.equal((await page.locator('.task-material-chip').boundingBox()).height, 24);
     assert.ok(await page.locator('.brief-rows').evaluate(el => el.scrollHeight <= el.clientHeight + 1 &&
       el.querySelector('[data-k=concl]').getBoundingClientRect().bottom <= el.getBoundingClientRect().bottom));

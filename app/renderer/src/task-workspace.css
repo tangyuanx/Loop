@@ -38,12 +38,13 @@ body .task-resource-split .task-work-main > .tab-content {
   align-items: center;
   gap: 4px;
   flex: none;
-  padding: 3px 6px;
+  height: 24px;
+  padding: 0 6px;
+  white-space: nowrap;
   border-radius: 5px;
   color: var(--workspace-secondary);
   font-size: var(--type-12);
 }
-.brief-materials svg { width: 13px; height: 13px; }
 .brief-materials:hover { background: var(--workspace-hover); }
 .task-material-row {
   display: flex;
@@ -240,9 +241,16 @@ body .brief-h :is(.brief21-toggle, .pd):hover { background: var(--hover); color:
 .pdock { display: flex; align-items: center; gap: 2px; min-width: 0; margin-left: auto; margin-right: -5px; }
 body .brief-h .pd { min-width: 22px; padding: 0 5px; justify-content: center; color: var(--workspace-faint); transition: opacity .15s, background .12s, color .12s; }
 body .brief-h .pd[data-slot="schedule"] { flex: 0 1 auto; }
+/* Center the ink, not just the flex boxes. The odd SVG viewport and 1px
+   top inset give CJK labels the same half-pixel rounding at 1× and 2×.
+   Keep the numeric deadline and its inline repeat glyph on their own baseline. */
+.pdock > button > span { line-height: 16px; }
+.pdock > button > svg { display: block; width: 14px; height: 15px; flex: none; }
+.pdock > button:not(:has(.mono)) > span { padding-top: 1px; }
+.pdock > button:has(.mono) > svg { height: 14px; translate: 0 .25px; }
+.pdock > [data-slot="priority"] > svg { translate: 0 .5px; }
 .pd .pv { overflow: hidden; text-overflow: ellipsis; }
-.pd .mono { font: 11.5px var(--font-mono); font-variant-numeric: tabular-nums; }
-.pd svg { width: 14px; height: 14px; flex: none; }
+.pd .mono { font: 11.5px/16px var(--font-mono); font-variant-numeric: tabular-nums; }
 .pd .pd-repeat { width: 12px; height: 12px; margin-left: 3px; vertical-align: -2px; }
 .pd:not(.set) { opacity: .45; }
 .work-head:hover .pd:not(.set), .brief-h .pd:focus-visible { opacity: 1; }

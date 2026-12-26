@@ -64,7 +64,7 @@ const SHELL_ICON_PATHS = {
   filter: "M4 6h16M7 12h10M10 18h4",
   arrow: "M5 12h14m-6-6 6 6-6 6",
   arrowBack: "M19 12H5m6-6-6 6 6 6",
-  flag: "M5 21V3m0 0h13l-3 4 3 4H5",
+  flag: "M5.5 21V4M5.5 4.5h11l-2 4 2 4h-11",
   note: "M5 3h14v18H5zM8 8h8M8 12h8M8 16h5",
   edit: "m15 4 5 5M4 20l4-1L21 6l-4-4L4 15z",
   download: "M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4",
