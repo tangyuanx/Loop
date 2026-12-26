@@ -110,27 +110,41 @@ async function main() {
       editor.setSelection({ start: 0 });
       editor.root.closest('.knowledge-body').scrollTop = 0;
     }, markdown);
-    const scrollToMiddle = async table => {
-      await bodyRows(table).nth(100).locator('td').first().scrollIntoViewIfNeeded();
-      await page.waitForFunction(() => {
-        const header = document.querySelector('.kn-edit-surface:not([hidden]) .kn-tiptap-content tr[data-table-pinned], .kn-reading:not([hidden]) thead[data-table-pinned]');
-        if (!header) return false;
-        const top = header.closest('.knowledge-body').getBoundingClientRect().top;
-        return Math.abs(header.getBoundingClientRect().top - top) <= 2;
-      });
+    const scrollToMiddle = async mode => {
+      // Resolve the live table and scroll its pane in the same frame. A refresh
+      // can replace the 4,000-cell table while Playwright waits for a stable cell.
+      await page.waitForFunction(mode => {
+        const entry = knowledgeCurrentEntry();
+        if (entry?.mode !== mode) return false;
+        const body = entry.root.closest('.knowledge-body');
+        const surface = mode === 'preview' ? '.kn-reading' : '.kn-tiptap-content';
+        const table = entry.root.querySelector(surface + ' table');
+        const target = table?.querySelectorAll('tr:has(> td)')[100]?.cells[0];
+        if (!body?.isConnected || !target?.offsetHeight || !body.clientHeight) return false;
+        const viewport = body.getBoundingClientRect();
+        const row = target.getBoundingClientRect();
+        const delta = row.top + row.height / 2 - viewport.top - body.clientHeight / 2;
+        if (Math.abs(delta) > 2) {
+          body.scrollTop += delta;
+          return false;
+        }
+        const header = mode === 'preview' ? table.tHead : table.rows[0];
+        return header?.hasAttribute('data-table-pinned') &&
+          Math.abs(header.getBoundingClientRect().top - viewport.top) <= 2;
+      }, mode);
     };
     await tables.first().waitFor();
     assert.equal(await bodyRows(tables.first()).count(), 200, 'full table before any scrolling');
     assert.equal(await tables.first().locator('th[scope=col]').count(), 20);
     const height = await tables.first().evaluate(table => table.offsetHeight);
-    await scrollToMiddle(tables.first());
+    await scrollToMiddle('edit');
     assert.equal(await bodyRows(tables.first()).count(), 200);
     assert.equal(await tables.first().evaluate(table => table.offsetHeight), height);
     await mode('preview');
     const reading = page.locator('.kn-reading table').first();
     assert.equal(await reading.locator('tbody tr').count(), 200);
     assert.equal(await reading.locator('th[scope=col]').count(), 20);
-    await scrollToMiddle(reading);
+    await scrollToMiddle('preview');
     await mode('edit');
     await fixture(nested);
     await page.waitForFunction(() => document.querySelectorAll('.kn-tiptap-content table').length === 4);
