@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {launchRepository, resizeRepositoryWindow, task} = require('./electron-ui-helpers.cjs');
 const {minimizeTaskInfo,openFlowOptions} = require('./workbench-helpers.cjs');
+const {observeFlowDraftClosure} = require('./flow-draft-helpers.cjs');
 
 const stamp = new Date().toISOString();
 const node = (id, children = [], fields = {}) => ({id, title:id, status:'todo', updatedAt:stamp, children, ...fields});
@@ -149,17 +150,23 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
       });
       flushSave = async () => { await gate; return write(); };
     });
-    await draft.press('ControlOrMeta+Enter');
+    assert.equal(await draft.evaluate(input => input === document.activeElement), true);
+    await p.keyboard.press('ControlOrMeta+Enter');
     await p.locator('[data-shell-node-draft][data-committing]').waitFor();
     await p.evaluate(() => {
       retainedRegionMarkup.delete('workspace');
       render();
-      globalThis.finishFlowDraftWrite();
     });
-    await draft.waitFor({ state: 'detached' });
+    const closure = await observeFlowDraftClosure(p);
+    try {
+      await p.evaluate(() => globalThis.finishFlowDraftWrite());
+      assert.equal(await closure.evaluate(({ closed }) => closed), true, 'the saved draft must detach');
+    } finally { await closure.dispose(); }
+    assert.equal(await draft.count(), 0);
     assert.equal(await p.evaluate(() => shellNodeList(shellActiveTask()).length), nodeCount);
     assert.equal(await p.evaluate(id => findNode(shellActiveTask().nodes, id).parentId, created), 'branch-b');
     assert.equal(await title(created).getAttribute('aria-pressed'), 'true');
+    assert.equal(await title(created).evaluate(button => button === document.activeElement), true);
     const savedFlow = JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8')).tasks.find(task=>task.id==='flow');
     const savedChild = savedFlow.nodes.find(node=>node.id==='branch-b').children.find(node=>node.id===created);
     assert.equal(savedChild?.title,'键盘新建的下级');
