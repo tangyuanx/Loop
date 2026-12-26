@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {launchRepository, resizeRepositoryWindow, task} = require('./electron-ui-helpers.cjs');
 const {minimizeTaskInfo,openFlowOptions} = require('./workbench-helpers.cjs');
+const {observeFlowDraftClosure} = require('./flow-draft-helpers.cjs');
 
 const diagnosticScenario = process.env.LOOP_FLOW_DRAFT_SCENARIO;
 const stamp = new Date().toISOString();
@@ -132,7 +133,9 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
         return result;
       };
     });
-    await draft.press('ControlOrMeta+Enter');
+    assert.equal(await draft.evaluate(input => input === document.activeElement), true);
+    const directClosure = redraw ? null : await observeFlowDraftClosure(p);
+    await p.keyboard.press('ControlOrMeta+Enter');
     if (redraw) {
       await p.locator('[data-shell-node-draft][data-committing]').waitFor();
       await p.evaluate(() => {
@@ -140,10 +143,13 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
         retainedRegionMarkup.delete('workspace');
         render();
         traceFlowDraft('after-redraw');
-        globalThis.finishFlowDraftWrite();
       });
     }
-    await draft.waitFor({ state: 'detached' }).catch(async error => {
+    const closure = directClosure || await observeFlowDraftClosure(p);
+    if (redraw) await p.evaluate(() => globalThis.finishFlowDraftWrite());
+    try {
+      assert.equal(await closure.evaluate(({ closed }) => closed), true, 'the saved draft must detach');
+    } catch (error) {
       const fixture = JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8'));
       console.log('FLOW_DRAFT_TRACE disk', JSON.stringify(fixture.tasks.find(task=>task.id==='flow')?.nodes.find(node=>node.id==='branch-b')));
       let timer;
@@ -154,7 +160,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
         ]);
       } finally { clearTimeout(timer); }
       throw error;
-    });
+    } finally { await closure.dispose(); }
     await p.evaluate(() => traceFlowDraft('draft-detached'));
     assert.equal(await p.evaluate(() => shellNodeList(shellActiveTask()).length), nodeCount);
     assert.equal(await p.evaluate(id => findNode(shellActiveTask().nodes, id).parentId, created), 'branch-b');

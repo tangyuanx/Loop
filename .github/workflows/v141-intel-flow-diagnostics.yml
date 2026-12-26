@@ -47,6 +47,10 @@ jobs:
           LOOP_FLOW_DRAFT_SCENARIO: redraw
         shell: bash
         run: node tests/flow-navigation.ui.cjs 2>&1 | tee "$RUNNER_TEMP/flow-draft-${{ matrix.mode }}-redraw.log"
+      - name: Check the full native flow gate with the same completion observation
+        if: matrix.mode == 'native'
+        shell: bash
+        run: npm run test:ui:flow-navigation 2>&1 | tee "$RUNNER_TEMP/flow-draft-native-full.log"
       - name: Retain the flow trace
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
