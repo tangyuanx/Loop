@@ -346,7 +346,14 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     await lane('quick'); await open('promote', 'quick-a');
     await surface.locator('[data-group-value="group-work"]').click();
     await waitForMain(() => state.tasks.find(t => t.id === 'quick-a').groupId === 'group-work');
-    assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'quick-a').description), '这里保留补充内容。');
+    const promoted = await page.evaluate(() => {
+      const { kind, memo, captureSource } = state.tasks.find(t => t.id === 'quick-a');
+      return { kind, memo, captureSource };
+    });
+    assert.deepEqual(promoted, { kind: 'light', memo: '改名草稿需要保留\n这里保留补充内容。', captureSource: '' });
+    assert.equal(await page.evaluate(() => flushSave()), true);
+    const saved = JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8'));
+    assert.equal(saved.tasks.find(t => t.id === 'quick-a').memo, promoted.memo);
     await open('delete', 'quick-c');
     await surface.locator('.dialog-head button').focus(); await surface.keyboard.press('Shift+Tab');
     assert.equal(await surface.evaluate(() => document.activeElement.dataset.widget12), 'confirm-delete');
