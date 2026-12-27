@@ -20,17 +20,26 @@ concurrency:
   group: check-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# PRs run the Ubuntu check. Release pushes use the checks in release.yml.
+# Release pushes use the checks in release.yml.
 jobs:
   check:
     runs-on: ubuntu-latest
     outputs:
       release: ${{ steps.route.outputs.release }}
+      light-task: ${{ steps.changed.outputs.light-task }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Identify changes to the light-task interaction
+        id: changed
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE" HEAD -- app/renderer/src/light-task.js tests/light-task.ui.cjs)
+          if [ -n "$changed" ]; then echo "light-task=true" >> "$GITHUB_OUTPUT"; fi
       - name: Route versioned main pushes to the release checks
         id: route
         if: github.event_name == 'push'
@@ -47,6 +56,25 @@ jobs:
         if: steps.route.outputs.release != 'true'
       - run: npm run check
         if: steps.route.outputs.release != 'true'
+
+  light-task:
+    name: Windows light-task interaction
+    needs: check
+    if: needs.check.outputs.light-task == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:milkdown
+      - run: npm run build:knowledge
+      - run: npm run test:ui:light-task
 
   node-records:
     name: Node records (${{ matrix.os }})
