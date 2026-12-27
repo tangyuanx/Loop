@@ -1642,3 +1642,30 @@ body .task-item > .task-meta-next-action {
 }
 body .task-item > .task-meta-next-action svg { width: 14px; height: 14px; }
 body .task-item > .task-meta-next-action:hover { background: var(--input-surface); }
+
+body .today-clean .heading-list-actions { gap: 2px; }
+body .today-clean .heading-list-actions .day-star { font-size: 18px; }
+.day-wrap, .day-follow { font-size: 12px; padding: 3px 4px; border-radius: 5px; color: var(--workspace-secondary); white-space: nowrap; }
+.day-follow { align-self: center; max-width: 32%; flex: none; overflow: hidden; text-overflow: ellipsis; }
+.day-follow.is-due { color: var(--workspace-text); background: var(--input-surface); }
+.day-wrap:hover, .day-follow:hover, .day-choice:hover, .day-choice button:focus-visible { background: var(--workspace-hover); }
+.day-actions, .day-shortcuts, .day-choice, .day-wrap-item label { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.day-shortcuts, .day-actions { flex-wrap: wrap; }
+.day-actions strong { margin-inline-end: auto; }
+.day-choices, .flow-template-tree { overflow-y: auto; max-height: 46vh; margin: 0; padding: 0; }
+.flow-template-tree { list-style: none; max-height: 24vh; line-height: 1.8; color: var(--workspace-secondary); }
+.day-choice, .day-wrap-item { padding-block: 4px; border-radius: 6px; }
+.day-choice button { color: var(--workspace-secondary); min-width: 24px; padding: 4px; }
+.day-choice .day-pick { display: flex; justify-content: flex-start; align-items: center; gap: 8px; flex: 1; min-width: 0; text-align: left; }
+.day-choice .day-pick[aria-pressed=true] { color: var(--workspace-text); }
+.day-pick span { min-width: 24px; text-align: center; font-variant-numeric: tabular-nums; }
+.day-pick b, .day-wrap-item span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 500; }
+.day-wrap-item span { flex: 1; }
+body .work-dialog .day-wrap-item select { flex: 0 0 124px; }
+.day-follow-fields, .day-dates { display: grid; gap: 9px; }
+.day-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.day-follow-fields { margin-block: 6px; }
+.entry16-body .day-follow-fields label { display: grid; min-width: 0; gap: 5px; color: var(--workspace-secondary); font-size: 12px; }
+.entry16-body .day-follow-fields input { width: 100%; min-width: 0; padding: 6px; background: var(--input-surface); border: 1px solid var(--workspace-line); border-radius: 5px; }
+.entry16-body .day-follow-fields input:focus { outline: none; border-color: var(--workspace-secondary); }
+.day-shortcuts button { font-size: 12px; }

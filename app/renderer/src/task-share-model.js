@@ -130,7 +130,9 @@
     else fallbackTitle = flow ? '处理流' : '分享任务';
 
     const closure = taskClosure.normalizeFields({ ...task, nodes });
+    delete closure.plannedDate;
     if (!brief) {
+      delete closure.blockedFollowUpTime;
       delete closure.blockedReason;
       delete closure.blockedFollowUpAt;
     }

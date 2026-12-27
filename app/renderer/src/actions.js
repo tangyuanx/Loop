@@ -217,6 +217,7 @@ function shellCreateDraftFresh() {
     description: "",
     quickText: "",
     blocked: false,
+    blockedReason: "", blockedFollowUpAt: "", blockedFollowUpTime: "",
     later: false,
     groupId: defaultComposerGroupId(),
     priority: state.newTaskPriority,
@@ -252,6 +253,7 @@ function shellCreateDraftValues(draft) {
     description: draft.description.trim(),
     quickText: draft.quickText.trim(),
     blocked: draft.blocked,
+    blockedReason: draft.blockedReason, blockedFollowUpAt: draft.blockedFollowUpAt, blockedFollowUpTime: draft.blockedFollowUpTime,
     later: draft.later,
     groupId: draft.groupId,
     priority: draft.priority,
@@ -381,6 +383,7 @@ function shellRenderCreateDialog(focusSelector) {
           </div>
           ${template ? '<span class="entry16-kind-hint" role="status">模板已启用处理流</span>' : ""}
         </div>`}
+        ${!quick && draft.blocked ? dayFollowFields(draft) : ""}
         <div class="entry16-section" id="entry16-section" ${draft.sectionOpen ? "" : "hidden"}>
           ${shellCreateSection(draft, groups, error)}
         </div>
@@ -396,6 +399,7 @@ function shellRenderCreateDialog(focusSelector) {
     </form>
   </div>`;
   document.querySelector("#create-form")?.addEventListener("submit", shellSubmitCreateDialog);
+  bindDayShortcuts(overlay);
   shellCreateComposing = false;
   overlay.querySelector(".entry16-body").scrollTop = scrollTop;
   if (focusSelector) {
@@ -527,6 +531,9 @@ function shellCaptureCreateDraft() {
   if (data.has("description")) draft.description = String(data.get("description"));
   if (data.has("quickText")) draft.quickText = String(data.get("quickText"));
   if (draft.kind === "task") {
+    for (const field of ["blockedReason", "blockedFollowUpAt", "blockedFollowUpTime"]) {
+      if (data.has(field)) draft[field] = String(data.get(field));
+    }
     if (data.has("deadline")) draft.deadline = String(data.get("deadline") || "");
     if (data.has("deadlineTime")) draft.deadlineTime = String(data.get("deadlineTime") || "18:00");
     if (data.has("reminder")) draft.reminder = String(data.get("reminder") || "none");
@@ -595,6 +602,10 @@ async function shellSubmitCreateDialog(event) {
   task.description = !quick && task.kind === "complex" ? draft.description.trim() : "";
   task.groupId = state.taskGroups.some((group) => group.id === draft.groupId) ? draft.groupId : "";
   task.priority = quick ? "low" : draft.priority;
+  if (!quick && draft.blocked) Object.assign(task, {
+    blockedReason: draft.blockedReason.trim(), blockedFollowUpAt: draft.blockedFollowUpAt,
+    blockedFollowUpTime: draft.blockedFollowUpAt ? draft.blockedFollowUpTime : "",
+  });
   task.tags = normalizeTaskTags({ today: !quick && draft.today, blocked: !quick && draft.blocked, later: !quick && draft.later });
   task.recurrence = quick
     ? normalizeTaskRecurrence({})
@@ -1954,6 +1965,8 @@ function shellOpenFlowOptions(trigger, task) {
   const surface = shellMountSurface(`<section class="surface-popover flow-view-options" role="dialog" aria-label="处理流视图" data-light-dismiss>
     ${options.map(([value, label]) => `<button type="button" data-action="set-flow-mode" data-value="${value}" aria-pressed="${mode === value}">${label}${mode === value ? shellIcon("check", "flow-option-check") : ""}</button>`).join("")}
     <button type="button" data-action="open-flow-status-history">节点状态记录</button>
+    <button type="button" data-action="save-flow-template" data-task-id="${escAttr(task.id)}">保存整树为模板</button>
+    <button type="button" data-action="use-flow-template">使用模板…</button>
   </section>`, trigger, 148);
   if (!surface) return;
   const right = trigger.getBoundingClientRect().right;
@@ -2656,6 +2669,8 @@ function shellDockPanelMarkup(task, mode, custom) {
       ${tags.blocked || hasContext ? `<div class="pp-blocked-context">
         <label class="pp-lbl">原因或等待对象<input class="pp-in" type="text" data-blocked-field="blockedReason" maxlength="240" value="${escAttr(task.blockedReason || "")}"></label>
         <label class="pp-lbl">下次跟进<input class="pp-in" type="date" data-blocked-field="blockedFollowUpAt" value="${LoopTaskClosure.followUpDate(task.blockedFollowUpAt)}"></label>
+        <label class="pp-lbl">跟进时间<input class="pp-in" type="time" data-blocked-field="blockedFollowUpTime" value="${LoopTaskClosure.timeOfDay(task.blockedFollowUpTime)}"></label>
+        ${dayShortcuts()}
         <button class="pp-clear" type="button" data-p="clear-blocked-context" ${hasContext ? "" : "disabled"}>清空备注</button>
       </div>` : ""}`;
   }
@@ -2776,6 +2791,7 @@ function shellOpenDockPanel(task, mode, trigger) {
         case "clear-blocked-context":
           current.blockedReason = "";
           current.blockedFollowUpAt = "";
+          current.blockedFollowUpTime = "";
           break;
         case "reminder": current.deadlineReminderMinutes = value === "none" ? null : Number(value); break;
         case "clear-date": setDeadline(current, "", ""); break;
@@ -2796,16 +2812,23 @@ function shellOpenDockPanel(task, mode, trigger) {
         }
       }
     });
+    if (mode === "marks") bindDayShortcuts(surface);
     if (mode === "priority") shellCloseOverlay();
   });
   if (mode === "marks") {
+    bindDayShortcuts(surface);
     surface.addEventListener("input", event => {
       const input = event.target.closest("[data-blocked-field]");
       const current = lightFloatTask() || shellActiveTask();
       if (!input || input.validity.badInput || current?.id !== task.id) return;
       if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) return;
       const field = input.dataset.blockedField;
-      const value = field === "blockedReason" ? input.value.trim() : LoopTaskClosure.followUpDate(input.value);
+      const value = field === "blockedReason" ? input.value.trim() : field === "blockedFollowUpTime"
+        ? LoopTaskClosure.timeOfDay(input.value) : LoopTaskClosure.followUpDate(input.value);
+      if (field === "blockedFollowUpAt" && !value) {
+        current.blockedFollowUpTime = "";
+        surface.querySelector('[data-blocked-field="blockedFollowUpTime"]').value = "";
+      }
       if (value === (current[field] || "")) return;
       current[field] = value;
       current.updatedAt = now();
@@ -3303,6 +3326,24 @@ async function shellAction(data, event) {
   if (shellTemporalAction(data, trigger)) return true;
   const task = lightFloatTask() || shellActiveTask();
   switch (data.action) {
+    case "day-focus":
+      openDayFocus(trigger);
+      return true;
+    case "day-fold":
+      await foldDayFocus();
+      return true;
+    case "day-wrap":
+      openDayWrap(trigger);
+      return true;
+    case "day-follow":
+      openDayFollow(state.tasks.find(item => item.id === data.taskId), trigger);
+      return true;
+    case "save-flow-template":
+      saveFlowTemplate(workTarget(data.taskId), data.nodeId);
+      return true;
+    case "use-flow-template":
+      useFlowTemplate(task);
+      return true;
     case "undo-work-action":
       await undoWorkAction();
       return true;

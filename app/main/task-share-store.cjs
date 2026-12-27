@@ -8,6 +8,7 @@ function preserveWorkspaceFields(previous, submitted) {
   const byId = new Map(previous.tasks.filter(task => task?.id).map(task => [task.id, task]));
   return {
     ...submitted,
+    ...(!Object.hasOwn(submitted, "dayPlans") && Array.isArray(previous.dayPlans) ? { dayPlans: previous.dayPlans } : {}),
     ...(!Object.hasOwn(submitted, "taskTemplates") && Array.isArray(previous.taskTemplates) ? { taskTemplates: previous.taskTemplates } : {}),
     tasks: submitted.tasks.map(task => preserveMissingFields(byId.get(task?.id), task)),
   };

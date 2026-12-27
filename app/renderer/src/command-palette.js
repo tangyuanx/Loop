@@ -21,6 +21,7 @@ function shellCommandActions(owner) {
     ["create-note", "新建知识笔记", "新建笔记 · 不关联任务", "note", () => createWorkbenchNote()],
     ["recent-work", "最近工作", "继续任务、节点或知识笔记", "history", () => openRecentWork()],
     ["append-progress", "追加记录", "给任务追加进展", "note", () => openProgress(owner, document.activeElement)],
+    ["flow-template", "使用模板", "预览处理流并新建或插入任务", "panel", () => useFlowTemplate(owner)],
     ["create", "新建任务或速记", "打开统一新建窗口", "plus", run("add-task")],
     ["widget", todayWidgetWindowState.visible ? "隐藏今日浮窗" : "打开今日浮窗", "显示或收起桌面今日清单", "widget", run("toggle-today-widget-visibility")],
     ["theme", "切换明暗主题", "切换浅色与深色外观", "moon", run("toggle-theme")],

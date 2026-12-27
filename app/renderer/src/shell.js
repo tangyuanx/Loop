@@ -566,7 +566,7 @@ function renderShellTaskRow(task, displayOrder, section = "", at) {
       <button class="task-select" type="button" data-task-id="${escAttr(task.id)}" aria-pressed="${selected}" title="${escAttr(task.title)}">
         <span class="task-select-main"><span class="task-item-title">${esc(title)}</span>${time}${shellTaskRowSignals(task)}</span>${shellTaskRowMeta(task)}
       </button>
-      ${batch || inbox ? "" : workNextButton(task)}
+      ${batch || inbox ? "" : dayFollowButton(task) + workNextButton(task)}
       ${inbox ? `<span class="acts">
         <button type="button" data-action="quick-merge" data-task-id="${escAttr(task.id)}" title="归入已有任务">归入</button>
         <button type="button" data-action="quick-convert" data-task-id="${escAttr(task.id)}">转任务</button>
@@ -606,15 +606,15 @@ function renderShellFilterChips(chips) {
 }
 
 function shellTodaySections(list, todayKey) {
-  const sections = { overdue: [], dueToday: [], planned: [], done: [] };
+  const sections = { overdue: [], dueToday: [], follow: [], planned: [], done: [] };
   for (const task of list) {
-    const section = task.status === "done" ? "done" : todayDeadlineSection(task, todayKey) || "planned";
+    const section = task.status === "done" ? "done" : todayDeadlineSection(task, todayKey) || (LoopTaskClosure.followDue(task, todayKey) ? "follow" : "planned");
     sections[section].push(task);
   }
-  return sections;
+  return dayFocusSections(sections, todayKey);
 }
 
-function renderShellTodayRows({ overdue, dueToday, planned, done }, filtered, at) {
+function renderShellTodayRows({ overdue, dueToday, follow, planned, done, focus, folded }, filtered, at) {
   let displayOrder = 0;
   const renderRows = (tasks, label, section) => `<ol class="task-rows" aria-label="${label}">${tasks.map((task) => renderShellTaskRow(task, ++displayOrder, section, at)).join("")}</ol>`;
   const renderSection = (tasks, label, section, extra = "") => tasks.length ? `
@@ -622,10 +622,11 @@ function renderShellTodayRows({ overdue, dueToday, planned, done }, filtered, at
       <div class="list-section-head${extra ? " is-warn" : ""}"><span>${label}</span>${shellBulk.active ? "" : extra}</div>
       ${renderRows(tasks, label, section)}
     </section>` : "";
-  const cleared = done.length && !overdue.length && !dueToday.length && !planned.length
+  const cleared = done.length && !overdue.length && !dueToday.length && !follow.length && !focus.length && !planned.length
     && !filtered && state.todayFilter === "all";
   const deferAll = '<button class="list-section-act" type="button" data-action="defer-all-overdue" title="将所有逾期任务顺延到今天">全部顺延</button>';
-  return renderSection(overdue, "已逾期", "overdue", deferAll)
+  return renderDayFocus(focus, folded, renderRows) + renderSection(overdue, "已逾期", "overdue", deferAll)
+    + renderSection(follow, "待跟进", "follow")
     + renderSection(dueToday, "今日到期", "dueToday")
     + renderSection(planned, "今日安排", "planned")
     + (cleared ? `<div class="today-clear">${shellIcon("check")}<span>今日待办已全部完成</span></div>` : "")
@@ -726,7 +727,7 @@ function renderShellTaskList(list) {
           </span>
         </div>
         <div class="heading-list-actions">
-          ${shellRoute() === "today" ? `<button class="icon-button" type="button" data-action="toggle-review" aria-label="回顾" title="查看回顾">${shellIcon("history")}</button>` : ""}
+          ${shellRoute() === "today" ? `<button class="icon-button day-star" type="button" data-action="day-focus" aria-label="调整今日重点" title="今日重点">☆</button><button type="button" class="day-wrap" data-action="day-wrap" title="今日收尾">收尾</button><button class="icon-button" type="button" data-action="toggle-review" aria-label="回顾" title="查看回顾">${shellIcon("history")}</button>` : ""}
           <button class="icon-button scope-filter ${chips.length ? "fdot on" : ""}" type="button" data-action="open-combined-filter" aria-label="筛选记录" aria-haspopup="menu" title="${chips.length ? escAttr(`筛选记录：${chips.map(([, label]) => label).join(" · ")}`) : "筛选记录"}">${shellIcon("filter")}</button>
           <button class="icon-button" type="button" data-action="add-task" aria-label="新建${note ? "速记" : "任务"}" title="新建${note ? "速记" : "任务"}">${shellIcon("plus")}</button>
         </div>

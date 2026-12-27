@@ -195,6 +195,7 @@ function prepareImport(data, pack, options = {}, idFactory = prefix => `${prefix
     ...(source.nextActionNodeIds ? { nextActionNodeIds: source.nextActionNodeIds.map(id => nodeIds.get(id)).filter(Boolean) } : {}),
     ...(source.nextActionNodeId ? { nextActionNodeId: nodeIds.get(source.nextActionNodeId) || '' } : {}),
     ...(source.blockedReason !== undefined ? { blockedReason: source.blockedReason } : {}),
+    ...(source.blockedFollowUpTime ? { blockedFollowUpTime: source.blockedFollowUpTime } : {}),
     ...(source.blockedFollowUpAt !== undefined ? { blockedFollowUpAt: source.blockedFollowUpAt } : {}),
     createdAt: stamp,
     updatedAt: stamp,

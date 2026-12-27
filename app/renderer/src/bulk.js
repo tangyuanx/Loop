@@ -293,7 +293,8 @@ function shellBulkActionRun(action, element) {
     case "today-remove": {
       const tasks = shellBulkTaskOnly();
       const add = action === "today-add";
-      shellBulkApply(tasks, ["tags"], (task) => {
+      shellBulkApply(tasks, ["tags", "plannedDate"], (task) => {
+        task.plannedDate = "";
         task.tags = normalizeTaskTags({ ...normalizeTaskTags(task.tags), today: add });
       }, add ? `已将 ${tasks.length} 个任务加入今日` : `已移除 ${tasks.length} 个任务的手动今日安排`);
       return true;
@@ -384,7 +385,7 @@ function shellBulkActionRun(action, element) {
 }
 
 function shellBulkSelect(id, range) {
-  const list = filteredTasks().map((task) => task.id);
+  const list = Array.from(document.querySelectorAll("#task-results li[data-bulk-id]"), row => row.dataset.bulkId);
   if (!list.includes(id)) return;
   const checked = !shellBulk.ids.has(id);
   if (range && list.includes(shellBulk.anchor)) {

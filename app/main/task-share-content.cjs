@@ -261,6 +261,7 @@ async function prepareContent(data, source, { directory, signal, userData, appro
     if (containsPath) localPaths.add(sourceTitle);
     task.blockedReason = source.redactPaths ? reason.replace(possibleLocalPath, '〔已隐藏本机路径〕') : reason;
   }
+  if (source.task.blockedFollowUpTime) task.blockedFollowUpTime = source.task.blockedFollowUpTime;
   if (source.task.blockedFollowUpAt !== undefined) task.blockedFollowUpAt = source.task.blockedFollowUpAt;
   const documents = [];
   for (const note of notes) {
@@ -314,7 +315,7 @@ function markdownDocuments(pack, { statusMarkers = true } = {}) {
   if (task.deadlineAt) lines.push(`- 截止时间：${task.deadlineAt}`);
   for (const id of task.nextActionNodeIds || [task.nextActionNodeId]) if (id) lines.push(`- 下一步行动：${escapeMarkdown(index.get(id))}`);
   if (task.blockedReason) lines.push(`- 卡住原因：${escapeMarkdown(task.blockedReason)}`);
-  if (task.blockedFollowUpAt) lines.push(`- 下次跟进：${task.blockedFollowUpAt}`);
+  if (task.blockedFollowUpAt) lines.push(`- 下次跟进：${task.blockedFollowUpAt}${task.blockedFollowUpTime ? " " + task.blockedFollowUpTime : ""}`);
   if (task.memo && task.memo !== task.description) lines.push('', '## 备注', '', portableBody(task.memo, pack, '', standalone));
   for (const [field, title] of [['description', '背景'], ['hypothesis', '进展'], ['conclusion', '结论']]) {
     if (task[field] !== undefined) lines.push('', `## ${title}`, '', portableBody(task[field], pack, '', standalone));

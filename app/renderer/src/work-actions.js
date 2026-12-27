@@ -2,7 +2,7 @@
 // Record only changed fields for Undo, so unrelated typing survives the edit.
 let workActionBusy = false;
 let workUndo = null;
-const workCollections = ["tasks", "knowledgeDocuments", "recentlyDeleted", "taskTemplates"];
+const workCollections = ["tasks", "knowledgeDocuments", "recentlyDeleted", "taskTemplates", "dayPlans"];
 
 function workPatches(before) {
   const patches = [];
@@ -97,7 +97,7 @@ function workDialog({ title, icon = "tasks", body, confirm, trigger, focus, bind
     formId: "work-form", className: "work-dialog " + className, returnFocus: reference?.selector || "",
     footer: SHELL_LIST_MODAL_CANCEL + (confirm ? `<button class="button primary" type="submit">${esc(confirm)}</button>` : ""),
   });
-  const button = dialog.querySelector('[type="submit"]');
+  const button = dialog.querySelector('.modal-f [type="submit"]');
   const error = dialog.querySelector(".work-error");
   const fail = message => { error.textContent = message; error.hidden = false; };
   const accept = async event => {
@@ -220,7 +220,7 @@ function openNextActions(taskId, trigger) {
 
 function workNodeMenu(task, node) {
   const item = (action, label, icon) => `<button type="button" class="button" role="menuitem" data-action="${action}" data-node-id="${escAttr(node.id)}" data-task-id="${escAttr(task.id)}">${shellIcon(icon)}<span>${label}</span></button>`;
-  return item("transfer-node", "移动到其他任务…", "folder") + (!node.linkedTaskId ? item("promote-node", "升级为独立任务…", "plus") : "");
+  return item("save-flow-template", "保存分支为模板…", "note") + item("transfer-node", "移动到其他任务…", "folder") + (!node.linkedTaskId ? item("promote-node", "升级为独立任务…", "plus") : "");
 }
 
 function transferWorkNode(source, nodeId, promote) {

@@ -2,7 +2,7 @@
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.LoopTaskClosure = factory();
 })(globalThis, function () {
-  const fields = ["nextActionNodeIds", "nextActionNodeId", "blockedReason", "blockedFollowUpAt"];
+  const fields = ["nextActionNodeIds", "nextActionNodeId", "blockedReason", "blockedFollowUpAt", "blockedFollowUpTime", "plannedDate"];
   const text = value => typeof value === "string" ? value : "";
 
   // A date-only value stays on the same calendar day across time zones.
@@ -13,6 +13,26 @@
   }
 
   // Keep the legacy scalar as the most recently marked, still-open node.
+  function timeOfDay(value) {
+    return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value) ? value : "";
+  }
+
+  function followDue(task, day) {
+    return Boolean(task.tags?.blocked && task.blockedFollowUpAt && task.blockedFollowUpAt <= day && task.status !== "done");
+  }
+
+  function normalizeDayPlans(plans) {
+    const days = new Set();
+    return (Array.isArray(plans) ? plans : []).flatMap(plan => {
+      const id = followUpDate(plan?.id);
+      if (!id || days.has(id)) return [];
+      days.add(id);
+      const ids = Array.isArray(plan.focus) ? plan.focus : [];
+      return [{ id, focus: [...new Set(ids.filter(id => typeof id === "string" && id.trim()))],
+        folded: plan.folded === true }];
+    });
+  }
+
   function nextActions(task) {
     const ids = Array.isArray(task.nextActionNodeIds) ? task.nextActionNodeIds : [task.nextActionNodeId];
     if (!ids.some(Boolean)) return [];
@@ -52,6 +72,8 @@
     else if (Object.hasOwn(task, "nextActionNodeId")) result.nextActionNodeId = nextActionNode(task)?.id || "";
     if (Object.hasOwn(task, "blockedReason")) result.blockedReason = text(task.blockedReason).trim();
     if (Object.hasOwn(task, "blockedFollowUpAt")) result.blockedFollowUpAt = followUpDate(task.blockedFollowUpAt);
+    if (Object.hasOwn(task, "blockedFollowUpTime")) result.blockedFollowUpTime = result.blockedFollowUpAt ? timeOfDay(task.blockedFollowUpTime) : "";
+    if (Object.hasOwn(task, "plannedDate")) result.plannedDate = followUpDate(task.plannedDate);
     return result;
   }
 
@@ -83,7 +105,7 @@
   function blockedContext(task) {
     const reason = text(task.blockedReason).replace(/\s+/g, " ").trim();
     const date = followUpDate(task.blockedFollowUpAt);
-    return [reason, date && `跟进 ${date}`].filter(Boolean).join(" · ");
+    return [reason, date && `跟进 ${date}${timeOfDay(task.blockedFollowUpTime) ? " " + task.blockedFollowUpTime : ""}`].filter(Boolean).join(" · ");
   }
 
   function markdownInline(value) {
@@ -165,6 +187,6 @@
       .replace(/^(?:(?:[-*+]\s+)?\[[ xX]\]\s+|(?:[-*+•]|\d+[.、)])\s+)/, "").trim()).filter(Boolean);
   }
 
-  return { splitLines, nextActions, setNextActions, marked, followUpDate, nextActionNode, normalizeFields, toggleNextAction, preserveMissingFields,
+  return { timeOfDay, followDue, normalizeDayPlans, splitLines, nextActions, setNextActions, marked, followUpDate, nextActionNode, normalizeFields, toggleNextAction, preserveMissingFields,
     nextActionSummary, blockedContext, buildSubtreeMarkdown, reviewOpenItem, buildReviewMarkdown };
 });

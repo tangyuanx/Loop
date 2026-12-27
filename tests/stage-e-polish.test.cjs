@@ -112,3 +112,34 @@ test('an older renderer save preserves the local templates with explicit deletio
   assert.deepEqual((await store.save({ tasks: [{ id: 'legacy' }] }, 0)).taskTemplates, [template]);
   assert.deepEqual((await store.save({ tasks: [{ id: 'legacy' }], taskTemplates: [] }, 0)).taskTemplates, []);
 });
+
+test('daily picks have no quota, survive disk, and keep deadlines independent of follow-up', async t => {
+  const profile = await fs.mkdtemp(path.join(os.tmpdir(), 'loop-daily-'));
+  t.after(() => fs.rm(profile, { recursive: true, force: true }));
+  const focus = Array.from({ length: 168 }, (_, i) => 'task-' + i);
+  const day = '2028-02-29';
+  const tasks = focus.map(id => ({ id, tags: { blocked: true }, plannedDate: day,
+    blockedFollowUpAt: day, blockedFollowUpTime: '16:00', deadlineAt: '2028-03-01T10:00:00.000Z' }));
+  const plans = [{ id: day, focus, folded: true }, { id: '2028-03-01', focus: [], folded: false }];
+  await writeTaskData(profile, { tasks, dayPlans: [...plans, { id: '2028-02-30', focus }] });
+  const data = await readTaskData(profile);
+  assert.deepEqual(data.dayPlans, plans);
+  assert.equal(data.tasks[0].blockedFollowUpTime, '16:00');
+  assert.equal(data.tasks[0].deadlineAt, tasks[0].deadlineAt);
+  const remote = applyRecords(data, [collect(data).get('task:task-0')]);
+  assert.deepEqual(remote.dayPlans, plans);
+  assert.equal(remote.tasks[0].blockedFollowUpAt, day);
+  assert.equal(remote.tasks[0].plannedDate, day);
+});
+
+test('same-name flow templates optionally retain notes and references, never completion state', () => {
+  const source = { nodes: [{ title: 'step', status: 'done', note: 'details', conclusion: 'result' }] };
+  const templatesList = templates.normalize(['a', 'b'].map(id => templates.capture(source, id, 'same', { includeNotes: true, references: ['note:x'] })));
+  assert.equal(templatesList.length, 2);
+  const [template] = templatesList;
+  assert.deepEqual(template.references, ['note:x']);
+  const [copy] = templates.instantiate(template.nodes, 'dest', 'today', () => 'id', null, true);
+  assert.equal(copy.status, 'todo');
+  assert.equal(copy.note, 'details');
+  assert.equal(copy.conclusion, '');
+});

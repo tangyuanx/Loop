@@ -156,6 +156,7 @@ async function recovery26Transaction(mutate) {
 function snapshotRecovery26State() {
   return {
     taskTemplates: structuredClone(state.taskTemplates || []),
+    dayPlans: structuredClone(state.dayPlans || []),
     tasks: structuredClone(state.tasks),
     knowledgeDocuments: structuredClone(state.knowledgeDocuments || []),
     knowledgeWorkspace: structuredClone(state.knowledgeWorkspace),
@@ -176,6 +177,7 @@ function snapshotRecovery26State() {
 function restoreRecovery26State(before) {
   state.tasks = before.tasks;
   state.taskTemplates = before.taskTemplates;
+  state.dayPlans = before.dayPlans;
   state.knowledgeDocuments = before.knowledgeDocuments;
   state.knowledgeWorkspace = before.knowledgeWorkspace;
   state.taskGroups = before.taskGroups;

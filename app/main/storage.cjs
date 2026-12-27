@@ -245,6 +245,7 @@ function normalizeTaskData(data) {
     ...(safeData.onboardingSeeded === true ? { onboardingSeeded: true } : {}),
     ...(taskActivity ? { taskActivity } : {}),
     tasks,
+    ...(Array.isArray(safeData.dayPlans) ? { dayPlans: taskClosure.normalizeDayPlans(safeData.dayPlans) } : {}),
     ...(Array.isArray(safeData.taskTemplates) ? { taskTemplates: taskTemplates.normalize(safeData.taskTemplates) } : {}),
     nodeStates: nodeStates.normalizeDefinitions(safeData.nodeStates),
     knowledgeDocuments: knowledgeDocument.normalizeDocuments(safeData.knowledgeDocuments, tasks),

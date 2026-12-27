@@ -276,6 +276,7 @@ let state = {
 // ============================================================
   tasks: [],
   taskTemplates: [],
+  dayPlans: [],
   knowledgeDocuments: [],
   knowledgeWorkspace: {openIds:[],activeId:'',recentIds:[],taskId:'',lastByTask:{},tabsByTask:{},visible:false},
   taskGroups: [{ ...defaultTaskGroup }],
@@ -1970,7 +1971,7 @@ async function loadAppData() {
       const recentlyDeleted = normalizeRecentlyDeleted(stored?.recentlyDeleted);
       const knowledgeDocuments = knowledgeDocument.normalizeDocuments(stored?.knowledgeDocuments, tasks);
       const knowledgeWorkspace = knowledgeDocument.normalizeWorkspace(stored?.knowledgeWorkspace,tasks,knowledgeDocuments);
-      return { tasks, taskTemplates: LoopTaskTemplates.normalize(stored?.taskTemplates), hasWorkspace: Boolean(stored), nodeStates, knowledgeDocuments, knowledgeWorkspace, taskGroups, activeGroupId, flowWidths, sidebarWidth, detailHeight, attachments, theme, zhFont, enFont, fontScale, taskFilter, priorityFilter, captureSourceFilter, newTaskPriority, knowledgeWidth, markdownMode, uiPreferences, installationId, workNavigation, recentlyDeleted, onboardingSeeded: stored?.onboardingSeeded === true };
+      return { tasks, dayPlans: LoopTaskClosure.normalizeDayPlans(stored?.dayPlans), taskTemplates: LoopTaskTemplates.normalize(stored?.taskTemplates), hasWorkspace: Boolean(stored), nodeStates, knowledgeDocuments, knowledgeWorkspace, taskGroups, activeGroupId, flowWidths, sidebarWidth, detailHeight, attachments, theme, zhFont, enFont, fontScale, taskFilter, priorityFilter, captureSourceFilter, newTaskPriority, knowledgeWidth, markdownMode, uiPreferences, installationId, workNavigation, recentlyDeleted, onboardingSeeded: stored?.onboardingSeeded === true };
     } catch (error) {
       console.error("Failed to read local task data.", error);
       // Electron only forwards the message of an error thrown inside an
@@ -2003,6 +2004,7 @@ async function loadAppData() {
     hasWorkspace,
     tasks,
     taskTemplates,
+    dayPlans: LoopTaskClosure.normalizeDayPlans(workspaceReadLocal("loop-day-plans")),
     taskGroups,
     activeGroupId: localStorage.getItem(ACTIVE_GROUP_KEY)
       ? normalizeActiveGroupId(localStorage.getItem(ACTIVE_GROUP_KEY), taskGroups)
@@ -2232,6 +2234,7 @@ function save() {
     ...(state.onboardingSeeded ? { onboardingSeeded: true } : {}),
     tasks: tasksWithoutBlankNodeDraft(),
     taskTemplates: state.taskTemplates,
+    dayPlans: state.dayPlans,
     knowledgeDocuments: state.knowledgeDocuments,
     knowledgeWorkspace: desktopReminderScope
       ? { ...state.knowledgeWorkspace, visible: desktopReminderScope.knowledgeVisible }
@@ -2264,6 +2267,8 @@ function save() {
   if (!desktopStorage?.write) {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload.tasks));
+      localStorage.setItem("loop-day-plans", JSON.stringify(state.dayPlans));
+      localStorage.setItem(TASK_TEMPLATES_KEY, JSON.stringify(state.taskTemplates));
       localStorage.setItem('loop-node-states-v1', JSON.stringify(payload.nodeStates));
       localStorage.setItem('loop-knowledge-documents-v1', JSON.stringify(state.knowledgeDocuments));
       localStorage.setItem('loop-knowledge-workspace-v1', JSON.stringify(payload.knowledgeWorkspace));
@@ -2345,6 +2350,7 @@ function persistedStateRevision() {
       );
     }
   }
+  parts.push(JSON.stringify(state.dayPlans), JSON.stringify(state.taskTemplates));
   parts.push(`g${state.taskGroups.length}`);
   for (const group of state.taskGroups) parts.push(`${group.id}\u0001${group.title}\u0001${group.order}`);
   parts.push(
@@ -5127,7 +5133,9 @@ function isRecurringTaskDue(task, at = loopNow()) {
 
 function isTaskScheduledForToday(task, at = loopNow()) {
   const deadline = safeDate(task.deadlineAt);
-  return normalizeTaskTags(task.tags).today || isRecurringTaskDue(task, at) || Boolean(deadline && localDateKey(deadline) === localDateKey(at));
+  const day = localDateKey(at);
+  return normalizeTaskTags(task.tags).today || Boolean(task.plannedDate && task.plannedDate <= day)
+    || LoopTaskClosure.followDue(task, day) || isRecurringTaskDue(task, at) || Boolean(deadline && localDateKey(deadline) === day);
 }
 
 function todayDeadlineSection(task, todayKey) {
@@ -10541,6 +10549,7 @@ function toggleTaskTag(taskId, tag) {
   if (!task) return;
   task.tags = normalizeTaskTags(task.tags);
   task.tags[tag] = !task.tags[tag];
+  if (tag === "today") task.plannedDate = "";
   task.updatedAt = now();
 }
 
@@ -11893,6 +11902,7 @@ async function bootstrap() {
   }
   state.tasks = data.tasks;
   state.taskTemplates = data.taskTemplates || [];
+  state.dayPlans = data.dayPlans || [];
   state.nodeStates = LoopNodeStates.normalizeDefinitions(data.nodeStates);
   state.knowledgeDocuments = data.knowledgeDocuments || [];
   state.knowledgeWorkspace = knowledgeDocument.normalizeWorkspace(data.knowledgeWorkspace,data.tasks,state.knowledgeDocuments);
