@@ -1,0 +1,62 @@
+name: v0.2.141 packaged Intel PDF diagnostics
+
+on:
+  push:
+    branches: [codex/v141-packaged-pdf-diagnostics]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  packaged-pdf:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            services/bug-report/package-lock.json
+      - run: npm ci
+      - name: Download the original verified Intel release archive
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 17945784823
+          run-id: 52037040247
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/release-payload
+          merge-multiple: true
+      - name: Verify exact candidate and extract the existing package
+        shell: bash
+        env:
+          CANDIDATE_SHA: b693be77fbaba03d50f4053e2a6afec7132ff7f6
+        run: |
+          archive="$RUNNER_TEMP/release-payload/release/Loop-0.2.141-x64.zip"
+          manifest="$RUNNER_TEMP/release-payload/release-manifests/macOS.json"
+          node -e 'const fs = require("node:fs"); const [archive, manifest] = process.argv.slice(1); require("./tools/release-draft.cjs").verifyPackagedCandidate(archive, JSON.parse(fs.readFileSync(manifest)), "macOS", "0.2.141", process.env.CANDIDATE_SHA); console.log(`Verified ${process.env.CANDIDATE_SHA} from release run 52037040247`);' "$archive" "$manifest"
+          mkdir "$RUNNER_TEMP/loop-release-app"
+          ditto -x -k "$archive" "$RUNNER_TEMP/loop-release-app"
+          codesign --verify --deep --strict "$RUNNER_TEMP/loop-release-app/Loop.app"
+          echo "LOOP_APP_EXECUTABLE=$RUNNER_TEMP/loop-release-app/Loop.app/Contents/MacOS/Loop" >> "$GITHUB_ENV"
+      - name: Reproduce the two PDF cases and unbound control
+        env:
+          LOOP_KNOWLEDGE_QA_DIR: ${{ runner.temp }}/knowledge-pdf-diagnostics
+          LOOP_KNOWLEDGE_EXPORT_TRACE: '1'
+          LOOP_KNOWLEDGE_QA_ONLY: E11-line-breaks-images-and-source-fidelity,E01-E02-E04-E06-E07-E08-rich-exports,E08-unbound-export-has-no-side-effects
+        shell: bash
+        run: node tests/knowledge-desktop.ui.cjs 2>&1 | tee "$RUNNER_TEMP/knowledge-pdf-trace.log"
+      - name: Collect export stages, evidence and generated filenames
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: intel-packaged-pdf-evidence
+          path: |
+            ${{ runner.temp }}/knowledge-pdf-trace.log
+            ${{ runner.temp }}/knowledge-pdf-diagnostics/evidence
+            ${{ runner.temp }}/knowledge-pdf-diagnostics/files/*.pdf

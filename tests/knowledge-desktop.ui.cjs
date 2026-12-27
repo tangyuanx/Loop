@@ -26,6 +26,7 @@ const lineBreaks = ['测试知识笔记：检查逐行文字与图片','测试�
   ...Array.from({length:8},(_,i)=>`尾部第${i+1}行`),''].join('\r\n');
 let app, page, run, out, files, profile;
 const results = [], errors = [];
+const traceExports = process.env.LOOP_KNOWLEDGE_EXPORT_TRACE === '1';
 const pause = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, timeout = 15000) { const t=Date.now(); while(Date.now()-t<timeout) { if(await fn())return; await pause(80); } throw Error('Condition timed out'); }
 async function json(name, value) { await fs.writeFile(path.join(out,name+'.json'),JSON.stringify(value,null,2)); }
@@ -48,7 +49,55 @@ async function choose(id) {
   await wb.minimizeTaskInfo(page);
 }
 async function mode(value) { await wb.mode(page,value);await page.waitForFunction(value=>knowledgeCurrentEntry()?.mode===value,value); }
-async function nativeSave(file) { await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async()=>file?{canceled:false,filePath:file}:{canceled:true};},file); }
+async function nativeSave(file) {
+  await app.evaluate(({dialog},file)=>{dialog.showSaveDialog=async options=>{
+    globalThis.traceKnowledgeExport?.('save-dialog', { defaultPath:options.defaultPath, selectedPath:file });
+    return file?{canceled:false,filePath:file}:{canceled:true};
+  };},file);
+}
+async function traceExportHandlers() {
+  app.on('console', message=>{
+    if (message.text().startsWith('KNOWLEDGE_EXPORT_TRACE ')) console.log(message.text());
+  });
+  await app.evaluate(({app,ipcMain})=>{
+    globalThis.traceKnowledgeExport = (phase, detail) => console.log('KNOWLEDGE_EXPORT_TRACE '+JSON.stringify({phase,time:Date.now(),...detail}));
+    const channel = 'task:export-document';
+    const original = ipcMain._invokeHandlers.get(channel);
+    if (!original) throw new Error('Missing production export handler');
+    ipcMain.removeHandler(channel);
+    ipcMain.handle(channel,async (event,payload)=>{
+      const args = {format:payload.format,title:payload.taskTitle,htmlLength:payload.html?.length};
+      traceKnowledgeExport('ipc-request', args);
+      try {
+        const receipt = await original(event,payload);
+        traceKnowledgeExport('ipc-reply',{...args,receipt});
+        return receipt;
+      } catch (error) {
+        traceKnowledgeExport('ipc-error',{...args,error:error.message});
+        throw error;
+      }
+    });
+    app.on('browser-window-created',(_event,window)=>{
+      const {webContents:contents,id}=window;
+      traceKnowledgeExport('window-created',{id,visible:window.isVisible()});
+      contents.on('did-finish-load',()=>traceKnowledgeExport('document-loaded',{id}));
+      for(const method of ['executeJavaScript','printToPDF']) {
+        const original=contents[method].bind(contents);
+        contents[method]=async (...args)=>{
+          traceKnowledgeExport(method+'-begin',{id});
+          try {
+            const result=await original(...args);
+            traceKnowledgeExport(method+'-end',{id,bytes:Buffer.isBuffer(result)?result.length:undefined});
+            return result;
+          } catch(error) {
+            traceKnowledgeExport(method+'-error',{id,error:error.message});
+            throw error;
+          }
+        };
+      }
+    });
+  });
+}
 async function openExport(format='html') {
   await page.keyboard.press('Escape');await page.locator('[data-action="knowledge-file-menu"]').click();
   await page.locator('[role="menu"] [data-action="export-knowledge-note"]').click();
@@ -57,8 +106,26 @@ async function openExport(format='html') {
 }
 async function download(name, format, {open=true}={}) {
   const file=path.join(files,name+'.'+format);await nativeSave(file);if(open)await openExport(format);
+  const started=Date.now();
+  if(traceExports) console.log('KNOWLEDGE_EXPORT_TRACE '+JSON.stringify({phase:'click',file,format,time:started}));
   await page.locator('#knowledge-export-download').click();
-  await until(async()=>{try{return(await fs.stat(file)).size>0}catch{return false}});
+  const bytes=async()=>{try{return(await fs.stat(file)).size}catch{return 0}};
+  const snapshot=async phase=>console.log('KNOWLEDGE_EXPORT_TRACE '+JSON.stringify({phase,file,format,
+    elapsed:Date.now()-started,bytes:await bytes(),files:await fs.readdir(files),renderer:await page.evaluate(()=>({
+      disabled:document.querySelector('#knowledge-export-download')?.disabled,
+      error:document.querySelector('#knowledge-export-error:not([hidden])')?.textContent,
+      status:document.querySelector('#knowledge-export-status')?.textContent,
+    })).catch(error=>({error:error.message})),
+  }));
+  try { await until(bytes); } catch(error) {
+    if(traceExports) {
+      await snapshot('file-deadline');
+      await until(bytes,45000).catch(()=>{});
+      await snapshot('after-original-deadline');
+    }
+    throw error;
+  }
+  if(traceExports) await snapshot('file-written');
   await page.locator('#knowledge-export-download').waitFor({state:'detached'});return file;
 }
 async function exportedWindow(file, fn) {
@@ -110,6 +177,7 @@ async function exportedWindow(file, fn) {
     assert.equal(runtime.userData,profile);
     if(hidden){assert.equal(runtime.appPath,source);assert.equal(runtime.hidden,true);}
     await json('runtime',runtime);
+    if(traceExports) await traceExportHandlers();
     await test('E11-line-breaks-images-and-source-fidelity',async()=>{
       await choose('f');const observations=[];
       async function layout(scope) {
