@@ -315,8 +315,20 @@ function mountLightFloatOverlay() {
   }
   window.addEventListener("resize", position, { signal: events.signal });
   position();
-  if (state.focusLightMemoId === task.id && !shellOverlayIsOpen()) {
+}
+
+// The root rewrite detaches the focused editor even when the sheet is reused.
+function restoreLightEditorFocus(selection) {
+  const task = lightFloatTask();
+  if (!task || !lightFloat || shellOverlayIsOpen()) return false;
+  if (state.focusLightMemoId === task.id) {
     state.focusLightMemoId = "";
-    if (!task.memo.trim()) sheet.querySelector(".lt-memo-textarea").focus({ preventScroll: true });
+    if (task.memo.trim()) return false;
+    lightFloat.sheet.querySelector(".lt-memo-textarea").focus({ preventScroll: true });
+    return true;
   }
+  if (selection?.taskId !== task.id || !lightFloat.sheet.contains(selection.editor)) return false;
+  selection.editor.focus({ preventScroll: true });
+  selection.editor.setSelectionRange(selection.start, selection.end, selection.direction);
+  return true;
 }
