@@ -16,9 +16,10 @@ const gateNames = [
   ...['editing', 'documents'].map(suite => 'Windows installed / ' + suite),
   ...platforms.flatMap(platform => [
     platform + ' build / Build and verify publication payload',
-    platform + ' exchange / Import and first-save the peer task',
-    ...['flow', 'navigation', 'resources', 'knowledge', 'memo'].map(suite => 'Native ' + platform + ' / ' + suite),
+
+    ...['flow', 'navigation', 'resources', 'knowledge'].map(suite => 'Native ' + platform + ' / ' + suite),
   ]),
+  'Windows exchange / Import and first-save the peer task', 'Native Windows / memo',
   'Native Windows / layout', 'Native Windows / workbench',
 ];
 const numericId = /^[1-9]\d{0,14}$/;

@@ -49,28 +49,7 @@ jobs:
         with:
           platform: ${{ inputs.platform }}
           payload: ${{ inputs.payload }}
-      - name: Download the exact opposite-platform sample
-        uses: actions/download-artifact@v4
-        with:
-          artifact-ids: ${{ inputs.peer }}
-          merge-multiple: true
-          run-id: ${{ github.run_id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/task-share-sender
-      - name: Import and first-save the opposite-platform sample
+      - uses: ./.github/actions/import-release-task
         id: import
-        shell: bash
-        env:
-          PEER_ID: ${{ inputs.peer }}
-          LOOP_TASK_SHARE_QA_DIR: ${{ runner.temp }}/task-share-receiver-evidence
-        run: |
-          node tests/task-share-packaged.ui.cjs consume "$RUNNER_TEMP/task-share-sender/sample.looptask"
-          echo "receiver=$PEER_ID" >> "$GITHUB_OUTPUT"
-      - name: Preserve task-package receiver evidence
-        if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: task-share-receiver-${{ inputs.platform }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/task-share-receiver-evidence
-          if-no-files-found: warn
-          retention-days: 7
+          peer: ${{ inputs.peer }}

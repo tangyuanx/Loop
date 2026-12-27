@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.platform == 'Windows' && '["flow","navigation","layout","workbench","resources","knowledge","memo"]' || '["flow","navigation","resources","knowledge","memo"]') }}
+        suite: ${{ fromJSON(inputs.platform == 'Windows' && '["flow","navigation","layout","workbench","resources","knowledge","memo"]' || '["flow","navigation","resources","knowledge"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -142,14 +142,14 @@ jobs:
           LOOP_UI_TEST_HIDDEN: '1'
         run: npm run test:ui:task-history
       - name: Verify templates and native note reference selection
-        if: matrix.suite == 'memo'
+        if: matrix.suite == 'memo' || (inputs.platform == 'macOS' && matrix.suite == 'resources')
         env:
           LOOP_UI_TEST_HIDDEN: '1'
         run: npm run test:ui:stage-e
       - name: Verify memo improvements
         env:
           LOOP_SPLIT_TABS_QA_DIR: ${{ runner.temp }}/native-evidence/split-tabs
-        if: matrix.suite == 'memo'
+        if: matrix.suite == 'memo' || (inputs.platform == 'macOS' && matrix.suite == 'resources')
         timeout-minutes: 8
         shell: bash
         run: |

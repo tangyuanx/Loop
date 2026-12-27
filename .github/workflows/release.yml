@@ -58,7 +58,7 @@ jobs:
 
   macos:
     name: macOS build
-    needs: prepare
+    needs: [prepare, windows]
     if: needs.prepare.outputs.release == 'true'
     permissions:
       contents: read
@@ -66,6 +66,7 @@ jobs:
     uses: ./.github/workflows/release-build.yml
     with:
       platform: macOS
+      peer: ${{ needs.windows.outputs.sender }}
       os: ${{ inputs.intel_macos && 'macos-15-intel' || 'macos-latest' }}
 
   windows:
@@ -104,16 +105,6 @@ jobs:
     with:
       payload: ${{ needs.windows.outputs.payload }}
 
-  macos-exchange:
-    name: macOS exchange
-    needs: [macos, windows]
-    uses: ./.github/workflows/release-exchange.yml
-    with:
-      platform: macOS
-      os: ${{ inputs.intel_macos && 'macos-15-intel' || 'macos-latest' }}
-      payload: ${{ needs.macos.outputs.payload }}
-      peer: ${{ needs.windows.outputs.sender }}
-
   windows-exchange:
     name: Windows exchange
     needs: [macos, windows]
@@ -128,7 +119,7 @@ jobs:
     name: Verify complete candidate payload
     outputs:
       verification_id: ${{ steps.record.outputs.artifact-id }}
-    needs: [prepare, macos, windows, native, windows-installed, macos-exchange, windows-exchange]
+    needs: [prepare, macos, windows, native, windows-installed, windows-exchange]
     if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -147,7 +138,7 @@ jobs:
           WINDOWS_PAYLOAD: ${{ needs.windows.outputs.payload }}
           MAC_SENDER: ${{ needs.macos.outputs.sender }}
           WINDOWS_SENDER: ${{ needs.windows.outputs.sender }}
-          MAC_RECEIVER: ${{ needs.macos-exchange.outputs.receiver }}
+          MAC_RECEIVER: ${{ needs.macos.outputs.receiver }}
           WINDOWS_RECEIVER: ${{ needs.windows-exchange.outputs.receiver }}
       - name: Download the verified macOS payload by immutable ID
         uses: actions/download-artifact@v4
