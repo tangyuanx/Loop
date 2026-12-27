@@ -2336,7 +2336,7 @@ function persistedStateRevision() {
       + `${task.deadlineReminderMinutes}\u0001${task.resolvedAt}\u0001${task.captureSource || ""}\u0001`
       + `${task.estimateMinutes}\u0001${task.todayTaskOrder || 0}\u0001${task.todayQuickCaptureOrder || 0}\u0001`
       + `${task.kind}\u0001${task.memo?.length || 0}\u0001${task.description.length}\u0001${task.hypothesis.length}\u0001${task.conclusion.length}\u0001`
-      + `${task.notes.length}\u0001${JSON.stringify(task.tags)}\u0001${task.nextActionNodeId || ""}\u0001`,
+      + `${task.notes.length}\u0001${JSON.stringify(task.tags)}\u0001${JSON.stringify(task.nextActionNodeIds || task.nextActionNodeId || "")}\u0001`,
     );
     for (const node of flatten(task.nodes)) {
       parts.push(
@@ -10879,7 +10879,7 @@ function markNodeStatus(taskId, nodeId, status) {
   node.statusChangedAt = timestamp;
   node.updatedAt = timestamp;
   node.completedAt = status === "done" ? timestamp : "";
-  if (status === "done" && task.nextActionNodeId === nodeId) task.nextActionNodeId = "";
+  if (status === "done") Object.assign(task, LoopTaskClosure.normalizeFields(task));
   task.updatedAt = timestamp;
 }
 
@@ -10909,7 +10909,7 @@ async function deleteNode(taskId, nodeId) {
   const deletedNode = findNode(task.nodes, nodeId);
   const deletedIds = new Set(deletedNode ? flatten([deletedNode]).map((node) => node.id) : []);
   task.nodes = removeNode(task.nodes, nodeId);
-  if (deletedIds.has(task.nextActionNodeId)) task.nextActionNodeId = "";
+  if (task.nextActionNodeId) LoopTaskClosure.setNextActions(task, LoopTaskClosure.nextActions(task).filter(n => !deletedIds.has(n.id)).map(n => n.id));
   task.updatedAt = now();
   if (deletedIds.has(state.selectedNodeId)) {
     state.selectedNodeId = "";
@@ -11779,9 +11779,10 @@ async function initializeTodayWidgetBridge() {
     if (state.settingsOpen && (previous.visible !== todayWidgetWindowState.visible ||
         previous.clickThrough !== todayWidgetWindowState.clickThrough)) render();
   });
-  unsubscribeTodayWidgetOpenTask = desktopTodayWidget.onOpenTask(({ taskId } = {}) => {
+  unsubscribeTodayWidgetOpenTask = desktopTodayWidget.onOpenTask(({ taskId, next } = {}) => {
     if (!taskId) return;
     shellPreserveDraftsForReturn();
+    if (next) return openNextActions(taskId);
     openTaskFromGlobalList(taskId);
     render();
   });

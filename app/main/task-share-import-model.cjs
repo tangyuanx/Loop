@@ -192,6 +192,7 @@ function prepareImport(data, pack, options = {}, idFactory = prefix => `${prefix
     description: source.description ?? '',
     hypothesis: source.hypothesis ?? '',
     conclusion: source.conclusion ?? '',
+    ...(source.nextActionNodeIds ? { nextActionNodeIds: source.nextActionNodeIds.map(id => nodeIds.get(id)).filter(Boolean) } : {}),
     ...(source.nextActionNodeId ? { nextActionNodeId: nodeIds.get(source.nextActionNodeId) || '' } : {}),
     ...(source.blockedReason !== undefined ? { blockedReason: source.blockedReason } : {}),
     ...(source.blockedFollowUpAt !== undefined ? { blockedFollowUpAt: source.blockedFollowUpAt } : {}),

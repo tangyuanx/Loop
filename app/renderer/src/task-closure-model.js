@@ -2,7 +2,7 @@
   if (typeof module === "object" && module.exports) module.exports = factory();
   else root.LoopTaskClosure = factory();
 })(globalThis, function () {
-  const fields = ["nextActionNodeId", "blockedReason", "blockedFollowUpAt"];
+  const fields = ["nextActionNodeIds", "nextActionNodeId", "blockedReason", "blockedFollowUpAt"];
   const text = value => typeof value === "string" ? value : "";
 
   // A date-only value stays on the same calendar day across time zones.
@@ -12,20 +12,44 @@
     return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : "";
   }
 
-  function nextActionNode(task, nodes = task.nodes) {
-    if (!task.nextActionNodeId) return null;
-    for (const node of nodes || []) {
-      if (node.id === task.nextActionNodeId) return node.status === "done" ? null : node;
-      const match = nextActionNode(task, node.children || []);
-      if (match) return match;
+  // Keep the legacy scalar as the most recently marked, still-open node.
+  function nextActions(task) {
+    const ids = Array.isArray(task.nextActionNodeIds) ? task.nextActionNodeIds : [task.nextActionNodeId];
+    if (!ids.some(Boolean)) return [];
+    const open = new Map();
+    function visit(nodes) {
+      for (const node of nodes || []) {
+        if (node.status !== "done" && node.id) open.set(node.id, node);
+        visit(node.children);
+      }
     }
-    return null;
+    visit(task.nodes);
+    return [...new Set(ids)].map(id => open.get(id)).filter(Boolean);
+  }
+
+  function nextActionNode(task) {
+    return nextActions(task).at(-1) || null;
+  }
+
+  function setNextActions(task, ids) {
+    const valid = nextActions({ ...task, nextActionNodeIds: ids }).map(node => node.id);
+    task.nextActionNodeId = valid.at(-1) || "";
+    task.nextActionNodeIds = valid;
+  }
+
+  function marked(task, node) {
+    return node.status !== "done" && (Array.isArray(task.nextActionNodeIds)
+      ? task.nextActionNodeIds.includes(node.id) : task.nextActionNodeId === node.id);
   }
 
   function normalizeFields(task) {
     // Missing legacy fields and explicit clears have different sync semantics.
     const result = {};
-    if (Object.hasOwn(task, "nextActionNodeId")) result.nextActionNodeId = nextActionNode(task)?.id || "";
+    if (Array.isArray(task.nextActionNodeIds)) {
+      result.nextActionNodeIds = nextActions(task).map(node => node.id);
+      result.nextActionNodeId = result.nextActionNodeIds.at(-1) || "";
+    }
+    else if (Object.hasOwn(task, "nextActionNodeId")) result.nextActionNodeId = nextActionNode(task)?.id || "";
     if (Object.hasOwn(task, "blockedReason")) result.blockedReason = text(task.blockedReason).trim();
     if (Object.hasOwn(task, "blockedFollowUpAt")) result.blockedFollowUpAt = followUpDate(task.blockedFollowUpAt);
     return result;
@@ -33,7 +57,8 @@
 
   function toggleNextAction(task, node) {
     if (!node || node.status === "done") return false;
-    task.nextActionNodeId = task.nextActionNodeId === node.id ? "" : node.id;
+    const ids = nextActions(task).map(item => item.id);
+    setNextActions(task, ids.includes(node.id) ? ids.filter(id => id !== node.id) : [...ids, node.id]);
     return true;
   }
 
@@ -43,12 +68,16 @@
     for (const key of fields) {
       if (!Object.hasOwn(incoming, key) && Object.hasOwn(previous, key)) fallback[key] = previous[key];
     }
+    if (!Object.hasOwn(incoming, "nextActionNodeIds") && Object.hasOwn(incoming, "nextActionNodeId")
+        && incoming.nextActionNodeId !== previous.nextActionNodeId) delete fallback.nextActionNodeIds;
     const task = { ...fallback, ...incoming };
     return { ...task, ...normalizeFields(task) };
   }
 
   function nextActionSummary(task) {
-    return text(nextActionNode(task)?.title).replace(/\s+/g, " ").trim();
+    const nodes = nextActions(task);
+    if (nodes.length > 1) return `${nodes.length} 项 · ${text(nodes[0].title).trim()}`;
+    return text(nodes[0]?.title).replace(/\s+/g, " ").trim();
   }
 
   function blockedContext(task) {
@@ -131,6 +160,11 @@
     return lines.join("\n");
   }
 
-  return { followUpDate, nextActionNode, normalizeFields, toggleNextAction, preserveMissingFields,
+  function splitLines(text) {
+    return text.split(/\r?\n/).map(line => line.trim()
+      .replace(/^(?:(?:[-*+]\s+)?\[[ xX]\]\s+|(?:[-*+•]|\d+[.、)])\s+)/, "").trim()).filter(Boolean);
+  }
+
+  return { splitLines, nextActions, setNextActions, marked, followUpDate, nextActionNode, normalizeFields, toggleNextAction, preserveMissingFields,
     nextActionSummary, blockedContext, buildSubtreeMarkdown, reviewOpenItem, buildReviewMarkdown };
 });

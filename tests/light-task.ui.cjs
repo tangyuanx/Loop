@@ -252,11 +252,14 @@ async function checkFocus(page, selector) {
     await row('a').click();
     await sheet().waitFor();
     await button('upgrade-light-task').click();
+    await sheet().waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => shellActiveTask().nodes.length), 0);
+    await page.locator('.flow-toolbar-add').first().click();
     await page.locator('[data-shell-node-draft]').waitFor();
     assert.equal(await page.evaluate(() => shellActiveTask().description), '独立背景');
     await page.locator('[data-shell-node-draft]').fill('保留节点');
     await button('undo-task-kind').click();
-    await page.getByText(/已有处理流节点或关联资料/).waitFor();
+    await page.getByText(/事项已有新的编辑/).waitFor();
     assert.equal(await page.evaluate(() => shellActiveTask().kind), 'complex');
     assert.equal(await page.evaluate(() => shellActiveTask().nodes[0].title), '保留节点');
     await button('add-task').first().click();
@@ -302,9 +305,8 @@ async function checkFocus(page, selector) {
       assert.equal(await page.locator('.lt-foot-meta span:last-child').evaluate(el => getComputedStyle(el).opacity), '1');
     }
     await button('upgrade-light-task').click();
-    const draft = page.locator('[data-shell-node-draft]');
-    await draft.waitFor();
-    assert.equal(await draft.evaluate(el => el === document.activeElement), true);
+    await sheet().waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => shellActiveTask().nodes.length), 0);
     assert.equal(await page.locator('[data-brief21-key="' + created + ':description"]').inputValue(), text);
     await button('undo-task-kind').click();
     await memo().waitFor();
@@ -326,7 +328,10 @@ async function checkFocus(page, selector) {
       await page.waitForFunction(id => state.activeTaskId === id, id);
       await button('open-task-menu').click();
       await button('downgrade-complex-task').click();
-      await page.getByText(/已有处理流节点或关联资料/).waitFor();
+      await memo().waitFor();
+      assert.equal(await page.evaluate(() => lightFloatTask().kind), 'light');
+      await button('upgrade-light-task').click();
+      await sheet().waitFor({ state: 'hidden' });
       assert.equal(await page.evaluate(() => shellActiveTask().kind), 'complex');
     }
     await page.evaluate(() => { state.activeGroupId = 'other'; state.activeTaskId = null; render(); });

@@ -2594,3 +2594,47 @@ body .app.task-focus .lt-memo-textarea {
 @media (prefers-reduced-motion: reduce) {
   .lt-float-scrim, .lt-float-sheet, .lt-float-arrow, .focus-timer-pill.is-running .ft-dot { animation: none; transition: none; }
 }
+
+/* Shared compact editors for task and flow actions. */
+body .list-modal.work-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 56px);
+  display: flex;
+  flex-direction: column;
+}
+body .work-dialog .modal-b {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 12px;
+  overflow: auto;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+.work-dialog [hidden] { display: none; }
+.work-dialog [data-destination]:not([hidden]) { display: grid; gap: 12px; }
+.work-dialog .work-field { display: grid; gap: 6px; min-width: 0; }
+.work-dialog .work-field > span, .work-dialog p, .work-choice small {
+  font-size: .91em; color: var(--workspace-secondary); margin: 0; line-height: 1.55;
+}
+body .work-dialog :is(input:not([type=checkbox]), textarea, select) {
+  display: block; width: 100%; min-width: 0; max-width: 100%; padding: 7px 9px;
+  color: var(--workspace-text); background: var(--input-surface);
+  border: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 6px; font: inherit; box-shadow: none; outline: 0;
+}
+body .work-dialog :is(input:not([type=checkbox]), textarea, select):focus {
+  border-color: color-mix(in srgb, var(--workspace-text) 46%, transparent);
+}
+.work-dialog textarea { resize: vertical; min-height: 80px; line-height: 1.65; }
+.work-dialog .work-error { color: var(--danger, #b54740); }
+.work-dialog .work-recent { display: flex; align-items: center; gap: 8px; }
+.work-dialog .work-choice {
+  flex: 1; text-align: left; padding: 8px 10px; min-width: 0;
+  color: inherit; border-radius: 6px; overflow-wrap: anywhere;
+}
+.work-choice small { display: block; }
+.work-dialog .work-choice:is(:hover,:focus-visible) { background: var(--input-surface); }
+.work-link { font-size: .88em; white-space: nowrap; color: var(--workspace-secondary); }
+.work-link:hover { color: var(--workspace-text); text-decoration: underline; }
+body .flow-view-options:has([data-action="transfer-node"]) { max-height: calc(100vh - 48px); overflow-y: auto; }

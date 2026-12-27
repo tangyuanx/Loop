@@ -488,6 +488,9 @@ body #surface-host .wg-setting-switch input:checked::before { transform: transla
 .wg-row-main .wg-row-title { width: 100%; }
 .wg-next-action {
   display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

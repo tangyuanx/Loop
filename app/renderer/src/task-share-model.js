@@ -134,7 +134,10 @@
       delete closure.blockedReason;
       delete closure.blockedFollowUpAt;
     }
-    if (!closure.nextActionNodeId) delete closure.nextActionNodeId;
+    if (!closure.nextActionNodeId) {
+      delete closure.nextActionNodeId;
+      delete closure.nextActionNodeIds;
+    }
 
     return {
       scope,

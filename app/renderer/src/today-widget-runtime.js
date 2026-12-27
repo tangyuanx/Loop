@@ -119,7 +119,7 @@
         : `<div class="wg-row-main">${done || through
           ? `<span class="wg-row-title">${title}</span>`
           : `<button class="wg-row-title" data-widget12="edit" data-widget-id="${id}" title="单击改名 · 双击打开主窗口" aria-label="编辑${quick ? "速记" : "任务"}：${title}">${title}</button>`}
-          ${item.nextAction ? `<span class="wg-next-action" title="${esc(item.nextAction)}">下一步 · ${esc(item.nextAction)}</span>` : ""}
+          ${item.nextAction ? `<button type="button" class="wg-next-action" data-widget-next="${id}" title="${esc(item.nextAction)}">下一步 · ${esc(item.nextAction)}</button>` : ""}
         </div>`}
       <div class="wg-row-tail">
         ${dateLabel ? `<time class="wg-due ${overdue ? "over" : today ? "today" : ""}">${esc(dateLabel)}</time>` : ""}
@@ -820,6 +820,7 @@
     }
     const button = event.target.closest("button");
     if (!button || button.disabled) return;
+    if (button.dataset.widgetNext) return void bridge.openMain(button.dataset.widgetNext, true);
     if (button.dataset.widgetOpen) {
       event.preventDefault();
       event.stopImmediatePropagation();

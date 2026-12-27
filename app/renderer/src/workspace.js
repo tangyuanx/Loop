@@ -379,8 +379,8 @@ function renderShellFlowNode(task, node, depth = 0, path = "") {
         : '<span class="collapse empty" aria-hidden="true"></span>'}
       <span class="node-status-slot"><button class="node-status ${statusClass}"${statusStyle} type="button" data-action="cycle-node-status" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" title="${escAttr(shellNodeStatusLabel(node.status))} · 点击切换为${escAttr(shellNodeStatusLabel(LoopWorkspaceSession.quickNodeStatus(node.status)))}" aria-label="${escAttr(shellNodeStatusButtonLabel(node))}"><span class="st-dot" aria-hidden="true">${node.status === "done" ? shellIcon("check") : ""}</span></button></span>
       <span class="flow-title-column">${renderShellNodeTitle(task, node, selected)}</span>
-      ${collapsedSummary}${statusTag}
-      ${task.nextActionNodeId === node.id && node.status !== "done" ? '<span class="node-next-action">下一步</span>' : ""}
+      ${collapsedSummary}${statusTag}${node.linkedTaskId ? workTaskLink(node.linkedTaskId) : ""}
+      ${LoopTaskClosure.marked(task, node) ? '<span class="node-next-action">下一步</span>' : ""}
       <div class="flow-row-actions">
         <button class="icon-button" type="button" data-action="edit-node-conclusion" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" aria-label="编辑结论" title="编辑结论">${shellIcon("note")}</button>
         <button class="icon-button" type="button" data-action="add-child-node" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" aria-label="新增下级节点" title="新增下级节点">${shellIcon("indent")}</button>
@@ -1587,6 +1587,7 @@ function renderShellWorkspaceHead(task, materials) {
     ${exampleBanner}
     <div class="ws-title-row">
       ${renderShellTaskTitle(task)}
+      ${task.promotedFrom ? workTaskLink(task.promotedFrom.taskId, task.promotedFrom.nodeId) : ""}
       ${renderShellTaskActions(task)}
     </div>
     ${renderShellBrief(task, { dock: true, materialCount: materials.length })}
@@ -1603,6 +1604,7 @@ function renderShellQuickWorkspace(task) {
     <header class="note-ws-head">
       <span class="note-ws-tag">${shellIcon("bolt")}速记${stamp ? ` · ${shellTimeLabel(stamp)}` : ""}</span>
       <span class="note-ws-count mono" data-quick-word-count>${text.length} 字</span>
+      <button class="button" type="button" data-action="organize-text" data-task-id="${taskId}">整理</button>
       <button class="button" type="button" data-action="quick-merge" data-task-id="${taskId}" ${disabled}>${shellIcon("folderOutline")}归入已有任务…</button>
       <button class="button primary" type="button" data-action="quick-convert" data-task-id="${taskId}" ${disabled}>${shellIcon("plus")}升级为轻事项</button>
       <button class="button ghost danger" type="button" data-action="quick-delete" data-task-id="${taskId}">删除</button>

@@ -69,6 +69,7 @@ function workspaceRememberScroll() {
   if (editor || reference?.selector) workspaceFocusByPosition.set(workspaceSessionPosition, {
     selector: reference?.selector, editor: editor?.captureNavigationState?.(), taskId: host?.dataset.taskId, nodeId: host?.dataset.nodeId,
   });
+  rememberWorkPosition(workspaceSessionPosition, focused);
   workspaceSessionPosition.listCollapsed = state.taskListCollapsed;
   workspaceSessionPosition.resourceListAuto = Boolean(workspaceSessionPosition.resourceSplit && resourceListCollapsedAutomatically);
   workspaceWriteLocal(workspaceSessionKey, workspaceSessionPosition);
@@ -231,6 +232,10 @@ function workspaceMove(direction) {
   workspaceRememberScroll();
   const position = workspaceNavigation.move(direction, workspacePositionAvailable);
   if (!position) return;
+  resumeWorkPosition(position);
+}
+
+function resumeWorkPosition(position) {
   shellFinishNodeConclusionEdit(true);
   captureMountedMilkdownDrafts();
   flushNodeNoteDrafts();
@@ -239,8 +244,10 @@ function workspaceMove(direction) {
   workspaceSessionRestoring = true;
   try {
     workspaceApplyPosition(position);
+    if (position.branch && findNode(shellActiveTask()?.nodes || [], position.branch)) state.flowFocusBranchNodeId = position.branch;
     render();
     workspaceRestoreTarget(position);
+    restoreWorkEditing(position);
     workspaceWriteLocal(workspaceSessionKey, position);
     workspaceUpdateNavigationButtons();
   } finally {
@@ -303,3 +310,98 @@ window.addEventListener("keydown", event => {
   event.stopImmediatePropagation();
   if (!event.repeat) workspaceMove(direction);
 }, true);
+
+// Store navigation pointers locally. Editor contents remain in the existing
+// draft/recovery stores and are never copied into the recent-work index.
+const recentWorkKey = "loop-recent-work";
+const recentWorkSaved = workspaceReadLocal(recentWorkKey);
+const recentWork = (Array.isArray(recentWorkSaved) ? recentWorkSaved : [])
+  .map(item => LoopWorkspaceSession.normalizePosition(item)).filter(Boolean);
+const workEditPositions = new WeakMap();
+
+function rememberWorkPosition(position, focused) {
+  if (!["today", "tasks", "knowledge"].includes(position.route)) return;
+  const key = item => item.route === "knowledge" ? item.resourceKey : item.taskId;
+  if (!key(position)) return;
+  const index = recentWork.findIndex(item => key(item) === key(position));
+  if (index >= 0) recentWork.splice(index, 1);
+  if (position.taskId === state.activeTaskId) position.branch = state.flowFocusBranchNodeId;
+  recentWork.unshift(position);
+  recentWork.splice(40);
+  workspaceWriteLocal(recentWorkKey, recentWork);
+  if (!focused?.matches?.("textarea, input") || focused.closest("#overlay")) return;
+  const row = focused.closest("[data-node-id]");
+  const nodeId = row?.dataset.nodeId;
+  if (nodeId && state.activeTaskId === position.taskId) position.nodeId = nodeId;
+  const brief = focused.dataset.brief21Key;
+  const selector = brief ? `[data-brief21-key="${CSS.escape(brief)}"]` : shellFocusReference(focused)?.selector;
+  workEditPositions.set(position, { selector, nodeId, rename: focused.matches("[data-shell-node-rename]"),
+    conclusion: focused === shellConclusionDraft?.editor, start: focused.selectionStart, end: focused.selectionEnd });
+}
+
+function restoreWorkEditing(position) {
+  const entry = workEditPositions.get(position);
+  if (!entry) return;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (position !== workspaceSessionPosition) return;
+    if (entry.rename) {
+      const title = document.querySelector(`.node-title[data-node-id="${CSS.escape(entry.nodeId)}"]`);
+      if (title) shellStartNodeTitleEdit(title);
+    } else if (entry.conclusion) shellStartNodeConclusionEdit(position.taskId, entry.nodeId);
+    const field = entry.selector && document.querySelector(entry.selector);
+    if (field && entry.start != null && field.setSelectionRange) {
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(entry.start, entry.end);
+    }
+  }));
+}
+
+document.addEventListener("pointerdown", event => {
+  if (!workspaceSessionRestoring && !event.target.closest?.("#overlay") && document.activeElement?.matches?.("textarea,input,[contenteditable]")) {
+    workspaceRememberScroll();
+  }
+}, true);
+
+function openRecentWork() {
+  const items = recentWork.filter(workspacePositionAvailable).map(position => {
+    const resource = position.resourceKey && resourceDescriptor(position.resourceKey);
+    const task = position.route !== "knowledge" && state.tasks.find(item => item.id === position.taskId);
+    const node = task && findNode(task.nodes, position.nodeId);
+    const subtitle = resource ? "知识笔记" : node ? workPath(task, node) : task && shellTaskIsNote(task) ? "速记" : "任务";
+    return { task, position, title: resource?.title || task?.title, subtitle };
+  }).filter(item => item.title);
+  workDialog({ title: "最近工作", icon: "history",
+    body: items.map((item, index) => `<div class="work-recent"><button type="button" class="work-choice" data-resume="${index}">${esc(item.title)}<small>${esc(item.subtitle)}</small></button>
+      ${item.task && workTarget(item.task.id) ? `<button type="button" class="text-button" data-progress="${index}">留一句进展</button>` : ""}</div>`).join("")
+      + (items.length ? "<p>Enter 继续 · Shift + Enter 下一步 · ⌘ / Ctrl + Enter 追加进展</p>" : "<p>还没有最近工作</p>"),
+    bind(form) {
+      function choose(index, progress, next) {
+        const item = items[index];
+        if (!item || !workspacePositionAvailable(item.position)) return;
+        shellCloseOverlay({ restoreFocus: false });
+        if (item.task && workTarget(item.task.id)) {
+          if (progress) return openProgress(item.task);
+          if (next && LoopTaskClosure.nextActions(item.task).length) return openNextActions(item.task.id);
+        }
+        workspaceNavigation.record(item.position);
+        resumeWorkPosition(item.position);
+        rememberWorkPosition(item.position);
+      }
+      form.addEventListener("click", event => {
+        const data = event.target.closest("button")?.dataset;
+        if (data) choose(data.resume ?? data.progress, data.progress !== undefined);
+      });
+      form.addEventListener("keydown", event => {
+        if (event.isComposing || event.target.dataset.resume === undefined) return;
+        const index = Number(event.target.dataset.resume);
+        if (event.key === "Enter") {
+          event.preventDefault();
+          choose(index, event.metaKey || event.ctrlKey, event.shiftKey);
+        } else if (["ArrowUp", "ArrowDown"].includes(event.key)) {
+          event.preventDefault();
+          form.querySelectorAll("[data-resume]")[index + (event.key === "ArrowUp" ? -1 : 1)]?.focus();
+        }
+      });
+    },
+  });
+}

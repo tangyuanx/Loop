@@ -1,5 +1,5 @@
 const fs = require('node:fs/promises');
-const { followUpDate, nextActionNode } = require('../renderer/src/task-closure-model.js');
+const { followUpDate, nextActionNode, nextActions } = require('../renderer/src/task-closure-model.js');
 const { createHash } = require('node:crypto');
 const { limits, assertShare, assertSize, readArchive, writeArchive } = require('./task-share-archive.cjs');
 
@@ -60,7 +60,8 @@ function validateTask(value) {
     }
   };
   walk(task.nodes, 1);
-  requireFormat(task.nextActionNodeId === undefined || Boolean(nextActionNode(task)));
+  requireFormat(task.nextActionNodeIds === undefined || (Array.isArray(task.nextActionNodeIds) && nextActions(task).length === task.nextActionNodeIds.length));
+  requireFormat(task.nextActionNodeId === undefined || nextActionNode(task)?.id === task.nextActionNodeId);
   requireFormat(task.blockedReason === undefined || isText(task.blockedReason));
   requireFormat(task.blockedFollowUpAt === undefined || task.blockedFollowUpAt === '' || Boolean(followUpDate(task.blockedFollowUpAt)));
   for (const [id, downstream] of links) {

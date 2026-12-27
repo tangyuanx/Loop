@@ -25,7 +25,7 @@ function task(extra = {}) {
     ] }], ...extra };
 }
 
-test('next action selects one unfinished node and is cleared on completion or subtree removal', () => {
+test('next actions support multiple unfinished nodes and is cleared on completion or subtree removal', () => {
   const owner = task();
   const [child, done] = owner.nodes[0].children;
   assert.equal(closure.nextActionSummary(owner), '');
@@ -35,8 +35,8 @@ test('next action selects one unfinished node and is cleared on completion or su
   assert.equal(closure.toggleNextAction(owner, owner.nodes[0]), true);
   assert.equal(owner.nextActionNodeId, 'parent');
   assert.equal(closure.toggleNextAction(owner, owner.nodes[0]), true);
-  assert.equal(owner.nextActionNodeId, '');
-  closure.toggleNextAction(owner, child);
+  assert.equal(owner.nextActionNodeId, 'child');
+  assert.deepEqual(owner.nextActionNodeIds, ['child']);
   child.status = 'done';
   assert.equal(closure.normalizeFields(owner).nextActionNodeId, '');
   child.status = 'review';
@@ -137,4 +137,17 @@ test('review Markdown includes selected conclusions, current blockers and stale 
   assert.match(markdown, /尚未闭环项[\s\S]*停滞 14 天以上 · 缺结论/);
   assert.match(markdown, /- \[ \] \*\*刚刚推进\*\*\n/);
   assert.doesNotMatch(closure.buildReviewMarkdown(data, { closed: true }, format), /核心指标|当前卡住|尚未闭环项/);
+});
+
+test('multiline captures, legacy next actions, invalid marks and Notion round trips', () => {
+  assert.deepEqual(closure.splitLines('  1. first\n- [ ] next\r\n\n• also\n- [x] last'), ['first', 'next', 'also', 'last']);
+  const owner = task(context);
+  closure.toggleNextAction(owner, owner.nodes[0]);
+  owner.nextActionNodeIds.push('invalid', 'check', 'child');
+  const data = normalizeTaskData({ tasks: [owner] });
+  const synced = applyRecords({}, [collect(data).get('task:work')]);
+  assert.deepEqual(synced.tasks[0].nextActionNodeIds, ['child', 'parent']);
+  assert.equal(synced.tasks[0].nextActionNodeId, 'parent');
+  synced.tasks[0].nodes[0].status = 'done';
+  assert.equal(closure.nextActionSummary(synced.tasks[0]), nextTitle);
 });

@@ -566,6 +566,7 @@ function renderShellTaskRow(task, displayOrder, section = "", at) {
       <button class="task-select" type="button" data-task-id="${escAttr(task.id)}" aria-pressed="${selected}" title="${escAttr(task.title)}">
         <span class="task-select-main"><span class="task-item-title">${esc(title)}</span>${time}${shellTaskRowSignals(task)}</span>${shellTaskRowMeta(task)}
       </button>
+      ${batch || inbox ? "" : workNextButton(task)}
       ${inbox ? `<span class="acts">
         <button type="button" data-action="quick-merge" data-task-id="${escAttr(task.id)}" title="归入已有任务">归入</button>
         <button type="button" data-action="quick-convert" data-task-id="${escAttr(task.id)}">转任务</button>

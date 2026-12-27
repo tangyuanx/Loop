@@ -274,12 +274,6 @@ function promoteQuickToLight(task) {
   task.knowledgeNoteIds = [];
 }
 
-function hasTaskMaterials(task) {
-  return Boolean(task.notes?.trim() || task.knowledgeNote?.filePath || task.knowledgeNoteIds?.length
-    || task.knowledgeLinks?.length || resourceTaskItems(task).length
-    || Object.values(resourceWorkbench.links).some(ids => ids.includes(task.id)));
-}
-
 async function changeTaskKind(task, undo = null) {
   if (!task || taskKindBusy || !state.tasks.includes(task) || shellTaskIsNote(task)) return;
   if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy || pendingTaskCompletions.has(task.id)) {
@@ -287,14 +281,7 @@ async function changeTaskKind(task, undo = null) {
     return;
   }
   const upgrade = task.kind === "light";
-  const draft = undo?.nodeId && task.nodes.find(node => node.id === undo.nodeId);
-  const blankDraft = draft && state.focusNodeTitleId === draft.id && !draft.children.length
-    && !draft.downstreamNodeIds?.length && !["title", "note", "hypothesis", "conclusion"].some(key => draft[key]?.trim());
-  if (!upgrade && (hasTaskMaterials(task) || (task.nodes.length && !(task.nodes.length === 1 && blankDraft)))) {
-    showWorkspaceFeedback("已有处理流节点或关联资料、笔记，清空后可转为轻事项");
-    return;
-  }
-  if (undo && (task.kind !== undo.after.kind || task.description !== undo.after.description
+  if (undo && (JSON.stringify(task.nodes) !== undo.nodes || task.kind !== undo.after.kind || task.description !== undo.after.description
       || task.memo !== undo.after.memo)) {
     showWorkspaceFeedback("事项已有新的编辑，已保留当前内容");
     return;
@@ -304,7 +291,6 @@ async function changeTaskKind(task, undo = null) {
   const previousUpdatedAt = task.updatedAt;
   if (undo) {
     Object.assign(task, undo.before);
-    if (blankDraft) task.nodes = [];
   } else if (upgrade) {
     task.kind = "complex";
     if (!task.description.trim() && task.memo.trim()) task.description = task.memo;
@@ -329,7 +315,7 @@ async function changeTaskKind(task, undo = null) {
     showWorkspaceError("事项类型保存失败，请重试", "task-save");
     return;
   }
-  if (blankDraft) state.focusNodeTitleId = "";
+  state.focusNodeTitleId = "";
   state.lightFloatId = "";
   state.activeTaskId = task.id;
   state.selectedNodeId = "";
@@ -337,7 +323,6 @@ async function changeTaskKind(task, undo = null) {
   if (task.kind === "complex") {
     shellReviewOnly = false;
     brief21SetOpen(task.id, Boolean(task.description.trim()));
-    if (!undo && !task.nodes.length) addNode(task.id, null);
   }
   if (undo) {
     clearWorkspaceFeedback("task-kind");
@@ -345,7 +330,7 @@ async function changeTaskKind(task, undo = null) {
     const change = {
       id: task.id, before,
       after: { kind: task.kind, memo: task.memo, description: task.description },
-      nodeId: upgrade ? state.focusNodeTitleId : "",
+      nodes: JSON.stringify(task.nodes),
     };
     taskKindUndo = change;
     showWorkspaceFeedback(upgrade ? "已升级为复杂事项" : "已转为轻事项",
@@ -488,6 +473,7 @@ function lightFloatMarkup(task) {
   </div>
   <div class="lt-float-foot">
     <span class="lt-foot-meta"><span>${done ? "✓ 已完成 · " : ""}轻事项</span><span>保留备注，开启处理流与关联笔记</span></span>
+    <button type="button" class="text-button" data-action="organize-text" data-task-id="${id}">整理</button>
     <button type="button" class="lt-upgrade-pill" data-action="upgrade-light-task">${shellIcon("panel")}升级为复杂事项${shellIcon("arrow", "lt-up-arr")}</button>
   </div>`;
 }

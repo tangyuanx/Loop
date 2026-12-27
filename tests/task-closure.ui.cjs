@@ -149,7 +149,11 @@ async function shot(page, name) {
     await setNext(page, 'later');
     await row(page, 'parent').locator('.collapse').click();
     await setNext(page, 'child');
-    assert.equal(await page.locator('.node-next-action').count(), 1);
+    assert.equal(await page.locator('.node-next-action').count(), 2);
+    await taskSummary(page).click();
+    await page.getByRole('dialog', { name: '选择下一步' }).getByText(/回执归档/).click();
+    await page.waitForFunction(() => state.selectedNodeId === 'later');
+    await setNext(page, 'later', true);
     await row(page, 'child').locator('.node-next-action').waitFor();
     await waitForSummary(widgetSummary, longTitle);
     assert.equal(await widgetSummary.evaluate(el => {

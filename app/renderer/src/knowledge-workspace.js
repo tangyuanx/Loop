@@ -1244,7 +1244,9 @@ function knowledgeDetach(noteId) {
   knowledgeFocusCurrentControl();
 }
 function knowledgePreserveTaskNote(task) {
-  const keepMain=!task.knowledgeNote?.isDeleted&&Boolean(task.notes?.trim()||task.knowledgeNote?.filePath);
+  // Quick captures use notes as their text buffer, not as a second document.
+  const keepMain = !task.knowledgeNote?.isDeleted && Boolean(task.knowledgeNote?.filePath ||
+    (task.captureSource !== "today-widget" && task.notes?.trim()));
   if(keepMain&&!state.knowledgeDocuments.some(note=>note.id===task.id))state.knowledgeDocuments.push({id:task.id,title:LoopKnowledgeCore.noteTitle(task),creatorTaskId:task.id,notes:task.notes,knowledgeNote:structuredClone(task.knowledgeNote),createdAt:task.createdAt,updatedAt:task.updatedAt});
   // An imported note can outlive the source task and its Recently Deleted entry.
   for(const note of state.knowledgeDocuments){

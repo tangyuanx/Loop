@@ -1635,3 +1635,10 @@ body .task-row-sub.task-meta-next-action {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+body .task-item > .task-meta-next-action {
+  display: inline-flex; align-items: center; gap: 2px; flex: none; align-self: center;
+  padding: 2px 4px; font-size: 12px; color: var(--workspace-secondary); border-radius: 5px;
+}
+body .task-item > .task-meta-next-action svg { width: 14px; height: 14px; }
+body .task-item > .task-meta-next-action:hover { background: var(--input-surface); }

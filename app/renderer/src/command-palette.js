@@ -18,7 +18,9 @@ function shellCommandActions(owner) {
   const focused = state.taskFocus || Workbench.focus;
   const items = [
     ["open-file", "打开本地文件", "打开 Markdown、文本、PDF 或图片", "folder", () => void chooseWorkbenchFile()],
-    ["create-note", "新建知识笔记", "新建 Loop 托管笔记", "note", () => createWorkbenchNote()],
+    ["create-note", "新建知识笔记", "新建笔记 · 不关联任务", "note", () => createWorkbenchNote()],
+    ["recent-work", "最近工作", "继续任务、节点或知识笔记", "history", () => openRecentWork()],
+    ["append-progress", "追加记录", "给任务追加进展", "note", () => openProgress(owner, document.activeElement)],
     ["create", "新建任务或速记", "打开统一新建窗口", "plus", run("add-task")],
     ["widget", todayWidgetWindowState.visible ? "隐藏今日浮窗" : "打开今日浮窗", "显示或收起桌面今日清单", "widget", run("toggle-today-widget-visibility")],
     ["theme", "切换明暗主题", "切换浅色与深色外观", "moon", run("toggle-theme")],
@@ -304,6 +306,7 @@ function shellOpenCommandPalette(trigger) {
     return;
   }
   if (shellOverlayIsOpen() || dataTransferInProgress) return;
+  workspaceRememberScroll();
   shellCommandOrigin = trigger || document.activeElement || document.body;
   document.querySelector(".tb-cmdk")?.setAttribute("aria-expanded", "true");
   captureMountedMilkdownDrafts();
@@ -411,10 +414,10 @@ function shellOpenCommandPalette(trigger) {
     }]]);
     if (!query && activeScope === "all") {
       const recent = shellRecentJumps.map(({ type, key }) => entries[type].find(entry => entry.key === key)).filter(Boolean);
-      sections.push(["打开或新建", buckets.cmd.slice(0, 2)]);
+      sections.push(["打开或新建", buckets.cmd.slice(0, 2)], ["最近工作", buckets.cmd.slice(2, 4)]);
       sections.push(["最近访问", recent]);
       sections.push(["任务", buckets.task.slice(0, 4)], ["待确认与含结论节点", buckets.node.filter(entry => entry.featured).slice(0, 4)],
-        ["知识笔记", buckets.note.slice(0, 3)], ["常用命令", buckets.cmd.slice(2, 7)]);
+        ["知识笔记", buckets.note.slice(0, 3)], ["常用命令", buckets.cmd.slice(4, 9)]);
     } else {
       const limits = { task: 5, node: 6, note: 5, resource: 5, quick: 3, cmd: 5 };
       for (const [key, label] of shellCommandScopes.slice(1)) {

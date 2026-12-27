@@ -518,14 +518,14 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     return window;
   }
 
-  async function showMainWindow(taskId = "") {
+  async function showMainWindow(taskId = "", next = false) {
     const window = await waitForMainWindow();
     if (!hiddenUiTest) {
       if (window.isMinimized()) window.restore();
       window.show();
       window.focus();
     }
-    window.webContents.send("today-widget:open-task", { taskId: normalizeTaskId(taskId) });
+    window.webContents.send("today-widget:open-task", { taskId: normalizeTaskId(taskId), ...(next === true ? { next } : {}) });
     return { success: true };
   }
 
@@ -1125,8 +1125,8 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     ipcMain.handle("today-widget:resize", (event, size) => (isWidgetSender(event)
       ? resizeWidget(size)
       : rejectUnknownSender("today-widget:resize")));
-    ipcMain.handle("today-widget:open-main", (event, taskId) => (isWidgetSender(event)
-      ? showMainWindow(taskId)
+    ipcMain.handle("today-widget:open-main", (event, taskId, next) => (isWidgetSender(event)
+      ? showMainWindow(taskId, next)
       : rejectUnknownSender("today-widget:open-main")));
     ipcMain.handle("today-widget:complete-task", (event, value) => (isWidgetSender(event)
       ? requestCompletion(value?.taskId ?? value, value?.reopen === true, value?.force === true)

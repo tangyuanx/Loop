@@ -250,6 +250,7 @@ async function prepareContent(data, source, { directory, signal, userData, appro
   if (source.task.kind) task.kind = source.task.kind;
   for (const field of fields) if (source.task[field] !== undefined) task[field] = await body(source.task[field], source.taskId, sourceTitle);
   task.nodes = await nodes(source.task.nodes);
+  if (source.task.nextActionNodeIds) task.nextActionNodeIds = source.task.nextActionNodeIds.map(id => nodeMap.get(id)).filter(Boolean);
   if (source.task.nextActionNodeId && nodeMap.has(source.task.nextActionNodeId)) {
     task.nextActionNodeId = nodeMap.get(source.task.nextActionNodeId);
   }
@@ -311,7 +312,7 @@ function markdownDocuments(pack, { statusMarkers = true } = {}) {
   if (statusMarkers) lines.push(`- 状态：${task.status === 'done' ? '已完成' : '处理中'}`);
   if (task.priority) lines.push(`- 优先级：${({ high: '高', medium: '中', low: '低' })[task.priority]}`);
   if (task.deadlineAt) lines.push(`- 截止时间：${task.deadlineAt}`);
-  if (task.nextActionNodeId) lines.push(`- 下一步行动：${escapeMarkdown(index.get(task.nextActionNodeId))}`);
+  for (const id of task.nextActionNodeIds || [task.nextActionNodeId]) if (id) lines.push(`- 下一步行动：${escapeMarkdown(index.get(id))}`);
   if (task.blockedReason) lines.push(`- 卡住原因：${escapeMarkdown(task.blockedReason)}`);
   if (task.blockedFollowUpAt) lines.push(`- 下次跟进：${task.blockedFollowUpAt}`);
   if (task.memo && task.memo !== task.description) lines.push('', '## 备注', '', portableBody(task.memo, pack, '', standalone));

@@ -125,7 +125,7 @@ async function recovery26Transaction(mutate) {
   const before = snapshotRecovery26State();
   let outcome;
   try {
-    outcome = mutate();
+    outcome = mutate(before);
   } catch (error) {
     restoreRecovery26State(before);
     console.error("[recovery26] transaction threw", error);
@@ -155,6 +155,7 @@ async function recovery26Transaction(mutate) {
 
 function snapshotRecovery26State() {
   return {
+    taskTemplates: structuredClone(state.taskTemplates || []),
     tasks: structuredClone(state.tasks),
     knowledgeDocuments: structuredClone(state.knowledgeDocuments || []),
     knowledgeWorkspace: structuredClone(state.knowledgeWorkspace),
@@ -174,6 +175,7 @@ function snapshotRecovery26State() {
 
 function restoreRecovery26State(before) {
   state.tasks = before.tasks;
+  state.taskTemplates = before.taskTemplates;
   state.knowledgeDocuments = before.knowledgeDocuments;
   state.knowledgeWorkspace = before.knowledgeWorkspace;
   state.taskGroups = before.taskGroups;
@@ -414,7 +416,7 @@ function recovery26DeleteNode(taskId, nodeId) {
   reorder(located.siblings);
   task.updatedAt = now();
   const removedIds = new Set(subtree.map((item) => item.id));
-  if (removedIds.has(task.nextActionNodeId)) task.nextActionNodeId = "";
+  if (task.nextActionNodeId) LoopTaskClosure.setNextActions(task, LoopTaskClosure.nextActions(task).filter(n => !removedIds.has(n.id)).map(n => n.id));
   let nextNodeId;
   if (removedIds.has(state.selectedNodeId)) {
     nextNodeId = state.activeTaskId === taskId && state.taskPane === "flow"

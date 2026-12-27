@@ -172,7 +172,7 @@ function shellCloseOverlay({ restoreFocus = true } = {}) {
 }
 
 function shellOverlayDismissBlocked() {
-  return Boolean(document.querySelector("#overlay :is([data-knowledge-conflict], [data-knowledge-close], [data-notion-dialog], [role='dialog']:has([data-notion-dialog-status]), .review-export, .quick-merge-modal, .quick-batch-modal, .knowledge-dialog, #save-task-template, #create-form[data-template-saving])[aria-busy='true']")
+  return Boolean(document.querySelector("#overlay :is([data-knowledge-conflict], [data-knowledge-close], [data-notion-dialog], [role='dialog']:has([data-notion-dialog-status]), .review-export, .quick-merge-modal, .quick-batch-modal, .work-dialog, .knowledge-dialog, #save-task-template, #create-form[data-template-saving])[aria-busy='true']")
     || (typeof shellBulkSaving !== "undefined" && shellBulkSaving && document.querySelector("#overlay .bulk-form, #overlay .bulk-review, #overlay .bulk-menu"))
     || (shellCreateSaving && document.querySelector("#create-form"))
     || (state.feedbackSubmitting && document.querySelector("#help14-form"))
@@ -1415,8 +1415,8 @@ function shellNodeSiblings(task, nodeId) {
 
 function shellNodeClosureActions(task, node) {
   const attrs = `data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}"`;
-  const selected = task.nextActionNodeId === node.id;
-  return `${node.status === "done" ? "" : `<button class="button" type="button" role="menuitemcheckbox" aria-checked="${selected}" data-action="toggle-next-action" ${attrs}>${shellIcon("arrow")}<span>${selected ? "取消下一步行动" : "设为下一步行动"}</span></button>`}
+  const selected = LoopTaskClosure.marked(task, node);
+  return `${workNodeMenu(task, node)}${node.status === "done" ? "" : `<button class="button" type="button" role="menuitemcheckbox" aria-checked="${selected}" data-action="toggle-next-action" ${attrs}>${shellIcon("arrow")}<span>${selected ? "取消下一步行动" : "设为下一步行动"}</span></button>`}
     <button class="button" type="button" role="menuitem" data-action="collect-node-knowledge" ${attrs}>${shellIcon("note")}<span>整理为知识笔记</span></button>
     ${typeof resourceSourceNotes === "function" ? resourceSourceNotes(task.id, node.id).map(item =>
       `<button class="button" type="button" role="menuitem" data-resource-action="open" data-key="${escAttr(item.key)}">${shellIcon("note")}<span>${esc(item.title)}</span></button>`).join("") : ""}`;
@@ -1669,7 +1669,7 @@ async function shellChangeFlowStatus(task, node, status, trigger) {
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const before = { status: node.status, completedAt: node.completedAt, statusChangedAt: node.statusChangedAt, updatedAt: node.updatedAt };
   const taskStamp = task.updatedAt;
-  const clearedNextAction = status === "done" && task.nextActionNodeId === node.id;
+  const clearedNextAction = status === "done" && LoopTaskClosure.marked(task, node);
   markNodeStatus(task.id, node.id, status);
   if (node.status !== status) return;
 
@@ -1689,7 +1689,7 @@ async function shellChangeFlowStatus(task, node, status, trigger) {
   if (!saved) {
     if (current()) {
       Object.assign(node, before);
-      if (clearedNextAction && task.nextActionNodeId === "") task.nextActionNodeId = node.id;
+      if (clearedNextAction && !LoopTaskClosure.marked(task, node)) LoopTaskClosure.toggleNextAction(task, node);
       if (task.updatedAt === changedAt) task.updatedAt = taskStamp;
       save();
     }
@@ -1711,8 +1711,8 @@ async function shellChangeFlowStatus(task, node, status, trigger) {
     const updatedAt = task.updatedAt;
     const stamp = now();
     Object.assign(node, before, { statusChangedAt: stamp, updatedAt: stamp });
-    const restoreNextAction = clearedNextAction && task.nextActionNodeId === "";
-    if (restoreNextAction) task.nextActionNodeId = node.id;
+    const restoreNextAction = clearedNextAction && !LoopTaskClosure.marked(task, node);
+    if (restoreNextAction) LoopTaskClosure.toggleNextAction(task, node);
     task.updatedAt = stamp;
     let restored = false;
     try {
@@ -1726,7 +1726,7 @@ async function shellChangeFlowStatus(task, node, status, trigger) {
     if (!restored) {
       if (node.status === before.status && node.statusChangedAt === stamp) {
         Object.assign(node, after);
-        if (restoreNextAction && task.nextActionNodeId === node.id) task.nextActionNodeId = "";
+        if (restoreNextAction) Object.assign(task, LoopTaskClosure.normalizeFields(task));
       }
       if (task.updatedAt === stamp) task.updatedAt = updatedAt;
       save();
@@ -2103,7 +2103,7 @@ async function shellConvertQuickNotes(ids, currentId, dialog) {
   if (!selected.length || shellQuickTriageBusy) return;
   shellQuickTriageBusy = true;
   recovery26Capture();
-  const result = await recovery26Transaction(() => {
+  const result = await workTransaction(() => {
     for (const task of selected) {
       promoteQuickToLight(task);
       task.updatedAt = now();
@@ -2118,7 +2118,7 @@ async function shellConvertQuickNotes(ids, currentId, dialog) {
   dialog?.removeAttribute("aria-busy");
   shellCloseOverlay({ restoreFocus: false });
   if (selected.length === 1 || !shellSelectQuickNext(nextId, quickIds)) shellRevealQuickDestination(selected[0].id);
-  showWorkspaceFeedback(selected.length === 1 ? "已转为轻事项" : `已将 ${selected.length} 条速记转为轻事项`);
+  workReceipt(result, selected.length === 1 ? "已转为轻事项" : `已将 ${selected.length} 条速记转为轻事项`, () => restoreCapture(currentId));
   return result;
 }
 
@@ -2262,7 +2262,7 @@ function shellOpenQuickMerge(task, trigger) {
     recovery26Capture();
     let nodeId = "";
     let noteId = "";
-    const outcome = await recovery26Transaction(() => {
+    const outcome = await workTransaction(() => {
       if (mode === "node") {
         const siblings = parentNode ? parentNode.children : target.nodes;
         const node = makeNode(target.id, parentNode?.id || null, siblings.length + 1);
@@ -2301,9 +2301,8 @@ function shellOpenQuickMerge(task, trigger) {
     }
     render();
     const type = nodeId ? "处理流节点" : "知识笔记";
-    showWorkspaceFeedback(`已作为${type}加入「${target.title}」`,
-      `<button type="button" class="text-button" data-action="view-quick-merge" data-task-id="${escAttr(target.id)}" data-node-id="${escAttr(nodeId)}" data-note-id="${escAttr(noteId)}">前往查看</button>`,
-      { source: "quick-merge" });
+    workReceipt(outcome, `已作为${type}加入「${target.title}」`, () => restoreCapture(source.id),
+      `<button type="button" class="text-button" data-action="view-quick-merge" data-task-id="${escAttr(target.id)}" data-node-id="${escAttr(nodeId)}" data-note-id="${escAttr(noteId)}">前往查看</button>`);
   });
   refresh();
   input.focus();
@@ -3304,6 +3303,22 @@ async function shellAction(data, event) {
   if (shellTemporalAction(data, trigger)) return true;
   const task = lightFloatTask() || shellActiveTask();
   switch (data.action) {
+    case "undo-work-action":
+      await undoWorkAction();
+      return true;
+    case "organize-text":
+      openOrganizer(state.tasks.find(item => item.id === data.taskId), trigger);
+      return true;
+    case "transfer-node":
+    case "promote-node":
+      transferWorkNode(workTarget(data.taskId), data.nodeId, data.action === "promote-node");
+      return true;
+    case "linked-task":
+      workReveal(state.tasks.find(item => item.id === data.taskId), data.nodeId);
+      return true;
+    case "show-next-actions":
+      openNextActions(data.taskId, trigger);
+      return true;
     case "close-light-float":
       closeLightFloat();
       return true;

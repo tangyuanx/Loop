@@ -21,6 +21,7 @@
     "prestart": "npm run build:knowledge",
     "postinstall": "npm --prefix services/bug-report ci",
     "build:milkdown": "node tools/build-milkdown.cjs",
+    "test:ui:work-actions": "node tests/work-actions.ui.cjs",
     "test:ui:light-task": "node tests/light-task.ui.cjs",
     "test:ui:group-menu": "node tests/group-context-menu.ui.cjs",
     "test:ui:updater": "node tests/updater.ui.cjs",
