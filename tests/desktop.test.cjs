@@ -3793,11 +3793,13 @@ test("the active workflows declare an explicit permission scope", async () => {
 });
 
 test("release configuration uses deterministic updater artifacts and excludes debug metadata", async () => {
-  const [packageJson, buildScript, workflow, platformWorkflow, verifier, branchWorkflow] = await Promise.all([
+  const [packageJson, buildScript, workflow, platformWorkflow, buildWorkflow, installedWorkflow, verifier, branchWorkflow] = await Promise.all([
     fs.readFile(path.join(__dirname, "..", "package.json"), "utf8").then(JSON.parse),
     fs.readFile(path.join(__dirname, "..", "tools", "build.cjs"), "utf8"),
     fs.readFile(path.join(__dirname, "..", ".github", "workflows", "release.yml"), "utf8"),
     fs.readFile(path.join(__dirname, "..", ".github", "workflows", "release-platform.yml"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", ".github", "workflows", "release-build.yml"), "utf8"),
+    fs.readFile(path.join(__dirname, "..", ".github", "workflows", "release-installed.yml"), "utf8"),
     fs.readFile(path.join(__dirname, "..", "tools", "verify-update-artifacts.cjs"), "utf8"),
     fs.readFile(path.join(__dirname, "..", ".github", "workflows", "build.yml"), "utf8"),
   ]);
@@ -3824,16 +3826,22 @@ test("release configuration uses deterministic updater artifacts and excludes de
   for (const name of ["publish", "rehearse"]) {
     const job = workflow.split(new RegExp(`^  ${name}:\\r?$`, "m"))[1];
     const dependencies = job?.match(/^    needs: \[([^\]]+)\]/m)?.[1].split(/,\s*/);
-    assert.deepEqual(dependencies, ["prepare", "macos", "windows"], `${name} must require every candidate gate`);
+    assert.deepEqual(dependencies, ["prepare", "macos", "windows", "native", "macos-installed", "windows-installed"], `${name} must require every candidate gate`);
   }
-  assert.match(platformWorkflow, /task-share-packaged\.ui\.cjs produce/);
-  assert.match(platformWorkflow, /task-share-packaged\.ui\.cjs consume/);
+  assert.match(buildWorkflow, /task-share-packaged\.ui\.cjs produce/);
+  assert.match(installedWorkflow, /task-share-packaged\.ui\.cjs consume/);
   assert.match(platformWorkflow, /actions\/upload-artifact@v4/);
   assert.match(workflow, /actions\/download-artifact@v4/);
-  assert.match(platformWorkflow, /node tools\/verify-update-artifacts\.cjs release/);
-  assert.match(platformWorkflow, /windows-upgrade-installer\.test\.ps1 -CandidateInstaller/);
-  assert.match(platformWorkflow, /npm run dist:mac -- --x64 --arm64 --publish never/);
-  assert.match(platformWorkflow, /npm run dist:win -- --publish never/);
+  assert.match(platformWorkflow, /suite: \[flow, resources, knowledge, memo\]/);
+  assert.match(installedWorkflow, /suite: \[editing, documents\]/);
+  assert.match(installedWorkflow, /artifact-ids: \$\{\{ inputs.peer \}\}/);
+  assert.match(installedWorkflow, /payload: \$\{\{ inputs.payload \}\}/);
+  assert.match(workflow, /peer: \$\{\{ needs.windows.outputs.sender \}\}/);
+  assert.match(workflow, /peer: \$\{\{ needs.macos.outputs.sender \}\}/);
+  assert.match(buildWorkflow, /node tools\/verify-update-artifacts\.cjs release/);
+  assert.match(installedWorkflow, /windows-upgrade-installer\.test\.ps1 -CandidateInstaller/);
+  assert.match(buildWorkflow, /npm run dist:mac -- --x64 --arm64 --publish never/);
+  assert.match(buildWorkflow, /npm run dist:win -- --publish never/);
   assert.doesNotMatch(workflow, /release-draft\.cjs (?:upload|publish|prepare)/);
   assert.match(workflow, /node tools\/release-draft\.cjs verify-exchange/);
   assert.match(workflow, /node tools\/promote-release\.cjs finalize candidate-payloads/);

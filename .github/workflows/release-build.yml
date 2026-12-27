@@ -1,0 +1,127 @@
+name: Build a release platform
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
+      os:
+        required: true
+        type: string
+    outputs:
+      payload:
+        value: ${{ jobs.platform.outputs.payload }}
+      sender:
+        value: ${{ jobs.platform.outputs.sender }}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  platform:
+    name: Build and verify publication payload
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 25
+    outputs:
+      payload: ${{ steps.payload.outputs.artifact-id }}
+      sender: ${{ steps.sender.outputs.artifact-id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            services/bug-report/package-lock.json
+      - name: Cache Electron and builder downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
+          key: packaging-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: packaging-${{ runner.os }}-
+      - name: Install dependencies
+        run: npm ci
+      - name: Build macOS x64 and arm64
+        if: runner.os == 'macOS'
+        run: npm run dist:mac -- --x64 --arm64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: Build Windows x64
+        if: runner.os == 'Windows'
+        run: npm run dist:win -- --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: Verify macOS bundle signatures in update archives
+        if: inputs.platform == 'macOS'
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          for arch in arm64 x64; do
+            target="$RUNNER_TEMP/loop-signature-$arch"
+            mkdir -p "$target"
+            ditto -x -k "release/Loop-$version-$arch.zip" "$target"
+            codesign --verify --deep --strict --verbose=2 "$target/Loop.app"
+          done
+      - name: Verify update metadata against real bytes
+        run: node tools/verify-update-artifacts.cjs release
+      - name: Record platform manifest
+        run: node tools/release-draft.cjs manifest
+        env:
+          RELEASE_PLATFORM: ${{ inputs.platform }}
+      - name: Select the packaged macOS sender
+        id: mac-sender
+        if: inputs.platform == 'macOS'
+        shell: bash
+        run: |
+          arch=$(node -p "process.arch")
+          if [ "$arch" = arm64 ]; then build_folder=mac-arm64; else build_folder=mac; fi
+          executable="$PWD/release/$build_folder/Loop.app/Contents/MacOS/Loop"
+          test -x "$executable"
+          echo "executable=$executable" >> "$GITHUB_OUTPUT"
+      - name: Select the packaged Windows sender
+        id: windows-sender
+        if: inputs.platform == 'Windows'
+        shell: pwsh
+        run: |
+          $executable = Join-Path $PWD "release/win-unpacked/Loop.exe"
+          if (-not (Test-Path -LiteralPath $executable)) { throw "Packaged Loop.exe is missing." }
+          "executable=$executable" >> $env:GITHUB_OUTPUT
+      - name: Export sample with the packaged Loop application
+        env:
+          LOOP_APP_EXECUTABLE: ${{ steps.mac-sender.outputs.executable || steps.windows-sender.outputs.executable }}
+          LOOP_TASK_SHARE_QA_DIR: ${{ runner.temp }}/task-share-evidence
+        run: node tests/task-share-packaged.ui.cjs produce "${{ runner.temp }}/task-share-evidence/sample.looptask"
+      - name: Preserve task-package sender evidence
+        id: sender
+        uses: actions/upload-artifact@v4
+        with:
+          name: task-share-sender-${{ inputs.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/task-share-evidence
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve full platform publication payload
+        id: payload
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-payload-${{ inputs.platform }}-${{ github.run_attempt }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+            release/*.blockmap
+            release/latest*.yml
+            release-manifests/${{ inputs.platform }}.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
