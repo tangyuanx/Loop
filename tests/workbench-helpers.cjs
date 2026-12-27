@@ -1,11 +1,27 @@
 /* Navigate the production menu controls; editor/data assertions stay in suites. */
+async function clickWorkspaceControl(page, locator, { clickCount = 1, timeout } = {}) {
+  // Keep Playwright's actionability checks separate from delivery: a real click
+  // can synchronously redraw the workspace before the input command returns.
+  await locator.click({ trial: true, noWaitAfter: true, timeout });
+  const { x, y } = await locator.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    const x = (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2;
+    const y = (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2;
+    if (!element.contains(document.elementFromPoint(x, y))) {
+      throw new Error('Workspace control is no longer hit-testable');
+    }
+    return { x, y };
+  }, undefined, { timeout });
+  await page.mouse.click(x, y, { clickCount });
+}
+
 async function minimizeTaskInfo(page){
   // The floating attributes card was replaced by the inline property row in Redesign v2;
   // only dismiss it when visible.
   const toggle=page.locator('[data-action="toggle-task-info"][aria-expanded="true"]');
   if(await toggle.count() && await toggle.isVisible()){
     try {
-      await toggle.click({timeout:2000,noWaitAfter:true});
+      await clickWorkspaceControl(page,toggle,{timeout:2000});
     } catch (error) {
       // A resize can auto-collapse the card after count() but before click().
       // Accept only the requested final state; a genuinely blocked click fails.
@@ -93,11 +109,11 @@ async function removeNoteFromTask(page, id) {
 }
 async function openFlowOptions(page){
   const dialog = page.getByRole('dialog',{name:'处理流视图'});
-  await page.getByRole('button',{name:/^处理流视图/}).click({noWaitAfter:true});
+  await clickWorkspaceControl(page,page.getByRole('button',{name:/^处理流视图/}));
   await dialog.waitFor();
   return dialog;
 }
-module.exports={setTheme,minimizeTaskInfo,mode,more,context,format,panels,width,showNoteDirectory,closeNoteDirectory,selectNote,openWorkbenchNote,openLegacyTaskNotes,removeNoteFromTask,openFlowOptions};
+module.exports={clickWorkspaceControl,setTheme,minimizeTaskInfo,mode,more,context,format,panels,width,showNoteDirectory,closeNoteDirectory,selectNote,openWorkbenchNote,openLegacyTaskNotes,removeNoteFromTask,openFlowOptions};
 
 module.exports.openListSearch = async page => {
   await page.locator('.tb-cmdk').click();
