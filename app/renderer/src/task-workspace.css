@@ -887,6 +887,7 @@ body .flow-outline {
   min-width: 0;
 }
 body .flow-float-dock {
+  anchor-name: --flow-footer;
   position: absolute;
   inset: auto 0 10px;
   z-index: 3;
@@ -917,6 +918,10 @@ body .flow-pane { position: relative; }
 body .flow-pane:has(.flow-float-dock) .flow-scroll {
   padding-bottom: var(--flow-dock-clearance, 80px);
   scroll-padding-bottom: var(--flow-dock-clearance, 80px);
+}
+body:has(.flow-float-dock) .workspace-toast {
+  inset-block-end: 82px;
+  inset-block-end: calc(anchor(--flow-footer top, 76px) + 6px);
 }
 body:has(.workspace-toast .workspace-feedback) .flow-pane:has(.flow-float-dock) .flow-scroll {
   padding-bottom: calc(var(--flow-dock-clearance, 80px) + 48px);
