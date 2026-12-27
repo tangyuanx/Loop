@@ -2726,6 +2726,12 @@ function render() {
   const task = activeTask();
   const retainedActivity = state.taskPane === "history" ? document.querySelector("[data-task-activity]") : null;
   const committingNodeDraft = document.querySelector("[data-shell-node-draft][data-committing]");
+  const lightEditor = document.activeElement?.matches?.(".lt-float-title, .lt-memo-textarea")
+    ? document.activeElement : null;
+  const lightSelection = lightEditor && lightFloat?.task && {
+    taskId: lightFloat.task.id, editor: lightEditor,
+    start: lightEditor.selectionStart, end: lightEditor.selectionEnd, direction: lightEditor.selectionDirection,
+  };
   const draftField = document.activeElement?.matches?.("[data-shell-node-draft]") ? document.activeElement : null;
   const draftSelection = draftField && draftField.dataset.nodeId === state.focusNodeTitleId
     ? { id: draftField.dataset.nodeId, start: draftField.selectionStart, end: draftField.selectionEnd, direction: draftField.selectionDirection }
@@ -2894,7 +2900,7 @@ function render() {
   // original sequence is cheaper than re-deriving that rule.
   restoreGroupScroll();
   restoreRenderViewports({ restoreFlow: true });
-  focusPendingElement(draftSelection);
+  if (!restoreLightEditorFocus(lightSelection)) focusPendingElement(draftSelection);
   restoreGroupScroll();
   restoreRenderViewports({ restoreFlow: true });
   publishTodayWidgetSnapshot();

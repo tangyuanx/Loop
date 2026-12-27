@@ -65,7 +65,10 @@ async function checkFocus(page, selector) {
   ];
   let run;
   try {
-    run = await launchRepository({ tasks, taskGroups: groups, activeGroupId: 'work' }, 'light-task', '', [], { profile });
+    run = await launchRepository({
+      tasks, taskGroups: groups, activeGroupId: 'work',
+      uiPreferences: { lastSeenAppVersion: require('../package.json').version },
+    }, 'light-task', '', [], { profile });
     let { page } = run;
     const row = id => page.locator('.task-select[data-task-id="' + id + '"]');
     const button = action => page.locator('[data-action="' + action + '"]');
@@ -170,9 +173,16 @@ async function checkFocus(page, selector) {
     await page.locator('#create-title').press('Enter');
     await memo().waitFor();
     await page.waitForFunction(() => document.activeElement.matches('.lt-memo-textarea'));
+    // A later workspace redraw must keep the new editor ready for typing.
+    await page.evaluate(() => render());
+    assert.equal(await memo().evaluate(el => document.activeElement === el), true);
     const created = await page.evaluate(() => state.lightFloatId);
     const text = '  保留备注\n\n第二行  ';
     await memo().fill(text);
+    await memo().evaluate(el => el.setSelectionRange(2, 6, 'backward'));
+    await page.evaluate(() => render());
+    assert.deepEqual(await memo().evaluate(el => [el === document.activeElement, el.selectionStart, el.selectionEnd, el.selectionDirection]),
+      [true, 2, 6, 'backward']);
     await page.locator('.lt-float-title').fill('新标题');
     await page.evaluate(() => flushSave());
     assert.equal((await disk()).find(t => t.id === created).memo, text);

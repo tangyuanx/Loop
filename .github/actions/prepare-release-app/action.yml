@@ -4,9 +4,22 @@ inputs:
   platform:
     description: Release platform (macOS or Windows)
     required: true
+  payload:
+    description: Immutable artifact ID of the platform build in this run
+    required: true
+  install:
+    description: Install the Windows application after validating the installer
+    default: 'true'
 runs:
   using: composite
   steps:
+    - name: Download the exact publication payload
+      uses: actions/download-artifact@v4
+      with:
+        artifact-ids: ${{ inputs.payload }}
+        run-id: ${{ github.run_id }}
+        github-token: ${{ github.token }}
+        merge-multiple: true
     - name: Verify and extract the macOS application
       if: inputs.platform == 'macOS'
       shell: bash
@@ -32,7 +45,7 @@ runs:
         if ($LASTEXITCODE -ne 0) { throw 'Candidate installer verification failed.' }
         "LOOP_CANDIDATE_INSTALLER=$installer" >> $env:GITHUB_ENV
     - name: Install the verified Windows application
-      if: inputs.platform == 'Windows'
+      if: inputs.platform == 'Windows' && inputs.install == 'true'
       shell: pwsh
       run: |
         $destination = Join-Path $env:RUNNER_TEMP 'loop-release-app'

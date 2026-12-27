@@ -3,9 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {execFileSync} = require('node:child_process');
-const {setTimeout: delay} = require('node:timers/promises');
 const {parseUpdateMetadata} = require('./verify-update-artifacts.cjs');
-const {githubReleaseApi} = require('./github-release-api.cjs');
 
 function requiredNames(platform, version) {
   if (platform === 'macOS') return ['latest-mac.yml', ...['x64', 'arm64'].flatMap(arch => ['dmg', 'zip'].flatMap(ext => {
@@ -231,24 +229,8 @@ function verifyExchange({MAC_PAYLOAD, WINDOWS_PAYLOAD, MAC_SENDER, WINDOWS_SENDE
   const artifacts = [MAC_PAYLOAD, WINDOWS_PAYLOAD, MAC_SENDER, WINDOWS_SENDER];
   if (artifacts.some(id => !numericId.test(id || '')) || new Set(artifacts).size !== artifacts.length ||
       MAC_RECEIVER !== WINDOWS_SENDER || WINDOWS_RECEIVER !== MAC_SENDER) {
-    throw Error('Both platforms must import the exact peer artifact for the selected payloads. Re-run all jobs.');
+    throw Error('Both platforms must import the exact peer artifact for the selected payloads. Re-run the affected import checks.');
   }
-}
-
-async function waitForPeer(api, {name, runId, sha}, {attempts = 172, interval = 15000} = {}) {
-  for (let i = 0; i < attempts; i++) {
-    const {total_count: count, artifacts} = await api(`actions/runs/${runId}/artifacts?name=${encodeURIComponent(name)}`);
-    if (count === 1 && artifacts.length === 1) {
-      const [artifact] = artifacts;
-      if (artifact.name !== name || artifact.expired !== false || artifact.size_in_bytes <= 0 ||
-          !numericId.test(String(artifact.id)) || String(artifact.workflow_run?.id) !== runId ||
-          artifact.workflow_run?.head_sha !== sha) throw Error('Peer artifact does not belong to the expected candidate');
-      return String(artifact.id);
-    }
-    if (count !== 0 || artifacts.length) throw Error('Ambiguous peer artifact: ' + name);
-    if (i + 1 < attempts) await delay(interval);
-  }
-  throw Error('Peer artifact did not arrive: ' + name + '. Re-run all jobs if a platform gate failed.');
 }
 
 async function run(command) {
@@ -266,15 +248,6 @@ async function run(command) {
   if (command === 'verify-exchange') {
     verifyExchange(process.env);
     console.log('Both platform jobs imported the exact peer sample artifacts.');
-    return;
-  }
-  if (command === 'wait-peer') {
-    const {GITHUB_RUN_ID: runId, GITHUB_RUN_ATTEMPT: attempt, RELEASE_PLATFORM: platform} = process.env;
-    if (!numericId.test(runId) || !numericId.test(attempt) || !platforms.includes(platform)) throw Error('Invalid platform or run identity');
-    const name = 'task-share-sender-' + platforms.find(peer => peer !== platform) + '-' + attempt;
-    const {api} = githubReleaseApi(process.env.GITHUB_REPOSITORY, process.env.GH_TOKEN);
-    const artifactId = await waitForPeer(api, {name, runId, sha});
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, `artifact_id=${artifactId}\n`);
     return;
   }
   if (command === 'check-candidate') {
@@ -304,7 +277,7 @@ async function run(command) {
 }
 
 module.exports = {
-  platforms, stableTag, commitSha, candidateBranch, checkCandidate, selectRelease, verifyExchange, waitForPeer,
+  platforms, stableTag, commitSha, candidateBranch, checkCandidate, selectRelease, verifyExchange,
   requiredNames, createManifest, validateManifests, verifyPackagedCandidate, verifyPayload,
   validateRemoteRelease, findRelease, readReleaseTag, ensureReleaseTag, assertReleaseTag, shouldMakeLatest,
 };
