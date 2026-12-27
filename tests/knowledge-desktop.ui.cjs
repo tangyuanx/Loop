@@ -27,7 +27,14 @@ const lineBreaks = ['测试知识笔记：检查逐行文字与图片','测试�
 let app, page, run, out, files, profile;
 const results = [], errors = [];
 const pause = ms => new Promise(r => setTimeout(r, ms));
-async function until(fn, timeout = 15000) { const t=Date.now(); while(Date.now()-t<timeout) { if(await fn())return; await pause(80); } throw Error('Condition timed out'); }
+async function until(fn, description, timeout = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (await fn()) return;
+    await pause(80);
+  }
+  throw Error(`Timed out after ${timeout} ms waiting for ${description}`);
+}
 async function json(name, value) { await fs.writeFile(path.join(out,name+'.json'),JSON.stringify(value,null,2)); }
 async function shot(name) { await page.screenshot({path:path.join(out,name+'.png')}); }
 async function test(id, fn) {
@@ -58,7 +65,18 @@ async function openExport(format='html') {
 async function download(name, format, {open=true}={}) {
   const file=path.join(files,name+'.'+format);await nativeSave(file);if(open)await openExport(format);
   await page.locator('#knowledge-export-download').click();
-  await until(async()=>{try{return(await fs.stat(file)).size>0}catch{return false}});
+  const outputReady = async () => {
+    try {
+      return (await fs.stat(file)).size > 0;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+      return false;
+    }
+  };
+  await until(outputReady, `exported ${name}.${format}`).catch(async error => {
+    const status = await page.locator("#knowledge-export-status, #knowledge-export-error").allTextContents();
+    throw Error(`${error.message}. Export status: ${status.join(" | ")}`, { cause: error });
+  });
   await page.locator('#knowledge-export-download').waitFor({state:'detached'});return file;
 }
 async function exportedWindow(file, fn) {
@@ -69,7 +87,7 @@ async function exportedWindow(file, fn) {
     global.__exportInspect=new BrowserWindow({show:process.platform==='win32'&&process.env.LOOP_UI_TEST_HIDDEN!=='1',width:1000,height:1000,webPreferences:{sandbox:true,backgroundThrottling:false}});
     await global.__exportInspect.loadFile(file);
   },file);
-  await until(()=>app.windows().some(p=>p.url().endsWith(path.basename(file))));
+  await until(()=>app.windows().some(p=>p.url().endsWith(path.basename(file))), `offline export window for ${path.basename(file)}`);
   const tab=app.windows().find(p=>p.url().endsWith(path.basename(file)));
   try{return await fn(tab)}finally{await app.evaluate(()=>global.__exportInspect.destroy())}
 }
@@ -103,7 +121,7 @@ async function exportedWindow(file, fn) {
   const args=executable?[]:[...(env.LOOP_NO_SANDBOX?['--no-sandbox']:[]),source,...(hidden?['--loop-ui-test-hidden']:[])];
   app=await _electron.launch({executablePath:executable||require('electron'),args,cwd:source,env});
   try{
-    await until(()=>{page=app.windows().find(p=>p.url().endsWith('/app/renderer/index.html'));return page});
+    await until(()=>{page=app.windows().find(p=>p.url().endsWith('/app/renderer/index.html'));return page}, "the Loop main window");
     page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));await page.waitForSelector('.navigation');
     const runtime=await app.evaluate(({app,BrowserWindow})=>({version:app.getVersion(),userData:app.getPath('userData'),appPath:app.getAppPath(),versions:process.versions,
       hidden:BrowserWindow.getAllWindows().every(win=>!win.isVisible()&&!win.isFocused())}));
@@ -692,7 +710,7 @@ async function exportedWindow(file, fn) {
       await choose('a');const original=await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown());
       await nativeSave(null);await openExport('html');await page.locator('#knowledge-export-download').click();assert.equal(await page.locator('#knowledge-export-download').count(),1);
       await app.evaluate(({dialog})=>{dialog.showSaveDialog=async()=>{throw Error('测试：文件选择失败')}});
-      await page.locator('#knowledge-export-download').click();await until(async()=>!(await page.locator('#knowledge-export-error').isHidden()));assert.match(await page.locator('#knowledge-export-error').innerText(),/文件选择失败/);
+      await page.locator('#knowledge-export-download').click();await until(async()=>!(await page.locator('#knowledge-export-error').isHidden()), 'the export error message');assert.match(await page.locator('#knowledge-export-error').innerText(),/文件选择失败/);
       await page.evaluate(()=>{state.tasks.find(t=>t.id==='b').notes='# 已改变\n\n不应该出现在旧快照';});
       const file=await download('snapshot-stable','html',{open:false});const html=await fs.readFile(file,'utf8');
       assert.match(html,/快照中的旧嵌入内容/);assert.ok(!html.includes('不应该出现在旧快照'));
@@ -719,7 +737,7 @@ async function exportedWindow(file, fn) {
       const geometry=await page.locator('.kn-reading .kn-mermaid').evaluate(el=>({clientWidth:el.clientWidth,scrollWidth:el.scrollWidth,documentOverflow:document.documentElement.scrollWidth>innerWidth}));
       assert.ok(geometry.scrollWidth>geometry.clientWidth);assert.equal(geometry.documentOverflow,false);await shot('wide-chart-scroll');
       const html=await download('wide-chart','html');await openExport('pdf');await nativeSave(path.join(files,'should-not-exist.pdf'));await page.locator('#knowledge-export-download').click();
-      await until(async()=>!(await page.locator('#knowledge-export-error').isHidden()));const message=await page.locator('#knowledge-export-error').innerText();assert.match(message,/单页可读尺寸/);
+      await until(async()=>!(await page.locator('#knowledge-export-error').isHidden()), 'the export error message');const message=await page.locator('#knowledge-export-error').innerText();assert.match(message,/单页可读尺寸/);
       await fs.access(path.join(files,'should-not-exist.pdf')).then(()=>assert.fail('Unreadable PDF was written'),()=>{});await shot('wide-chart-limit');await page.keyboard.press('Escape');return {geometry,html,message};
     });
     await test('E05-timeout-abort-cleanup',async()=>{
@@ -751,7 +769,7 @@ async function exportedWindow(file, fn) {
     });
     await test('E03-restart',async()=>{
       await app.close();app=await _electron.launch({executablePath:executable||require('electron'),args,cwd:source,env});
-      await until(()=>{page=app.windows().find(p=>p.url().endsWith('/app/renderer/index.html'));return page});await page.waitForSelector('.navigation');
+      await until(()=>{page=app.windows().find(p=>p.url().endsWith('/app/renderer/index.html'));return page}, "the Loop main window");await page.waitForSelector('.navigation');
       page.setDefaultTimeout(12000);page.on('pageerror',e=>errors.push(e.message));
       const restarted = await app.evaluate(({ app, BrowserWindow }) => ({
         profile: app.getPath('userData'), appPath: app.getAppPath(),

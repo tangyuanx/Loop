@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
-const {requiredNames, createManifest, validateManifests, verifyPackagedCandidate, validateRemoteRelease, findRelease, checkCandidate, verifyPayload, ensureReleaseTag, shouldMakeLatest, selectRelease, verifyExchange, waitForPeer} = require('../tools/release-draft.cjs');
+const {requiredNames, createManifest, validateManifests, verifyPackagedCandidate, validateRemoteRelease, findRelease, checkCandidate, verifyPayload, ensureReleaseTag, shouldMakeLatest, selectRelease, verifyExchange} = require('../tools/release-draft.cjs');
 const {auditDraft, deleteSelectedDraft, statusMarker} = require('../tools/audit-release-drafts.cjs');
 const {inspectCandidate, promoteRelease, gateNames} = require('../tools/promote-release.cjs');
 const {verifiedPublication, publishVerified} = require('../tools/resume-release-publication.cjs');
@@ -406,20 +406,14 @@ test('only an explicit versioned main push or an exact main dispatch selects a r
   assert.throws(() => selectRelease({...candidate, lock:{version:'0.1.238'}}), /lockfile/);
 });
 
-test('the exchange uses only an exact run-attempt artifact and rejects a one-sided rerun', async () => {
-  const name = 'task-share-sender-Windows-2', runId = '13';
-  const artifact = {name, id:25, expired:false, size_in_bytes:123, workflow_run:{id:13, head_sha:sha}};
-  let calls = 0;
-  const api = async route => {
-    assert.equal(route, 'actions/runs/13/artifacts?name=' + name);
-    return ++calls === 1 ? {total_count:0, artifacts:[]} : {total_count:1, artifacts:[artifact]};
-  };
-  assert.equal(await waitForPeer(api, {name, runId, sha}, {attempts:2, interval:0}), '25');
-  await assert.rejects(waitForPeer(api, {name, runId, sha:'b'.repeat(40)}, {attempts:1}), /expected candidate/);
+test('the exchange binds each import to its exact peer build across partial retries', () => {
   const exchange = {MAC_PAYLOAD:'18', WINDOWS_PAYLOAD:'19', MAC_SENDER:'24', WINDOWS_SENDER:'25',
     MAC_RECEIVER:'25', WINDOWS_RECEIVER:'24'};
   assert.doesNotThrow(() => verifyExchange(exchange));
-  assert.throws(() => verifyExchange({...exchange, MAC_SENDER:'26'}), /Re-run all jobs/);
+  assert.throws(() => verifyExchange({...exchange, MAC_SENDER:'26'}), /affected import/);
+  assert.doesNotThrow(() => verifyExchange({...exchange, MAC_SENDER:'26', WINDOWS_RECEIVER:'26'}));
+  assert.throws(() => verifyExchange({...exchange, WINDOWS_PAYLOAD:'18'}), /affected import/);
+  assert.throws(() => verifyExchange({...exchange, MAC_RECEIVER:undefined}), /affected import/);
 });
 
 test('promotion rejects forks, arbitrary workflows, failed gates and substituted artifacts', async () => {

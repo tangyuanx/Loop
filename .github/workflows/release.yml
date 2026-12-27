@@ -23,6 +23,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: release-candidate-${{ github.ref }}-${{ github.sha }}
@@ -60,32 +61,69 @@ jobs:
         run: npm run check
 
   macos:
-    name: macOS release gates
+    name: macOS build
     needs: prepare
     if: needs.prepare.outputs.release == 'true'
     permissions:
       contents: read
       actions: read
-    uses: ./.github/workflows/release-platform.yml
+    uses: ./.github/workflows/release-build.yml
     with:
       platform: macOS
       os: ${{ inputs.intel_macos && 'macos-15-intel' || 'macos-latest' }}
 
   windows:
-    name: Windows release gates
+    name: Windows build
     needs: prepare
     if: needs.prepare.outputs.release == 'true'
     permissions:
       contents: read
       actions: read
-    uses: ./.github/workflows/release-platform.yml
+    uses: ./.github/workflows/release-build.yml
     with:
       platform: Windows
       os: windows-latest
 
+  native:
+    name: Native ${{ matrix.platform }}
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS
+            os: ${{ inputs.intel_macos && 'macos-15-intel' || 'macos-latest' }}
+          - platform: Windows
+            os: windows-latest
+    uses: ./.github/workflows/release-platform.yml
+    with:
+      platform: ${{ matrix.platform }}
+      os: ${{ matrix.os }}
+
+  macos-installed:
+    name: macOS installed
+    needs: [macos, windows]
+    uses: ./.github/workflows/release-installed.yml
+    with:
+      platform: macOS
+      os: ${{ inputs.intel_macos && 'macos-15-intel' || 'macos-latest' }}
+      payload: ${{ needs.macos.outputs.payload }}
+      peer: ${{ needs.windows.outputs.sender }}
+
+  windows-installed:
+    name: Windows installed
+    needs: [macos, windows]
+    uses: ./.github/workflows/release-installed.yml
+    with:
+      platform: Windows
+      os: windows-latest
+      payload: ${{ needs.windows.outputs.payload }}
+      peer: ${{ needs.macos.outputs.sender }}
+
   publish:
     name: Verify candidate and publish Latest
-    needs: [prepare, macos, windows]
+    needs: [prepare, macos, windows, native, macos-installed, windows-installed]
     if: github.ref == 'refs/heads/main' && needs.prepare.outputs.release == 'true' && !inputs.dry_run
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -112,8 +150,8 @@ jobs:
           WINDOWS_PAYLOAD: ${{ needs.windows.outputs.payload }}
           MAC_SENDER: ${{ needs.macos.outputs.sender }}
           WINDOWS_SENDER: ${{ needs.windows.outputs.sender }}
-          MAC_RECEIVER: ${{ needs.macos.outputs.receiver }}
-          WINDOWS_RECEIVER: ${{ needs.windows.outputs.receiver }}
+          MAC_RECEIVER: ${{ needs.macos-installed.outputs.receiver }}
+          WINDOWS_RECEIVER: ${{ needs.windows-installed.outputs.receiver }}
       - name: Download the verified macOS payload by immutable ID
         uses: actions/download-artifact@v4
         with:
@@ -145,7 +183,7 @@ jobs:
 
   rehearse:
     name: Verify candidate without publishing
-    needs: [prepare, macos, windows]
+    needs: [prepare, macos, windows, native, macos-installed, windows-installed]
     if: github.ref == 'refs/heads/main' && needs.prepare.outputs.release == 'true' && inputs.dry_run
     runs-on: ubuntu-latest
     timeout-minutes: 25
