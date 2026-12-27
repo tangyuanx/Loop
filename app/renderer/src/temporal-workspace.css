@@ -1232,7 +1232,8 @@ body :is(.cal-cell-add, .agenda-add) svg { width: 14px; height: 14px; }
 body .calendar-v2 .calendar-day:focus-visible,
 body .calendar-v2 .cal-wcol:focus-visible {
   outline: 0;
-  box-shadow: inset 0 0 0 1px var(--focus-line-strong, var(--input-focus));
+  background: var(--workspace-hover);
+  box-shadow: none;
 }
 body .cal-ev:hover { background: var(--hover); }
 body [data-cal-task][draggable="true"] { cursor: grab; }

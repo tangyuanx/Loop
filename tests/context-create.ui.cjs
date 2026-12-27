@@ -68,7 +68,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await blankMenu('.tasks-scroll', '任务列表操作');
     await page.getByRole('menuitem', { name: '新增任务', exact: true }).click();
     await page.locator('#create-title').fill('右键创建任务');
-    await page.locator('.cr-upgrade-toggle').click();
+    await page.locator('[data-entry16="complex"]').click();
     await page.locator('#create-form button[type="submit"]').click();
     await page.waitForFunction(() => state.tasks.some(task => task.title === '右键创建任务'));
     assert.equal(await page.evaluate(() => state.tasks.length), 2);

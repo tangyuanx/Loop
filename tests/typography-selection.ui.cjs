@@ -155,7 +155,7 @@ async function verifyDesktop(dpr) {
       assert.equal(baseline.density, 'high');
       assert.match(baseline.font, /TaskTrack English Times.*TaskTrack Chinese Heiti/);
       assert.equal(baseline.marker, 'none');
-      assert.equal(await page.locator('.ws-complete-check').isVisible(), true);
+      assert.equal(await page.locator('.ws-complete-check').count(), 0);
       await screenshot(cdp, 'mac-retina');
     }
     if (!windows) await page.evaluate(() => { document.documentElement.dataset.os = 'windows'; });

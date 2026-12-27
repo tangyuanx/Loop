@@ -50,6 +50,11 @@ const data = {
   const scroll = page.locator('[data-processing-flow-scroll]');
   const action = name => page.locator(`[data-action="${name}"]`);
   const result = id => page.locator(`.flow-search .flow-result[data-node-id="${id}"]`);
+  // The status undo stays visible until dismissed and can cover the flow dock.
+  const dismissStatusUndo = async () => {
+    const dismiss = page.locator('.workspace-feedback:has([data-action="undo-flow-status"]) [data-workspace-dismiss]');
+    if (await dismiss.isVisible()) await dismiss.click();
+  };
   const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const model = id => page.evaluate(id => structuredClone(findNode(shellActiveTask().nodes, id)), id);
   const screenshot = async name => {
@@ -272,11 +277,16 @@ const data = {
     await settle();
     const initialTop = await scroll.evaluate(el => el.scrollTop);
     await page.keyboard.press('ControlOrMeta+f');
-    await page.locator('#flow-locator-query').fill('已完成');
+    const query = page.locator('#flow-locator-query');
+    await query.fill('已完成');
+    const [inner, outer] = await query.evaluate(el => [el, el.closest('.flow-search')].map(node => getComputedStyle(node).boxShadow));
+    assert.equal(inner, 'none');
+    assert.match(outer, /0px 0px 0px 1px inset/);
     assert.ok(await result('deep-8').isVisible(), 'status search traverses folded branches');
     await page.locator('#flow-locator-query').fill('全树搜索验收关键字');
     await result('deep-8').click();
     assert.equal(await title('deep-8').isVisible(), true);
+    await dismissStatusUndo();
     await page.getByRole('button', { name: '返回原视图' }).click();
     assert.equal(await scroll.evaluate(el => el.scrollTop), initialTop);
     assert.equal(await title('deep-8').count(), 0);
@@ -287,7 +297,8 @@ const data = {
 
     await setMode('全部');
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const complete = page.locator(process.platform === 'win32' ? '.task-item.selected [data-complete-source="list"]' : '[data-complete-source="detail"]');
+    assert.equal(await page.locator('.ws-task-head [data-action="toggle-task-done"]').count(), 0);
+    const complete = page.locator('.task-item.selected [data-complete-source="list"]');
     await complete.click();
     await page.locator('.journey17-ready [data-journey17="node"]').first().click();
     assert.match(await page.locator('.flow-context').innerText(), /完成检查/);
@@ -310,6 +321,7 @@ const data = {
     await row('last').locator('.node-status').click();
     await page.locator('.flow-row.is-completing[data-node-id="last"]').waitFor();
     await row('last').waitFor({ state: 'detached' });
+    await dismissStatusUndo();
     await action('return-flow-completion').click();
     await page.locator('.journey17-ready').waitFor();
     assert.equal(await page.evaluate(() => shellActiveTask().status), 'active');
@@ -324,6 +336,7 @@ const data = {
     await row('other').waitFor({ state: 'detached' });
     assert.equal(await page.locator('.flow-row.is-completing').count(), 0);
     assert.equal(await page.evaluate(() => shellActiveTask().status), 'active');
+    await dismissStatusUndo();
     await page.locator('.flow-context').getByRole('button', { name: '完成任务' }).click();
     await page.waitForFunction(() => state.tasks.find(item => item.id === 'second')?.status === 'done');
 

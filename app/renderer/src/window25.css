@@ -24,7 +24,6 @@ body[data-window25=mac] .brand .brand-mark{width:20px;height:20px}
 .window25-caption button{width:46px;height:48px;border-radius:0;padding:0;color:var(--text);background:transparent}
 .window25-caption button svg{width:13px;height:13px;stroke-width:1.25}
 .window25-caption .close:not(:disabled):hover{background:#c42b1c;color:white}
-.window25-caption button:focus-visible{outline:2px solid var(--green);outline-offset:-4px}
 body[data-window25-inactive] .brand strong,body[data-window25-inactive] .breadcrumb,body[data-window25-inactive] .rhythm,body[data-window25-inactive] .topbar>.icon-button{color:var(--secondary)}
 body[data-window25-inactive] .window25-traffic button{background:#c5c7ca;border-color:#00000010;color:#64676b}
 :root[data-theme=dark] body[data-window25-inactive] .window25-traffic button{background:#555960;border-color:transparent;color:#ced1d6}

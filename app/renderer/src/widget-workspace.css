@@ -62,11 +62,6 @@ body .today-widget.fade-ultra:not(.is-through, :hover, .is-pinned-open, .is-dock
   & :is(.wg-row-title, .wg-lane-btn, .wg-qswitch, .wg-due) { text-shadow: var(--widget-ultra-text-shadow); }
 }
 
-.today-widget :is(.wg-bar, .wg-resize):focus-visible {
-  outline: 1px solid var(--focus-line-strong);
-  outline-offset: -2px;
-}
-
 .today-widget svg { width: 13px; height: 13px; flex: none; }
 .wg-icon { display: grid; place-items: center; padding: 0; }
 .wg-bar {

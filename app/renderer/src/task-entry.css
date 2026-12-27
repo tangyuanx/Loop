@@ -9,7 +9,6 @@
 .entry16-types button.active{background:var(--canvas);color:var(--text);box-shadow:0 1px 3px #00000012}
 .entry16-dialog label,.entry16-panel label{font-size:calc(11px * var(--font-scale));color:var(--secondary);display:block;margin:0 0 7px}
 .entry16-dialog input:not([type=checkbox]),.entry16-dialog select,.entry16-dialog textarea,.entry16-panel input,.entry16-panel select{background:var(--canvas);border:1px solid var(--line);border-radius:6px;font-size:calc(12px * var(--font-scale));padding:8px 10px;width:100%;min-width:0;box-sizing:border-box}
-.entry16-dialog #create-title{font-size:calc(16px * var(--font-scale));font-weight:500;height:44px}
 .entry16-dialog textarea{resize:vertical;min-height:84px;line-height:1.7}
 .entry16-writing{display:grid;gap:16px}
 .entry16-writing label small{font:inherit;margin-left:6px}
@@ -41,7 +40,6 @@
 .entry16-dialog .schedule-hint{font-size:calc(11px * var(--font-scale));margin:10px 0 0;line-height:1.6}
 .entry16-dialog footer{padding:14px 24px;margin:0;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;flex-shrink:0;background:var(--list)}
 .entry16-status{margin-right:auto;color:var(--secondary);font-size:calc(11px * var(--font-scale))}
-.entry16-dialog footer .button{min-height:34px}
 .entry16-dialog .error{font-size:calc(11px * var(--font-scale));color:var(--orange);margin-top:6px;line-height:1.5}
 .entry16-dialog .error:empty{display:none}
 .entry16-dialog [aria-invalid=true]{border-color:var(--orange)!important}

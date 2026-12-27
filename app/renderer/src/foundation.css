@@ -240,17 +240,15 @@ body :is(.property, .text-button, .button, .pane-tab, .breadcrumb,
   color: var(--text);
 }
 
-/* Keyboard focus stays visible as a one-pixel inset line. There is no outer
- * ring here, so a parent focus-within cannot turn into a green halo. */
+/* Keep the keyboard cue outside the control, following its rounded corners. */
 body :is(button, [role="button"], a, summary):focus {
   outline: none;
   box-shadow: none;
 }
 
 body :is(button, [role="button"], a, summary):focus-visible {
-  outline: 1px solid var(--focus-line-strong);
-  outline-offset: -2px;
-  box-shadow: none;
+  outline: none;
+  box-shadow: 0 0 0 1px var(--focus-line);
 }
 
 body :is(input, textarea, select, [contenteditable="true"], .cm-content, .cm-editor):focus {
@@ -260,7 +258,7 @@ body :is(input, textarea, select, [contenteditable="true"], .cm-content, .cm-edi
 
 body :is(input, textarea, select, [contenteditable="true"], .cm-content, .cm-editor):focus-visible {
   outline: 1px solid var(--focus-line-strong);
-  outline-offset: -1px;
+  outline-offset: 1px;
   box-shadow: none;
 }
 
@@ -454,6 +452,9 @@ body :is(
 
 body[data-foundation-enabled] :is(
   .command-search,
+  .resource-omni,
+  .resource-index-search,
+  .resource-add-field,
   .list-search,
   .kn-find-field,
   .kn-switcher-search,
@@ -473,6 +474,9 @@ body[data-foundation-enabled] :is(
 ) :is(input, textarea),
 body[data-foundation-enabled] :is(
   .command-search,
+  .resource-omni,
+  .resource-index-search,
+  .resource-add-field,
   .list-search,
   .kn-find-field,
   .kn-switcher-search,
@@ -492,6 +496,9 @@ body[data-foundation-enabled] :is(
 ) :is(input, textarea):is(:hover, :focus, :focus-visible),
 body[data-foundation-enabled][data-controls22-enabled] :is(
   .command-search,
+  .resource-omni,
+  .resource-index-search,
+  .resource-add-field,
   .list-search,
   .kn-find-field,
   .kn-switcher-search,
@@ -512,6 +519,9 @@ body[data-foundation-enabled][data-controls22-enabled] :is(
 ) :is(input, textarea).control22-field.control22-field,
 body[data-foundation-enabled][data-controls22-enabled] :is(
   .command-search,
+  .resource-omni,
+  .resource-index-search,
+  .resource-add-field,
   .list-search,
   .kn-find-field,
   .kn-switcher-search,
@@ -684,18 +694,27 @@ body #knowledge-source:is(:focus, :focus-visible) {
   box-shadow: inset 0 0 0 1px var(--in-border-focus), var(--in-ring);
 }
 
-body[data-foundation-enabled] .lt-float-sheet .lt-float-title { font-weight: 600; }
-body[data-foundation-enabled] .lt-float-sheet textarea,
-body[data-foundation-enabled] .lt-float-sheet textarea:is(:hover, :focus, :focus-visible) {
+body[data-foundation-enabled] .lt-float-sheet textarea {
   background: transparent;
   border: 0;
-  border-radius: 0;
   outline: none;
   box-shadow: none;
   caret-color: var(--text);
 }
-body[data-foundation-enabled] .lt-float-sheet textarea:focus {
-  box-shadow: inset 0 -1px var(--focus-line);
+body[data-foundation-enabled] .lt-float-sheet .lt-float-title {
+  font-weight: 600;
+  border-radius: 4px;
+}
+body[data-foundation-enabled] .lt-float-sheet .lt-float-title[data-title-keyboard-focus]:focus-visible {
+  background: var(--workspace-hover);
+}
+body[data-foundation-enabled] .lt-float-sheet .lt-memo-textarea {
+  border-radius: 0;
+  color: var(--workspace-secondary);
+}
+body[data-foundation-enabled] .lt-float-sheet .lt-memo-textarea::placeholder { opacity: .65; }
+body[data-foundation-enabled] .lt-float-sheet .lt-memo-textarea:focus {
+  color: var(--workspace-text);
 }
 
 /* Processing flow and the docked brief use one neutral surface behind transparent editors. */
@@ -716,7 +735,10 @@ body[data-foundation-enabled] :is(.flow-row .node-title-input, .node-conclusion-
   caret-color: var(--text);
   transition: none;
 }
-body[data-foundation-enabled] .flow-search input:focus { box-shadow: inset 0 -1px var(--focus-line); }
+body[data-foundation-enabled] .flow-search:focus-within {
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px var(--in-border-focus);
+}
 body[data-foundation-enabled] .kn-table-cell-editor:is(:focus, :focus-visible) {
   background-color: var(--in-bg-focus);
   border-color: transparent;
@@ -767,23 +789,18 @@ body :is(input[type="checkbox"], input[type="radio"], input[type="range"]) {
 }
 
 body :is(input[type="checkbox"], input[type="radio"], input[type="range"]):focus-visible {
-  outline: 1px solid var(--focus-line-strong);
-  outline-offset: -2px;
-  box-shadow: none;
+  outline: none;
+  box-shadow: 0 0 0 1px var(--focus-line);
 }
 
-/* Menus, listboxes and the workbench keep a neutral keyboard location cue. */
-body :is(.context-menu, .surface-popover[role="menu"], .popover[role="menu"], .control22-listbox, .wb-menu) :is(button, [role="option"]):focus-visible {
-  outline: 1px solid var(--focus-line-strong);
-  outline-offset: -2px;
+/* Menu rows and active descendants share the same full-width highlight. */
+body :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"]):focus-visible,
+body :is(.context-menu, .surface-popover[role="menu"], .popover[role="menu"], .control22-listbox, .wb-menu, .resource-menu, .widget13-menu, [role="menu"]) button:focus-visible,
+body .control22-listbox .control22-option[data-active] {
+  outline: none;
   box-shadow: none;
-}
-
-body .wb-menu button:focus-visible {
-  background: var(--hover);
-  color: var(--text);
-  outline: 1px solid var(--focus-line-strong);
-  outline-offset: -2px;
+  background: var(--workspace-hover);
+  color: var(--workspace-text);
 }
 
 body .flow-node-main .node-title:focus-visible {
@@ -797,13 +814,7 @@ body .flow-node-main .node-title:focus-visible {
 body .node-conclusion-text:focus-visible {
   outline: none;
   border-radius: 5px;
-  box-shadow: inset 0 0 0 1px var(--in-border-focus);
-}
-
-body :is(.knowledge-tool, .note-heading-select, .note-width-button, .note-width-option):focus-visible,
-body .list-resizer:focus-visible {
-  outline: 1px solid var(--focus-line-strong);
-  outline-offset: -2px;
+  background: var(--workspace-hover);
   box-shadow: none;
 }
 
@@ -871,28 +882,9 @@ body[data-foundation-enabled] [data-widget-lane="quick"] .widget-capture textare
   box-shadow: none;
 }
 
-body[data-foundation-enabled] .window25-caption button:focus-visible,
-body[data-foundation-enabled] .widget13 .widget-header:focus-visible,
-body[data-foundation-enabled] .widget13 .widget13-resize:focus-visible,
-body[data-foundation-enabled] .work15-dialog :is(button, a, summary, [tabindex]):focus-visible,
-body[data-foundation-enabled] .work15-weekdays input:focus-visible + span,
-body[data-foundation-enabled] .manual27-shell :is(button, a, summary, [tabindex]):focus-visible,
-body[data-foundation-enabled] .knowledge-tool:focus-visible,
-body[data-foundation-enabled] .note-heading-select:focus-visible,
-body[data-foundation-enabled] .note-width-button:focus-visible,
-body[data-foundation-enabled] .note-width-option:focus-visible,
-body[data-foundation-enabled] .help14-form :is(button, a, summary, [tabindex]):focus-visible {
-  outline: 1px solid var(--focus-line-strong);
-  outline-offset: -2px;
-  box-shadow: none;
-}
-
-body[data-foundation-enabled] .kn-find button:focus-visible,
-body[data-foundation-enabled] .knowledge-draft-actions button:focus-visible,
-body[data-foundation-enabled] .knowledge-rich-host.kn-editor-host .kn-rendered a.kn-wiki:focus-visible {
-  outline: 1px solid var(--focus-line-strong);
-  outline-offset: -2px;
-  box-shadow: none;
+body[data-foundation-enabled] .work15-weekdays input:focus-visible + span {
+  outline: none;
+  box-shadow: 0 0 0 1px var(--focus-line);
 }
 
 body[data-foundation-enabled] .recovery26-search:focus-within {
@@ -1176,7 +1168,13 @@ body .topbar .breadcrumb.is-kb-tabs {
   min-width: 0;
   gap: 4px;
 }
+body .topbar:has(.resource-tabbar-inline) .icon-button:not(:disabled):is(:hover, :active, [aria-pressed="true"], [aria-expanded="true"]) {
+  background: var(--workspace-hover);
+  color: var(--workspace-text);
+}
 body .topbar .resource-tabbar.resource-tabbar-inline {
+  --resource-line: var(--workspace-line);
+  --resource-subtle: var(--workspace-hover);
   flex: 1;
   min-width: 0;
   height: 36px;

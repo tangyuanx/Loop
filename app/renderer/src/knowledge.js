@@ -377,7 +377,7 @@ function renderKnowledgeDocumentActions() {
   const collection = knowledgeCollection(activeTask());
   return `<button class="button" type="button" role="menuitem" data-kn-action="switcher" data-note23-menu-label>切换笔记…</button>
     <button class="button" type="button" role="menuitem" data-kn-action="new-note">新建笔记</button>
-    <button class="button" type="button" role="menuitem" data-kn-action="open-file">临时打开本地 Markdown…</button>
+    <button class="button" type="button" role="menuitem" data-kn-action="open-file">打开本地文件…</button>
     <button class="button" type="button" role="menuitem" data-kn-action="recent">最近打开…</button>
     ${collection.ordered.length ? `<button class="button" type="button" role="menuitemcheckbox" aria-checked="${Boolean(document.querySelector('.kn-directory')?.getClientRects().length)}" data-kn-action="directory">显示笔记目录</button>` : ''}
     <button class="button" type="button" role="menuitemcheckbox" aria-checked="${state.uiPreferences.knowledgeShowFilename}" data-action="toggle-knowledge-show-filename">显示文件名与路径</button>`;

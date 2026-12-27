@@ -72,7 +72,8 @@ async function verifyNeutral(field) {
   assert.equal(idle[0].background, "rgba(0, 0, 0, 0)", "the inner input is transparent");
   assert.deepEqual(idle.map(skin => skin.background), hover.map(skin => skin.background));
   assert.deepEqual(idle.map(skin => skin.background), focus.map(skin => skin.background));
-  assert.notEqual(focus[0].shadow, "none", "focus retains a visible inner underline");
+  assert.equal(focus[0].shadow, "none");
+  assert.match(focus[1].shadow, /0px 0px 0px 1px inset/);
   for (const state of [idle, hover, focus]) {
     for (const { border, shadow } of state) {
       for (const color of (border + " " + shadow).matchAll(/rgba?\((\d+), (\d+), (\d+)/g)) {
@@ -198,6 +199,8 @@ async function run() {
       }, { end, faded });
     };
     await strip.waitFor();
+    await strip.getByRole("tab", { name: "起始页", selected: true }).waitFor();
+    await strip.getByRole("button", { name: "关闭 起始页" }).click();
     assert.equal(await strip.getByRole("tab").count(), 0);
     await control("index", page.locator(".topbar")).click();
     await control("new-tab", page.locator(".topbar")).click();

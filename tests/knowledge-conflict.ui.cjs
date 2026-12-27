@@ -214,7 +214,7 @@ async function release() {await app.evaluate(()=>{global.__s2Release?.();global.
       await back.click();
       await page.locator('[data-resource-tab="note:reopen"][aria-selected="true"]').waitFor();
       await back.click();
-      await page.getByRole('heading',{name:'打开资料',exact:true}).waitFor();
+      await page.getByRole('heading',{name:'打开一份资料，或直接开始记录',exact:true}).waitFor();
       await back.click();
       await page.locator('.kn-empty-document').waitFor();
       await wb.more(page);await page.locator('.wb-more-menu [data-kn-action="recent"]').click();

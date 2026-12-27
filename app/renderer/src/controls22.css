@@ -62,7 +62,6 @@ body[data-controls22-enabled] .surface-popover[role="menu"] > button:is([role="m
   min-height: 32px; border: 0; border-radius: 4px; padding: 6px 9px; gap: 8px; font-size: calc(12px * var(--font-scale, 1)); line-height: 1.5; text-align: left;
 }
 body[data-controls22-enabled] .surface-popover[role="menu"] > button[aria-checked="true"] {background: var(--selected); color: var(--green);}
-body[data-controls22-enabled] .surface-popover[role="menu"] > button:focus-visible {outline: 1px solid var(--field22-focus); outline-offset: -1px;}
 body[data-controls22-enabled] .surface-popover[role="menu"] > .note-width-option {min-height: 58px;}
 body[data-controls22-enabled] button.prefs-choice {height: var(--field22-height); min-height: var(--field22-height);}
 body[data-controls22-enabled] .popover[role="menu"] {border: 0; border-radius: 8px; padding: 6px; box-shadow: 0 6px 24px #0002;}
@@ -80,8 +79,6 @@ html[data-theme="dark"] .control22-listbox {box-shadow: 0 8px 28px #0006;}
 .control22-option > span {flex: 1; min-width: 0; overflow-wrap: anywhere;}
 .control22-option > svg {width: 14px; height: 14px; margin-left: auto; flex-shrink: 0;}
 .control22-option[aria-selected="true"] {color: var(--green); background: var(--selected);}
-.control22-option[data-active] {background: var(--hover);}
-.control22-option[data-active][aria-selected="true"] {background: var(--selected);}
 .control22-option[aria-disabled="true"] {color: var(--secondary); opacity: .65; cursor: default;}
 .control22-optgroup {padding: 7px 9px 4px; color: var(--secondary); font-size: calc(11px * var(--font-scale, 1));}
 @media (forced-colors: active) {

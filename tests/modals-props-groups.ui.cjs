@@ -4,32 +4,54 @@ const path = require('node:path');
 const { MAGIC } = require('../app/main/backup-encryption.cjs');
 const { launchRepository, resizeRepositoryWindow, task } = require('./electron-ui-helpers.cjs');
 
-function assertNeutral(page, selector) {
-  return page.locator(selector).evaluate(input => {
+async function assertNeutral(page, selector) {
+  const field = page.locator(selector);
+  const styles = () => field.evaluate(input => {
     const green = color => {
       const match = color.match(/rgba?\((\d+)[, ]+(\d+)[, ]+(\d+)(?:[, /]+([\d.]+))?/);
       return match && Number(match[4] ?? 1) > .05 && +match[2] > +match[1] * 1.12 && +match[2] > +match[3] * 1.08;
     };
-    const styles = () => {
-      const layers = [input, input.parentElement, input.parentElement.parentElement];
-      return layers.map(element => {
-        const style = getComputedStyle(element);
-        return {
-          element: element.className || element.id || element.tagName,
-          border: style.borderColor,
-          outline: style.outlineColor,
-          focus: style.boxShadow,
-          green: ['Top', 'Right', 'Bottom', 'Left'].some(side => parseFloat(style['border' + side + 'Width']) && green(style['border' + side + 'Color']))
-            || (parseFloat(style.outlineWidth) && green(style.outlineColor))
-            || [...style.boxShadow.matchAll(/rgba?\([^)]+\)/g)].some(match => green(match[0])),
-        };
-      });
-    };
-    const resting = styles();
-    input.focus();
-    const focused = styles();
-    return { greenLayers: [...resting, ...focused].filter(layer => layer.green), underline: focused.some(layer => /inset/.test(layer.focus)) };
-  }).then(result => assert.deepEqual(result, { greenLayers: [], underline: true }, selector));
+    return [input, input.parentElement, input.parentElement.parentElement].map(element => {
+      const style = getComputedStyle(element);
+      return {
+        element: element.className || element.id || element.tagName,
+        outline: style.outlineStyle,
+        width: style.borderWidth,
+        background: style.backgroundColor,
+        focus: style.boxShadow,
+        green: ['Top', 'Right', 'Bottom', 'Left'].some(side => parseFloat(style['border' + side + 'Width']) && green(style['border' + side + 'Color']))
+          || (parseFloat(style.outlineWidth) && green(style.outlineColor))
+          || [...style.boxShadow.matchAll(/rgba?\([^)]+\)/g)].some(match => green(match[0])),
+      };
+    });
+  });
+  const resting = await styles();
+  if (selector === '#create-title') {
+    await page.locator('#create-description').focus();
+    await page.keyboard.press('Shift+Tab');
+  } else {
+    await field.focus();
+  }
+  await field.evaluate(input => Promise.allSettled(input.getAnimations().map(animation => animation.finished)));
+  const focused = await styles();
+  assert.deepEqual([...resting, ...focused].filter(layer => layer.green), [], selector);
+  assert.ok(await field.evaluate(input => input === document.activeElement), selector);
+  const result = focused[0];
+  const inset = focused.some(layer => /inset/.test(layer.focus));
+  if (selector === '#create-title') {
+    assert.equal(result.width, '0px');
+    assert.equal(result.outline, 'none');
+    assert.equal(inset, false);
+    assert.notEqual(result.background, 'rgba(0, 0, 0, 0)');
+  } else if (selector === '#create-description') {
+    assert.equal(result.width, '0px');
+    assert.equal(result.outline, 'none');
+    assert.match(result.focus, /0px 0px 0px 1px inset/);
+    assert.notEqual(result.focus, resting[0].focus);
+    assert.equal(result.background, resting[0].background);
+  } else {
+    assert.ok(inset, selector);
+  }
 }
 
 async function main() {

@@ -143,10 +143,8 @@ function openTaskInspector(task, trigger) {
        <span class="ti-stat-chip"><span>处理流</span><span class="mono">${counts.completed ?? counts.done ?? 0}/${counts.total ?? 0}</span></span>
        ${(counts.review || 0) ? `<span class="ti-stat-chip warn"><span>${counts.review} 待确认</span></span>` : ""}
        <span class="ti-stat-chip"><span>资料</span><span class="mono">${matCount}</span></span>`;
-  const anchor = trigger?.isConnected ? trigger
-    : document.querySelector(".lt-float-sheet [data-action='open-task-menu']")
-      || document.querySelector("[data-action='open-task-menu']")
-      || document.querySelector(".topbar [data-action='show-task-metadata']");
+  const anchor = trigger?.isConnected && !trigger.closest("[data-task-menu]") ? trigger
+    : shellTaskMenuTrigger() || document.querySelector(".topbar [data-action='show-task-metadata']");
   const surface = shellMountSurface(`<section class="surface-popover ti-pop" role="dialog" aria-label="任务信息与属性" data-light-dismiss data-inspector-task="${escAttr(task.id)}">
     <div class="ti-head">
       <span class="ti-head-title">任务信息</span>
@@ -361,15 +359,48 @@ async function undoTaskKindChange() {
   if (change) await changeTaskKind(state.tasks.find(task => task.id === change.id), change);
 }
 
+const LIGHT_FLOAT_MARGIN = 16;
+
+function lightFloatSizeKey() {
+  return state.taskFocus ? "loop.lightFloat.focusSize" : "loop.lightFloat.size";
+}
+
+function restoreLightFloatSize(sheet, key) {
+  let size;
+  try {
+    size = JSON.parse(localStorage.getItem(key));
+  } catch {
+    // Storage may be unavailable or contain an invalid preference.
+  }
+  for (const axis of ["width", "height"]) {
+    const value = size?.[axis];
+    if (Number.isFinite(value) && value > 0) {
+      const minimum = axis === "width" ? 360 : 320;
+      sheet.style.setProperty(`--lt-${axis}`, `${Math.max(minimum, value)}px`);
+    } else sheet.style.removeProperty(`--lt-${axis}`);
+  }
+}
+
 function positionLightFloatSheet(workspace, sheet) {
   const bounds = workspace.getBoundingClientRect();
+  const arrow = sheet.querySelector(".lt-float-arrow");
+  if (lightFloat.position) {
+    const clamp = (value, available) => {
+      const margin = Math.min(LIGHT_FLOAT_MARGIN, available / 2);
+      return Math.max(margin, Math.min(value, available - margin));
+    };
+    const { x, y } = lightFloat.position;
+    sheet.style.left = `${clamp(x, workspace.clientWidth - sheet.offsetWidth)}px`;
+    sheet.style.top = `${clamp(y, workspace.clientHeight - sheet.offsetHeight)}px`;
+    arrow.style.opacity = "0";
+    return;
+  }
   const list = document.querySelector(".tasks-scroll");
   const row = list?.querySelector(`[data-task-row="${CSS.escape(state.lightFloatId)}"]`);
   const centered = bounds.width < 480 || !row?.getClientRects().length || state.taskListCollapsed || state.taskFocus;
   const height = sheet.offsetHeight;
   const pad = Math.min(24, Math.max(0, (bounds.height - height) / 2));
   let top = (bounds.height - height) / 2;
-  const arrow = sheet.querySelector(".lt-float-arrow");
   let visible = false;
   if (!centered) {
     const rect = row.getBoundingClientRect();
@@ -387,6 +418,56 @@ function positionLightFloatSheet(workspace, sheet) {
   arrow.style.opacity = visible ? "1" : "0";
 }
 
+function bindLightFloatGestures(sheet, position, signal) {
+  let gesture;
+  sheet.addEventListener("pointerdown", event => {
+    if (gesture || !event.isPrimary || event.button !== 0) return;
+    const handle = event.target.closest("[data-lt-resize], .lt-float-head");
+    if (!handle || event.target.closest("button, a, input, [role=button], [data-action]")) return;
+    event.preventDefault();
+    sheet.setPointerCapture(event.pointerId);
+    gesture = {
+      id: event.pointerId, edge: handle.dataset.ltResize || "",
+      x: event.clientX, y: event.clientY, left: sheet.offsetLeft, top: sheet.offsetTop,
+      width: sheet.offsetWidth, height: sheet.offsetHeight,
+    };
+    sheet.dataset.gesture = gesture.edge || "move";
+  }, { signal });
+  sheet.addEventListener("pointermove", event => {
+    if (gesture?.id !== event.pointerId) return;
+    const dx = event.clientX - gesture.x;
+    const dy = event.clientY - gesture.y;
+    if (!dx && !dy && !gesture.changed) return;
+    gesture.changed = true;
+    const { edge, left, top, width, height } = gesture;
+    if (edge) {
+      const nextWidth = edge.includes("e") ? width + dx : width;
+      const nextHeight = edge.includes("s") ? height + dy : height;
+      sheet.style.setProperty("--lt-width", `${Math.max(360, nextWidth)}px`);
+      sheet.style.setProperty("--lt-height", `${Math.max(320, nextHeight)}px`);
+    }
+    lightFloat.position = { x: edge ? left : left + dx, y: edge ? top : top + dy };
+    position();
+  }, { signal });
+  function finish(event) {
+    if (!gesture || (event && event.pointerId !== gesture.id)) return;
+    if (gesture.changed && gesture.edge) {
+      const size = { width: sheet.offsetWidth, height: sheet.offsetHeight };
+      try {
+        localStorage.setItem(lightFloat.sizeKey, JSON.stringify(size));
+      } catch {
+        // Keep the current size even if the preference cannot be saved.
+      }
+    }
+    gesture = null;
+    delete sheet.dataset.gesture;
+  }
+  for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    sheet.addEventListener(type, finish, { signal });
+  }
+  signal.addEventListener("abort", () => finish(), { once: true });
+}
+
 function lightFloatMarkup(task) {
   const id = escAttr(task.id);
   const done = shellTaskDone(task);
@@ -394,20 +475,20 @@ function lightFloatMarkup(task) {
     <button type="button" class="lt-grp-btn" data-action="toggle-task-group-select" data-task-id="${id}" title="切换所属分组">
       ${shellIcon("folder")}<span>${esc(shellGroupTitle(task.groupId))}</span>${shellIcon("down")}
     </button>
+    <span class="lt-head-sep" aria-hidden="true"></span>
+    <div class="lt-head-props brief-h">${renderTaskPropertyDock(task, 0)}</div>
     <button type="button" class="icon-button task-menu-action" data-action="open-task-menu" data-task-id="${id}" aria-haspopup="menu" aria-label="任务操作">${shellIcon("moreHorizontal")}</button>
     <button type="button" class="icon-button" data-action="close-light-float" aria-label="关闭浮窗" title="关闭浮窗（Esc）">${shellIcon("close")}</button>
   </div>
   <div class="lt-float-body">
     <div class="lt-float-title-row">
-      <button type="button" class="ws-complete-check ${done ? "done" : ""}" data-action="toggle-task-done" data-task-id="${id}" aria-label="${done ? "恢复任务" : "完成任务"}" aria-pressed="${done}" ${taskCompletionAttributes(task, "detail")}>${done ? shellIcon("check") : ""}</button>
       <textarea rows="1" class="lt-float-title ${done ? "is-done" : ""}" aria-label="任务标题" maxlength="160"></textarea>
     </div>
-    <div class="lt-float-props brief-h">${renderTaskPropertyDock(task, 0)}</div>
     <textarea rows="5" class="lt-memo-textarea" aria-label="轻事项备注" placeholder="记下备注、链接或随手想法…"></textarea>
   </div>
   <div class="lt-float-foot">
     <span class="lt-foot-meta"><span>${done ? "✓ 已完成 · " : ""}轻事项</span><span>保留备注，开启处理流与关联笔记</span></span>
-    <button type="button" class="lt-upgrade-pill" data-action="upgrade-light-task">升级为复杂事项 <span aria-hidden="true">↗</span></button>
+    <button type="button" class="lt-upgrade-pill" data-action="upgrade-light-task">${shellIcon("panel")}升级为复杂事项${shellIcon("arrow", "lt-up-arr")}</button>
   </div>`;
 }
 
@@ -446,16 +527,14 @@ function bindLightFloatEditors(sheet, task) {
   });
   memo.addEventListener("input", () => {
     update("memo", memo.value);
-    fit(memo);
   });
   memo.addEventListener("keydown", event => {
     if (event.key !== "Enter" || event.isComposing || !(event.metaKey || event.ctrlKey)) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!shellTaskDone(task)) sheet.querySelector(".ws-complete-check").click();
+    if (!shellTaskDone(task)) runTaskCompletion(task.id, { trigger: memo });
   });
   fit(title);
-  fit(memo);
 }
 
 function mountLightFloatOverlay() {
@@ -485,9 +564,21 @@ function mountLightFloatOverlay() {
     sheet.className = "lt-float-sheet";
     sheet.setAttribute("role", "dialog");
     sheet.innerHTML = '<span class="lt-float-arrow" aria-hidden="true"></span><div class="lt-float-inner"></div>';
+    for (const edge of ["e", "s", "se"]) {
+      const handle = document.createElement("span");
+      handle.dataset.ltResize = edge;
+      handle.setAttribute("aria-hidden", "true");
+      sheet.append(handle);
+    }
     lightFloat = { scrim, sheet };
   }
   const { sheet, scrim } = lightFloat;
+  const sizeKey = lightFloatSizeKey();
+  if (lightFloat.sizeKey !== sizeKey || lightFloat.task?.id !== task.id) {
+    lightFloat.sizeKey = sizeKey;
+    lightFloat.position = null;
+    restoreLightFloatSize(sheet, sizeKey);
+  }
   for (const child of workspace.children) {
     if (child === sheet || child === scrim || child.inert) continue;
     child.inert = true;
@@ -504,11 +595,21 @@ function mountLightFloatOverlay() {
     bindLightFloatEditors(sheet, task);
   }
   const position = () => positionLightFloatSheet(workspace, sheet);
+  const alignDock = () => {
+    const dock = shellOverlay()?.querySelector(".prop-pop");
+    if (dock) shellLayoutDockPanel(dock);
+  };
   const list = document.querySelector(".tasks-scroll");
   const observer = new ResizeObserver(position);
   const events = new AbortController();
   lightFloat.observer = observer;
   lightFloat.events = events;
+  bindLightFloatGestures(sheet, position, events.signal);
+  // A render can move the sheet after the dock has measured its new button.
+  sheet.addEventListener("transitionend", event => {
+    if (event.target === sheet && ["left", "top"].includes(event.propertyName)) alignDock();
+  }, { signal: events.signal });
+  sheet.querySelector(".lt-head-props").addEventListener("scroll", alignDock, { signal: events.signal });
   observer.observe(workspace);
   observer.observe(sheet);
   if (list) {

@@ -18,4 +18,3 @@
 .help14-result svg{width:28px;height:28px;color:var(--green);margin-bottom:12px}
 .help14-result h3{margin:0 0 8px;font-size:calc(16px * var(--font-scale))}
 .help14-result p{color:var(--secondary);font-size:calc(12px * var(--font-scale));line-height:1.8}
-.help14-form :focus-visible{outline:1px solid var(--focus-line);outline-offset:-1px}

@@ -58,7 +58,8 @@ function shellFocusReference(element) {
   const identity = keys.filter(key => element.hasAttribute?.(key))
     .map(key => `[${key}="${CSS.escape(element.getAttribute(key))}"]`).join("");
   const pane = element.closest?.(".knowledge-pane[data-task-id]");
-  const scope = pane ? `.knowledge-pane[data-task-id="${CSS.escape(pane.dataset.taskId)}"] ` : "";
+  const scope = element.closest?.(".lt-float-sheet") ? ".lt-float-sheet "
+    : pane ? `.knowledge-pane[data-task-id="${CSS.escape(pane.dataset.taskId)}"] ` : "";
   const selector = element.id ? `#${CSS.escape(element.id)}` : identity ? scope + element.localName + identity : "";
   return { element, selector };
 }
@@ -225,6 +226,7 @@ function shellCreateDraftFresh() {
     reminder: String(state.uiPreferences?.deadlineReminderLead ?? defaultDeadlineReminderMinutes),
     recurrence: { frequency: "none", time: "09:00", weekdays: [1, 2, 3, 4, 5], lastCompletedOccurrence: "" },
     sectionOpen: "",
+    moreOpen: false,
     templateId: "",
     asComplex: false,
   };
@@ -281,9 +283,8 @@ function shellCreateChoice(value, label, attribute, active) {
   return `<button type="button" ${attribute}="${value}" class="${active ? "active" : ""}" aria-pressed="${active}">${label}</button>`;
 }
 
-function shellCreateAttribute(draft, { key, icon, label, value = "", detail = "" }) {
+function shellCreateAttribute(draft, { key, icon, label, value = "", detail = "", active }) {
   const toggle = ["today", "blocked", "later"].includes(key);
-  const active = toggle ? draft[key] : Boolean(value);
   const name = detail ? `${label}：${detail}` : label;
   return `<button type="button" class="entry16-attribute${active ? " is-set" : ""}" data-entry16="${key}" aria-label="${escAttr(name)}" title="${escAttr(name)}"
     ${toggle ? `aria-pressed="${draft[key]}"` : `aria-expanded="${draft.sectionOpen === key}" aria-controls="entry16-section"`}>${shellIcon(icon)}<span>${esc(value || label)}</span></button>`;
@@ -336,16 +337,17 @@ function shellRenderCreateDialog(focusSelector) {
   const priority = priorityLabels[draft.priority];
   const frequency = { daily: "每天", weekly: "每周" }[draft.recurrence.frequency];
   const template = state.taskTemplates?.find(item => item.id === draft.templateId);
+  const complex = Boolean(draft.asComplex || template);
   const attributes = [
-    { key: "template", icon: "note", label: "从模板创建", value: template?.title, detail: template?.title },
-    { key: "group", icon: "folder", label: "分组", value: group?.title || "未分组", detail: group?.title || "未分组" },
-    { key: "priority", icon: "flag", label: "优先级", value: `优先级 · ${priority}`, detail: priority },
-    { key: "date", icon: "calendar", label: "截止日期", value: draft.deadline ? `${draft.deadline.slice(5).replace("-", "/")} 截止` : "", detail: shellCreateDeadlineLabel(draft) },
-    { key: "today", icon: draft.today ? "check" : "sun", label: draft.today ? "已加入今日" : "加入今日" },
-    { key: "blocked", icon: "pause", label: "卡住" },
-    { key: "later", icon: "clock", label: "稍后" },
-    { key: "cycle", icon: "repeat", label: "循环", value: frequency || "", detail: shellCreateRecurrenceLabel(draft.recurrence) },
-  ].filter(({ key }) => !quick || key === "group");
+    { key: "group", icon: "folder", label: "分组", value: group?.title || "未分组", detail: group?.title || "未分组", active: Boolean(draft.groupId) },
+    { key: "priority", icon: "flag", label: "优先级", value: `优先级 · ${priority}`, detail: priority, active: draft.priority !== "medium" },
+    { key: "date", icon: "calendar", label: "截止日期", value: draft.deadline ? `${draft.deadline.slice(5).replace("-", "/")} 截止` : "", detail: shellCreateDeadlineLabel(draft), active: Boolean(draft.deadline) },
+    { key: "today", icon: draft.today ? "check" : "sun", label: draft.today ? "已加入今日" : "加入今日", active: draft.today },
+    { key: "template", icon: "note", label: "从模板创建", value: template?.title, detail: template?.title, active: Boolean(template), extra: true },
+    { key: "blocked", icon: "pause", label: "卡住", active: draft.blocked, extra: true },
+    { key: "later", icon: "clock", label: "稍后", active: draft.later, extra: true },
+    { key: "cycle", icon: "repeat", label: "循环", value: frequency || "", detail: shellCreateRecurrenceLabel(draft.recurrence), active: Boolean(frequency), extra: true },
+  ].filter(({ key, active, extra }) => quick ? key === "group" : !extra || draft.moreOpen || active || draft.sectionOpen === key);
   overlay.innerHTML = `<div class="dialog-backdrop" data-return-focus="${escAttr(shellCreateReturnFocus || "[data-action='add-task']")}">
     <form class="dialog entry16-dialog" data-create-kind="${draft.kind}" data-create-priority="${draft.priority}" id="create-form" role="dialog" aria-modal="true" aria-label="新建${quick ? "速记" : "任务"}" novalidate>
       <div class="entry16-mode-row">
@@ -356,25 +358,28 @@ function shellRenderCreateDialog(focusSelector) {
         ${state.createResumed && edited ? '<span class="cr-draft-tag" role="status">已恢复上次草稿</span>' : ""}
         <button type="button" class="icon-button" data-action="close-dialog" aria-label="关闭" title="关闭">${shellIcon("close")}</button>
       </div>
-      ${quick ? "" : `<div class="entry16-title-row">
-        <div class="entry16-title-field">
-          <input id="create-title" name="title" maxlength="160" autocomplete="off" value="${escAttr(draft.title)}" placeholder="任务标题" aria-label="任务标题" aria-required="true" aria-describedby="entry16-error" aria-invalid="${error === "请输入标题后再保存"}" />
-          <p class="error" role="status" id="entry16-error">${error === "请输入标题后再保存" ? esc(error) : ""}</p>
-        </div>
-      </div>`}
       <div class="entry16-body">
+        ${quick ? "" : `<div class="entry16-title-row">
+          <div class="entry16-title-field">
+            <input id="create-title" name="title" maxlength="160" autocomplete="off" value="${escAttr(draft.title)}" placeholder="任务标题" aria-label="任务标题" aria-required="true" aria-describedby="entry16-error" aria-invalid="${error === "请输入标题后再保存"}" />
+            <p class="error" role="status" id="entry16-error">${error === "请输入标题后再保存" ? esc(error) : ""}</p>
+          </div>
+        </div>`}
         ${quick
           ? `<textarea id="create-title" name="quickText" rows="4" aria-label="速记内容" aria-required="true" aria-describedby="entry16-error" aria-invalid="${error === "请输入标题后再保存"}" placeholder="记下想法或待办…">${esc(draft.quickText)}</textarea><p class="error" role="status" id="entry16-error">${error === "请输入标题后再保存" ? "请先填写速记内容" : ""}</p>`
-          : `<textarea id="create-description" name="description" rows="3" aria-label="${draft.asComplex || template ? "任务背景" : "备注"}（可选）" placeholder="补充${draft.asComplex || template ? "背景" : "备注"}（可选）">${esc(draft.description)}</textarea>`}
+          : `<textarea id="create-description" name="description" rows="3" aria-label="${complex ? "任务背景" : "备注"}（可选）" placeholder="补充${complex ? "背景" : "备注"}（可选）">${esc(draft.description)}</textarea>`}
         <div class="entry16-attributes" role="group" aria-label="${quick ? "速记属性" : "任务属性"}">
           ${attributes.map((attribute) => shellCreateAttribute(draft, attribute)).join("")}
+          ${quick ? "" : `<button type="button" class="entry16-attribute entry16-more" data-entry16="more" aria-expanded="${draft.moreOpen}">
+            ${draft.moreOpen ? "" : shellIcon("plus")}<span>${draft.moreOpen ? "收起" : "更多"}</span>
+          </button>`}
         </div>
-        ${quick ? "" : `<div class="cr-upgrade-row">
-          <button type="button" class="cr-upgrade-toggle" data-entry16="as-complex" role="switch"
-            aria-checked="${Boolean(draft.asComplex || template)}" ${template ? "disabled" : ""}>
-            ${shellIcon(draft.asComplex || template ? "check" : "plus")}同时启用处理流（复杂事项）
-          </button>
-          <span class="cr-upgrade-hint">${template ? "模板包含处理流" : draft.asComplex ? "直接进入处理流" : "默认创建轻事项"}</span>
+        ${quick ? "" : `<div class="entry16-kind-row">
+          <div class="segmented" role="group" aria-label="任务类型">
+            <button type="button" data-entry16="light" aria-pressed="${!complex}" ${template ? "disabled" : ""}>轻事项</button>
+            <button type="button" data-entry16="complex" aria-pressed="${complex}" ${template ? "disabled" : ""}>复杂事项 · 启用处理流</button>
+          </div>
+          ${template ? '<span class="entry16-kind-hint" role="status">模板已启用处理流</span>' : ""}
         </div>`}
         <div class="entry16-section" id="entry16-section" ${draft.sectionOpen ? "" : "hidden"}>
           ${shellCreateSection(draft, groups, error)}
@@ -386,7 +391,7 @@ function shellRenderCreateDialog(focusSelector) {
           <button type="button" class="entry16-discard" data-entry16="cancel">放弃</button>
           ${quick ? "" : '<button type="button" class="button entry16-continue" data-entry16="continue">创建并继续</button>'}
         </div>
-        <button type="submit" class="button entry16-submit"><span>${error === SHELL_CREATE_WRITE_ERROR ? "重试保存" : quick ? "保存速记" : "创建任务"}</span></button>
+        <button type="submit" class="button entry16-submit"><span>${error === SHELL_CREATE_WRITE_ERROR ? "重试保存" : quick ? "保存速记" : complex ? "创建复杂事项" : "创建轻事项"}</span></button>
       </footer>
     </form>
   </div>`;
@@ -394,9 +399,10 @@ function shellRenderCreateDialog(focusSelector) {
   shellCreateComposing = false;
   overlay.querySelector(".entry16-body").scrollTop = scrollTop;
   if (focusSelector) {
-    const target = overlay.querySelector(focusSelector);
+    // Clearing the last active extra can remove its button while More is collapsed.
+    const target = overlay.querySelector(focusSelector) || overlay.querySelector('[data-entry16="more"]');
     target?.focus({ preventScroll: true });
-    if (target?.closest(".entry16-section")) target.scrollIntoView({ block: "nearest" });
+    if (target?.closest(".entry16-section, .entry16-title-row") || target?.id === "create-title") target.scrollIntoView({ block: "nearest" });
   }
 }
 
@@ -546,6 +552,7 @@ function shellOpenCreateDialog({ deadlineDate = "", returnFocus = "", groupId } 
   }
   shellCreateReturnFocus = returnFocus;
   state.createDraft.sectionOpen = "";
+  state.createDraft.moreOpen = false;
   shellRenderCreateDialog("#create-title");
 }
 
@@ -989,9 +996,12 @@ function shellBindCreateDialog() {
       draft.kind = button.dataset.composerType;
       draft.sectionOpen = "";
       focus = "#create-title";
-    } else if (action === "as-complex") {
-      draft.asComplex = !draft.asComplex;
-      focus = '[data-entry16="as-complex"]';
+    } else if (action === "more") {
+      draft.moreOpen = !draft.moreOpen;
+      focus = '[data-entry16="more"]';
+    } else if (action === "light" || action === "complex") {
+      draft.asComplex = action === "complex";
+      focus = `[data-entry16="${action}"]`;
     } else if (button.hasAttribute("data-template-select")) {
       const template = state.taskTemplates.find(item => item.id === button.dataset.templateSelect);
       shellApplyCreateTemplate(draft, template);
@@ -2422,8 +2432,14 @@ function shellScheduleDays(draft) {
   }).join("");
 }
 
+function shellTaskPropertyTrigger(action, floatAction = action) {
+  const sheet = document.querySelector(".lt-float-sheet");
+  return sheet ? sheet.querySelector(`[data-action="${floatAction}"]`)
+    : document.querySelector(`[data-action="${action}"]`);
+}
+
 function shellDeadlinePanel(trigger) {
-  const task = shellActiveTask();
+  const task = lightFloatTask() || shellActiveTask();
   if (!task) return;
   shellDeadlineTrigger = trigger || null;
   state.deadlineDraft = shellDeadlineDraft(task);
@@ -2509,7 +2525,7 @@ function shellApplyPreviewClock(value) {
 }
 
 function shellRenderDeadlinePanel(trigger) {
-  const task = shellActiveTask();
+  const task = lightFloatTask() || shellActiveTask();
   const draft = state.deadlineDraft;
   const month = new Date(`${draft.month}-01T12:00:00`);
   const today = loopTodayKey();
@@ -2556,7 +2572,7 @@ function shellRenderDeadlinePanel(trigger) {
   // #deadline-form IS the mounted .surface-popover, so query it from the document.
   document.querySelector("#deadline-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    const task = shellActiveTask();
+    const task = lightFloatTask() || shellActiveTask();
     const wasScheduledToday = task ? isTaskScheduledForToday(task) : false;
     shellApplyDeadline(state.deadlineDraft.date, timeInput?.value || state.deadlineDraft.time, reminderSelect?.value ?? state.deadlineDraft.reminder);
     if (task) shellMembershipFeedback(task, wasScheduledToday);
@@ -2584,7 +2600,7 @@ function shellRefreshDeadlineHint() {
 }
 
 function shellApplyDeadline(date, time, reminder) {
-  const task = shellActiveTask();
+  const task = lightFloatTask() || shellActiveTask();
   if (!task) return;
   const stamp = safeDate(`${date}T${time || "18:00"}`);
   task.deadlineAt = stamp ? stamp.toISOString() : "";
@@ -2673,11 +2689,15 @@ function shellDockPanelMarkup(task, mode, custom) {
 
 function shellLayoutDockPanel(surface) {
   const task = lightFloatTask() || shellActiveTask();
-  const scope = task?.kind === "light" ? document.querySelector(".lt-float-sheet") : document;
-  const trigger = scope?.querySelector(surface.dataset.returnFocus);
+  const trigger = shellTaskPropertyTrigger(`open-dock-${surface.dataset.mode}`);
   if (!trigger || task?.id !== surface.dataset.taskId || !trigger.getClientRects().length) {
     shellCloseOverlay({ restoreFocus: false });
     return;
+  }
+  if (trigger.closest(".lt-head-props") && shellOverlayOrigin?.element !== trigger) {
+    // Replacing a dock button during an edit can reset the horizontal scroll.
+    trigger.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" });
+    shellOverlayOrigin = shellFocusReference(trigger);
   }
   const rect = trigger.getBoundingClientRect();
   const width = surface.offsetWidth, height = surface.offsetHeight;
@@ -2828,7 +2848,7 @@ function shellRecurrencePreview(recurrence) {
  * occurrence key decides, and a completion dated today counts as done.
  */
 function shellCycleState() {
-  const task = shellActiveTask();
+  const task = lightFloatTask() || shellActiveTask();
   if (!task) return "";
   const occurrence = recurringOccurrenceKey(task);
   const done = normalizeTaskRecurrence(task.recurrence).lastCompletedOccurrence === loopTodayKey();
@@ -2863,7 +2883,7 @@ function shellRenderRecurrencePanel(trigger) {
     shellPanelFinish(document.querySelector("#recurrence-form"));
   document.querySelector("#recurrence-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
-    const task = shellActiveTask();
+    const task = lightFloatTask() || shellActiveTask();
     const wasScheduledToday = task ? isTaskScheduledForToday(task) : false;
     const draft2 = state.recurrenceDraft;
     if (draft2.frequency === "weekly" && !draft2.weekdays.length) {
@@ -2884,7 +2904,7 @@ function shellRenderRecurrencePanel(trigger) {
 }
 
 function shellRecurrencePanel(trigger) {
-  const task = shellActiveTask();
+  const task = lightFloatTask() || shellActiveTask();
   if (!task) return;
   shellRecurrenceTrigger = trigger || null;
   const recurrence = normalizeTaskRecurrence(task.recurrence);
@@ -2969,8 +2989,7 @@ function shellStartTaskMenu() {
 }
 
 function shellTaskMenuTrigger() {
-  return document.querySelector('.lt-float-head [data-action="open-task-menu"]')
-    || document.querySelector('[data-action="open-task-menu"]');
+  return shellTaskPropertyTrigger("open-task-menu");
 }
 
 function shellLayoutTaskMenu() {
@@ -3782,7 +3801,7 @@ async function shellAction(data, event) {
       return true;
     }
     case "open-deadline-details":
-      shellDeadlinePanel(document.querySelector('[data-action="toggle-deadline-picker"]'));
+      shellDeadlinePanel(shellTaskPropertyTrigger("toggle-deadline-picker", "open-dock-schedule"));
       return true;
     case "set-deadline-shortcut":
       if (task) shellApplyDeadline(data.date, "18:00", task.deadlineReminderMinutes);
@@ -3799,7 +3818,7 @@ async function shellAction(data, event) {
       return true;
     }
     case "open-recurrence-details":
-      shellRecurrencePanel(document.querySelector('[data-action="open-task-recurrence"]'));
+      shellRecurrencePanel(shellTaskPropertyTrigger("open-task-recurrence", "open-dock-schedule"));
       return true;
     case "set-recurrence-shortcut":
       if (task) {
@@ -4801,7 +4820,20 @@ function shellBindOverlayDismissal() {
     if (shellOverlayIsOpen()) return;
     shellOverlayOrigin = shellFocusReference(event.target?.closest?.("button, a[href], summary, [role='button']"));
   }, true);
+  // Chromium also matches :focus-visible on text fields focused by a click or autofocus.
+  let tabNavigation = false;
+  window.addEventListener("keydown", event => { tabNavigation = event.key === "Tab"; }, true);
+  window.addEventListener("keyup", event => {
+    if (event.key === "Tab") tabNavigation = false;
+  }, true);
+  document.addEventListener("pointerdown", () => {
+    tabNavigation = false;
+    document.activeElement?.removeAttribute("data-title-keyboard-focus");
+  }, true);
   document.addEventListener("focusin", event => {
+    if (event.target.matches(".lt-float-title, input#create-title")) {
+      event.target.toggleAttribute("data-title-keyboard-focus", tabNavigation);
+    }
     if (!shellOverlay()?.contains(event.target) || shellOverlayOrigin || shellOverlay()?.contains(event.relatedTarget)) return;
     shellOverlayOrigin = shellFocusReference(event.relatedTarget);
   }, true);

@@ -338,24 +338,110 @@ async function capture(app, name, surface = 'index') {
       await page.locator('[data-action="add-task"]').first().click();
       const createForm = page.locator('#create-form');
       await createForm.waitFor();
-      await createForm.locator('#create-description').focus();
-      await waitAnimations(createForm.locator('#create-description'));
+      const createTitle = createForm.locator('#create-title');
+      const description = createForm.locator('#create-description');
+      const transparent = 'rgba(0, 0, 0, 0)';
+      for (const mode of ['auto', 'hover', 'click', 'keyboard']) {
+        if (mode === 'hover') {
+          await createTitle.blur();
+          await createTitle.hover();
+        }
+        if (mode === 'click') await createTitle.click();
+        if (mode === 'keyboard') {
+          await page.keyboard.press('Tab');
+          await page.keyboard.press('Shift+Tab');
+        }
+        await waitAnimations(createTitle);
+        const title = await createTitle.evaluate(el => {
+          const css = getComputedStyle(el);
+          const rect = el.getBoundingClientRect();
+          const below = document.querySelector('#create-description').getBoundingClientRect();
+          return { focused: el === document.activeElement, visible: el.matches(':focus-visible'),
+            background: css.backgroundColor, border: css.borderWidth, shadow: css.boxShadow,
+            outline: css.outlineStyle, padding: css.padding, aligned: rect.left === below.left && rect.right === below.right
+              && rect.left === document.querySelector('[data-composer-type="task"]').getBoundingClientRect().left
+              && rect.left === document.querySelector('.entry16-attribute').getBoundingClientRect().left };
+        });
+        assert.equal(title.focused, mode !== 'hover', mode);
+        assert.equal(title.border, '0px');
+        assert.equal(title.shadow, 'none');
+        assert.equal(title.outline, 'none');
+        assert.equal(title.padding, '3px 0px');
+        assert.ok(title.aligned);
+        if (mode === 'keyboard') {
+          assert.ok(title.visible);
+          assert.notEqual(title.background, transparent);
+          assertNoGreen(title.background, theme + ' create title');
+        } else {
+          assert.equal(title.background, transparent);
+        }
+      }
+      await page.mouse.move(0, 0);
+      await waitAnimations(description);
+      const checkPaper = async (field, token) => {
+        await waitAnimations(field);
+        const paper = await field.evaluate((el, token) => {
+          const style = getComputedStyle(el);
+          const sample = document.createElement('span');
+          sample.style.background = 'var(--in-bg)';
+          sample.style.boxShadow = 'inset 0 0 0 1px var(' + token + '), var(--in-shadow)';
+          el.parentElement.append(sample);
+          const expected = getComputedStyle(sample);
+          const result = {
+            shadow: style.boxShadow, background: style.backgroundColor, width: style.borderWidth,
+            outline: style.outlineStyle, resize: style.resize,
+            matches: style.boxShadow === expected.boxShadow && style.backgroundColor === expected.backgroundColor,
+          };
+          sample.remove();
+          return result;
+        }, token);
+        assert.ok(paper.matches, JSON.stringify(paper));
+        assert.equal(paper.width, '0px');
+        assert.equal(paper.outline, 'none');
+        assert.equal(paper.resize, 'none');
+        assert.notEqual(paper.background, transparent);
+        assert.match(paper.shadow, /0px 0px 0px 1px inset/);
+        assertNoGreen(paper.shadow, theme + ' ' + token);
+        return paper.shadow;
+      };
+      const resting = await checkPaper(description, '--in-border');
+      await description.hover();
+      const hovered = await checkPaper(description, '--in-border-hover');
+      await description.focus();
+      const focused = await checkPaper(description, '--in-border-focus');
+      assert.equal(new Set([resting, hovered, focused]).size, 3);
+      const pills = createForm.locator('.entry16-attribute');
+      await pills.first().hover();
+      await waitAnimations(pills.first());
+      const styles = await pills.evaluateAll(buttons => buttons.map(button => {
+        const css = getComputedStyle(button);
+        return [css.height, css.padding, css.borderRadius, css.borderWidth, css.borderStyle, css.borderColor, css.backgroundColor];
+      }));
+      assert.equal(styles.length, 5);
+      for (const pill of styles) {
+        assert.deepEqual(pill.slice(0, 5), ['27px', '0px 9px', '7px', '1px', 'solid']);
+        assert.notEqual(pill[5], transparent);
+        assert.notEqual(pill[6], transparent);
+      }
+      assert.notEqual(styles[0][5], styles[1][5]);
+      assert.notEqual(styles[0][6], styles[1][6]);
       const createCheck = await page.evaluate(() => {
         const backdrop = getComputedStyle(document.querySelector('.dialog-backdrop'));
         const titleField = getComputedStyle(document.querySelector('.entry16-title-field'));
-        const desc = getComputedStyle(document.querySelector('#create-description'));
-        return {
-          blur: backdrop.backdropFilter,
-          titleBorderBottom: titleField.borderBottomWidth,
-          descResize: desc.resize,
-          descShadow: desc.boxShadow,
-        };
+        return { blur: backdrop.backdropFilter, titleBorderBottom: titleField.borderBottomWidth };
       });
       assert.match(createCheck.blur, /blur\(2px\)/);
       assert.equal(createCheck.titleBorderBottom, '0px');
-      assert.equal(createCheck.descResize, 'none');
-      assertUnifiedFocusShadow(createCheck.descShadow, `${theme} create description`);
       await capture(app, `04-create-modal-${theme}`);
+      await createForm.locator('[data-composer-type="quick"]').click();
+      const quick = createForm.locator('textarea#create-title');
+      await quick.blur();
+      await page.mouse.move(0, 0);
+      await checkPaper(quick, '--in-border');
+      await quick.hover();
+      await checkPaper(quick, '--in-border-hover');
+      await quick.focus();
+      await checkPaper(quick, '--in-border-focus');
       await page.keyboard.press('Escape');
       await createForm.waitFor({ state: 'detached' });
 

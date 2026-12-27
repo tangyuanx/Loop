@@ -143,7 +143,6 @@ body[data-notebook23-enabled] .knowledge-footer-meta {display:flex;margin-left:a
 .kn-find button svg,.kn-find-field>svg {width:14px;height:14px;flex-shrink:0;}
 .kn-find button:hover:not(:disabled) {background:var(--hover);color:var(--text);}
 .kn-find button:disabled {opacity:.4;cursor:default;}
-.kn-find button:focus-visible {outline:1px solid var(--focus-line-strong,var(--secondary));outline-offset:-2px;}
 .kn-find button[aria-pressed=true] {color:var(--green);background:var(--selected);}
 .kn-find button[name=wholeWord] {text-decoration:underline;text-underline-offset:3px;}
 .kn-find [name=toggleReplace][aria-expanded=true] svg {transform:rotate(90deg);}
@@ -191,12 +190,9 @@ body[data-notebook23-enabled] .knowledge-footer-meta {display:flex;margin-left:a
 .knowledge-draft-actions {display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;}
 .knowledge-draft-actions button {padding:7px 12px;min-height:32px;border-radius:5px;font:inherit;font-size:12px;background:var(--list);}
 .knowledge-draft-actions .primary {background:var(--action-bg);color:var(--action-fg);}
-.knowledge-draft-actions button:focus-visible {outline:1px solid var(--focus-line-strong,var(--secondary));outline-offset:-2px;}
-body[data-controls22-enabled] .note-heading-select.control22-field:focus-visible {outline:1px solid var(--focus-line-strong,var(--secondary));outline-offset:-2px;}
 .knowledge-rich-host.kn-editor-host .kn-rendered mark {background:#e9ca594d;color:inherit;border-radius:2px;padding-inline:2px;}
 :root[data-theme=dark] .knowledge-rich-host.kn-editor-host .kn-rendered mark {background:#e9ca5966;color:inherit;}
 .knowledge-rich-host.kn-editor-host .kn-rendered a.kn-wiki {color:var(--text);text-decoration:underline dashed;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:3px;}
 .knowledge-rich-host.kn-editor-host .kn-rendered a.kn-wiki:hover {background:var(--hover);text-decoration-color:currentColor;}
-.knowledge-rich-host.kn-editor-host .kn-rendered a.kn-wiki:focus-visible {outline:1px solid var(--focus-line-strong,var(--secondary));outline-offset:-2px;}
 .kn-image-layout { max-width: 100%; }
 .kn-rendered img[width] { height: auto; max-width: 100%; }
