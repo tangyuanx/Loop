@@ -65,7 +65,10 @@ async function checkFocus(page, selector) {
   ];
   let run;
   try {
-    run = await launchRepository({ tasks, taskGroups: groups, activeGroupId: 'work' }, 'light-task', '', [], { profile });
+    run = await launchRepository({
+      tasks, taskGroups: groups, activeGroupId: 'work',
+      uiPreferences: { lastSeenAppVersion: require('../package.json').version },
+    }, 'light-task', '', [], { profile });
     let { page } = run;
     const row = id => page.locator('.task-select[data-task-id="' + id + '"]');
     const button = action => page.locator('[data-action="' + action + '"]');
