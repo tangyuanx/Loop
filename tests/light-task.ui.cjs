@@ -242,6 +242,55 @@ async function checkFocus(page, selector) {
     await memo().waitFor();
     assert.equal(await memo().inputValue(), text);
     assert.equal(await page.locator('.lt-float-title').inputValue(), '新标题');
+
+    // Task Info Inspector on light task: open via ⋯ menu, update estimate & recurrence inline
+    await sheet().locator('[data-action="open-task-menu"]').click();
+    await page.locator('[data-task-menu] [data-action="show-task-metadata"]').click();
+    const inspector = page.locator('.ti-pop');
+    await inspector.waitFor();
+    await inspector.locator('[data-ti-field="estimate"][data-ti-val="30"]').click();
+    await inspector.locator('[data-ti-field="recurrence"][data-ti-val="weekly"]').click();
+    assert.equal(await page.evaluate(() => lightFloatTask()?.estimateMinutes), 30);
+    assert.equal(await page.evaluate(() => lightFloatTask()?.recurrence?.frequency), 'weekly');
+    await page.keyboard.press('Escape');
+    await inspector.waitFor({ state: 'hidden' });
+
+    // Light task Focus Mode + Focus Timer Pill + layered Esc exit
+    await sheet().locator('[data-action="open-task-menu"]').click();
+    await page.locator('[data-task-menu] [data-action="toggle-task-focus"]').click();
+    await page.locator('.app.task-focus').waitFor();
+    await page.locator('.tb-focus-exit').waitFor();
+    const focusedWidth = await sheet().evaluate(el => Math.round(el.getBoundingClientRect().width));
+    assert(focusedWidth > 500, `Expected expanded light-task focus sheet, got ${focusedWidth}`);
+    assert.equal(await sheet().locator('.lt-float-arrow').evaluate(el => getComputedStyle(el).opacity), '0');
+    await page.locator('[data-action="focus-timer-open"]').click();
+    const timerPill = page.locator('#focus-timer-pill');
+    await timerPill.waitFor();
+    assert.match(await timerPill.locator('.ft-clock').textContent(), /^2[45]:\d\d$/);
+    await timerPill.locator('[data-action="focus-timer-mode"]').click();
+    assert.equal(await timerPill.locator('.ft-clock').textContent(), '00:00');
+    await timerPill.locator('[data-action="focus-timer-close"]').click();
+    await timerPill.waitFor({ state: 'hidden' });
+    // First Esc exits focus mode while keeping light float open; second Esc closes light float
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !state.taskFocus && Boolean(state.lightFloatId));
+    await page.keyboard.press('Escape');
+    await sheet().waitFor({ state: 'hidden' });
+
+    // Complex task Focus Mode centers reading column & Inspector works via ⌘I
+    await row('legacy').click();
+    await page.waitForFunction(() => state.activeTaskId === 'legacy');
+    await page.keyboard.press('Meta+Shift+F');
+    await page.locator('.app.task-focus').waitFor();
+    await page.locator('.tb-focus-exit').waitFor();
+    await page.keyboard.press('Meta+I');
+    await inspector.waitFor();
+    assert.match(await inspector.textContent(), /复杂事项/);
+    await page.keyboard.press('Escape');
+    await inspector.waitFor({ state: 'hidden' });
+    await page.locator('.tb-focus-exit').click();
+    await page.waitForFunction(() => !state.taskFocus);
+
     assert.deepEqual(run.errors, []);
     console.log('Light task hidden Electron checks passed');
   } finally {

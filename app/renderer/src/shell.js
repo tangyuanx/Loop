@@ -347,15 +347,22 @@ function renderShellTopbar(task = shellActiveTask()) {
   const routeNames = { today: "今日", tasks: "任务", knowledge: "知识笔记", calendar: "日历", review: "回顾", settings: "设置", trash: "最近删除" };
   const grouped = route === "tasks" && state.activeGroupId !== ALL_TASKS_GROUP_ID;
   const crumb = grouped ? shellGroupTitle(state.activeGroupId) : routeNames[route];
-  const workspaceTask = !shellIsWide() ? task : null;
+  const workspaceTask = !shellIsWide() ? (typeof lightFloatTask === "function" && lightFloatTask() || task) : null;
   const groupTitle = workspaceTask ? shellGroupTitle(workspaceTask.groupId) : crumb;
   const kbTabsHtml = route === "knowledge" && typeof renderResourceTopbarTabs === "function" ? renderResourceTopbarTabs() : "";
   const settingsBackHtml = route === "settings" ? `<button class="text-button topbar-back-btn" type="button" data-setting-button="task-filter" data-value="active">${shellIcon("arrowBack")}<span>返回工作区</span></button>` : "";
+  const taskFocusExitHtml = state.taskFocus && workspaceTask && !shellTaskIsNote(workspaceTask)
+    ? `<button class="tb-focus-exit" type="button" data-action="toggle-task-focus" title="退出专注模式（Esc / ⌘⇧F）">${shellIcon("backChevron")}<span>退出专注</span><span class="kbd">Esc</span></button>`
+    : "";
+  const focusActionsHtml = state.taskFocus && workspaceTask && !shellTaskIsNote(workspaceTask)
+    ? `${typeof renderFocusTimerControl === "function" ? renderFocusTimerControl() : ""}<button class="icon-button topbar-util-btn" type="button" data-action="show-task-metadata" title="任务信息与高级属性 (⌘I)" aria-label="任务信息">${shellIcon("info")}</button>`
+    : "";
   return `
     <header class="topbar">
       ${!shellIsWide() ? '<div class="shell-list-header" aria-hidden="true"></div>' : ""}
       ${kbTabsHtml && resourceIndexVisible() ? renderResourceIndexHeader() : ""}
       <div class="breadcrumb${kbTabsHtml ? " is-kb-tabs" : ""}">
+        ${taskFocusExitHtml}
         ${workspaceTask && !shellTaskIsNote(workspaceTask) ? `<button class="kn-focus-exit" type="button" data-wb-action="focus-exit">${shellIcon("knPrevious")}退出全屏</button><button class="kn-focus-side" type="button" data-kn-action="focus-side" hidden></button>` : ""}
         ${route === "settings" ? settingsBackHtml : renderShellSidebarToggle(false)}
         ${!shellIsWide() ? renderShellTaskListToggle(false) : ""}
@@ -365,9 +372,10 @@ function renderShellTopbar(task = shellActiveTask()) {
           <button type="button" class="icon-button topbar-util-btn" data-action="workspace-forward" aria-label="前进" title="前进" ${workspaceCanMove(1) ? "" : "disabled"}>${shellIcon("chevron")}</button>
         </div>
         ${route === "tasks" && state.globalListReturn ? `<button class="text-button" type="button" data-action="return-global-page">返回${state.globalListReturn.route === "calendar" ? "日历" : "回顾"}</button>${shellIcon("chevron")}` : ""}
-        ${kbTabsHtml ? kbTabsHtml : workspaceTask ? `<span class="shell-task-path" aria-label="任务分组：${escAttr(groupTitle)}" title="${escAttr(groupTitle)}"><span class="shell-group-context">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span></span><span class="topbar-focus-title">${shellIcon("chevron")}${renderShellTaskTitle(workspaceTask, "topbar")}</span>` : `<b>${esc(crumb)}</b>`}
+        ${kbTabsHtml ? kbTabsHtml : workspaceTask ? `<span class="shell-task-path" aria-label="任务分组：${escAttr(groupTitle)}" title="${escAttr(groupTitle)}"><span class="shell-group-context">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span></span><span class="topbar-focus-title${state.taskFocus ? " is-scrolled" : ""}">${shellIcon("chevron")}${renderShellTaskTitle(workspaceTask, "topbar")}</span>` : `<b>${esc(crumb)}</b>`}
       </div>
       <div class="shell-actions">
+        ${focusActionsHtml}
         <button class="icon-button topbar-util-btn tb-cmdk" type="button" data-action="open-command-palette" title="全局搜索与命令 (⌘K)" aria-label="全局搜索与命令" aria-haspopup="dialog" aria-expanded="false">${shellIcon("search")}</button>
         <button class="icon-button topbar-util-btn" type="button" data-action="toggle-today-widget-visibility" aria-label="今日浮窗" title="今日浮窗">${shellIcon("widget")}</button>
       </div>

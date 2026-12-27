@@ -3347,16 +3347,21 @@ async function shellAction(data, event) {
       exitNodeDetail();
       return true;
     case "toggle-task-focus":
-      shellCloseTaskMenu();
-      state.taskFocus = !state.taskFocus;
+      toggleTaskFocusMode();
       return true;
-    case "show-task-metadata":
-      if (!task) return true;
-      shellCloseTaskMenu();
-      shellMountSurface(`<section class="surface-popover" role="dialog" aria-label="任务信息" data-light-dismiss>${shellSurfaceHeader("任务信息")}
-        <dl class="task-metadata"><dt>创建时间</dt><dd>${esc(r26Stamp(task.createdAt))}</dd><dt>更新时间</dt><dd>${esc(r26Stamp(task.updatedAt))}</dd></dl>
-        <button class="button" type="button" data-manage24="properties" data-task-id="${escAttr(task.id)}">编辑属性…</button></section>`, document.querySelector('[data-action="open-task-menu"]'), 225);
+    case "focus-timer-open":
+    case "focus-timer-toggle":
+    case "focus-timer-mode":
+    case "focus-timer-reset":
+    case "focus-timer-close":
+      handleFocusTimerAction(data.action);
       return true;
+    case "show-task-metadata": {
+      const targetTask = (typeof lightFloatTask === "function" && lightFloatTask()) || task;
+      if (!targetTask) return true;
+      openTaskInspector(targetTask, trigger);
+      return true;
+    }
     case "open-task-tags": {
       if (!task) return true;
       const tags = normalizeTaskTags(task.tags);

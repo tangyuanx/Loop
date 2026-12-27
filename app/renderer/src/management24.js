@@ -824,21 +824,23 @@
   // ============================================================
 
   renderShellTaskMenu = function manage24TaskMenu(task) {
+    const isLight = task.kind === "light";
     return `<div class="popover" data-task-menu role="menu" aria-label="任务操作">
-      ${task.kind === "light"
-        ? `<button type="button" role="menuitem" data-action="upgrade-light-task">${shellIcon("arrow")}升级为复杂事项</button>`
-        : `<button type="button" role="menuitem" data-action="downgrade-complex-task">${shellIcon("note")}转为轻事项</button>`}
-      <button type="button" role="menuitem" data-manage24="task-move-menu" data-task-id="${manage24Attr(task.id)}">${manage24Icon("folder")}移动到分组…</button>
-      <button type="button" role="menuitem" data-action="share-task" data-task-id="${manage24Attr(task.id)}">${shellIcon("share")}分享／导出任务…</button>
-      <button type="button" role="menuitem" data-action="copy-task-link">${shellIcon("loop")}复制任务链接</button>
-      <button type="button" role="menuitem" data-action="copy-task-markdown">${shellIcon("note")}复制为 Markdown</button>
-      ${task.kind !== "light" && !shellTaskIsNote(task) ? renderSaveTaskTemplateAction(task) : ""}
+      <button type="button" role="menuitem" data-action="toggle-task-focus">${shellIcon("expandRecord")}<span>${state.taskFocus ? "退出专注模式" : "专注模式"}</span><span class="menu-shortcut">⌘⇧F</span></button>
+      ${isLight
+        ? `<button type="button" role="menuitem" data-action="upgrade-light-task">${shellIcon("arrow")}<span>升级为复杂事项</span></button>`
+        : `<button type="button" role="menuitem" data-action="downgrade-complex-task">${shellIcon("note")}<span>转为轻事项</span></button>`}
+      ${isLight ? "" : `<button type="button" role="menuitem" data-action="show-task-history">${shellIcon("history")}<span>查看处理历史</span></button>`}
       <div class="menu-divider"></div>
-      ${task.kind === "light" ? "" : `<button type="button" role="menuitem" data-action="show-task-history">${shellIcon("history")}查看处理历史</button>
-      <button type="button" role="menuitem" data-action="toggle-task-focus">${shellIcon("expandRecord")}${state.taskFocus ? "退出专注模式" : "专注模式"}</button>
-      <button type="button" role="menuitem" data-action="show-task-metadata">${shellIcon("info")}任务信息</button>`}
+      <button type="button" role="menuitem" data-action="show-task-metadata">${shellIcon("info")}<span>任务信息与属性…</span><span class="menu-shortcut">⌘I</span></button>
+      <button type="button" role="menuitem" data-manage24="task-move-menu" data-task-id="${manage24Attr(task.id)}">${manage24Icon("folder")}<span>移动到分组…</span></button>
+      ${!isLight && !shellTaskIsNote(task) ? renderSaveTaskTemplateAction(task) : ""}
       <div class="menu-divider"></div>
-      <button class="danger-action" type="button" role="menuitem" data-action="delete-task" data-task-id="${manage24Attr(task.id)}">${manage24Icon("remove")}删除任务…</button>
+      <button type="button" role="menuitem" data-action="share-task" data-task-id="${manage24Attr(task.id)}">${shellIcon("share")}<span>分享／导出任务…</span></button>
+      <button type="button" role="menuitem" data-action="copy-task-link" data-task-id="${manage24Attr(task.id)}">${shellIcon("loop")}<span>复制任务链接</span></button>
+      <button type="button" role="menuitem" data-action="copy-task-markdown" data-task-id="${manage24Attr(task.id)}">${shellIcon("note")}<span>复制为 Markdown</span></button>
+      <div class="menu-divider"></div>
+      <button class="danger-action" type="button" role="menuitem" data-action="delete-task" data-task-id="${manage24Attr(task.id)}">${manage24Icon("remove")}<span>删除任务…</span></button>
     </div>`;
   };
 

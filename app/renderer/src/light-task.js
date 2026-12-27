@@ -5,6 +5,208 @@ let lightFloatGroup = "";
 let lightFloat = null;
 let taskKindUndo = null;
 let taskKindBusy = false;
+const focusTimer = { open: false, mode: "pomodoro", running: false, sec: 25 * 60, handle: 0 };
+
+function formatFocusTimer(sec) {
+  const s = Math.max(0, Math.floor(sec || 0));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function stopFocusTimerTick() {
+  if (focusTimer.handle) {
+    window.clearInterval(focusTimer.handle);
+    focusTimer.handle = 0;
+  }
+}
+
+function syncFocusTimerDom() {
+  const pill = document.getElementById("focus-timer-pill");
+  if (!pill) return;
+  pill.classList.toggle("is-running", Boolean(focusTimer.running));
+  const clock = pill.querySelector(".ft-clock");
+  if (clock) clock.textContent = formatFocusTimer(focusTimer.sec);
+  const toggle = pill.querySelector('[data-action="focus-timer-toggle"]');
+  if (toggle) {
+    toggle.title = focusTimer.running ? "暂停计时" : "开始计时";
+    toggle.setAttribute("aria-label", focusTimer.running ? "暂停计时" : "开始计时");
+    toggle.setAttribute("aria-pressed", String(Boolean(focusTimer.running)));
+    toggle.textContent = focusTimer.running ? "暂停" : "开始";
+  }
+}
+
+function startFocusTimerTick() {
+  stopFocusTimerTick();
+  focusTimer.handle = window.setInterval(() => {
+    if (!focusTimer.running) {
+      stopFocusTimerTick();
+      return;
+    }
+    if (focusTimer.mode === "pomodoro") {
+      if (focusTimer.sec > 0) focusTimer.sec -= 1;
+      if (focusTimer.sec <= 0) {
+        focusTimer.running = false;
+        stopFocusTimerTick();
+        shellToast("25 分钟专注时段已完成，休息一下吧");
+      }
+    } else {
+      focusTimer.sec += 1;
+    }
+    syncFocusTimerDom();
+  }, 1000);
+}
+
+function renderFocusTimerControl() {
+  if (!state.taskFocus) return "";
+  if (!focusTimer.open) {
+    return `<button type="button" class="focus-timer-trigger" data-action="focus-timer-open" title="开启极简专注计时胶囊（番茄 25m / 正向计时）">${shellIcon("clock")}<span>计时</span></button>`;
+  }
+  const modeLabel = focusTimer.mode === "pomodoro" ? "番茄" : "正向";
+  return `<div class="focus-timer-pill ${focusTimer.running ? "is-running" : ""}" id="focus-timer-pill" role="group" aria-label="专注计时">
+    <span class="ft-dot" aria-hidden="true"></span>
+    <button type="button" class="ft-clock" data-action="focus-timer-toggle" title="${focusTimer.running ? "点击暂停" : "点击开始"}">${formatFocusTimer(focusTimer.sec)}</button>
+    <button type="button" class="ft-mode-btn" data-action="focus-timer-mode" title="切换番茄倒计时 / 正向计时">${modeLabel}</button>
+    <button type="button" class="ft-act-btn" data-action="focus-timer-toggle" aria-pressed="${Boolean(focusTimer.running)}" title="${focusTimer.running ? "暂停计时" : "开始计时"}">${focusTimer.running ? "暂停" : "开始"}</button>
+    <button type="button" class="icon-button ft-icon-btn" data-action="focus-timer-reset" aria-label="重置计时" title="重置计时">${shellIcon("settingsRefresh")}</button>
+    <button type="button" class="icon-button ft-icon-btn" data-action="focus-timer-close" aria-label="收起计时胶囊" title="收起计时胶囊">${shellIcon("close")}</button>
+  </div>`;
+}
+
+function handleFocusTimerAction(actionName) {
+  if (actionName === "focus-timer-open") {
+    focusTimer.open = true;
+    focusTimer.running = true;
+    startFocusTimerTick();
+    render();
+    return true;
+  }
+  if (actionName === "focus-timer-toggle") {
+    focusTimer.running = !focusTimer.running;
+    if (focusTimer.running) startFocusTimerTick();
+    else stopFocusTimerTick();
+    syncFocusTimerDom();
+    return true;
+  }
+  if (actionName === "focus-timer-mode") {
+    focusTimer.running = false;
+    stopFocusTimerTick();
+    focusTimer.mode = focusTimer.mode === "pomodoro" ? "stopwatch" : "pomodoro";
+    focusTimer.sec = focusTimer.mode === "pomodoro" ? 25 * 60 : 0;
+    render();
+    return true;
+  }
+  if (actionName === "focus-timer-reset") {
+    focusTimer.running = false;
+    stopFocusTimerTick();
+    focusTimer.sec = focusTimer.mode === "pomodoro" ? 25 * 60 : 0;
+    syncFocusTimerDom();
+    return true;
+  }
+  if (actionName === "focus-timer-close") {
+    focusTimer.running = false;
+    focusTimer.open = false;
+    stopFocusTimerTick();
+    render();
+    return true;
+  }
+  return false;
+}
+
+function toggleTaskFocusMode() {
+  shellCloseTaskMenu();
+  state.taskFocus = !state.taskFocus;
+  if (!state.taskFocus) {
+    focusTimer.running = false;
+    stopFocusTimerTick();
+  }
+  render();
+}
+
+function openTaskInspector(task, trigger) {
+  if (!task) return;
+  shellCloseTaskMenu();
+  const isLight = task.kind === "light";
+  const done = shellTaskDone(task);
+  const groupTitle = shellGroupTitle(task.groupId);
+  const counts = typeof countNodes === "function" ? countNodes(task.nodes || []) : { total: (task.nodes || []).length, completed: 0, review: 0 };
+  const matCount = typeof resourceTaskItems === "function" ? resourceTaskItems(task).length : 0;
+  const memoLen = (task.memo || "").trim().length;
+  const curRem = task.deadlineReminderMinutes === null || task.deadlineReminderMinutes === undefined ? "none" : String(task.deadlineReminderMinutes);
+  const curEst = Number(task.estimateMinutes) || 0;
+  const curFreq = normalizeTaskRecurrence(task.recurrence).frequency || "none";
+  const remOpts = [["none", "不提醒"], ["0", "准时"], ["15", "提前 15 分"], ["30", "提前 30 分"], ["60", "提前 1 小时"]];
+  const estOpts = [[0, "未设"], [15, "15m"], [30, "30m"], [60, "1h"], [120, "2h"]];
+  const recOpts = [["none", "不循环"], ["daily", "每天"], ["weekly", "每周"], ["monthly", "每月"]];
+  const statsHtml = isLight
+    ? `<span class="ti-stat-chip">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span>
+       <span class="ti-stat-chip"><span>备注</span><span class="mono">${memoLen} 字</span></span>`
+    : `<span class="ti-stat-chip">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span>
+       <span class="ti-stat-chip"><span>处理流</span><span class="mono">${counts.completed ?? counts.done ?? 0}/${counts.total ?? 0}</span></span>
+       ${(counts.review || 0) ? `<span class="ti-stat-chip warn"><span>${counts.review} 待确认</span></span>` : ""}
+       <span class="ti-stat-chip"><span>资料</span><span class="mono">${matCount}</span></span>`;
+  const anchor = trigger?.isConnected ? trigger
+    : document.querySelector(".lt-float-sheet [data-action='open-task-menu']")
+      || document.querySelector("[data-action='open-task-menu']")
+      || document.querySelector(".topbar [data-action='show-task-metadata']");
+  const surface = shellMountSurface(`<section class="surface-popover ti-pop" role="dialog" aria-label="任务信息与属性" data-light-dismiss data-inspector-task="${escAttr(task.id)}">
+    <div class="ti-head">
+      <span class="ti-head-title">任务信息</span>
+      <span class="ti-kind-tag">${isLight ? "轻事项" : "复杂事项"}</span>
+      ${done ? '<span class="ti-kind-tag is-done">✓ 已完成</span>' : ""}
+      <button type="button" class="icon-button ti-close-btn" data-action="close-dialog" aria-label="关闭">${shellIcon("close")}</button>
+    </div>
+    <div class="ti-sec">
+      <div class="ti-stats">${statsHtml}</div>
+      <div class="ti-times">
+        <div class="ti-time-cell"><span>创建时间</span><b>${esc(r26Stamp(task.createdAt))}</b></div>
+        <div class="ti-time-cell"><span>最后更新</span><b>${esc(r26Stamp(task.updatedAt))}</b></div>
+      </div>
+    </div>
+    <div class="ti-sec">
+      <div class="ti-sec-lbl">高级属性 · 点击即保存</div>
+      <div class="ti-prop-row">
+        <span class="ti-prop-name">${shellIcon("clock")}<span>提醒提前量</span></span>
+        <div class="ti-pills">${remOpts.map(([val, lbl]) => `<button type="button" class="ti-pill ${curRem === val ? "on" : ""}" data-ti-field="reminder" data-ti-val="${val}" aria-pressed="${curRem === val}">${lbl}</button>`).join("")}</div>
+      </div>
+      <div class="ti-prop-row">
+        <span class="ti-prop-name">${shellIcon("history")}<span>预计耗时</span></span>
+        <div class="ti-pills">${estOpts.map(([val, lbl]) => `<button type="button" class="ti-pill ${curEst === val ? "on" : ""}" data-ti-field="estimate" data-ti-val="${val}" aria-pressed="${curEst === val}">${lbl}</button>`).join("")}</div>
+      </div>
+      <div class="ti-prop-row">
+        <span class="ti-prop-name">${shellIcon("repeat")}<span>循环周期</span></span>
+        <div class="ti-pills">${recOpts.map(([val, lbl]) => `<button type="button" class="ti-pill ${curFreq === val ? "on" : ""}" data-ti-field="recurrence" data-ti-val="${val}" aria-pressed="${curFreq === val}">${lbl}</button>`).join("")}</div>
+      </div>
+    </div>
+    <div class="ti-foot">
+      <button type="button" class="ti-foot-btn" data-action="copy-task-link" data-task-id="${escAttr(task.id)}">${shellIcon("loop")}<span>复制链接</span></button>
+      <button type="button" class="ti-foot-btn" data-action="copy-task-markdown" data-task-id="${escAttr(task.id)}">${shellIcon("note")}<span>Markdown</span></button>
+      <button type="button" class="ti-foot-btn ti-foot-more" data-manage24="properties" data-task-id="${escAttr(task.id)}">更多属性…</button>
+    </div>
+  </section>`, anchor, 336);
+  if (!surface) return;
+  surface.addEventListener("click", event => {
+    const pill = event.target.closest?.("[data-ti-field]");
+    if (!pill) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const field = pill.dataset.tiField;
+    const val = pill.dataset.tiVal;
+    if (field === "reminder") {
+      if (val !== "none" && !task.deadlineAt) {
+        const d = new Date();
+        task.deadlineAt = `${localDateKey(d)}T18:00:00`;
+      }
+      task.deadlineReminderMinutes = val === "none" ? null : Number(val);
+    } else if (field === "estimate") {
+      task.estimateMinutes = Number(val) || 0;
+    } else if (field === "recurrence") {
+      task.recurrence = normalizeTaskRecurrence({ ...task.recurrence, frequency: val, interval: 1 });
+    }
+    task.updatedAt = now();
+    save();
+    render();
+    openTaskInspector(task, anchor);
+  });
+}
 
 function lightFloatTask() {
   return state.lightFloatId ? state.tasks.find(task => task.id === state.lightFloatId) : null;
@@ -163,7 +365,7 @@ function positionLightFloatSheet(workspace, sheet) {
   const bounds = workspace.getBoundingClientRect();
   const list = document.querySelector(".tasks-scroll");
   const row = list?.querySelector(`[data-task-row="${CSS.escape(state.lightFloatId)}"]`);
-  const centered = bounds.width < 480 || !row?.getClientRects().length || state.taskListCollapsed;
+  const centered = bounds.width < 480 || !row?.getClientRects().length || state.taskListCollapsed || state.taskFocus;
   const height = sheet.offsetHeight;
   const pad = Math.min(24, Math.max(0, (bounds.height - height) / 2));
   let top = (bounds.height - height) / 2;

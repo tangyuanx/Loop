@@ -12119,15 +12119,14 @@ window.addEventListener("keydown", (event) => {
       closeContextMenu(true);
       return;
     }
+    if (state.taskFocus && !shellOverlayIsOpen() && !state.taskMenuOpen) {
+      event.preventDefault();
+      toggleTaskFocusMode();
+      return;
+    }
     if (state.lightFloatId && !shellOverlayIsOpen() && !state.taskMenuOpen) {
       event.preventDefault();
       closeLightFloat();
-      return;
-    }
-    if (state.taskFocus && !shellOverlayIsOpen() && !state.taskMenuOpen) {
-      event.preventDefault();
-      state.taskFocus = false;
-      render();
       return;
     }
     if (state.searchOpen) {
@@ -12148,6 +12147,22 @@ window.addEventListener("keydown", (event) => {
     }
   }
   if (!(event.metaKey || event.ctrlKey)) return;
+  if (event.shiftKey && !event.altKey && event.key.toLowerCase() === "f" && !shellOverlayIsOpen() && !shellIsWide()) {
+    const focusTarget = (typeof lightFloatTask === "function" && lightFloatTask()) || activeTask();
+    if (focusTarget && !shellTaskIsNote(focusTarget)) {
+      event.preventDefault();
+      toggleTaskFocusMode();
+      return;
+    }
+  }
+  if (!event.shiftKey && !event.altKey && event.key.toLowerCase() === "i" && !shellOverlayIsOpen() && !shellIsWide()) {
+    const infoTarget = (typeof lightFloatTask === "function" && lightFloatTask()) || activeTask();
+    if (infoTarget && !shellTaskIsNote(infoTarget)) {
+      event.preventDefault();
+      openTaskInspector(infoTarget);
+      return;
+    }
+  }
   if (event.shiftKey && !event.altKey && event.key.toLowerCase() === "l" && !shellOverlayIsOpen()) {
     event.preventDefault();
     void action({ action: "toggle-theme" });
