@@ -131,7 +131,7 @@ const groups = [{ id: 'work', title: '工作', order: 1 }, { id: 'growth', title
     await page.keyboard.press('Escape');
 
     await page.evaluate(() => { state.activeTaskId = 'both'; render(); });
-    await ring('both', process.platform === 'win32' ? 'list' : 'detail').click({ modifiers: ['Shift'] });
+    await ring('both').click({ modifiers: ['Shift'] });
     await waitReceipt('已强制完成（未填结论 · 含 2 个未完成节点）', 'both');
     assert.deepEqual(await receipt.locator('.workspace-feedback-actions button').allTextContents(), ['补充结论', '撤销']);
     await undo('both');

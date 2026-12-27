@@ -296,6 +296,7 @@ process.env.LOOP_UI_TEST_HIDDEN = "1";
     await page.locator('[data-task-row="quick"] .task-select').click();
     await noFooter();
     await page.locator("#quickBody").fill("速记编辑更新");
+    assert.equal(await page.locator('.note-ws [data-action="toggle-task-done"], .note-ws .ws-complete-check').count(), 0);
     assert.equal(await page.locator(".note-ws-head [data-quick-word-count]").innerText(), "6 字");
     await page.evaluate(() => { state.activeTaskId = null; state.searchOpen = true; state.query = "无匹配状态栏测试"; render(); });
     await page.locator(".workspace-empty").waitFor();

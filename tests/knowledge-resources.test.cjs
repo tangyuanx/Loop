@@ -34,9 +34,10 @@ function nativeResourceFixture(t, options = {}) {
   const notifications = [];
   const children = new Set();
   const loads = [];
-  const partition = {
-    setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, on() {},
-  };
+  const partition = Object.assign(new EventEmitter(), {
+    setPermissionRequestHandler() {}, setPermissionCheckHandler() {},
+    webRequest: { onBeforeRequest() {} },
+  });
   const webContents = { mainFrame: {}, send(_channel, state) { notifications.push(state); } };
   const win = Object.assign(new EventEmitter(), {
     webContents, isDestroyed: () => false, getContentBounds: () => ({ width: 800, height: 600 }),
@@ -62,8 +63,57 @@ function nativeResourceFixture(t, options = {}) {
   t.after(() => server.closeAll());
   const sender = { sender: webContents, senderFrame: webContents.mainFrame };
   const invoke = (name, payload, event = sender) => handlers.get("knowledge-resource:" + name)(event, payload);
-  return { invoke, children, loads, notifications };
+  return { invoke, children, loads, notifications, partition };
 }
+
+test("PDF navigation accepts the approved document and built-in viewer, and failures settle only their own view", async t => {
+  const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "loop-pdf-")));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "中文 文件 #é.pdf");
+  await fs.writeFile(file, "%PDF-1.4");
+  const { invoke, loads, notifications, partition } = nativeResourceFixture(t, { userData: directory });
+  const open = () => invoke("dropped-local", { paths: [file] });
+  const [first] = await open();
+  const { view, href } = loads[0];
+  const viewer = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/index.html";
+  const documentUrl = new URL(href);
+  documentUrl.pathname = decodeURIComponent(documentUrl.pathname).normalize("NFD").replace("#", "%23");
+  const check = (name, url) => {
+    let blocked = false;
+    view.webContents.emit(name, { url, preventDefault() { blocked = true; } });
+    return blocked;
+  };
+  assert.equal(check("will-navigate", documentUrl.href), false);
+  assert.equal(check("will-redirect", viewer), false);
+  const frames = [{ url: href }, { url: viewer }];
+  view.webContents.mainFrame = { framesInSubtree: frames };
+  view.webContents.emit("did-frame-finish-load");
+  assert.equal(notifications.at(-1).status, "loading");
+  frames.push({ url: documentUrl.href });
+  view.webContents.emit("did-frame-finish-load");
+  assert.equal(notifications.at(-1).status, "ready");
+  assert.equal(check("will-navigate", "file:///other.pdf"), true);
+  assert.equal(check("will-frame-navigate", "chrome-extension://other/index.html"), true);
+  await invoke("close", { id: first.viewId });
+  const [second] = await open();
+  const next = loads[1].view;
+  let canceled = false;
+  partition.emit("will-download", { preventDefault() { canceled = true; } }, {}, next.webContents);
+  assert.equal(canceled, true);
+  assert.equal(notifications.at(-1).id, second.viewId);
+  assert.equal(notifications.at(-1).status, "failed");
+  assert.match(notifications.at(-1).message, /下载/);
+  assert.equal(next.visible, false);
+  next.webContents.mainFrame = { framesInSubtree: frames };
+  next.webContents.emit("did-frame-finish-load");
+  assert.equal(notifications.at(-1).status, "failed");
+  await invoke("close", { id: second.viewId });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  await open();
+  t.mock.timers.tick(20_000);
+  assert.equal(notifications.at(-1).status, "failed");
+  assert.match(notifications.at(-1).message, /超时/);
+});
 
 test("opening a local relative link requires a live approved Markdown source and a persisted link", async t => {
   const directory = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "loop-resource-link-")));

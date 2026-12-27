@@ -632,15 +632,17 @@ function bindResourceIndexResize(handle) {
 
 function renderWorkbenchStart() {
   return `<div class="resource-start"><div class="resource-start-inner">
-    <h2>打开资料</h2>
+    <header><h2>打开一份资料，或直接开始记录</h2>
+      <p>Loop 笔记、本地文档与参考网页统一工作台 · 外部文件默认只读</p></header>
     <form class="resource-omni"><label class="resource-visually-hidden" for="resource-omni">搜索、输入网址或笔记标题</label>
       ${shellIcon("search")}<input data-resource-omni id="resource-omni" type="text" autocomplete="off" placeholder="${resourceAddressMode ? "输入网址或域名" : "搜索资料、输入网址或新笔记标题"}" value="${escAttr(resourceWorkOmni)}">
-      <button type="submit" class="button" data-resource-submit>打开</button>
+      <span class="resource-omni-hint">⌘O 打开文件</span>
+      <button type="submit" data-resource-submit hidden></button>
     </form>
     <div class="resource-entry-cards">
-      <button type="button" data-resource-action="create">${shellIcon("note")}<b>新建笔记</b></button>
-      <button type="button" data-resource-action="file">${shellIcon("folder")}<b>打开本地文件</b></button>
-      <button type="button" data-resource-action="url-focus">${shellIcon("link")}<b>打开网页</b></button>
+      <button type="button" data-resource-action="create" aria-label="新建笔记"><span class="resource-card-icon">${shellIcon("note")}</span><span><b>新建笔记</b><small>无框直写 · 自动保存</small></span></button>
+      <button type="button" data-resource-action="file" aria-label="打开本地文件"><span class="resource-card-icon">${shellIcon("folder")}</span><span><b>打开本地文件</b><small>.md / .pdf / 代码只读</small></span></button>
+      <button type="button" data-resource-action="url-focus" aria-label="打开网页"><span class="resource-card-icon">${shellIcon("link")}</span><span><b>打开网页</b><small>轻量页签 · 支持分屏对照</small></span></button>
     </div>
     <p class="resource-drop-hint">拖入本地文件即可打开</p>
     <h3 data-resource-results-heading hidden>搜索结果</h3><div data-resource-results></div>
@@ -714,7 +716,11 @@ function renderWorkbenchWeb(item) {
 
 function renderResourceNativeStatus(item) {
   if (item.status === "ready") return "";
-  if (item.kind === "pdf") return `<p role="status">${item.status === "failed" ? "PDF 无法载入" : "正在打开 PDF…"}</p>`;
+  if (item.kind === "pdf") {
+    if (item.status !== "failed") return '<p role="status">正在打开 PDF…</p>';
+    return `<div class="resource-native-error"><p role="alert">${esc(item.message || "PDF 无法载入。")}</p>
+      ${resourceActionButton("pdf-external", "使用系统应用打开", item.key)}</div>`;
+  }
   if (item.status !== "failed" && item.success !== false) return '<p role="status">正在打开网页…</p>';
   const external = resourceWebAddress(item.url);
   return `<div class="resource-native-error"><p role="status">${esc(item.message || "网页无法载入。")}</p>
@@ -849,6 +855,15 @@ function resourceWorkbenchMatches(query) {
   return resourceCatalog().filter(item => resourceMatches(item, term)).slice(0, 24);
 }
 
+function resourceOmniTarget(query, matches) {
+  const url = resourceWebAddress(query);
+  const match = matches[0];
+  // A known filename such as 配置.yaml can also look like a domain.
+  if (!resourceAddressMode && match && match.title.toLocaleLowerCase() === query.toLocaleLowerCase() &&
+      !/^https?:\/\//i.test(query)) return { match };
+  return url || resourceAddressMode ? { url } : { match };
+}
+
 function paintWorkbenchResults() {
   const field = document.querySelector("[data-resource-omni]");
   if (!field) return;
@@ -857,7 +872,11 @@ function paintWorkbenchResults() {
   const list = document.querySelector("[data-resource-results]");
   list.innerHTML = matches.map(renderResourceRow).join("") || (query ? "<p>没有匹配资料</p>" : "");
   document.querySelector("[data-resource-results-heading]").hidden = !query;
-  document.querySelector("[data-resource-submit]").textContent = resourceAddressMode || resourceWebAddress(query) ? "打开网页" : matches.length ? "打开" : "新建笔记";
+  const submit = document.querySelector("[data-resource-submit]");
+  submit.hidden = !query;
+  document.querySelector(".resource-omni-hint").hidden = Boolean(query);
+  const { url, match } = resourceOmniTarget(query, matches);
+  submit.textContent = !query ? "" : url || resourceAddressMode ? "↵ 打开网页" : match ? "↵ 打开" : "↵ 新建笔记";
 }
 
 
@@ -1444,7 +1463,11 @@ async function resourceClick(command, button) {
   const { key = resourceVisibleKey(), taskId } = button.dataset;
   const note = resourceNote(key);
   switch (command) {
-    case "enter": enterResourceWorkbench(); render(); break;
+    case "enter":
+      enterResourceWorkbench();
+      if (!resourceWorkbench.tabs.length) resourceRememberTab(startResourceKey);
+      render();
+      break;
     case "open": openResourceWorkbench(key); break;
     case "new-tab":
       if (resourceIndexVisible()) createWorkbenchNote();
@@ -1653,6 +1676,13 @@ async function resourceClick(command, button) {
     case "web-back": case "web-forward": case "web-reload":
       await resourceWebCommand(key, command.slice(4));
       break;
+    case "pdf-external": {
+      const item = resourceDescriptor(key);
+      if (item?.kind !== "pdf" || !item.viewId) break;
+      const result = await resourceBridge.external({ id: item.viewId });
+      if (!result?.success) shellToast(result?.message || "无法使用系统应用打开 PDF。");
+      break;
+    }
     case "web-external": await openWorkbenchWeb(resourceDescriptor(key)?.url, { external: true }); break;
     case "clear-web":
       shellMountSurface(`<div class="surface-popover resource-menu" role="dialog" aria-label="清除网页登录数据">
@@ -1703,6 +1733,12 @@ document.addEventListener("input", event => {
 });
 
 document.addEventListener("compositionend", event => {
+  if (event.target.matches?.("[data-resource-omni]")) {
+    resourceWorkOmni = event.target.value;
+    searchResourceFiles(resourceWorkOmni);
+    paintWorkbenchResults();
+    return;
+  }
   if (!event.target.matches?.("[data-resource-index-query]")) return;
   resourceIndexQuery = event.target.value;
   searchResourceFiles(resourceIndexQuery);
@@ -1762,10 +1798,10 @@ document.addEventListener("submit", event => {
     event.preventDefault();
     const input = form.querySelector("input");
     const raw = input.value.trim();
-    const url = resourceWebAddress(raw);
+    if (!raw) return;
+    const { url, match } = resourceOmniTarget(raw, resourceWorkbenchMatches(raw));
     if (url) { resourceWorkOmni = ""; resourceAddressMode = false; openWorkbenchWeb(url); return; }
     if (resourceAddressMode) { shellToast("请输入有效的网址或域名。"); return; }
-    const [match] = resourceWorkbenchMatches(raw);
     resourceWorkOmni = "";
     if (raw && match) openResourceWorkbench(match.key);
     else createWorkbenchNote(raw);

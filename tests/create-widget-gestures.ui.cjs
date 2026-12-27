@@ -41,9 +41,18 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
   }, { action, value });
   try {
     await page.locator('[data-action="add-task"]').click();
-    assert.deepEqual(await form.locator('.entry16-attributes button').allTextContents(), ['从模板创建', '未分组', '优先级 · 中', '截止日期', '加入今日', '卡住', '稍后', '循环']);
+    const visibleAttributes = () => form.locator('.entry16-attributes button:visible').evaluateAll(buttons => buttons.map(button => button.dataset.entry16));
+    assert.deepEqual(await visibleAttributes(), ['group', 'priority', 'date', 'today', 'more']);
+    await attribute('more').click();
+    assert.deepEqual(await visibleAttributes(), ['group', 'priority', 'date', 'today', 'template', 'blocked', 'later', 'cycle', 'more']);
+    await attribute('blocked').click();
+    await attribute('more').click();
+    assert.deepEqual(await visibleAttributes(), ['group', 'priority', 'date', 'today', 'blocked', 'more']);
+    await attribute('blocked').click();
+    assert.ok(await attribute('more').evaluate(button => button === document.activeElement));
+    await attribute('more').click();
     await section.waitFor({ state: 'hidden' });
-    await page.locator('.cr-upgrade-toggle').click();
+    await page.locator('[data-entry16="complex"]').click();
     await page.locator('#create-title').fill('创建草稿');
     await page.locator('#create-description').fill('保留第一行\n背景第二行');
     await attribute('group').press('Enter');
@@ -58,10 +67,12 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
     const deadlineTime = await form.locator('#create-time').inputValue();
     await attribute('cycle').click();
     assert.equal(await form.locator('#create-deadline').count(), 0);
+    await attribute('more').click();
+    assert.equal(await attribute('cycle').getAttribute('aria-expanded'), 'true');
     await page.locator('[data-entry16-frequency="weekly"]').click();
     await page.keyboard.press('Escape');
     await page.locator('[data-action="add-task"]').click();
-    assert.equal(await page.locator('.cr-upgrade-toggle').getAttribute('aria-checked'), 'true');
+    assert.equal(await page.locator('[data-entry16="complex"]').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('#create-title').inputValue(), '创建草稿');
     assert.equal(await page.locator('#create-description').inputValue(), '保留第一行\n背景第二行');
     await section.waitFor({ state: 'hidden' });
@@ -93,6 +104,9 @@ const report = { checks: [], layouts: [], limitations: ['Physical native title-b
         return { viewport: [innerWidth, innerHeight], form: form.getBoundingClientRect().toJSON(), footer: footer.getBoundingClientRect().toJSON(), bodyWidth: body.clientWidth, bodyScrollWidth: body.scrollWidth };
       });
       assert.ok(layout.form.x >= 0 && layout.form.y >= 0 && layout.form.bottom <= layout.viewport[1] + 1, JSON.stringify(layout));
+      const buttons = await form.locator('footer button').evaluateAll(elements => elements.map(button => button.getBoundingClientRect().toJSON()));
+      assert.deepEqual(buttons.map(button => button.height), [28, 28, 28]);
+      assert.ok(buttons.every(button => button.top === buttons[0].top));
       assert.ok(layout.footer.bottom <= layout.viewport[1] && layout.footer.height > 30);
       assert.ok(layout.bodyScrollWidth <= layout.bodyWidth + 1, JSON.stringify(layout));
       await page.locator('.entry16-body').evaluate(el => { el.scrollTop = el.scrollHeight; });

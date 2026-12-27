@@ -44,18 +44,25 @@ async function assertNeutralFocus(locator) {
       return edges;
     };
     const edges = [input, input.parentElement, input.parentElement.parentElement].flatMap(borders);
-    return { edges, green: edges.some(edge => [...edge.matchAll(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([.\d]+))?\)/g)]
+    return { edges, background: getComputedStyle(input).backgroundColor, green: edges.some(edge => [...edge.matchAll(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([.\d]+))?\)/g)]
       .some(([, r, g, b, opacity]) => Number(opacity ?? 1) > 0 && Number(g) - Math.max(Number(r), Number(b)) > 12)) };
   });
   await locator.blur();
   const idle = await appearance(locator);
   await locator.hover();
   assert.equal((await appearance(locator)).green, false);
-  await locator.focus();
+  if (await locator.evaluate(el => el.matches('input#create-title'))) {
+    await locator.page().locator('#create-description').focus();
+    await locator.page().keyboard.press('Shift+Tab');
+    await locator.evaluate(el => Promise.allSettled(el.getAnimations().map(animation => animation.finished)));
+    await assertFocused(locator);
+  } else {
+    await locator.focus();
+  }
   const focused = await appearance(locator);
   assert.equal(idle.green, false);
   assert.equal(focused.green, false);
-  assert.notDeepEqual(focused.edges, idle.edges);
+  assert.notDeepEqual(focused, idle);
 }
 
 async function batch(page, profile, groupId, before, selectOperation, result) {
@@ -135,6 +142,7 @@ async function main() {
       const create = page.locator('#create-form');
       await assertFits(create);
       await assertNeutralFocus(create.locator('#create-title'));
+      await create.locator('[data-entry16="more"]').click();
       await create.locator('[data-entry16="template"]').click();
       await create.locator('.template-empty').waitFor();
       await page.keyboard.press('Escape');
@@ -192,10 +200,16 @@ async function main() {
     }, tasks => assert.ok(tasks.every(item => item.groupId === 'other')));
 
     await add.click();
+    await page.locator('[data-entry16="more"]').click();
     await page.locator('[data-entry16="template"]').click();
     const choice = page.locator('[data-template-select]:not([data-template-select=""])');
     assert.match(await choice.innerText(), /2 个节点/);
     await choice.click();
+    await page.locator('[data-entry16="more"]').click();
+    assert.ok(await page.locator('[data-entry16="template"]').isVisible());
+    assert.ok(await page.locator('[data-entry16="light"]').isDisabled());
+    assert.equal(await page.locator('[data-entry16="complex"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.entry16-submit').innerText(), '创建复杂事项');
     await page.locator('#create-title').fill('从模板生成的任务');
     assert.equal(await page.locator('#create-description').inputValue(), '# 检查项');
     await page.locator('#create-form [type="submit"]').click();
@@ -295,6 +309,7 @@ async function main() {
     await again.locator('.navigation').getByRole('button', { name: '任务', exact: true }).click();
     await workbench.waitFor({ state: 'detached' });
     await again.locator('.task-list-pane [data-action="add-task"]').first().click();
+    await again.locator('[data-entry16="more"]').click();
     await again.locator('[data-entry16="template"]').click();
     await again.getByRole('button', { name: '交付检查模板 2 个节点' }).waitFor();
     await again.getByRole('button', { name: '删除模板 交付检查模板' }).click();

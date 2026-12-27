@@ -31,7 +31,7 @@ async function cleanCopy(scope) {
   }));
   const hint = /⌘|⇧|↵|\b(?:Ctrl|Shift|Alt|Esc|Enter|F2|Space)\b|方向键|回车|长按或/;
   assert.equal(result.keys, 0);
-  const withoutSearchShortcut = text => text.replace(/(全局搜索与命令|页面内查找) \((?:⌘|Ctrl\+)[FK]\)/g, '$1');
+  const withoutSearchShortcut = text => text.replace('⌘O 打开文件', '').replace(/(全局搜索与命令|页面内查找) \((?:⌘|Ctrl\+)[FK]\)/g, '$1');
   assert.doesNotMatch(withoutSearchShortcut(result.text), hint);
   for (const title of result.titles) assert.doesNotMatch(withoutSearchShortcut(title), hint);
 }
@@ -50,7 +50,13 @@ async function neutralFocus(field, { transparent = false, stableParent = false }
   const ordinary = await styles();
   await field.hover();
   const hover = await styles();
-  await field.focus();
+  if (await field.evaluate(el => el.matches('input#create-title'))) {
+    await field.page().locator('#create-description').focus();
+    await field.page().keyboard.press('Shift+Tab');
+    await field.evaluate(el => Promise.allSettled(el.getAnimations().map(animation => animation.finished)));
+  } else {
+    await field.focus();
+  }
   const focused = await styles();
   assert.equal(await field.evaluate(element => document.activeElement === element), true);
   for (const sample of [ordinary, hover, focused]) {
@@ -155,7 +161,8 @@ async function withinViewport(locator) {
       await title.blur();
       await neutralFocus(title);
       assert.equal(await form.locator('.entry16-status').innerText(), '');
-      assert.equal(await form.locator('.entry16-submit').innerText(), '创建任务');
+      assert.equal(await form.locator('.entry16-submit').innerText(), '创建轻事项');
+      await form.locator('[data-entry16="more"]').click();
       await form.locator('[data-entry16="cycle"]').click();
       await form.locator('[data-entry16-frequency="weekly"]').click();
       assert.doesNotMatch(await form.innerText(), /下个周期重新出现/);
@@ -180,6 +187,7 @@ async function withinViewport(locator) {
     await palette.getByRole('option', { name: /新建任务或速记/, selected: true }).waitFor();
     await page.keyboard.press('Enter');
     await form.waitFor();
+    await form.locator('[data-entry16="complex"]').click();
     await title.fill('新建的空白任务');
     await form.locator('#create-description').focus();
     await page.keyboard.press(mod + '+Enter');
@@ -199,9 +207,9 @@ async function withinViewport(locator) {
     await page.getByRole('button', { name: '知识笔记', exact: true }).click();
     const workbench = page.getByRole('region', { name: '知识笔记工作台' });
     const noteEmpty = workbench.locator('.resource-start');
-    assert.equal(await noteEmpty.getByRole('heading', { name: '打开资料', exact: true }).textContent(), '打开资料');
+    assert.equal(await noteEmpty.getByRole('heading', { name: '打开一份资料，或直接开始记录', exact: true }).textContent(), '打开一份资料，或直接开始记录');
     const entryCards = noteEmpty.locator('.resource-entry-cards');
-    assert.deepEqual(await entryCards.locator('button').allTextContents(), ['新建笔记', '打开本地文件', '打开网页']);
+    assert.deepEqual(await entryCards.locator('button b').allTextContents(), ['新建笔记', '打开本地文件', '打开网页']);
     await capture(run, 'minimal-empty-note-dark');
     await entryCards.getByRole('button', { name: '新建笔记', exact: true }).click();
     await page.locator('.topbar').getByRole('tab', { name: '未命名', exact: true, selected: true }).waitFor();

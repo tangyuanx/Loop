@@ -10,7 +10,7 @@ process.env.LOOP_UI_TEST_HIDDEN = '1';
 const out = path.resolve(process.env.LOOP_REVIEW_OUTPUT || '.local-review/prototype-parity/screenshots');
 const toolbarOnly = process.argv.includes('--toolbar-only') || process.argv.includes('--record-toolbar-overlap');
 const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
-const title = '长标题验证任务 · 这是一条需要自然换行的任务标题，用于检查完成圆环、简报与处理流在同一左沿';
+const title = '长标题验证任务 · 这是一条需要自然换行的任务标题，用于检查任务标题、简报与处理流在同一左沿';
 const row = content => '| ' + Array.from({ length: 12 }, (_, i) => content(i)).join(' | ') + ' |';
 const table = [row(i => '长表头字段 ' + (i + 1)), row(() => '---'), row(i => '内容 ' + (i + 1))].join('\n');
 const fixtureImage = 'data:image/svg+xml;base64,' + Buffer.from(
@@ -101,20 +101,21 @@ async function toolbarGeometry(pane) {
 
     await size(1024);
     const minimal = await fitViewport();
+    await page.locator('.node-title[data-node-id="child"]').click();
+    await page.locator('.flow-pathbar .fp-crumbs > :first-child').waitFor();
     const axes = await page.evaluate(() => {
       const left = document.querySelector('.workspace').getBoundingClientRect().left;
       const offset = selector => Math.round(document.querySelector(selector).getBoundingClientRect().left - left);
       const title = document.querySelector('.ws-title-row .task-title');
-      const check = document.querySelector('.ws-complete-check')?.getBoundingClientRect();
-      return { offsets: [check ? '.ws-complete-check' : '.ws-title-row .task-title', '.brief', '.pane-tabs', '.flow-pathbar .fp-crumbs > :first-child', '.add-node'].map(offset),
+      return { offsets: ['.ws-title-row .task-title', '.brief', '.pane-tabs', '.flow-pathbar .fp-crumbs > :first-child', '.add-node'].map(offset),
         titleHeight: title.getBoundingClientRect().height, line: parseFloat(getComputedStyle(title).lineHeight),
-        centerDelta: check ? check.top + check.height / 2 - title.getBoundingClientRect().top : null };
+        completionButtons: document.querySelectorAll('.ws-task-head [data-action="toggle-task-done"]').length };
     });
     console.log('minimum width and axes', { minimal, axes });
     assert.ok(axes.titleHeight > axes.line);
-    if (process.platform === 'win32') assert.equal(axes.centerDelta, null);
-    else assert.ok(axes.centerDelta !== null && Math.abs(axes.centerDelta - axes.line / 2) < 0.5);
-    assert.deepEqual(axes.offsets, [32, 32, 32, 32, 32]);
+    assert.equal(axes.completionButtons, 0);
+    // At 1024px the workspace uses a 16px inset, with 4px and 8px for the path and add controls.
+    assert.deepEqual(axes.offsets, [16, 16, 16, 20, 24]);
     await shot('1024-flow-axis');
     await page.locator('[data-pane="history"]').click();
     await fitViewport();

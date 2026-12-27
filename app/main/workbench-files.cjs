@@ -12,6 +12,16 @@ const textExtensions = ["txt", "log", "csv", "tsv", "json", "jsonl", "yaml", "ym
   "vue", "svelte", "cmake", "make"];
 const imageExtensions = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp"];
 const extensions = [...markdownExtensions, ...textExtensions, "pdf", ...imageExtensions];
+function workbenchFileFilters(platform = process.platform) {
+  // NSOpenPanel uses the first filter. Let the registry validate the selected
+  // file so unregistered UTIs cannot exclude PDF or uncommon source files.
+  return [
+    { name: "全部支持资料", extensions: platform === "darwin" ? ["*"] : extensions },
+    { name: "PDF 文档 (pdf)", extensions: ["pdf"] },
+    { name: "Markdown 与文本", extensions: [...markdownExtensions, ...textExtensions] },
+    { name: "图片", extensions: imageExtensions },
+  ];
+}
 const maxTextBytes = 4 * 1024 * 1024;
 const maxImageBytes = 16 * 1024 * 1024;
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
@@ -212,4 +222,4 @@ function createWorkbenchFiles(userData) {
     lock(id) { edits.delete(id); }, reset() { edits.clear(); } };
 }
 
-module.exports = { createWorkbenchFiles, readWorkbenchFile, extensions, workbenchFileKind };
+module.exports = { createWorkbenchFiles, readWorkbenchFile, extensions, workbenchFileKind, workbenchFileFilters };

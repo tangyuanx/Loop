@@ -41,7 +41,7 @@ async function run() {
   const localDir = await fs.mkdtemp(path.join(profile, "fixtures-"));
   const markdown = path.join(localDir, "本机资料.markdown");
   const code = path.join(localDir, "配置.yaml");
-  const pdf = path.join(localDir, "项目说明.pdf");
+  const pdf = path.join(localDir, "项目 说明 #é.pdf");
   const image = path.join(localDir, "图片.png");
   await Promise.all([fs.writeFile(markdown, original), fs.writeFile(code, "mode: offline\npath: <script>literal</script>\n"),
     fs.writeFile(pdf, fixturePdf()), fs.writeFile(image, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9+Kw8AAAAASUVORK5CYII=", "base64"))]);
@@ -106,6 +106,7 @@ async function run() {
       await field.hover();
       const hover = await appearance();
       await field.focus();
+      await field.evaluate(el => Promise.all([el, el.parentElement].flatMap(node => node.getAnimations().map(a => a.finished))));
       const focus = await appearance();
       for (const state of [idle, hover, focus]) for (const surface of state) {
         for (const color of [surface.shadow, surface.border].flatMap(value => value.match(/rgba?\([^)]*\)/g) || [])) {
@@ -115,7 +116,11 @@ async function run() {
       }
       assert.equal(focus[0].outline, "none");
       assert.equal(focus[0].background, idle[0].background);
-      assert.notEqual(focus[0].shadow, idle[0].shadow);
+      const wrapped = await field.evaluate(el => el.parentElement.matches(".resource-omni, .resource-index-search, .resource-add-field"));
+      const frame = wrapped ? 1 : 0;
+      assert.match(focus[frame].shadow, /0px 0px 0px 1px inset/);
+      if (wrapped) assert.equal(focus[0].shadow, "none");
+      for (const surface of focus) assert.doesNotMatch(surface.shadow, /0px -1px .*inset/);
       await field.blur();
     };
     const shot = async label => {
@@ -151,6 +156,15 @@ async function run() {
         return { bounds: view.getBounds(), url: view.webContents.getURL(), frames, ink, data: contents.toPNG().toString("base64") };
       }, label.endsWith("-pdf"));
       assert.ok(native?.data, "the native child view yields image bytes");
+      if (label.endsWith("-pdf")) {
+        const viewport = await page.locator(".resource-native-viewport").boundingBox();
+        assert.ok(viewport?.width > 0 && viewport.height > 0);
+        assert.ok(native.bounds.width > 0 && native.bounds.height > 0);
+        for (const axis of ["x", "y", "width", "height"]) {
+          assert.ok(Math.abs(viewport[axis] - native.bounds[axis]) <= 1, JSON.stringify({ viewport, bounds: native.bounds }));
+        }
+        console.log("PDF ready", label, native.bounds, native.frames);
+      }
       if (label.endsWith("-pdf")) assert.ok(native.frames.includes("chrome-extension:") && native.frames.filter(frame => frame === "file:").length > 1,
         "the PDF viewer has loaded both the extension and the document frame");
       if (label.endsWith("-pdf")) assert.equal(native.ink, true, "native PDF capture contains the rendered fixture text");
@@ -161,18 +175,26 @@ async function run() {
     await layout(1280, 820);
     await page.evaluate(() => { state.tasks = []; state.activeTaskId = ""; render(); });
     await click("enter");
-    await page.getByRole("heading", { name: "打开资料" }).waitFor();
+    await page.getByRole("heading", { name: "打开一份资料，或直接开始记录" }).waitFor();
     const emptyBack = page.getByRole("button", { name: "后退", exact: true });
     assert.equal(await emptyBack.getAttribute("title"), "后退");
     await emptyBack.click();
     await page.getByRole("region", { name: "知识笔记工作台", exact: true }).waitFor({ state: "detached" });
     assert.deepEqual(await page.evaluate(() => [state.activeTaskId, state.tasks.length]), ["", 0]);
     await page.getByRole("button", { name: "前进", exact: true }).click();
-    await page.getByRole("heading", { name: "打开资料" }).waitFor();
+    await page.getByRole("heading", { name: "打开一份资料，或直接开始记录" }).waitFor();
     assert.equal(await emptyBack.getAttribute("title"), "后退");
     assert.equal(await page.evaluate(() => state.tasks.length), 0);
     await shot("light-1280-start");
+    const omni = page.locator("[data-resource-omni]");
+    const submit = page.locator("[data-resource-submit]");
+    assert.equal(await page.locator(".resource-omni-hint").innerText(), "⌘O 打开文件");
+    assert.equal(await submit.isVisible(), false);
+    await omni.fill("https://example.org");
+    assert.equal(await submit.innerText(), "↵ 打开网页");
+    await omni.fill("");
     await page.locator("[data-resource-omni]").fill("研发笔记");
+    assert.equal(await submit.innerText(), "↵ 新建笔记");
     await page.locator("[data-resource-omni]").press("Enter");
     await noteContent().waitFor();
     const noteKey = await page.evaluate(() => resourceWorkbench.active);
@@ -482,7 +504,7 @@ async function run() {
     }, retainedParagraph);
     assert.ok(savedScroll > 0);
     await click("new-tab");
-    await page.getByRole("heading", { name: "打开资料" }).waitFor();
+    await page.getByRole("heading", { name: "打开一份资料，或直接开始记录" }).waitFor();
     assert.equal(await canvas.locator(":scope > .resource-reader").count(), 1, "opening the start page gives the start page the entire canvas");
     assert.equal(await page.evaluate(() => resourceWorkbench.companion), "");
     const startLayout = await canvas.evaluate(element => {
@@ -496,6 +518,7 @@ async function run() {
     assert.equal(startLayout.canvasWidth, startLayout.startWidth);
     assert.ok(Math.abs(startLayout.centerOffset) < 2, JSON.stringify(startLayout));
     await page.locator("[data-resource-omni]").fill("配置.yaml");
+    assert.equal(await submit.innerText(), "↵ 打开");
     await page.locator("[data-resource-results] .resource-index-row").getByText("配置.yaml", { exact: true }).click();
     await canvas.locator(".resource-code").waitFor();
     assert.equal(await splitNote.count(), 0, "opening a resource from the start page does not revive the old companion");
@@ -562,7 +585,9 @@ async function run() {
       const indexPanel = page.locator(".resource-index");
       await indexPanel.getByRole("button", { name: "文件", exact: true }).click();
       await click("index-search");
-      await page.getByRole("searchbox", { name: "搜索资料" }).fill("配置");
+      const search = page.getByRole("searchbox", { name: "搜索资料" });
+      await neutralField(search);
+      await search.fill("配置");
       await page.waitForFunction(() => document.querySelectorAll(".resource-index .resource-index-row").length === 1);
       assert.equal(await indexPanel.locator(".resource-index-row").count(), 1);
       assert.match(await indexPanel.locator(".resource-index-row").innerText(), /配置.yaml/);
@@ -580,6 +605,16 @@ async function run() {
       await page.keyboard.press("Escape");
       const strip = page.locator(".resource-tabstrip");
       assert.equal(await strip.evaluate(element => getComputedStyle(element).scrollbarWidth), "none");
+      const selectedTab = strip.getByRole("tab", { selected: true });
+      assert.equal(await selectedTab.evaluate(button => getComputedStyle(button).fontWeight), "600");
+      assert.notEqual(await selectedTab.evaluate(button => getComputedStyle(button.parentElement).boxShadow), "none");
+      const idleTab = strip.locator('.resource-tab:has([aria-selected="false"])').first();
+      await idleTab.hover();
+      await idleTab.locator('[data-resource-action="close-tab"]').hover();
+      assert.notEqual(await idleTab.evaluate(tab => getComputedStyle(tab).backgroundColor), "rgba(0, 0, 0, 0)");
+      const addTab = page.locator('.topbar [data-resource-action="new-tab"]');
+      await addTab.hover();
+      assert.notEqual(await addTab.evaluate(button => getComputedStyle(button).backgroundColor), "rgba(0, 0, 0, 0)");
       assert.ok(await strip.evaluate(element => {
         if (element.scrollWidth <= element.clientWidth) return true;
         element.scrollLeft = 0;

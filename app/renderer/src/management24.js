@@ -144,7 +144,7 @@
   function manage24Mount(markup, { trigger = null, width = 0, returnFocus = "" } = {}) {
     manage24CloseSurface();
     const host = trigger
-      || manage24Node('[data-action="open-task-menu"]')
+      || shellTaskMenuTrigger()
       || manage24Node('[data-manage24="organize"]')
       || manage24Node('[data-action="add-group"]');
     const rect = host?.getBoundingClientRect?.() || { left: 12, bottom: 48, width: 40 };
@@ -939,9 +939,10 @@
     }
     manage24PropertyDrafts.set(task.id, manage24PropertyDraft);
     render();
+    const anchor = lightFloatTask() ? shellTaskMenuTrigger() : trigger || shellTaskMenuTrigger();
     manage24Mount(manage24PropertyMarkup(manage24PropertyDraft, task), {
-      trigger: trigger || manage24Node('[data-action="open-task-menu"]'), width: 360,
-      returnFocus: '[data-action="open-task-menu"]',
+      trigger: anchor, width: 360,
+      returnFocus: shellFocusReference(shellTaskMenuTrigger())?.selector,
     });
     manage24Node("#manage24-property-title")?.focus({ preventScroll: true });
   }
@@ -1020,8 +1021,8 @@
 
   function manage24ShowMove(trigger, task = shellActiveTask()) {
     if (!task) return;
-    const returnFocus = trigger?.matches?.(".shell-group-context")
-      ? ".shell-group-context" : '[data-action="open-task-menu"]';
+    const returnFocus = trigger?.matches?.(".shell-group-context") ? ".shell-group-context"
+      : shellFocusReference(trigger?.closest?.(".lt-float-sheet") ? trigger : shellTaskMenuTrigger())?.selector;
     state.taskMenuOpen = false;
     state.contextMenu = null;
     if (manage24MoveDraft?.id !== task.id) {
@@ -1030,7 +1031,7 @@
     render();
     manage24Mount(
       `<form class="surface-popover manage24-panel" id="manage24-move-form" role="dialog" aria-modal="true" aria-label="移动到分组">${shellSurfaceHeader("移动到分组")}<p class="manage24-move-note">${manage24Esc(task.title)}</p><input class="manage24-search" id="manage24-move-search" aria-label="搜索目标分组" placeholder="搜索分组" value="${manage24Attr(manage24MoveDraft.query)}"><div class="manage24-destinations" role="radiogroup" aria-label="目标分组"></div><p class="schedule-hint">只改变归属，今日安排与处理记录保持。</p><p class="manage24-error" role="status" id="manage24-move-error"></p><footer><button type="button" class="button" data-manage24="cancel-move">取消</button><button type="submit" class="button primary">移动</button></footer></form>`,
-      { trigger: manage24Node(returnFocus) || trigger, width: 330, returnFocus },
+      { trigger: (returnFocus && manage24Node(returnFocus)) || trigger, width: 330, returnFocus },
     );
     manage24DrawDestinations();
     manage24Node("#manage24-move-search")?.focus({ preventScroll: true });
@@ -1080,7 +1081,7 @@
       <p class="compact-menu-label">移动到分组</p>
       ${choices.map(choice => `<button type="button" role="menuitemradio" aria-checked="${choice.id === current}" data-manage24="move-to-group" data-task-id="${manage24Attr(task.id)}" data-group-id="${manage24Attr(choice.id)}"><span>${manage24Esc(choice.title)}</span>${choice.id === current ? shellIcon("check") : ""}</button>`).join("")}
       <p class="manage24-error" id="manage24-move-error" role="status"></p>
-    </div>`, { trigger, width: 210, returnFocus: '[data-action="open-task-menu"]' });
+    </div>`, { trigger, width: 210, returnFocus: shellFocusReference(trigger)?.selector });
   }
 
   /** Keep the source list and filter; offer the target and the return entry. */

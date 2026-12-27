@@ -5,12 +5,23 @@ const {fileURLToPath,pathToFileURL}=require('node:url');
 const markdown=require('../renderer/src/task-share-markdown.js');
 const {managedAsset}=require('./task-share-assets.cjs');
 const {imageDataUrl,mimeForExtension}=require('./image-store.cjs');
-const {readKnowledgeDocument}=require('./knowledge-file.cjs');
-const {createWorkbenchFiles, readWorkbenchFile, extensions}=require('./workbench-files.cjs');
+const {readKnowledgeDocument, canonicalFilePath}=require('./knowledge-file.cjs');
+const {createWorkbenchFiles, readWorkbenchFile, workbenchFileFilters}=require('./workbench-files.cjs');
 const {createKnowledgeFileWatcher}=require('./knowledge-watcher.cjs');
 
 const WEB_PARTITION = "persist:loop-reference-web";
 const PDF_PARTITION = "persist:loop-local-pdf";
+const PDF_VIEWER = "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/";
+const PDF_LOAD_TIMEOUT_MS = 20_000;
+
+function isPdfDocument(url, filePath) {
+  try {
+    const target = fileURLToPath(url);
+    return canonicalFilePath(target).normalize("NFC") === canonicalFilePath(filePath).normalize("NFC");
+  } catch {
+    return false;
+  }
+}
 const MAX_NATIVE_VIEWS = 4;
 const NATIVE_VIEW_IDLE_MS = 60_000;
 
@@ -94,6 +105,7 @@ function resolveDocumentLink(content, sourcePath, href) {
 function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWindow,readData,gate,userData,session: electronSession,hidden=false,
   maxNativeViews=MAX_NATIVE_VIEWS,nativeViewIdleMs=NATIVE_VIEW_IDLE_MS}){
   const entries=new Map(),sessions=new WeakSet(),backWindows=new WeakSet();
+  const pdfDownloads = new WeakMap();
   let protectedViews = new Set();
   let nativeViewClock = 0;
   let nativeViewTimer;
@@ -117,6 +129,8 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
     const view = item.view;
     if (!view) return;
     const win = item.window;
+    clearTimeout(item.pdfTimeout);
+    pdfDownloads.delete(view.webContents);
     item.view = null;
     item.window = null;
     if (win && !win.isDestroyed()) win.contentView.removeChildView(view);
@@ -161,7 +175,7 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
     const entry = await local.entryFor(result.id);
     if (result.kind === "pdf") {
       const view = await open({ ...result, key: result.id, filePath: entry.filePath, canExternal: true }, win);
-      return { ...result, viewId: view.id, status: view.status };
+      return { ...result, viewId: view.id, status: view.status, message: view.message };
     }
     fileWatcher.watch({ noteId: result.id, filePath: entry.filePath, ...result }, { emitBaseline: false });
     return result;
@@ -176,8 +190,8 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
   const hiddenNativeDialogBlocked = () => hidden && dialog?.showOpenDialog === nativeShowOpenDialog;
   localHandler('choose-local',async(win)=>{
     if(hiddenNativeDialogBlocked())return {canceled:true};
-    const selection=await dialog.showOpenDialog(win,{title:'打开本地资料',properties:['openFile'],
-      filters:[{name:'资料文件',extensions}]});
+    const selection=await dialog.showOpenDialog(win,{title:'打开本地文件',properties:['openFile'],
+      filters:workbenchFileFilters()});
     if(selection.canceled||!selection.filePaths?.[0])return {canceled:true};
     return openLocal(await local.approve(selection.filePaths[0]),win);
   });
@@ -323,22 +337,43 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
     view.setVisible(false);win.contentView.addChildView(view);
     const contents=view.webContents,session=contents.session;
     const current = () => entries.get(item.id) === item && item.view === view && !contents.isDestroyed();
+    const fail = message => {
+      if (!current() || item.status === 'failed') return;
+      clearTimeout(item.pdfTimeout);
+      item.status = 'failed';
+      item.message = message;
+      view.setVisible(false);
+      notify(item);
+    };
+    if (item.kind === 'pdf') {
+      item.pdfTimeout = setTimeout(() => fail('PDF 预览超时，请使用系统应用打开。'), PDF_LOAD_TIMEOUT_MS);
+      pdfDownloads.set(contents, () => {
+        if (item.status === 'loading') fail('PDF 被识别为下载文件，无法在 Loop 中预览。');
+      });
+    }
     if(!sessions.has(session)){
       sessions.add(session);
       session.setPermissionRequestHandler((_c,_p,done)=>done(false));
       session.setPermissionCheckHandler(()=>false);
-      session.on('will-download',event=>event.preventDefault());
+      session.on('will-download',(event, _download, source)=>{
+        event.preventDefault();
+        pdfDownloads.get(source)?.();
+      });
       if(item.kind==='pdf')session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_request,done)=>done({cancel:true}));
     }
     const allowed=url=>{
-      if (item.kind==='pdf') return String(url||'').split('#')[0]===pathToFileURL(item.filePath).href;
+      if (item.kind==='pdf') return typeof url === 'string' && (url.startsWith(PDF_VIEWER) || isPdfDocument(url, item.filePath));
       try { return resolveResource(url).kind === 'web'; } catch { return false; }
     };
-    contents.on('will-navigate',(event,url)=>{if(!allowed(url))event.preventDefault();});
-    contents.on('will-frame-navigate',(event, details)=>{
-      if(item.kind==='web'&&!allowed(details?.url||event.url||''))event.preventDefault();
-    });
-    contents.on('will-redirect',(event,url)=>{if(!allowed(url))event.preventDefault();});
+    const guardNavigation = (event, details) => {
+      const url = event.url || details?.url || details;
+      if (allowed(url) || (item.kind === 'pdf' && event.isMainFrame === false && url === 'about:blank')) return;
+      event.preventDefault();
+      if (item.kind === 'pdf' && item.status === 'loading') fail('PDF 预览地址无效。');
+    };
+    contents.on('will-navigate', guardNavigation);
+    contents.on('will-frame-navigate', guardNavigation);
+    contents.on('will-redirect', guardNavigation);
     contents.setWindowOpenHandler(({url})=>{
       if(current()&&!win.isDestroyed()&&/^https?:\/\//i.test(url)&& (item.kind!=='web'||allowed(url)))
         win.webContents.send('knowledge-resource:new-link',{href:url,resourceId:item.id});
@@ -377,22 +412,25 @@ function registerKnowledgeResources({ipcMain,WebContentsView,shell,dialog,getWin
     });
     if(item.kind==='web')contents.on('did-finish-load',()=>{if(current()&&item.status!=='failed'){item.status='ready';notify(item);}});
     else contents.on('did-frame-finish-load',()=>{
-      if(!current())return;
+      if(!current() || item.status !== 'loading')return;
       const frames=contents.mainFrame.framesInSubtree;
-      if(frames.some(frame=>frame.url.startsWith('chrome-extension:'))&&frames.slice(1).some(frame=>frame.url.startsWith('file:'))){
+      // The main file and the viewer shell finish before the embedded document.
+      if(frames.some(frame=>frame.url.startsWith(PDF_VIEWER)) &&
+        frames.slice(1).some(frame=>isPdfDocument(frame.url, item.filePath))){
+        clearTimeout(item.pdfTimeout);
         item.status='ready';notify(item);
       }
     });
     contents.on('did-fail-load',(_event,code,description,url,isMain)=>{
-      if(!current()||code===-3||!isMain)return;
+      if(!current()||code===-3||(!isMain && (item.kind !== 'pdf' || !allowed(url))))return;
       if(item.kind==='web'&&allowed(url))item.url=url;
-      item.status='failed';item.message=description;view.setVisible(false);notify(item);
+      fail(item.kind === 'pdf' ? 'PDF 无法载入，请检查文件是否完整。' : description);
     });
-    contents.on('render-process-gone',()=>{if(current()){item.status='failed';item.message='预览已停止，请重新打开或使用系统应用';view.setVisible(false);notify(item);}});
+    contents.on('render-process-gone',()=>fail('预览已停止，请重新打开或使用系统应用'));
     const target=item.kind==='web'?item.url:pathToFileURL(item.filePath).href+
       (item.local?'#toolbar=0&navpanes=0&view=FitH':item.anchor?'#'+encodeURIComponent(item.anchor):'');
     void contents.loadURL(target).catch(error=>{
-      if(current()&&error.code!=='ERR_ABORTED'){item.status='failed';item.message=error.message;view.setVisible(false);notify(item);}
+      if(error.code!=='ERR_ABORTED') fail(item.kind === 'pdf' ? 'PDF 无法载入，请检查文件是否完整。' : error.message);
     });
     notify(item);
     pruneNativeViews();

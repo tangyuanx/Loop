@@ -16,8 +16,8 @@
 }
 
 .kn-tiptap-host .kn-tiptap-content :is(a, summary, input):focus-visible {
-  outline: 1px solid var(--focus-line-strong);
-  outline-offset: -1px;
+  outline: none;
+  background: var(--workspace-hover);
 }
 
 /* Some user-selected fonts only ship a regular face. Keep document marks distinct. */

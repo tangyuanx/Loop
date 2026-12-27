@@ -167,7 +167,7 @@ const {openLegacyTaskNotes}=require('./workbench-helpers.cjs');
    assert.doesNotMatch(sample.focus,/0px -1px 0px 0px inset/);
    await shot(theme+'-name-focus');await p.locator('#manage24-title').press('Escape');
   }
-  await done('light/dark title editing keeps typography and position with a neutral focus underline');
+  await done('light/dark title editing keeps typography and position with a neutral focus frame');
   await openLegacyTaskNotes(p);
   // Focus mode needs an open document. Start one from the empty notebook.
   await p.locator('.kn-empty-document [data-kn-action="new-note"]').click();

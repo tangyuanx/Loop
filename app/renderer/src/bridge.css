@@ -21,7 +21,7 @@ body .navigation .nav-button.active { box-shadow:inset 2px 0 var(--green); }
 body .navigation .group-nav-row .nav-button>span:first-of-type { padding-right:0; }
 body .group-mark { width:7px; height:7px; border-radius:2px; opacity:.75; }
 body .task-list-pane .list-search { border-radius:7px; min-height:34px; }
-body .list-search:focus-within { border-color:var(--input-focus,var(--line)); box-shadow:inset 0 -1px 0 var(--focus-line,var(--line)); }
+body .list-search:focus-within { border-color:var(--input-focus,var(--line)); box-shadow:inset 0 0 0 1px var(--in-border-focus); }
 body .list-search input:focus-visible { outline:none; }
 body .search-shortcut { flex-shrink:0; font-size:10px; white-space:nowrap; padding:0 3px; }
 body .heading-list-actions>[data-action="add-task"] { background:var(--green-soft); color:var(--green); border:1px solid color-mix(in srgb,var(--green) 16%,transparent); border-radius:6px; }
@@ -127,16 +127,12 @@ body .inspector.inspector-record-only .record-editor { background:transparent; }
 .context-menu button > span { min-width: 0; overflow-wrap: anywhere; }
 .context-menu button > svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--secondary); }
 .context-menu button:hover { background: var(--hover); color: var(--text); }
-.context-menu button:focus-visible { outline-offset: -2px; }
 .context-menu-check { margin-left: auto; color: var(--text); }
 .context-menu hr { border: 0; border-top: 1px solid var(--border-subtle, var(--line)); margin: 4px 5px; }
 .context-menu .danger { color: var(--status-danger, #c23d35); }
 .context-menu .danger > svg { color: inherit; }
 .context-menu .danger:hover { background: var(--status-danger-soft, color-mix(in srgb, #c23d35 8%, var(--canvas))); }
-.task-item.context-menu-target {
-  outline: 1px solid var(--workspace-line-strong, var(--line));
-  outline-offset: -1px;
-}
+.task-item.context-menu-target { background: var(--workspace-hover); }
 :root[data-theme="dark"] .context-menu { box-shadow: var(--surface-shadow); }
 :root[data-theme="dark"] .context-menu .danger { color: var(--status-danger, #e56b63); }
 @media (pointer: coarse) { .context-menu button { min-height: 44px; } }
@@ -144,7 +140,7 @@ body .inspector.inspector-record-only .record-editor { background:transparent; }
 /* Restore long-press feedback with neutral tokens. */
 .flow-row.node-drag-pressing > .node-title { color: var(--text); }
 .flow-row > .node-title-rename { margin-block: 5px; cursor: text; }
-.node-title-rename:focus { outline: none; border-color: var(--input-focus,var(--line)); box-shadow: inset 0 -1px 0 var(--focus-line,var(--line)); }
+.node-title-rename:focus { outline: none; border-color: var(--input-focus,var(--line)); box-shadow: inset 0 0 0 1px var(--in-border-focus); }
 .node-title-rename[aria-invalid="true"] { border-color: var(--danger, #b54a42); }
 .flow-row.node-dragging { opacity: .48; }
 .flow-node-reordering, .flow-node-reordering .node-title { cursor: grabbing; user-select: none; }
@@ -385,11 +381,6 @@ body .inspector.inspector-record-only .record-editor { background:transparent; }
   color: var(--secondary);
 }
 
-.brief-row .brief-value:focus-visible {
-  outline: 1px solid var(--focus-line-strong, var(--secondary));
-  outline-offset: -2px;
-}
-
 /* Passive settings row value (e.g. 当前版本 in 软件更新): same rhythm as a control
    row, but it holds a value instead of offering a second, duplicate action.
    settings.css is a frozen Demo layer, so this lives in the override sheet. */
@@ -442,7 +433,7 @@ body[data-notebook23-enabled] .note23-filename.note23-focus-quiet:focus-visible 
    `body[data-controls22-enabled]` at equal specificity — the winner would
    depend on stylesheet order and the generic skin would repaint the in-place
    editor as a boxed field. bridge.css loads last, so the Demo's own computed
-   result (transparent, no box, 1px bottom rule, radius 0) is restored here.
+   result (transparent, no box, radius 0) is restored here.
    Ordinary property fields keep the Phase22 weak-border skin.
    ============================================================ */
 body[data-management24-enabled] .control22-field.manage24-row-title-input,
@@ -453,7 +444,6 @@ body[data-management24-enabled] .control22-field.manage24-title-input {
   color: var(--text);
   background-color: transparent;
   border: 0;
-  border-bottom: 1px solid var(--field22-focus, var(--input-focus));
   border-radius: 0;
   outline: none;
   box-shadow: none;
@@ -468,8 +458,7 @@ body[data-management24-enabled] .control22-field.manage24-title-input {
 body[data-management24-enabled] .control22-field.manage24-row-title-input:focus,
 body[data-management24-enabled] .control22-field.manage24-title-input:focus {
   background-color: transparent;
-  border-color: var(--field22-focus, var(--green));
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--in-border-focus);
 }
 body[data-management24-enabled] .control22-field.manage24-row-title-input[aria-invalid="true"],
 body[data-management24-enabled] .control22-field.manage24-title-input[aria-invalid="true"] {
@@ -562,7 +551,7 @@ body[data-window25-inactive] .topbar > .brand-update-slot > .brand-update {
 .update-release summary strong { font-weight:400; }
 .update-release-latest { margin-left:10px; }
 .update-release time { margin-left:12px; }
-.update-release summary:focus-visible,.update-earlier-releases>summary:focus-visible { outline:2px solid var(--secondary); outline-offset:-2px; border-radius:3px; }
+.update-release summary:focus-visible,.update-earlier-releases>summary:focus-visible { background:var(--workspace-hover); border-radius:3px; }
 .update-release-body { padding:0 6px 10px 16px; color:var(--secondary); line-height:1.8; overflow-wrap:anywhere; }
 .update-release-notes .update-release-body :is(h1,h2,h3,h4,h5,h6) { margin:12px 0 6px; color:var(--text); font-size:inherit; font-weight:600; }
 .update-release-body p { margin:6px 0; }

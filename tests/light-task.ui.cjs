@@ -19,7 +19,7 @@ async function checkFocus(page, selector) {
   for (const mode of ['default', 'hover', 'focus', 'keyboard']) {
     if (mode === 'default') await field.evaluate(el => el.blur());
     if (mode === 'hover') await field.hover();
-    if (mode === 'focus') await field.focus();
+    if (mode === 'focus') await field.click();
     if (mode === 'keyboard') {
       await page.keyboard.press('Shift+Tab');
       await page.keyboard.press('Tab');
@@ -33,20 +33,47 @@ async function checkFocus(page, selector) {
         if (style.outlineStyle !== 'none') colors.push(style.outlineColor);
         if (parseFloat(style.borderTopWidth)) colors.push(style.borderTopColor);
       }
+      const style = getComputedStyle(el);
+      if (el.matches('.lt-float-title')) colors.push(style.backgroundColor);
       const green = colors.join(' ').match(/rgba?\([^)]+\)/g)?.filter(rgb => {
         const [r, g, b, a = 1] = rgb.match(/[\d.]+/g).map(Number);
         return a > 0 && g > r + 10 && g > b + 10;
       });
-      const style = getComputedStyle(el);
+      const expected = document.createElement('span');
+      expected.style.color = document.activeElement === el ? 'var(--workspace-text)' : 'var(--workspace-secondary)';
+      el.parentElement.append(expected);
+      const expectedColor = getComputedStyle(expected).color;
+      expected.remove();
+      const title = el.closest('.lt-float-body').querySelector('.lt-float-title');
       return { green, focus: document.activeElement === el, shadow: style.boxShadow,
-        background: style.backgroundColor, fontSize: parseFloat(style.fontSize) };
+        outline: style.outlineStyle, keyboard: el.matches(':focus-visible'),
+        textOffset: el.getBoundingClientRect().left + parseFloat(style.paddingLeft) - title.getBoundingClientRect().left,
+        borderWidth: style.borderWidth, background: style.backgroundColor, fontSize: parseFloat(style.fontSize),
+        weight: style.fontWeight, padding: style.padding, radius: style.borderRadius, color: style.color,
+        expectedColor, scale: Number(getComputedStyle(el).getPropertyValue('--font-scale')) || 1 };
     });
     assert.deepEqual(result.green || [], [], selector + ' ' + mode);
-    assert.equal(result.background, 'rgba(0, 0, 0, 0)');
-    if (selector === '.lt-float-title') assert.ok(result.fontSize >= 18);
-    if (mode === 'keyboard') {
-      assert.ok(result.focus, selector);
-      assert.notEqual(result.shadow, 'none');
+    assert.doesNotMatch(result.shadow, /0px -1px .*inset/);
+    const focused = mode === 'focus' || mode === 'keyboard';
+    if (focused) assert.ok(result.focus, selector);
+    assert.equal(result.shadow, 'none');
+    assert.equal(result.outline, 'none');
+    assert.equal(result.borderWidth, '0px');
+    assert.equal(result.textOffset, 0);
+    if (selector === '.lt-float-title') {
+      assert.equal(result.weight, '600');
+      if (mode === 'keyboard') {
+        assert.ok(result.keyboard);
+        assert.notEqual(result.background, 'rgba(0, 0, 0, 0)');
+      } else {
+        assert.equal(result.background, 'rgba(0, 0, 0, 0)');
+      }
+      assert.ok(Math.abs(result.fontSize - 16.5 * result.scale) < 0.01);
+    } else {
+      assert.equal(result.background, 'rgba(0, 0, 0, 0)');
+      assert.equal(result.radius, '0px');
+      assert.equal(result.padding, '2px 0px');
+      assert.equal(result.color, result.expectedColor);
     }
   }
 }
@@ -80,7 +107,7 @@ async function checkFocus(page, selector) {
     const geometry = () => page.evaluate(() => {
       const box = selector => document.querySelector(selector).getBoundingClientRect();
       const w = box('.workspace'), s = box('.lt-float-sheet'), arrow = box('.lt-float-arrow'), row = box('.task-item.selected');
-      return { left: s.left - w.left, width: s.width, height: s.height, centerX: s.left + s.width / 2 - w.left - w.width / 2,
+      return { left: s.left - w.left, top: s.top - w.top, right: w.right - s.right, bottom: w.bottom - s.bottom, width: s.width, height: s.height, centerX: s.left + s.width / 2 - w.left - w.width / 2,
         centerY: s.top + s.height / 2 - w.top - w.height / 2, delta: arrow.top + arrow.height / 2 - row.top - row.height / 2,
         arrow: getComputedStyle(document.querySelector('.lt-float-arrow')).opacity,
         blur: getComputedStyle(document.querySelector('.lt-float-scrim')).backdropFilter };
@@ -94,6 +121,53 @@ async function checkFocus(page, selector) {
     assert.deepEqual(await dimensions(), original);
     assert.equal(await page.locator('.workspace').getAttribute('data-task-id'), 'legacy');
     assert.equal(await row('a').getAttribute('aria-pressed'), 'true');
+    assert.equal(await page.locator('.ws-complete-check, [data-complete-source="detail"]').count(), 0);
+    const axes = await sheet().evaluate(el => ['.lt-float-title', '.lt-memo-textarea']
+      .map(selector => {
+        const field = el.querySelector(selector);
+        const inset = parseFloat(getComputedStyle(field).paddingLeft);
+        return field.getBoundingClientRect().left + inset - el.getBoundingClientRect().left;
+      }));
+    assert.deepEqual(axes, [20, 20]);
+    const head = sheet().locator('.lt-float-head');
+    assert.equal(await head.locator('.lt-head-props.brief-h .pd').count(), 4);
+    const alignment = await head.evaluate(el => {
+      const group = el.querySelector('.lt-grp-btn').getBoundingClientRect();
+      const center = group.top + group.height / 2;
+      return [...el.querySelectorAll('button, svg, .pv, .lt-grp-btn span')].map(node => {
+        const rect = node.getBoundingClientRect();
+        return { name: node.dataset.slot || node.tagName, height: rect.height, offset: rect.top + rect.height / 2 - center };
+      });
+    });
+    for (const item of alignment) {
+      assert.ok(Math.abs(item.offset) < 0.5, JSON.stringify(item));
+      if (item.name !== 'svg' && item.name !== 'SPAN') assert.equal(item.height, 24);
+    }
+    const assertAnchor = async (action, selector) => {
+      await settle(page);
+      const trigger = await head.locator(`[data-action="${action}"]`).boundingBox();
+      const popup = await page.locator(selector).boundingBox();
+      const gap = popup.y - trigger.y - trigger.height;
+      assert.ok(gap >= 5 && gap <= 9, JSON.stringify({ action, trigger, popup }));
+      assert.ok(Math.abs(popup.x - trigger.x) < 1 || Math.abs(popup.x + popup.width - trigger.x - trigger.width) < 1,
+        JSON.stringify({ action, trigger, popup }));
+    };
+    for (const mode of ['schedule', 'priority', 'marks']) {
+      const action = 'open-dock-' + mode;
+      assert.equal(await button(action).count(), 2);
+      await head.locator(`[data-action="${action}"]`).click();
+      await assertAnchor(action, '.prop-pop');
+      if (mode === 'schedule') {
+        await page.locator('.prop-pop [data-p="date"]').first().click();
+        await assertAnchor(action, '.prop-pop');
+        await page.locator('.prop-pop [data-p="clear-date"]').click();
+      }
+      await page.keyboard.press('Escape');
+      await page.locator('.prop-pop').waitFor({ state: 'hidden' });
+    }
+    await head.locator('.task-menu-action').click();
+    await assertAnchor('open-task-menu', '[data-task-menu]');
+    await page.keyboard.press('Escape');
     const first = await geometry();
     assert.equal(first.left, 13);
     assert.equal(first.width, 440);
@@ -106,6 +180,7 @@ async function checkFocus(page, selector) {
     await settle(page);
     assert.ok((await geometry()).height > first.height);
     assert.ok((await geometry()).height <= 580);
+    assert.ok(await memo().evaluate(el => el.scrollHeight > el.clientHeight));
     await row('b').click();
     await page.waitForFunction(() => state.lightFloatId === 'b');
     assert.ok(await page.evaluate(() => window.firstScrim === document.querySelector('.lt-float-scrim')));
@@ -117,6 +192,7 @@ async function checkFocus(page, selector) {
     await sheet().locator('[data-action="toggle-dock-today"]').click();
     await page.waitForFunction(() => lightFloatTask()?.tags.today);
     await sheet().locator('.lt-grp-btn').click();
+    await assertAnchor('toggle-task-group-select', '#manage24-move-form');
     await page.locator('[data-manage24-target="other"]').click();
     await page.locator('#manage24-move-form button[type=submit]').click();
     await page.waitForFunction(() => state.tasks.find(t => t.id === 'b').groupId === 'other');
@@ -149,6 +225,23 @@ async function checkFocus(page, selector) {
     await settle(page);
     assert.equal((await geometry()).arrow, '0');
     assert.ok(Math.abs((await geometry()).centerX) < 2);
+    await page.evaluate(() => {
+      const task = lightFloatTask();
+      task.tags = { blocked: true, today: true };
+      task.blockedReason = '等待跨团队确认交付时间和最终验收安排';
+      task.deadlineAt = '2030-12-31T18:00:00';
+      render();
+    });
+    await settle(page);
+    const dock = head.locator('.lt-head-props');
+    assert.ok(await dock.evaluate(el => el.scrollWidth > el.clientWidth && el.clientHeight === 24));
+    await dock.locator('[data-slot="marks"]').click();
+    assert.ok(await dock.evaluate(el => el.scrollLeft > 0));
+    await assertAnchor('open-dock-marks', '.prop-pop');
+    await page.locator('.prop-pop [data-p="mark"][data-value="later"]').click();
+    assert.ok(await dock.evaluate(el => el.scrollLeft > 0));
+    await assertAnchor('open-dock-marks', '.prop-pop');
+    await page.keyboard.press('Escape');
     await resizeRepositoryWindow(run.app, page, 1280, 820);
     await page.keyboard.press('Escape');
     await sheet().waitFor({ state: 'hidden' });
@@ -167,11 +260,20 @@ async function checkFocus(page, selector) {
     assert.equal(await page.evaluate(() => shellActiveTask().kind), 'complex');
     assert.equal(await page.evaluate(() => shellActiveTask().nodes[0].title), '保留节点');
     await button('add-task').first().click();
-    const toggle = page.locator('.cr-upgrade-toggle');
-    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+    const toggle = page.locator('[data-entry16="complex"]');
+    assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
     await page.locator('#create-title').fill('新事项');
     await page.locator('#create-title').press('Enter');
     await memo().waitFor();
+    const feedback = page.locator('.workspace-toast .workspace-feedback');
+    await feedback.waitFor();
+    const position = await feedback.evaluate(el => {
+      const toast = el.getBoundingClientRect();
+      const workspace = document.querySelector('.workspace').getBoundingClientRect();
+      return { bottom: innerHeight - toast.bottom, offset: (toast.left + toast.right - workspace.left - workspace.right) / 2 };
+    });
+    assert.equal(position.bottom, 18);
+    assert.ok(Math.abs(position.offset) < 1, JSON.stringify(position));
     await page.waitForFunction(() => document.activeElement.matches('.lt-memo-textarea'));
     // A later workspace redraw must keep the new editor ready for typing.
     await page.evaluate(() => render());
@@ -243,6 +345,57 @@ async function checkFocus(page, selector) {
     assert.equal(await page.evaluate(() => shellActiveTask().description), '复杂背景');
     assert.equal(await page.evaluate(() => shellActiveTask().kind), 'complex');
     assert.deepEqual(run.errors, []);
+    await row('isolated').click();
+    await sheet().waitFor();
+    await settle(page);
+    const drag = async (selector, dx, dy) => {
+      const handle = sheet().locator(selector);
+      const box = await handle.boundingBox();
+      const x = selector === '.lt-float-head' ? box.x + box.width - 76 : box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + dx, y + dy, { steps: 4 });
+      assert.equal(await sheet().evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+      await page.mouse.up();
+      await settle(page);
+      return geometry();
+    };
+    const beforeMove = await geometry();
+    const moved = await drag('.lt-float-head', 40, -30);
+    assert.equal(moved.arrow, '0');
+    assert.ok(moved.left > beforeMove.left);
+    assert.ok(moved.top < beforeMove.top);
+    await memo().fill('长备注\n'.repeat(60));
+    await page.evaluate(() => render());
+    await settle(page);
+    assert.equal((await geometry()).left, moved.left);
+    const lowerRight = await drag('.lt-float-head', 1000, 1000);
+    assert.deepEqual([lowerRight.right, lowerRight.bottom], [16, 16]);
+    const clamped = await drag('.lt-float-head', -1000, -1000);
+    assert.deepEqual([clamped.left, clamped.top], [16, 16]);
+    const east = await drag('[data-lt-resize="e"]', 50, 0);
+    assert.equal(east.width, clamped.width + 50);
+    assert.equal(east.height, clamped.height);
+    const memoHeight = await memo().evaluate(el => el.clientHeight);
+    const south = await drag('[data-lt-resize="s"]', 0, -90);
+    assert.equal(await memo().evaluate(el => el.clientHeight), memoHeight - 90);
+    assert.equal(south.height, east.height - 90);
+    assert.equal(south.width, east.width);
+    const maximum = await drag('[data-lt-resize="se"]', 1000, 1000);
+    assert.deepEqual([maximum.right, maximum.bottom], [16, 16]);
+    const minimum = await drag('[data-lt-resize="se"]', -1500, -1500);
+    assert.deepEqual([minimum.width, minimum.height], [360, 320]);
+    const resized = await drag('[data-lt-resize="se"]', 120, 160);
+    assert.deepEqual([resized.width, resized.height], [480, 480]);
+    assert.ok(await memo().evaluate(el => el.scrollHeight > el.clientHeight));
+    await page.keyboard.press('Escape');
+    await sheet().waitFor({ state: 'hidden' });
+    await row('isolated').click();
+    await sheet().waitFor();
+    await settle(page);
+    const reopened = await geometry();
+    assert.deepEqual([reopened.width, reopened.height], [480, 480]);
     await page.evaluate(() => flushSave());
     await run.close();
     run = await launchRepository(null, 'light-task-restart', '', [], { profile });
@@ -252,6 +405,16 @@ async function checkFocus(page, selector) {
     await memo().waitFor();
     assert.equal(await memo().inputValue(), text);
     assert.equal(await page.locator('.lt-float-title').inputValue(), '新标题');
+
+    await settle(page);
+    assert.deepEqual([(await geometry()).width, (await geometry()).height], [480, 480]);
+
+    await resizeRepositoryWindow(run.app, page, 1024, 720);
+    await settle(page);
+    const narrow = await geometry();
+    assert.ok(narrow.right >= 12 && narrow.bottom >= 12);
+    await resizeRepositoryWindow(run.app, page, 1280, 820);
+    await settle(page);
 
     // Task Info Inspector on light task: open via ⋯ menu, update estimate & recurrence inline
     await sheet().locator('[data-action="open-task-menu"]').click();
