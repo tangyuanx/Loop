@@ -1,0 +1,53 @@
+name: v0.2.141 complete Intel trusted input verification
+
+on:
+  push:
+    branches: [codex/v141-intel-flow-trusted-input]
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE_SHA: 46aeed8cb7c853ee9e526d76fa225652ccd5d412
+
+jobs:
+  intel-flow:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          persist-credentials: false
+      - name: Verify the clean checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            services/bug-report/package-lock.json
+      - run: npm ci
+      - name: Build the real desktop renderer
+        run: |
+          npm run build:milkdown
+          npm run build:knowledge
+          sw_vers
+          node -p 'process.version + " " + process.arch'
+          node -p 'require("electron")'
+      - name: Run the complete native flow navigation test
+        env:
+          DEBUG: pw:browser
+          LOOP_REVIEW_OUTPUT: ${{ runner.temp }}/flow-navigation-screenshots
+        shell: bash
+        run: npm run test:ui:flow-navigation 2>&1 | tee "$RUNNER_TEMP/flow-navigation-x64.log"
+      - name: Preserve the complete native flow test log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: clean-flow-navigation-x64
+          path: |
+            ${{ runner.temp }}/flow-navigation-x64.log
+            ${{ runner.temp }}/flow-navigation-screenshots
