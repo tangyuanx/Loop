@@ -1,0 +1,36 @@
+name: Retrieve a verified candidate
+description: Download immutable artifacts from the selected run for readback
+inputs:
+  run_id:
+    required: true
+    description: Candidate workflow run
+  verification_id:
+    required: true
+    description: Verification record artifact
+  artifact_ids:
+    required: true
+    description: Comma-separated macOS and Windows payload IDs
+runs:
+  using: composite
+  steps:
+    - name: Download the verification record by immutable ID
+      uses: actions/download-artifact@v4
+      with:
+        artifact-ids: ${{ inputs.verification_id }}
+        merge-multiple: true
+        run-id: ${{ inputs.run_id }}
+        github-token: ${{ github.token }}
+        path: ${{ runner.temp }}/candidate-payloads
+    - name: Download verified payloads by immutable artifact ID
+      uses: actions/download-artifact@v4
+      with:
+        artifact-ids: ${{ inputs.artifact_ids }}
+        run-id: ${{ inputs.run_id }}
+        github-token: ${{ github.token }}
+        path: ${{ runner.temp }}/candidate-payloads
+    - name: Restore the verified platform directory names
+      shell: bash
+      run: |
+        cd "$RUNNER_TEMP/candidate-payloads"
+        mv release-payload-macOS-* release-payload-macOS
+        mv release-payload-Windows-* release-payload-Windows

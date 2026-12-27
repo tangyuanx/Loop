@@ -3771,20 +3771,15 @@ test("the active workflows declare an explicit permission scope", async () => {
   for (const [name, source] of workflows) {
     assert.match(source, /^permissions:/m, `${name} must declare an explicit permission scope`);
     assert.doesNotMatch(source, /pull_request_target|workflow_run/);
-    if (!/^release(?:-(?:promote|resume))?\.yml$/.test(name)) assert.doesNotMatch(source, /contents: write/);
+    if (!/^release-(?:promote|resume)\.yml$/.test(name)) assert.doesNotMatch(source, /contents: write/);
   }
   assert.match(workflows.get("build.yml"), /^permissions:\r?\n  contents: read$/m);
   assert.match(workflows.get("release.yml"), /^permissions:\r?\n  contents: read$/m);
   const release = workflows.get("release.yml");
-  const publication = release.split(/^  publish:\r?$/m)[1].split(/^  rehearse:\r?$/m)[0];
-  const rehearsal = release.split(/^  rehearse:\r?$/m)[1];
-  assert.equal(release.match(/contents: write/g).length, 1);
-  assert.match(publication, /if: github.ref == 'refs\/heads\/main' && needs.prepare.outputs.release == 'true' && !inputs.dry_run/);
-  assert.match(publication, /contents: write/);
-  assert.match(publication, /group: release-publication/);
-  assert.match(rehearsal, /contents: read/);
-  assert.match(rehearsal, /&& inputs.dry_run/);
-  assert.doesNotMatch(rehearsal, /contents: write/);
+  assert.doesNotMatch(release, /contents: write|^  publish:|dry_run:/m);
+  assert.match(release, /codex\/release-validation/);
+  assert.match(release, /name: Verify complete candidate payload/);
+  assert.match(release, /node tools\/promote-release\.cjs rehearse/);
   const promotion = workflows.get("release-promote.yml").split(/^  publish:\r?$/m)[1];
   assert.match(promotion, /if: github.ref == 'refs\/heads\/main' && !inputs.dry_run/);
   assert.match(promotion, /contents: write/);
@@ -3818,23 +3813,25 @@ test("release configuration uses deterministic updater artifacts and excludes de
   assert.doesNotMatch(branchWorkflow, /tags:|npm run dist:/, "branch checks must not duplicate release packaging");
   assert.doesNotMatch(workflow, /tags:/);
   assert.match(workflow, /workflow_dispatch:/);
-  assert.match(workflow, /push:\r?\n    branches: \[main\]/);
+  assert.match(workflow, /push:\r?\n    branches: \[main, 'codex\/release-validation\/\*\*'\]/);
   assert.match(branchWorkflow, /pull_request:\r?\n    branches: \[main\]/);
   assert.match(branchWorkflow, /if: github.event_name == 'push'/);
   assert.match(branchWorkflow, /node tools\/release-draft\.cjs route/);
   assert.match(workflow, /node tools\/release-draft\.cjs route/);
-  for (const name of ["publish", "rehearse"]) {
-    const job = workflow.split(new RegExp(`^  ${name}:\\r?$`, "m"))[1];
-    const dependencies = job?.match(/^    needs: \[([^\]]+)\]/m)?.[1].split(/,\s*/);
-    assert.deepEqual(dependencies, ["prepare", "macos", "windows", "native", "macos-installed", "windows-installed"], `${name} must require every candidate gate`);
-  }
+  const dependencies = workflow.split(/^  verify:$/m)[1].match(/^    needs: \[([^\]]+)\]/m)[1].split(/,\s*/);
+  assert.deepEqual(dependencies, ["prepare", "macos", "windows", "native", "windows-installed", "macos-exchange", "windows-exchange"]);
+  const exchangeWorkflow = await fs.readFile(path.join(__dirname, "..", ".github", "workflows", "release-exchange.yml"), "utf8");
+  assert.match(buildWorkflow, /verify-release-knowledge/);
+  assert.match(installedWorkflow, /verify-release-knowledge/);
+  assert.match(workflow, /windows-installed:\s+name: Windows installed\s+needs: windows/);
   assert.match(buildWorkflow, /task-share-packaged\.ui\.cjs produce/);
-  assert.match(installedWorkflow, /task-share-packaged\.ui\.cjs consume/);
+  assert.match(exchangeWorkflow, /task-share-packaged\.ui\.cjs consume/);
   assert.match(platformWorkflow, /actions\/upload-artifact@v4/);
   assert.match(workflow, /actions\/download-artifact@v4/);
-  assert.match(platformWorkflow, /suite: \[flow, resources, knowledge, memo\]/);
+  assert.match(platformWorkflow, /flow-navigation\.ui\.cjs --scale/);
+  assert.match(platformWorkflow, /matrix.suite == 'navigation'/);
   assert.match(installedWorkflow, /suite: \[editing, documents\]/);
-  assert.match(installedWorkflow, /artifact-ids: \$\{\{ inputs.peer \}\}/);
+  assert.match(exchangeWorkflow, /artifact-ids: \$\{\{ inputs.peer \}\}/);
   assert.match(installedWorkflow, /payload: \$\{\{ inputs.payload \}\}/);
   assert.match(workflow, /peer: \$\{\{ needs.windows.outputs.sender \}\}/);
   assert.match(workflow, /peer: \$\{\{ needs.macos.outputs.sender \}\}/);

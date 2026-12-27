@@ -42,6 +42,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
     outputs:
       artifact_ids: ${{ steps.candidate.outputs.artifact_ids }}
+      verification_id: ${{ steps.candidate.outputs.verification_id }}
       run_id: ${{ steps.candidate.outputs.run_id }}
 
   dry-run:
@@ -57,19 +58,18 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --omit=dev --ignore-scripts
-      - name: Download verified payloads by immutable artifact ID
-        uses: actions/download-artifact@v4
+      - uses: ./.github/actions/download-verified-release
         with:
-          artifact-ids: ${{ needs.inspect.outputs.artifact_ids }}
-          run-id: ${{ needs.inspect.outputs.run_id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/candidate-payloads
+          run_id: ${{ needs.inspect.outputs.run_id }}
+          verification_id: ${{ needs.inspect.outputs.verification_id }}
+          artifact_ids: ${{ needs.inspect.outputs.artifact_ids }}
       - name: Verify the complete payload and publication preconditions
         run: node tools/promote-release.cjs promote "$RUNNER_TEMP/candidate-payloads"
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_RUN_ID: ${{ needs.inspect.outputs.run_id }}
           VERIFIED_ARTIFACT_IDS: ${{ needs.inspect.outputs.artifact_ids }}
+          VERIFICATION_ID: ${{ needs.inspect.outputs.verification_id }}
           RELEASE_TAG: ${{ inputs.tag }}
           DRY_RUN: 'true'
 
@@ -92,18 +92,17 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --omit=dev --ignore-scripts
-      - name: Download verified payloads by immutable artifact ID
-        uses: actions/download-artifact@v4
+      - uses: ./.github/actions/download-verified-release
         with:
-          artifact-ids: ${{ needs.inspect.outputs.artifact_ids }}
-          run-id: ${{ needs.inspect.outputs.run_id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/candidate-payloads
+          run_id: ${{ needs.inspect.outputs.run_id }}
+          verification_id: ${{ needs.inspect.outputs.verification_id }}
+          artifact_ids: ${{ needs.inspect.outputs.artifact_ids }}
       - name: Verify the bytes, stage the draft and publish Latest
         run: node tools/promote-release.cjs promote "$RUNNER_TEMP/candidate-payloads"
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_RUN_ID: ${{ needs.inspect.outputs.run_id }}
           VERIFIED_ARTIFACT_IDS: ${{ needs.inspect.outputs.artifact_ids }}
+          VERIFICATION_ID: ${{ needs.inspect.outputs.verification_id }}
           RELEASE_TAG: ${{ inputs.tag }}
           DRY_RUN: 'false'

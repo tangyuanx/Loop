@@ -7,6 +7,9 @@ inputs:
   payload:
     description: Immutable artifact ID of the platform build in this run
     required: true
+  download:
+    description: Download the payload unless it was just built in this job
+    default: 'true'
   install:
     description: Install the Windows application after validating the installer
     default: 'true'
@@ -14,6 +17,7 @@ runs:
   using: composite
   steps:
     - name: Download the exact publication payload
+      if: inputs.download == 'true'
       uses: actions/download-artifact@v4
       with:
         artifact-ids: ${{ inputs.payload }}

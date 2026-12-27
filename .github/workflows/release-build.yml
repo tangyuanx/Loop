@@ -125,3 +125,15 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+      - name: Verify the Mac archive on the build runner
+        if: inputs.platform == 'macOS'
+        uses: ./.github/actions/prepare-release-app
+        with:
+          platform: macOS
+          payload: ${{ steps.payload.outputs.artifact-id }}
+          download: 'false'
+      - name: Verify Mac editing and documents without another runner allocation
+        if: inputs.platform == 'macOS'
+        uses: ./.github/actions/verify-release-knowledge
+        with:
+          suite: all

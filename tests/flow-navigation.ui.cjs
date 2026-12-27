@@ -5,6 +5,8 @@ const {launchRepository, resizeRepositoryWindow, task} = require('./electron-ui-
 const {clickWorkspaceControl,minimizeTaskInfo,openFlowOptions} = require('./workbench-helpers.cjs');
 const {observeFlowElement} = require('./flow-draft-helpers.cjs');
 
+const scale = process.argv.includes('--scale');
+const bulkCount = scale ? 1000 : 40;
 const stamp = new Date().toISOString();
 const node = (id, children = [], fields = {}) => ({id, title:id, status:'todo', updatedAt:stamp, children, ...fields});
 const deepTitle=i=>`第 ${i+1} 层：分析问题的上下文、处理步骤与验证结果，这是用于检查长标题换行和路径省略的内容。`;
@@ -17,7 +19,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     node('long',[],{conclusion:long}),deep,node('branch-b',[node('b-child')]),
     node('done-parent',[node('unfinished-child')],{status:'done',collapsed:true}),
     node('review-parent',[node('review-child',[],{status:'review'})],{status:'done'}),
-    ...Array.from({length:1000},(_,i)=>node('bulk-'+i)),
+    ...Array.from({length:bulkCount},(_,i)=>node('bulk-'+i)),
   ]}),task('empty')]},'flow-navigation');
   const {app,page:p,errors,profile}=h;
   const row=id=>p.locator(`.flow-row[data-node-id="${id}"]`);
@@ -153,109 +155,126 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     const before=await scroll.evaluate(el=>el.scrollTop);
     await p.evaluate(()=>{render();render();render();}); await settle();
     assert.ok(Math.abs(await scroll.evaluate(el=>el.scrollTop)-before)<2);
-    await go('bulk-400');
-    const adjacentTitle=title('bulk-401');
+    const index = scale ? 400 : 20;
+    await go('bulk-' + index);
+    const adjacentTitle=title('bulk-' + (index + 1));
     await adjacentTitle.scrollIntoViewIfNeeded();
     await p.evaluate(()=>{globalThis.__selectionTree=document.querySelector('.flow-tree');globalThis.__selectionTop=document.querySelector('[data-processing-flow-scroll]').scrollTop;});
     await click(adjacentTitle);
     assert.ok(await p.evaluate(()=>document.querySelector('.flow-tree')===__selectionTree&&document.querySelector('[data-processing-flow-scroll]').scrollTop===__selectionTop));
-    assert.equal(await p.evaluate(() => state.selectedNodeId),'bulk-401');
+    assert.equal(await p.evaluate(() => state.selectedNodeId),'bulk-' + (index + 1));
 
-    await click(title('b-child'),{clickCount:2});
-    const rename=p.locator('[data-shell-node-rename]');await rename.fill('改名后的子节点');await pressFocused(rename,'Enter');await rename.waitFor({state:'detached'});
-    await go('b-child');assert.match(await nav.innerText(),/改名后的子节点/);
-    await p.evaluate(()=>action({action:'move-node',nodeId:'b-child',direction:'out'}));await settle();
-    await go('b-child');assert.doesNotMatch(await nav.innerText(),/branch-b/);
-    await p.evaluate(()=>{const t=shellActiveTask();t.nodes=removeNode(t.nodes,'b-child');state.selectedNodeId='';render();});
-    assert.doesNotMatch(await nav.innerText(),/改名后的子节点/);
+    if (!scale) {
+      await click(title('b-child'),{clickCount:2});
+      const rename=p.locator('[data-shell-node-rename]');await rename.fill('改名后的子节点');await pressFocused(rename,'Enter');await rename.waitFor({state:'detached'});
+      await go('b-child');assert.match(await nav.innerText(),/改名后的子节点/);
+      await p.evaluate(()=>action({action:'move-node',nodeId:'b-child',direction:'out'}));await settle();
+      await go('b-child');assert.doesNotMatch(await nav.innerText(),/branch-b/);
+      await p.evaluate(()=>{const t=shellActiveTask();t.nodes=removeNode(t.nodes,'b-child');state.selectedNodeId='';render();});
+      assert.doesNotMatch(await nav.innerText(),/改名后的子节点/);
 
-    // Node shortcuts act on the selection only after the input has finished.
-    await go('branch-b');
-    await p.keyboard.press('Shift+Enter');
-    const draft = p.locator('[data-shell-node-draft]');
-    const nodeCount = await p.evaluate(() => shellNodeList(shellActiveTask()).length);
-    const created = await draft.getAttribute('data-node-id');
-    await draft.fill('键盘新建的下级');
-    await draft.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
-    assert.equal(await draft.count(), 1);
-    // A workspace redraw while the real write is pending must not discard the save's editor.
-    await p.evaluate(() => {
-      const write = flushSave;
-      const gate = new Promise(resolve => {
-        globalThis.finishFlowDraftWrite = () => { flushSave = write; resolve(); };
+      // Node shortcuts act on the selection only after the input has finished.
+      await go('branch-b');
+      await p.keyboard.press('Shift+Enter');
+      const draft = p.locator('[data-shell-node-draft]');
+      const nodeCount = await p.evaluate(() => shellNodeList(shellActiveTask()).length);
+      const created = await draft.getAttribute('data-node-id');
+      await draft.fill('键盘新建的下级');
+      await draft.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
+      assert.equal(await draft.count(), 1);
+      // A workspace redraw while the real write is pending must not discard the save's editor.
+      await p.evaluate(() => {
+        const write = flushSave;
+        const gate = new Promise(resolve => {
+          globalThis.finishFlowDraftWrite = () => { flushSave = write; resolve(); };
+        });
+        flushSave = async () => { await gate; return write(); };
       });
-      flushSave = async () => { await gate; return write(); };
-    });
-    await pressFocused(draft,'ControlOrMeta+Enter');
-    await p.locator('[data-shell-node-draft][data-committing]').waitFor();
-    await p.evaluate(() => {
-      retainedRegionMarkup.delete('workspace');
-      render();
-    });
-    const closure = await observeFlowElement(p,'[data-shell-node-draft]',{absent:true});
-    try {
-      await p.evaluate(() => globalThis.finishFlowDraftWrite());
-      assert.equal(await closure.evaluate(({ matched }) => matched), true, 'the saved draft must detach');
-    } finally { await closure.dispose(); }
-    assert.equal(await draft.count(), 0);
-    assert.equal(await p.evaluate(() => shellNodeList(shellActiveTask()).length), nodeCount);
-    assert.equal(await p.evaluate(id => findNode(shellActiveTask().nodes, id).parentId, created), 'branch-b');
-    assert.equal(await title(created).getAttribute('aria-pressed'), 'true');
-    assert.equal(await title(created).evaluate(button => button === document.activeElement), true);
-    const savedFlow = JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8')).tasks.find(task=>task.id==='flow');
-    const savedChild = savedFlow.nodes.find(node=>node.id==='branch-b').children.find(node=>node.id===created);
-    assert.equal(savedChild?.title,'键盘新建的下级');
-    console.log('Flow draft saved, detached and focused at the new node.');
-    await p.keyboard.press('e');
-    const name = p.locator('[data-shell-node-rename]');
-    await name.fill('未提交的标题'); await pressFocused(name,'Escape');
-    assert.equal(await title(created).textContent(), '键盘新建的下级');
-    await p.keyboard.press('Enter'); await draft.waitFor();
-    await pressFocused(draft,'Backspace'); await draft.waitFor({ state: 'detached' });
-    assert.equal(await p.evaluate(() => document.activeElement.dataset.nodeId), created);
-    await p.keyboard.press('Space');
-    await p.waitForFunction(id => findNode(shellActiveTask().nodes, id).status === 'done' && !shellStatusSaving, created);
-    await p.keyboard.press('ArrowLeft');
-    assert.equal(await p.evaluate(() => state.selectedNodeId), 'branch-b');
-    await p.keyboard.press('ArrowRight');
-    assert.equal(await p.evaluate(() => state.selectedNodeId), created);
-    await p.keyboard.press('Shift+Tab');
-    const originalIndex = await p.evaluate(id => shellActiveTask().nodes.findIndex(node => node.id === id), created);
-    // Both moves offer Undo, but only after the disk acknowledges each move.
-    assert.equal(await p.evaluate(()=>flushSave()),true);
-    const previousUndo=await p.evaluateHandle(()=>recovery26Undo);
-    await p.keyboard.press('Alt+ArrowUp');
-    assert.equal(await p.evaluate(id => shellActiveTask().nodes.findIndex(node => node.id === id), created), originalIndex - 1);
-    await p.waitForFunction(previous=>Boolean(recovery26Undo)&&recovery26Undo!==previous,previousUndo);
-    await previousUndo.dispose();
-    const undo = async (button, message) => {
-      const receipt = await observeFlowElement(p,'.workspace-feedback-message > span',{
-        host:'[data-workspace-status]',text:message,
+      await pressFocused(draft,'ControlOrMeta+Enter');
+      await p.locator('[data-shell-node-draft][data-committing]').waitFor();
+      await p.evaluate(() => {
+        retainedRegionMarkup.delete('workspace');
+        render();
+      });
+      const closure = await observeFlowElement(p,'[data-shell-node-draft]',{absent:true});
+      try {
+        await p.evaluate(() => globalThis.finishFlowDraftWrite());
+        assert.equal(await closure.evaluate(({ matched }) => matched), true, 'the saved draft must detach');
+      } finally { await closure.dispose(); }
+      assert.equal(await draft.count(), 0);
+      assert.equal(await p.evaluate(() => shellNodeList(shellActiveTask()).length), nodeCount);
+      assert.equal(await p.evaluate(id => findNode(shellActiveTask().nodes, id).parentId, created), 'branch-b');
+      assert.equal(await title(created).getAttribute('aria-pressed'), 'true');
+      assert.equal(await title(created).evaluate(button => button === document.activeElement), true);
+      const savedFlow = JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8')).tasks.find(task=>task.id==='flow');
+      const savedChild = savedFlow.nodes.find(node=>node.id==='branch-b').children.find(node=>node.id===created);
+      assert.equal(savedChild?.title,'键盘新建的下级');
+      console.log('Flow draft saved, detached and focused at the new node.');
+      await p.keyboard.press('e');
+      const name = p.locator('[data-shell-node-rename]');
+      await name.fill('未提交的标题'); await pressFocused(name,'Escape');
+      assert.equal(await title(created).textContent(), '键盘新建的下级');
+      await p.keyboard.press('Enter'); await draft.waitFor();
+      await pressFocused(draft,'Backspace'); await draft.waitFor({ state: 'detached' });
+      assert.equal(await p.evaluate(() => document.activeElement.dataset.nodeId), created);
+      // Subscribe before delivering the key. The receipt appears only after the
+      // write succeeds. A slow synchronous redraw must not race a second poll.
+      const completion = await observeFlowElement(p, '[data-action="undo-flow-status"]', {
+        host: '[data-workspace-status]',
       });
       try {
-        // Undo stays on this page. The app reports success after the write.
-        await click(button);
-        assert.equal(await receipt.evaluate(({ matched }) => matched), true, message);
-      } finally { await receipt.dispose(); }
-    };
-    const persistedNodeAtOriginalIndex = async () => {
-      const data = JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8'));
-      return data.tasks.find(task => task.id === 'flow').nodes[originalIndex]?.id;
-    };
-    const moveUndo = p.locator('.workspace-feedback').filter({hasText:'已移动节点'}).locator('[data-recovery26="undo"]');
-    await undo(moveUndo, '已撤销节点移动');
-    assert.equal(await p.evaluate(index => shellActiveTask().nodes[index]?.id, originalIndex), created);
-    assert.equal(await persistedNodeAtOriginalIndex(), created);
-    console.log('Flow move undo restored the original position in memory and on disk.');
-    await click(title(created));
-    const next = await p.evaluate(id => shellVisibleFlowTitles()[shellVisibleFlowTitles().findIndex(el => el.dataset.nodeId === id) + 1].dataset.nodeId, created);
-    await p.keyboard.press('Delete');
-    await row(created).waitFor({ state: 'detached' });
-    assert.equal(await p.evaluate(() => document.activeElement.dataset.nodeId), next);
-    await undo(p.locator('[data-recovery26="undo"]'), '节点已恢复');
-    await row(created).waitFor();
-    assert.equal(await persistedNodeAtOriginalIndex(), created);
-    await p.evaluate(id => { shellActiveTask().nodes = removeNode(shellActiveTask().nodes, id); render(); }, created);
+        const start = performance.now();
+        await pressFocused(title(created), 'Space');
+        assert.equal(await completion.evaluate(({ matched }) => matched), true, 'node completion must be acknowledged');
+        console.log('Flow completion receipt in ' + Math.round(performance.now() - start) + ' ms');
+      } finally { await completion.dispose(); }
+      assert.equal(await p.evaluate(id => findNode(shellActiveTask().nodes, id).status === 'done' && !shellStatusSaving, created), true);
+      const completed = JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8'));
+      assert.equal(completed.tasks.find(task => task.id === 'flow').nodes.find(node => node.id === 'branch-b')
+        .children.find(node => node.id === created).status, 'done');
+      await p.keyboard.press('ArrowLeft');
+      assert.equal(await p.evaluate(() => state.selectedNodeId), 'branch-b');
+      await p.keyboard.press('ArrowRight');
+      assert.equal(await p.evaluate(() => state.selectedNodeId), created);
+      await p.keyboard.press('Shift+Tab');
+      const originalIndex = await p.evaluate(id => shellActiveTask().nodes.findIndex(node => node.id === id), created);
+      // Both moves offer Undo, but only after the disk acknowledges each move.
+      assert.equal(await p.evaluate(()=>flushSave()),true);
+      const previousUndo=await p.evaluateHandle(()=>recovery26Undo);
+      await p.keyboard.press('Alt+ArrowUp');
+      assert.equal(await p.evaluate(id => shellActiveTask().nodes.findIndex(node => node.id === id), created), originalIndex - 1);
+      await p.waitForFunction(previous=>Boolean(recovery26Undo)&&recovery26Undo!==previous,previousUndo);
+      await previousUndo.dispose();
+      const undo = async (button, message) => {
+        const receipt = await observeFlowElement(p,'.workspace-feedback-message > span',{
+          host:'[data-workspace-status]',text:message,
+        });
+        try {
+          // Undo stays on this page. The app reports success after the write.
+          await click(button);
+          assert.equal(await receipt.evaluate(({ matched }) => matched), true, message);
+        } finally { await receipt.dispose(); }
+      };
+      const persistedNodeAtOriginalIndex = async () => {
+        const data = JSON.parse(await fs.readFile(path.join(profile, 'task-data.json'), 'utf8'));
+        return data.tasks.find(task => task.id === 'flow').nodes[originalIndex]?.id;
+      };
+      const moveUndo = p.locator('.workspace-feedback').filter({hasText:'已移动节点'}).locator('[data-recovery26="undo"]');
+      await undo(moveUndo, '已撤销节点移动');
+      assert.equal(await p.evaluate(index => shellActiveTask().nodes[index]?.id, originalIndex), created);
+      assert.equal(await persistedNodeAtOriginalIndex(), created);
+      console.log('Flow move undo restored the original position in memory and on disk.');
+      await click(title(created));
+      const next = await p.evaluate(id => shellVisibleFlowTitles()[shellVisibleFlowTitles().findIndex(el => el.dataset.nodeId === id) + 1].dataset.nodeId, created);
+      await p.keyboard.press('Delete');
+      await row(created).waitFor({ state: 'detached' });
+      assert.equal(await p.evaluate(() => document.activeElement.dataset.nodeId), next);
+      await undo(p.locator('[data-recovery26="undo"]'), '节点已恢复');
+      await row(created).waitFor();
+      assert.equal(await persistedNodeAtOriginalIndex(), created);
+      await p.evaluate(id => { shellActiveTask().nodes = removeNode(shellActiveTask().nodes, id); render(); }, created);
+
+    }
 
     // Hidden completed ancestors are navigable without deleting their history.
     await selectFlowView(await openFlowOptions(p),'待处理');
@@ -292,7 +311,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     const statusDialog=p.getByRole('dialog',{name:'节点状态记录'});
     await statusDialog.waitFor();
     assert.equal(await p.getByRole('dialog',{name:'处理流视图'}).count(),0);
-    assert.ok(await p.locator('.flow-status-history .task-history-item').count()>1000);
+    assert.ok(await p.locator('.flow-status-history .task-history-item').count()>bulkCount);
     assert.match(await p.locator('.flow-status-history').innerText(),/已完成/);
     await p.keyboard.press('Escape');
     await statusDialog.waitFor({state:'detached'});
@@ -308,7 +327,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await p.locator('.pane-tab[data-pane="flow"][aria-pressed="true"]').waitFor();
     await nav.waitFor({state:'attached'});
 
-    for(const theme of ['light','dark'])for(const width of [1280,1024]){
+    if (scale) for(const theme of ['light','dark'])for(const width of [1280,1024]){
       await p.evaluate(theme=>{state.theme=theme;state.fontScale='largest';render();},theme);
       await resize(width,720);
       await minimizeTaskInfo(p);await go('deep-15');await settle();
@@ -336,6 +355,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     assert.equal(disk.uiPreferences.seenFeatureGuides['quick-force-complete'].reason, 'dismissed');
     assert.ok(disk.tasks[0].history.some(entry=>entry[1]==='已有任务记录'));
     assert.equal(disk.tasks[0].nodes.find(n=>n.id==='long').conclusion,long);
+    await go('deep-15');
     await click(bar.getByRole('button',{name:'专注分支'}));
     await p.evaluate(()=>{state.activeTaskId='empty';state.selectedNodeId='';render();});await settle();
     assert.equal(await p.evaluate(()=>state.flowFocusBranchNodeId),'');
@@ -348,7 +368,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await p.getByRole('button',{name:'新的起点',exact:true}).waitFor();
     assert.equal(await bar.isVisible(),false);
     assert.deepEqual(errors,[]);
-    console.log('PASS flow navigation: full conclusions; scroll paths/keyboard/overflow; live edits/tree changes; filtered ancestors; state records; draft and viewport continuity; 16 levels/1000 nodes; light/dark/minimum width/large type.');
+    console.log('PASS flow navigation: ' + (scale ? '1000 nodes, filters, history and viewport geometry' : 'keyboard, editing, persistence and undo'));
   }catch(error){
     if (process.env.LOOP_REVIEW_OUTPUT) {
       await p.evaluate(()=>({selected:state.selectedNodeId,draft:state.focusNodeTitleId,pane:state.taskPane,

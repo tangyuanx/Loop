@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
 const {requiredNames, createManifest, validateManifests, verifyPackagedCandidate, validateRemoteRelease, findRelease, checkCandidate, verifyPayload, ensureReleaseTag, shouldMakeLatest, selectRelease, verifyExchange} = require('../tools/release-draft.cjs');
 const {auditDraft, deleteSelectedDraft, statusMarker} = require('../tools/audit-release-drafts.cjs');
-const {inspectCandidate, promoteRelease, gateNames} = require('../tools/promote-release.cjs');
+const {inspectCandidate, promoteRelease, gateNames, verifyEvidence} = require('../tools/promote-release.cjs');
 const {verifiedPublication, publishVerified} = require('../tools/resume-release-publication.cjs');
 const version = '0.1.239', sha = 'a'.repeat(40), tag = 'v' + version;
 
@@ -400,6 +400,7 @@ test('only an explicit versioned main push or an exact main dispatch selects a r
     assert.equal(selectRelease({...candidate, ...change}), false);
   }
   assert.throws(() => selectRelease({...candidate, ref:'refs/heads/topic'}), /trusted main/);
+  assert.equal(selectRelease({...candidate, ref:'refs/heads/codex/release-validation/test', previousVersion:version}), true);
   assert.throws(() => selectRelease({...candidate, event:'pull_request'}), /fixed|exact/);
   assert.throws(() => selectRelease({...candidate, event:'workflow_dispatch', expectedSha:'b'.repeat(40)}), /exact/);
   assert.equal(selectRelease({...candidate, event:'workflow_dispatch', expectedSha:sha}), true);
@@ -420,11 +421,12 @@ test('promotion rejects forks, arbitrary workflows, failed gates and substituted
   const repo = 'owner/repo', runId = '13';
   const run = {id:13, path:'.github/workflows/release.yml', workflow_id:8, event:'push',
     repository:{full_name:repo}, head_repository:{full_name:repo}, head_sha:sha,
-    head_branch:'codex/release-validation/test', status:'completed', conclusion:'success'};
+    head_branch:'main', run_attempt:2, status:'completed', conclusion:'success'};
   const jobs = gateNames.map(name => ({name, status:'completed', conclusion:'success'}));
   const artifacts = ['macOS','Windows'].map((platform, index) => ({
-    name:'release-payload-' + platform, id:20+index, expired:false, size_in_bytes:1000, workflow_run:{id:13, head_sha:sha},
+    name:'release-payload-' + platform + '-1', id:20+index, expired:false, size_in_bytes:1000, workflow_run:{id:13, head_sha:sha},
   }));
+  artifacts.push({...artifacts[0], name:'release-verification-2', id:22});
   const api = async route => {
     if (route === 'actions/workflows/release.yml') return {id:8, path:run.path};
     if (route === 'actions/runs/13') return run;
@@ -433,7 +435,19 @@ test('promotion rejects forks, arbitrary workflows, failed gates and substituted
     throw Error('Unexpected request');
   };
   const inspect = (change = {}) => inspectCandidate(api, {repo, runId, tag, verifySource:()=>{}, ...change});
-  assert.equal((await inspect()).artifactIds, '20,21');
+  const candidate = await inspect();
+  assert.equal(candidate.artifactIds, '20,21');
+  assert.equal(candidate.verificationId, '22');
+  run.head_branch = 'codex/release-validation/test';
+  await assert.rejects(inspect(), /same-repository/);
+  run.head_branch = 'main';
+  const asset = {name:'test', size:42, sha256:'abc', sha512:'def'};
+  const assets = new Map([[asset.name, asset]]);
+  const evidence = {candidate: {...candidate, repo}, assets: [{...asset}]};
+  verifyEvidence(evidence, {...candidate, repo}, assets);
+  assert.throws(() => verifyEvidence(evidence, {...candidate, repo, artifactIds:'30,21'}, assets), /artifactIds/);
+  evidence.assets[0].sha256 = 'other';
+  assert.throws(() => verifyEvidence(evidence, {...candidate, repo}, assets), /match payload/);
   for (const [key, value] of [['workflow_id', 9], ['head_repository', {full_name:'fork/repo'}],
     ['event','pull_request'], ['head_branch','arbitrary'], ['conclusion','failure']]) {
     const old = run[key];

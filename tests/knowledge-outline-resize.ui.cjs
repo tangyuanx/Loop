@@ -255,6 +255,12 @@ async function main() {
     assert.equal((await snapshot(noteId)).markdown, edited.markdown);
     await page.keyboard.press('ControlOrMeta+z');
     assert.equal((await snapshot(noteId)).markdown, source);
+    // A previous edit can already be on disk while the final Undo is queued.
+    await page.waitForFunction(id => {
+      const note = knowledgeFindDocument(id)?.knowledgeNote;
+      return note?.documentState === 'SAVED' && !note.dirty && !knowledgeFileWriteBusy.has(id)
+        && !knowledgeAutosaveTimers.has(id) && !nodeNoteDrafts.has(noteDraftKey(id, ''));
+    }, noteId);
     assert.deepEqual(await fs.readFile(file), Buffer.from(source));
     assert.deepEqual(errors, []);
     check('AC-03 / AC-05: independent outline wheel scrolling, heading hierarchy/navigation, real editor typing and Undo/Redo after drag');

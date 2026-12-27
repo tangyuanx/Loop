@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [flow, resources, knowledge, memo]
+        suite: ${{ fromJSON(inputs.platform == 'Windows' && '["flow","navigation","layout","workbench","resources","knowledge","memo"]' || '["flow","navigation","resources","knowledge","memo"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -64,22 +64,27 @@ jobs:
           node tests/flow-completed-filter.ui.cjs
           npm run test:ui:task-closure
       - name: Verify flow navigation and persisted actions
-        if: matrix.suite == 'flow'
+        if: matrix.suite == 'navigation'
         env:
           LOOP_REVIEW_OUTPUT: ${{ runner.temp }}/native-evidence/flow
-        run: npm run test:ui:flow-navigation
+        run: node tests/flow-navigation.ui.cjs
+      - name: Verify thousand-node navigation and history
+        if: matrix.suite == 'navigation'
+        env:
+          LOOP_REVIEW_OUTPUT: ${{ runner.temp }}/native-evidence/scale
+        run: node tests/flow-navigation.ui.cjs --scale
       - name: Verify lightweight tasks and keyboard focus
         if: matrix.suite == 'flow'
         run: npm run test:ui:light-task
       - name: Verify hidden desktop layout
-        if: matrix.suite == 'resources'
+        if: matrix.suite == 'layout' || (inputs.platform == 'macOS' && matrix.suite == 'resources')
         timeout-minutes: 8
         env:
           LOOP_UI_TEST_HIDDEN: '1'
           LOOP_LAYOUT_EVIDENCE: ${{ runner.temp }}/native-evidence/layout
         run: npm run test:ui:desktop-resource-layout
       - name: Verify hidden resource workbench lifecycle
-        if: matrix.suite == 'resources'
+        if: matrix.suite == 'workbench' || (inputs.platform == 'macOS' && matrix.suite == 'resources')
         timeout-minutes: 10
         env:
           LOOP_UI_TEST_HIDDEN: '1'
