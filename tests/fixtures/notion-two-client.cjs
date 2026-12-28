@@ -22,7 +22,9 @@ async function configureProfile(profile) {
 
 async function bind(client, { mode, token, parent, onConsent }) {
   const { page } = client;
-  await page.locator("#notion-side").click();
+  await page.locator('.nav-bottom [data-action="toggle-settings"]').click();
+  await page.locator('.set-nav [data-page="data"]').click();
+  await page.locator('[data-notion-action="connect"]').click();
   await page.locator(`[data-notion-action="mode-${mode}"]`).click();
   if (mode === "oauth") {
     assert.equal((await connection(client)).oauth, true);
@@ -55,6 +57,7 @@ async function bind(client, { mode, token, parent, onConsent }) {
   assert.ok(["pending", "synced"].includes(result.status), `Unexpected bind status ${result.status} ${result.problem || ""}`);
   assert.equal(result.connection.method, mode);
   await page.locator("[data-notion-dialog]").waitFor({ state: "detached" });
+  await page.locator('.topbar-back-btn').click();
   return preview.preview;
 }
 
@@ -230,8 +233,9 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     assert.deepEqual(variants.find(version => version.value.title === original + " B").value.knowledgeNoteIds, [first]);
 
     onPhase("merge independent fields and propagate the audit without losing either version");
-    await b.page.locator("#notion-side").click();
-    await b.page.locator('#notion-popover [data-notion-action="conflicts"]').click();
+    await b.page.locator('.nav-bottom [data-action="toggle-settings"]').click();
+    await b.page.locator('.set-nav [data-page="data"]').click();
+    await b.page.locator('[data-notion-action="conflicts"]:visible').first().click();
     const comparison = b.page.locator(`[data-notion-conflict="${conflict.id}"]`);
     await comparison.locator("summary").first().click();
     assert.match(await comparison.locator("table").innerText(), /知识笔记关联/);

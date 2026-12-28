@@ -21,7 +21,7 @@ const tasks = [
   const pane = name => page.locator(`.pane-tab[data-pane="${name}"]`);
   const frame = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const fit = () => page.waitForFunction(() => {
-    const card = document.querySelector('.task-info-card');
+    const card = document.querySelector('.ws-task-head');
     const toolbar = document.querySelector('.knowledge-note-actions');
     return card?.getBoundingClientRect().bottom <= toolbar?.getBoundingClientRect().top - 7;
   });
@@ -29,7 +29,8 @@ const tasks = [
   const list = page.locator('[data-action="toggle-task-list"]:visible');
   const listPane = page.locator('.task-list-pane');
   const workspace = page.locator('.workspace');
-  const details = action('toggle-task-info');
+  const details = action('open-dock-schedule');
+  const wb = require('./workbench-helpers.cjs');
   const brief = page.locator('[data-brief21-toggle]');
   const find = page.locator('[data-kn-action="find"]');
   const focus = page.locator('[data-wb-action="focus"]');
@@ -81,22 +82,23 @@ const tasks = [
       assert.ok(await nav.evaluate(el => el === document.activeElement));
       await compare(header, nav, list);
 
-      // Exercise a manually expanded card with the brief folded. Both surfaces
-      // must still be usable and the note's editing viewport must not move.
+      // The property dock now lives in the heading. Its popover and the
+      // floating note tools must stay inside the available window.
       if (await brief.getAttribute('aria-expanded') === 'true') await brief.click();
-      if (await details.getAttribute('aria-expanded') === 'false') await details.click();
-      await pane('notes').click();
-      await page.locator('.knowledge-pane .cm-content').waitFor();
+      await wb.openLegacyTaskNotes(page);
+      await wb.mode(page,'source');await page.locator('.knowledge-pane .cm-content').waitFor();
       await fit();
-      await expanded(details, true);
       const detailBox = await details.boundingBox();
       const noteBox = await page.locator('.knowledge-body').boundingBox();
       const toolBoxes = await Promise.all([find.boundingBox(), focus.boundingBox(), more.boundingBox()]);
-      const detailRows = page.locator('.task-info-body');
-      assert.ok(await detailRows.evaluate(el => el.clientHeight > 0 && el.scrollHeight > el.clientHeight), 'detail rows scroll within the card');
-      const today = detailRows.locator('[data-action="toggle-task-tag"]');
-      await today.focus();
-      assert.ok(await detailRows.evaluate(el => el.scrollTop > 0), 'keyboard focus brings the last detail row into view');
+      await details.click();await expanded(details,true);
+      const detailRows = page.locator('.prop-pop');
+      const panel=await detailRows.boundingBox();
+      assert.ok(panel.height>0 && panel.x>=0 && panel.y>=0 && panel.x+panel.width<=width && panel.y+panel.height<=720);
+      const last = detailRows.locator('button:enabled:visible').last();
+      await last.focus();
+      assert.ok(await last.evaluate(el=>el===document.activeElement && el.getBoundingClientRect().bottom<=innerHeight));
+      await page.keyboard.press('Escape');await expanded(details,false);
       await find.click();
       await page.locator('.kn-find input[name="search"]').waitFor();
       await compare(toolBoxes.slice(1), focus, more);
@@ -104,11 +106,12 @@ const tasks = [
       await more.click();
       await page.locator('.wb-more-menu').waitFor();
       await page.keyboard.press('Escape');
-      await expanded(details, true);
-      await details.press('Escape');
+      await details.press('Enter');await expanded(details,true);
+      await page.keyboard.press('Escape');
       await expanded(details, false);
       await details.press('Enter');
       await expanded(details, true);
+      await page.keyboard.press('Escape');
       await compare([detailBox], details);
       await compare([noteBox], page.locator('.knowledge-body'));
       await compare(toolBoxes, find, focus, more);
@@ -123,15 +126,19 @@ const tasks = [
       const full = await workspace.boundingBox();
       assert.equal(full.x, 0);
       assert.equal(full.width, await page.evaluate(() => innerWidth));
+      assert.equal(await pane('flow').isVisible(),false,'focus hides the workspace tabs');
+      await page.keyboard.press('Escape');await frame();
       await pane('flow').click();
       assert.equal(await page.locator('.navigation').isVisible(), false);
       await expanded(nav, false);
       await listPosition(false);
-      await pane('notes').click();
+      await wb.openLegacyTaskNotes(page);
       await frame();
       assert.equal(await page.locator('.navigation').isVisible(), false);
       assert.ok(await page.evaluate(() => knowledgeCurrentEntry().view === window.switchAnchorEditor));
-      await focus.click();
+      await focus.click();await frame();
+      await page.locator('.kn-focus-exit').click();await frame();
+      assert.equal(await focus.getAttribute('aria-pressed'),'false');
       await fit();
       await listPosition(false);
       await clickBox(header[0]);

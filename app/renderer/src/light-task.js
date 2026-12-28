@@ -262,7 +262,7 @@ function promoteQuickToLight(task) {
     task.kind = "complex";
     return;
   }
-  const title = text.trim().split(/\r?\n/, 1)[0].slice(0, 160);
+  const title = text.trim().split(/\r?\n/, 1)[0];
   task.title = title || task.title;
   const body = text === task.title ? "" : text;
   const background = task.notes && task.description !== body ? task.description : "";
@@ -467,7 +467,7 @@ function lightFloatMarkup(task) {
   </div>
   <div class="lt-float-body">
     <div class="lt-float-title-row">
-      <textarea rows="1" class="lt-float-title ${done ? "is-done" : ""}" aria-label="任务标题" maxlength="160"></textarea>
+      <textarea rows="1" class="lt-float-title ${done ? "is-done" : ""}" aria-label="任务标题"></textarea>
     </div>
     <textarea rows="5" class="lt-memo-textarea" aria-label="轻事项备注" placeholder="记下备注、链接或随手想法…"></textarea>
   </div>

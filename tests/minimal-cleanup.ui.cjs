@@ -184,6 +184,10 @@ async function withinViewport(locator) {
     assert.equal(await search.getAttribute('aria-activedescendant'), firstCommand);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowDown');
+    for (const name of [/最近工作/, /追加记录/, /使用模板/]) {
+      await palette.getByRole('option', { name, selected: true }).waitFor();
+      await page.keyboard.press('ArrowDown');
+    }
     await palette.getByRole('option', { name: /新建任务或速记/, selected: true }).waitFor();
     await page.keyboard.press('Enter');
     await form.waitFor();

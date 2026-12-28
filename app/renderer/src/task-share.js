@@ -268,7 +268,7 @@ function openTaskShare(taskId, { nodeId = '', noteId = '', trigger, resume, retu
         <div class="kn-switcher-search task-share-note-search">${shellIcon('search')}<input id="task-share-reference-query" type="search" value="${escAttr(referenceQuery)}" placeholder="搜索其他知识笔记…" aria-label="搜索参考笔记"></div>
         <div class="task-share-notes" id="task-share-reference-list"></div>
       </details>
-      <label class="task-share-title" id="task-share-title-field">导入后的任务名（可选）<input maxlength="200" data-share-field="title" value="${escAttr(selection.title || '')}" placeholder="自动取自分享内容"></label>`;
+      <label class="task-share-title" id="task-share-title-field">导入后的任务名（可选）<input data-share-field="title" value="${escAttr(selection.title || '')}" placeholder="自动取自分享内容"></label>`;
     get('note-list').innerHTML = noteChoices(relevantNotes());
     syncOptions();
     showReferenceNotes();
@@ -575,7 +575,7 @@ async function openTaskPackageImport() {
   if (!preview.success) { status.textContent = '无法读取任务包。'; showError(preview.message); return; }
   status.textContent = `${preview.scope} · ${preview.nodeCount} 个节点 · ${preview.records ? '包含记录' : '未选记录'} · ${preview.notes.length} 篇笔记 · ${preview.files.length} 个附件 · 约 ${taskShareSize(preview.bytes)}`;
   details.innerHTML = `
-    <div class="task-share-fields"><label>任务名称<input id="task-share-import-title" maxlength="200" value="${escAttr(preview.title)}"></label>
+    <div class="task-share-fields"><label>任务名称<input id="task-share-import-title" value="${escAttr(preview.title)}"></label>
     <label>分组<select id="task-share-import-group"><option value="">未分组</option>${state.taskGroups.map(group => `<option value="${escAttr(group.id)}">${esc(group.title)}</option>`).join('')}</select></label></div>
     <p>${preview.taskStatus === 'done' ? '已完成' : '处理中'}${preview.deadlineAt ? ` · 截止 ${esc(new Date(preview.deadlineAt).toLocaleString())}` : ''} · 提醒关闭 · 无重复计划</p>
     ${preview.notes.length ? `<details><summary>笔记将作为 Loop 草稿导入</summary><ul>${preview.notes.map(note => `<li>${esc(note)}</li>`).join('')}</ul></details>` : ''}

@@ -125,8 +125,6 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
     assert.equal(await page.evaluate(() => state.taskGroups.length), 3);
     await heading.click({ button: 'right' });
     await item('新建分组').click();
-    await page.locator('#group-title').fill('另一组'); await page.keyboard.press('Enter');
-    assert.match(await page.locator('#manage24-group-error').textContent(), /名称已存在/);
     await page.locator('#group-title').fill('右键验收分组'); await page.keyboard.press('Enter');
     await page.locator('#group-title').waitFor({ state: 'detached' });
     const id = await page.evaluate(() => state.taskGroups.find(g => g.title === '右键验收分组').id);
@@ -148,7 +146,10 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
     assert.equal(await groupTitle.evaluate(el => el === document.activeElement), true);
     await groupTitle.fill('另一组');
     await groupTitle.press('Enter');
-    assert.match(await page.locator('#manage24-group-error').textContent(), /名称已存在/);
+    await groupTitle.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => new Set(state.taskGroups.filter(g => g.title === '另一组').map(g => g.id)).size), 2);
+    await row().click({ button: 'right' });
+    await item('重命名').click();
     await groupTitle.fill('重新命名的分组');
     await groupTitle.press('Enter');
     await page.waitForFunction(id => document.querySelector('.navigation [data-action="select-nav-group"][data-group-id="' + id + '"]')?.title === '重新命名的分组', id);

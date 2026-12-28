@@ -115,7 +115,7 @@
       ${!done && !through ? `<button class="wg-grip" data-widget-drag="${id}" aria-label="调整顺序：${title}" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="拖动排序">${gripIcon}</button>` : ""}
       ${through ? '<span class="tcheck"></span>' : `<button class="${quick ? "wg-qicon" : "tcheck"}" data-complete-task="${id}" ${done ? 'data-reopen="true"' : ""} aria-label="${label}：${title}" title="${completionTip}" data-complete-source="widget" data-complete-kind="${esc(completionKind)}" draggable="false"${completionKind ? ` aria-description="${completionTip}"` : ""}>${quick ? `<span class="note-icon">${icon("note")}</span><span class="completion-icon">${icon("check")}</span>` : icon("check")}</button>`}
       ${editing
-        ? `<input class="wg-edit-in" id="widget-title-input" data-widget-id="${id}" aria-label="修改记录标题" maxlength="240" value="${esc(editDraft)}">`
+        ? `<input class="wg-edit-in" id="widget-title-input" data-widget-id="${id}" aria-label="修改记录标题" value="${esc(editDraft)}">`
         : `<div class="wg-row-main">${done || through
           ? `<span class="wg-row-title">${title}</span>`
           : `<button class="wg-row-title" data-widget12="edit" data-widget-id="${id}" title="单击改名 · 双击打开主窗口" aria-label="编辑${quick ? "速记" : "任务"}：${title}">${title}</button>`}
@@ -175,7 +175,7 @@
       </div>
       <section class="wg-compose" aria-label="添加速记">
         <div class="wg-capture">
-          <textarea id="widget-capture" rows="1" maxlength="4000" aria-label="快速记录内容" aria-describedby="widget-feedback" placeholder="记下想法或待办…">${esc(captureDraft())}</textarea>
+          <textarea id="widget-capture" rows="1" aria-label="快速记录内容" aria-describedby="widget-feedback" placeholder="记下想法或待办…">${esc(captureDraft())}</textarea>
           <button class="wg-send" data-widget12="submit" aria-label="保存速记" title="保存速记">${icon("arrow")}</button>
         </div>
         <div class="widget-compose-foot" hidden><span id="widget-feedback" role="status" aria-live="polite"></span></div>
@@ -213,7 +213,7 @@
     window.clearTimeout(draftSaveTimer);
     draftSaveTimer = 0;
     const input = host.querySelector("#widget-capture");
-    publishCaptureDraft((input ? input.value : snapshot.captureDraft).slice(0, 4000));
+    publishCaptureDraft(input ? input.value : snapshot.captureDraft);
   }
 
   let lastRingRegion = "";
@@ -472,8 +472,8 @@
     const text = input ? input.value : captureDraft();
     const lines = String(text).replaceAll("\r", "").split("\n");
     const title = String(lines.shift() || "").trim();
-    if (!title || title.length > 240) {
-      feedback = !title ? "请输入第一行标题" : "标题最多 240 字，可将详情放在下一行";
+    if (!title) {
+      feedback = "请输入第一行标题";
       feedbackType = "error";
       render();
       host.querySelector("#widget-capture")?.focus({ preventScroll: true });
@@ -1042,7 +1042,7 @@
     // against the transient empty startup snapshot.
     if (pendingRenameDraft && findItem(pendingRenameDraft.id)) {
       editId = String(pendingRenameDraft.id);
-      editDraft = String(pendingRenameDraft.value || "").slice(0, 240);
+      editDraft = String(pendingRenameDraft.value || "");
       lane = pendingRenameDraft.lane === "quick" ? "quick" : "task";
       pendingRenameDraft = null;
     }
@@ -1130,7 +1130,7 @@
     lane = state?.snapshot?.lane === "quick" ? "quick" : "task";
     const drafts = readDrafts();
     const storedDraft = String(state?.quickCaptureDraft || "");
-    const restoredDraft = typeof drafts.capture === "string" ? drafts.capture.slice(0, 4000) : storedDraft;
+    const restoredDraft = typeof drafts.capture === "string" ? drafts.capture : storedDraft;
     applyCaptureDraft(restoredDraft);
     if (lastSyncedDraft === restoredDraft && restoredDraft !== storedDraft) publishCaptureDraft(restoredDraft);
     pendingRenameDraft = drafts.rename || null;

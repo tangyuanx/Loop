@@ -13,11 +13,15 @@ async function main(){
   let {page}=run;await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);await wb.minimizeTaskInfo(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);
   const cdp=await page.context().newCDPSession(page);
   for(const edited of [false,true])for(const inside of [false,true])for(const input of ['space','text','composition','composition-space']){
-   await page.evaluate(()=>{const e=knowledgeCurrentEntry();e.view.dispatch({changes:{from:0,to:e.view.state.doc.length,insert:'`alpha_beta`'},selection:{anchor:0}});e.view.focus();});
+   await page.evaluate(()=>{const e=knowledgeCurrentEntry();e.replaceMarkdown('`alpha_beta`');e.view.focus();});
    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
-   await page.locator('.kn-inline-code').click();await page.keyboard.press('End');
-   if(edited){await page.keyboard.press('ArrowLeft');await page.keyboard.insertText('X');if(!inside)await page.keyboard.press('ArrowRight');}
-   else if(inside)await page.keyboard.press('ArrowLeft');
+   await page.locator('.kn-tiptap-content p code').click();await page.keyboard.press('End');
+   if(edited)await page.keyboard.insertText('X');
+   // Rich text has no literal closing backtick. Choose the mark at its boundary.
+   await page.evaluate(inside=>{
+    const {commands}=knowledgeCurrentEntry().tiptap;
+    if(inside)commands.setCode();else commands.unsetCode();
+   },inside);
    const before=await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown());
    if(input.startsWith('composition')){
     const text=input==='composition'?'中文':' ';
@@ -30,27 +34,32 @@ async function main(){
    await page.keyboard.press(mod+'+Shift+z');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),after);
    cases.push({edited,inside,input,before,after});
   }
-  await page.evaluate(()=>{const e=knowledgeCurrentEntry();e.view.dispatch({changes:{from:e.view.state.doc.length,insert:'\n\n| Code |\n| --- |\n| `cell_alpha` |'}});});
+  await page.evaluate(()=>{const e=knowledgeCurrentEntry();e.replaceMarkdown(e.getMarkdown()+'\n\n| Code |\n| --- |\n| `cell_alpha` |');});
   for(const input of ['space','text','composition']){
-   const cell=page.locator('.kn-table-widget tbody td').first();await cell.click();await page.keyboard.press('End');
+   const cell=page.locator('.kn-tiptap-content tbody td').first();await cell.click();await page.evaluate(()=>{
+    const e=knowledgeCurrentEntry().tiptap;
+    const last=document.querySelector('.kn-tiptap-content td p');
+    e.commands.setTextSelection(e.view.posAtDOM(last,last.childNodes.length));
+   });
    if(input==='space')await page.keyboard.press('Space');
    else if(input==='text')await page.keyboard.insertText('中文');
    else{await cdp.send('Input.imeSetComposition',{text:'输入',selectionStart:2,selectionEnd:2});await cdp.send('Input.insertText',{text:'输入'});}
    const after=await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown());assert.ok(after.includes('cell_alpha'),after);assert.ok(after.includes('alpha_betaX'),after);
-   cases.push({table:true,input,after});await page.keyboard.press('Enter');await page.waitForFunction(()=>!knowledgeCurrentEntry().activeTableCell);
+   cases.push({table:true,input,after});await page.keyboard.press('Escape');
   }
   const expectedCode=await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown());assert.equal((await page.evaluate(()=>saveKnowledgeTask('inline'))).success,true);assert.equal(await fs.readFile(codeFile,'utf8'),expectedCode);
   await page.evaluate(()=>knowledgeOpen(state.tasks.find(t=>t.id==='literals')));await page.waitForFunction(()=>knowledgeCurrentEntry()?.options.noteId==='literals');
+
   const stats=await fs.stat(literalFile);assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),literalSource);
-  const cell=page.locator('.kn-table-widget tbody td').first();await cell.click({position:{x:10,y:12}});await page.keyboard.press('Enter');
+  const cell=page.locator('.kn-tiptap-content tbody td').first();await cell.click({position:{x:10,y:12}});await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),literalSource);assert.equal((await fs.stat(literalFile)).mtimeMs,stats.mtimeMs);
   await cell.click({position:{x:10,y:12}});await page.keyboard.press('End');await page.keyboard.insertText(' 尾巴');
   const editedText=await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown());
   assert.ok(editedText.includes('foo_bar file.name C:\\folder\\name'),editedText);assert.ok(!editedText.includes('foo\\_bar'),editedText);
-  assert.equal(await cell.locator('.kn-table-cell-visual').innerText(),String.raw`bold foo_bar file.name C:\folder\name _literal_ 尾巴`);
+  assert.equal(await cell.innerText(),String.raw`bold foo_bar file.name C:\folder\name _literal_ 尾巴`);
   await page.keyboard.press(mod+'+z');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),literalSource);
   await page.keyboard.press(mod+'+Shift+z');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),editedText);
-  await page.keyboard.press('Enter');await page.waitForFunction(()=>!knowledgeCurrentEntry().activeTableCell);
+  await page.keyboard.press('Escape');
   assert.equal((await page.evaluate(()=>saveKnowledgeTask('literals'))).success,true);assert.equal(await fs.readFile(literalFile,'utf8'),editedText);
   await wb.mode(page,'source');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),editedText);await wb.mode(page,'edit');
   for(const theme of ['light','dark']){await page.evaluate(theme=>{state.theme=theme;render();},theme);await page.screenshot({path:path.join(evidence,theme+'.png')});}

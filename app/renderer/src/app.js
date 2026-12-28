@@ -726,7 +726,7 @@ function knowledgeActiveDocument(task=state.tasks.find(t=>t.id===state.activeTas
     const remembered=knowledgeFindDocument(session.lastByTask[task.id]);
     const legacy=knowledgeFindDocument(task.activeKnowledgeId)||((task.notes?.trim()||task.knowledgeNote?.filePath)?task:null);
     let target=remembered||(!hasRemembered?legacy:null);
-    if ((!target || target.knowledgeNote?.isDeleted) && state.taskPane === 'notes') target = knowledgeTaskNotes(task)[0];
+    if (session.lastByTask[task.id] !== '' && (!target || target.knowledgeNote?.isDeleted) && state.taskPane === 'notes') target = knowledgeTaskNotes(task)[0];
     session.taskId=task.id;
     session.activeId=target&&!target.knowledgeNote?.isDeleted?target.id:'';
     if(session.activeId&&!session.openIds.includes(session.activeId))session.openIds.push(session.activeId);
@@ -734,7 +734,7 @@ function knowledgeActiveDocument(task=state.tasks.find(t=>t.id===state.activeTas
     if(session.activeId||state.taskPane==='notes')session.lastByTask[task.id]=session.activeId;
   }
   let note=knowledgeFindDocument(session.activeId);
-  if ((!note || note.knowledgeNote?.isDeleted) && state.taskPane === 'notes') {
+  if (session.lastByTask[task.id] !== '' && (!note || note.knowledgeNote?.isDeleted) && state.taskPane === 'notes') {
     note = knowledgeTaskNotes(task)[0];
     if (note) {
       session.activeId = note.id;
@@ -793,7 +793,7 @@ function normalizeTasks(tasks, documents = []) {
         ),
         conclusion: normalizeText(task.conclusion),
         navigationRecovery: workNavigationModel.normalizeRecovery(task.navigationRecovery),
-        estimateMinutes: Math.max(0, Math.min(720, Math.round(Number(task.estimateMinutes) || 0))),
+        estimateMinutes: workNavigationModel.parseEstimate(task.estimateMinutes) ?? 0,
         origin: workNavigationModel.normalizeOrigin(task.origin),
         createdAt,
         updatedAt,
@@ -867,7 +867,7 @@ function normalizeTaskRecurrence(value) {
     : legacyWeekdays;
   return {
     frequency: recurrenceFrequencies.has(raw.frequency) ? raw.frequency : "none",
-    interval: Math.max(1, Math.min(99, Math.trunc(Number(raw.interval)) || 1)),
+    interval: Number.isSafeInteger(Number(raw.interval)) && Number(raw.interval) > 0 ? Number(raw.interval) : 1,
     anchorDate: normalizeTaskDateFilter(raw.anchorDate),
     weekdays,
     time: /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.time || "") ? raw.time : "09:00",
@@ -4929,7 +4929,7 @@ function makeImportedLearningTask(item, groupId, planId, order) {
 }
 
 function importTaskBatch(value, options = {}) {
-  const group = state.taskGroups.find((item) => item.id === options.groupId);
+  const group = options.groupId === "" ? { id: "" } : state.taskGroups.find((item) => item.id === options.groupId);
   if (!group) return { success: false, code: "GROUP_NOT_FOUND" };
   const preview = workNavigationModel.previewTaskBatchImport(value, state.tasks, {
     groupId: group.id,
@@ -4940,14 +4940,19 @@ function importTaskBatch(value, options = {}) {
   const estimateMinutesByKey = options.estimateMinutesByKey && typeof options.estimateMinutesByKey === "object"
     ? options.estimateMinutesByKey
     : {};
-  const selected = preview.newTasks.filter((item) => !selectedKeys || selectedKeys.has(item.key));
-  const groupOrders = state.tasks.filter((task) => task.groupId === group.id).map((task) => Number(task.order) || 0);
-  let nextOrder = Math.max(0, ...groupOrders) + 1;
+  const selected = selectedKeys ? preview.items.filter(item => selectedKeys.has(item.key)) : preview.newTasks;
+  if (selectedKeys && selected.length !== selectedKeys.size) return { success: false, code: "STALE_PREVIEW" };
+  const estimate = item => workNavigationModel.parseEstimate(estimateMinutesByKey[item.key] ?? item.estimateMinutes);
+  if (selected.some(item => estimate(item) === null)) {
+    return { success: false, code: "INVALID_ESTIMATE" };
+  }
+  let nextOrder = state.tasks.reduce((max, task) =>
+    task.groupId === group.id ? Math.max(max, Number(task.order) || 0) : max, 0) + 1;
   const imported = selected.map((item) => makeImportedTask({
     ...item,
-    estimateMinutes: Math.max(1, Math.min(720, Math.round(Number(estimateMinutesByKey[item.key]) || item.estimateMinutes || 60))),
+    estimateMinutes: estimate(item),
   }, group.id, nextOrder++));
-  state.tasks.push(...imported);
+  for (const task of imported) state.tasks.push(task);
   if (imported.length && preview.sourceKind === "learning-plan" && !normalizeCurrentWorkNavigation().config.growth.sourceGroupId) {
     state.workNavigation.config.growth.sourceGroupId = group.id;
   }
@@ -4960,23 +4965,26 @@ function importTaskBatch(value, options = {}) {
     groupId: group.id,
     importedCount: imported.length,
     existingCount: preview.existingTasks.length,
-    excludedCount: preview.newTasks.length - imported.length,
+    excludedCount: preview.items.length - imported.length,
   };
 }
 
 function importLearningPlan(value, options = {}) {
   const preview = workNavigationModel.previewLearningPlanImport(value, state.tasks);
   if (!preview.valid) return { success: false, code: "INVALID_PLAN", errors: preview.errors };
-  let group = state.taskGroups.find((item) => item.id === options.groupId);
-  if (!group) group = state.taskGroups.find((item) => item.title === preview.plan.targetGroup);
+  let group = options.groupId === "" ? { id: "" } : state.taskGroups.find((item) => item.id === options.groupId);
+  if (!group && options.groupId) return { success: false, code: "GROUP_NOT_FOUND" };
+  if (!group) group = preview.plan.targetGroup
+    ? state.taskGroups.find((item) => item.title === preview.plan.targetGroup)
+    : { id: "" };
   if (!group) {
     group = { id: id("group"), title: preview.plan.targetGroup, order: state.taskGroups.length + 1 };
     state.taskGroups.push(group);
   }
-  const groupOrders = state.tasks.filter((task) => task.groupId === group.id).map((task) => Number(task.order) || 0);
-  let nextOrder = Math.max(0, ...groupOrders) + 1;
+  let nextOrder = state.tasks.reduce((max, task) =>
+    task.groupId === group.id ? Math.max(max, Number(task.order) || 0) : max, 0) + 1;
   const imported = preview.newTasks.map((item) => makeImportedLearningTask(item, group.id, preview.plan.id, nextOrder++));
-  state.tasks.push(...imported);
+  for (const task of imported) state.tasks.push(task);
   if (!normalizeCurrentWorkNavigation().config.growth.sourceGroupId) {
     state.workNavigation.config.growth.sourceGroupId = group.id;
   }
@@ -5008,7 +5016,7 @@ globalThis.LoopWorkNavigationBridge = Object.freeze({
   recoverTask: recoverTaskFromNavigation,
   updateEstimate(taskId, value) {
     const task = state.tasks.find((item) => item.id === taskId);
-    if (!task || !Number.isInteger(value) || value < 1 || value > 720) return { success: false, code: "INVALID_ESTIMATE" };
+    if (!task || !Number.isSafeInteger(value) || value < 0) return { success: false, code: "INVALID_ESTIMATE" };
     task.estimateMinutes = value;
     task.updatedAt = now();
     save();
@@ -5095,12 +5103,35 @@ function nextRecurrenceDate(rule, after, fallbackAnchor = "") {
       occurrence.setMonth(occurrence.getMonth() + interval);
       occurrence.setDate(recurrenceMonthDay(occurrence.getFullYear(), occurrence.getMonth(), anchor.getDate()));
     }
-    return occurrence;
+    return Number.isFinite(+occurrence) ? occurrence : null;
   }
   if (rule.interval > 1 && recurrenceDayNumber(cursor) < recurrenceDayNumber(anchor)) {
     cursor.setFullYear(anchor.getFullYear(), anchor.getMonth(), anchor.getDate());
   }
-  while (!recurrenceMatchesDate(rule, cursor, fallbackAnchor, anchor)) cursor.setDate(cursor.getDate() + 1);
+  // Jump across inactive periods. Even a very long interval needs at most
+  // one week of weekday checks, and can fall outside the JS Date range.
+  if (rule.interval > 1) {
+    const origin = recurrenceDayNumber(anchor);
+    const day = recurrenceDayNumber(cursor);
+    const elapsed = day - origin;
+    if (rule.frequency === "daily") {
+      const remainder = elapsed % rule.interval;
+      if (remainder) cursor.setDate(cursor.getDate() + (rule.interval - remainder));
+    } else {
+      const monday = origin - (anchor.getDay() + 6) % 7;
+      const week = Math.floor((day - monday) / 7);
+      const weekday = (cursor.getDay() + 6) % 7;
+      const choices = (rule.weekdays.length ? rule.weekdays : [anchor.getDay()]).map(day => (day + 6) % 7);
+      const remaining = choices.filter(index => index >= weekday);
+      const skip = week % rule.interval;
+      const offset = !skip && remaining.length ? Math.min(...remaining) - weekday
+        : (rule.interval - skip) * 7 + Math.min(...choices) - weekday;
+      cursor.setDate(cursor.getDate() + offset);
+    }
+  } else {
+    while (Number.isFinite(+cursor) && !recurrenceMatchesDate(rule, cursor, fallbackAnchor, anchor)) cursor.setDate(cursor.getDate() + 1);
+  }
+  if (!Number.isFinite(+cursor)) return null;
   cursor.setHours(hours, minutes, 0, 0);
   return cursor;
 }
@@ -8411,6 +8442,7 @@ function startDetailResize(event) {
 function exitNodeDetail({ restoreFocus = false, refreshFlowPath = true } = {}) {
   if (!state.selectedNodeId) return false;
   const nodeId = state.selectedNodeId;
+  shellRecordKey = "";
   // Closing ends the title-click gesture; a quick reopen is not a rename.
   flowNodeLastTitleClick = null;
   shellFlowSelectionOnly = false;

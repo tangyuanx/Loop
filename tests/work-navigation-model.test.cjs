@@ -37,12 +37,16 @@ test("Friday replaces the afternoon break with the fixed weekly meeting", () => 
   assert.equal(model.resolvePhase(at("2026-09-11T15:30:00"), nav).phase.type, "meeting");
 });
 
-test("schedule validation rejects overlap, invalid Friday meetings and learning under 60 minutes", () => {
+test("the sequential work clock validates its boundaries and allows short learning periods", () => {
   assert.equal(model.validateSchedule({ ...model.DEFAULT_SCHEDULE, restEnd: "15:10" }).valid, false);
   assert.equal(model.validateSchedule({ ...model.DEFAULT_SCHEDULE, fridayMeetingStart: "13:00" }).valid, false);
   const short = model.validateSchedule({ ...model.DEFAULT_SCHEDULE, learningEnd: "17:40" });
-  assert.equal(short.valid, false);
-  assert.match(short.errors.at(-1).message, /60 分钟/);
+  assert.equal(short.valid, true);
+  assert.equal(model.validateSchedule({ ...model.DEFAULT_SCHEDULE, learningEnd: "17:10" }).valid, false);
+  assert.equal(model.validateSchedule({ ...model.DEFAULT_SCHEDULE, learningEnd: "18:10oops" }).valid, false);
+  const phases = [{ start: "09:00", end: "11:00" }, { start: "10:00", end: "12:00" }];
+  assert.equal(model.validatePhaseSchedule(phases).valid, true);
+  assert.equal(model.validatePhaseSchedule([{ start: "11:00", end: "10:59" }]).valid, false);
 });
 
 test("phase engine handles active breaks, manual expiry and cross-day queue reset", () => {
@@ -104,7 +108,7 @@ test("navigation normalization preserves a configured first task group as the gr
   assert.equal(normalized.config.growth.sourceGroupId, "growth");
 });
 
-test("weekend growth defaults to the same one-hour minimum and supports manual start", () => {
+test("weekend growth defaults to an hour and supports manual start and shorter sessions", () => {
   const nav = navigation("2026-09-12T09:00:00");
   let state = model.resolvePhase(at("2026-09-12T09:00:00"), nav);
   assert.equal(state.mode, "weekend-ready");
@@ -112,6 +116,48 @@ test("weekend growth defaults to the same one-hour minimum and supports manual s
   nav.runtime.weekendStartedAt = "2026-09-12T09:00:00";
   state = model.resolvePhase(at("2026-09-12T09:20:00"), nav);
   assert.equal(state.remainingMinutes, 40);
+  nav.config.growth.weekendDurationMinutes = 15;
+  assert.equal(model.resolvePhase(at("2026-09-12T09:20:00"), nav).mode, "ended");
+});
+
+test("large text and structured imports preserve full titles, descriptions and origin IDs", () => {
+  const title = "长标题".repeat(175);
+  const text = Array.from({ length: 1001 }, (_, i) => title + i).join("\n");
+  const preview = model.previewTaskBatchImport(text, [], { defaultEstimateMinutes: 0 });
+  assert.equal(preview.valid, true);
+  assert.equal(preview.newTasks.length, 1001);
+  assert.equal(preview.newTasks.at(-1).title, title + "1000");
+  assert.equal(preview.totalMinutes, 0);
+  const batch = { schemaVersion: 1, type: "loop-task-batch", batch: { id: title }, tasks: [
+    { itemId: title + "1", title, description: title.repeat(42), nodes: [{ title }] },
+    { itemId: title + "2", title, estimateMinutes: 1441 },
+  ] };
+  const result = model.previewTaskBatchImport(batch);
+  assert.equal(result.valid, true);
+  assert.equal(result.items[1].duplicateReason, "input");
+  assert.equal(result.items[0].description, title.repeat(42));
+  assert.equal(result.items[0].nodes[0].title, title);
+  const disk = normalizeTaskData({ tasks: result.items.map((item, i) => ({ ...item, id: "t" + i })) });
+  assert.deepEqual(disk.tasks.map(task => task.estimateMinutes), [0, 1441]);
+  assert.deepEqual(disk.tasks.map(task => task.origin.itemId), [title + "1", title + "2"]);
+});
+
+test("optional estimates never bypass title, unique ID or numeric checks in either import format", () => {
+  for (const source of [
+    { type: "loop-learning-plan", plan: { id: "p", title: "计划" } },
+    { type: "loop-task-batch", batch: { id: "b" } },
+  ]) {
+    const item = { itemId: "1", title: "练习" };
+    const preview = (...tasks) => model.previewTaskBatchImport({ ...source, schemaVersion: 1, tasks });
+    assert.equal(preview(item).items[0].estimateMinutes, 0);
+    assert.equal(preview({ ...item, estimateMinutes: 1500 }).items[0].estimateMinutes, 1500);
+    assert.equal(preview(item, item).valid, false);
+    assert.equal(preview({ ...item, title: "  " }).valid, false);
+    assert.equal(preview({ ...item, nodes: [{ title: " " }] }).valid, false);
+    for (const estimateMinutes of [-1, 0.5, true, Infinity, "x", Number.MAX_SAFE_INTEGER + 1]) {
+      assert.equal(preview({ ...item, estimateMinutes }).valid, false);
+    }
+  }
 });
 
 test("learning plan validates atomically and deduplicates by planId plus itemId", () => {

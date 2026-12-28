@@ -223,6 +223,8 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     assert.equal(await page.evaluate(() => workspaceFeedback.source), "error");
     assert.equal(await fs.readFile(bound,'utf8'), '# 受保护的外部笔记副本\n');
     await fault({}); await page.evaluate(() => flushSave());
+    // End the deliberately failed undo scenario before testing new receipts.
+    await page.locator('[data-workspace-dismiss]').click();
     check('recovery returns to its live trigger; unlink failure retries and failed undo rolls back without claiming success or touching external content');
 
     await settings('updates');
@@ -310,7 +312,8 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
       await trash.getByRole('button', { name: '清除搜索' }).click();
       await selectTrash('tr-group');
       const name = trash.locator('#trGrpNameIn');
-      assert.equal(await restore.isDisabled(), true);
+      assert.equal(await name.inputValue(), '重名分组');
+      assert.equal(await restore.isEnabled(), true, 'same-name groups keep separate identities');
       await name.fill('');
       assert.match(await trash.locator('#tr-group-notice').innerText(), /不能为空/);
       await name.evaluate(input => {
@@ -380,11 +383,14 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
               sidebarEdge: sidebar.getBoundingClientRect().right,
               categoryEdge: categories.getBoundingClientRect().left,
               sidebarShadow: getComputedStyle(sidebar).boxShadow,
+              divider: getComputedStyle(categories).borderRightWidth,
               categoryColor: getComputedStyle(categories).borderRightColor,
             };
           });
           assert.equal(dividers.sidebarEdge, dividers.categoryEdge);
-          assert.equal(dividers.sidebarShadow, `${dividers.categoryColor} -1px 0px 0px 0px inset`);
+          assert.equal(dividers.sidebarShadow, 'none');
+          assert.equal(dividers.divider, '1px');
+          assert.notEqual(dividers.categoryColor, 'rgba(0, 0, 0, 0)');
         }
         await shot(`${theme}-${width}-${category}`);
         report.layouts.push({theme,width,category});

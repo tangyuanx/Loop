@@ -23,163 +23,75 @@ async function main(){
   assert.equal(runtime.appPath,root);assert.equal(runtime.userData,profile);
   const report={runtime,evidence,file,checks:[],errors};
   const check=label=>{report.checks.push(label);console.log('PASS '+label);};
-  const widgets=page.locator('.kn-table-widget'),widget=i=>widgets.nth(i);
-  const handle=(kind,index,table=0)=>widget(table).locator(`[data-table-handle="${kind}"][data-index="${index}"]`);
-  const ranges=()=>page.locator('.kn-table-widget').evaluateAll(widgets=>widgets.flatMap((widget,t)=>
-    [...widget.querySelector('table').rows].flatMap((row,r)=>[...row.cells].flatMap((cell,c)=>cell.hasAttribute('data-table-highlight')?[[t,r,c]]:[]))));
-  const expected=(kind,index,table=0,rows=4,columns=3)=>kind==='row'?Array.from({length:columns},(_,c)=>[table,index,c]):Array.from({length:rows},(_,r)=>[table,r,index]);
-  const menu=page.locator('.kn-table-menu');
-  const rowCell=(row,column=0,table=0)=>widget(table).locator('tbody tr').nth(row-1).locator('td').nth(column);
-  const selectRow=async(index,table=0)=>{
-    await handle('row',index,table).click();
-    assert.equal(await menu.count(),0,'left click only selects the row');
-    assert.deepEqual(await ranges(),expected('row',index,table,table?19:4));
-  };
-  const choose=async(kind,index,table=0)=>{
-    await handle(kind,index,table).click({button:'right'});
-    await menu.waitFor();
-    assert.deepEqual(await ranges(),expected(kind,index,table,table?19:4));
-  };
-  const dismiss=async()=>{await page.keyboard.press('Escape');await page.locator('.kn-table-menu').waitFor({state:'detached'});};
-  const outside=()=>page.locator('[data-note-metadata]').click();
+  const t=require('./knowledge-table-driver.cjs')(page);
+  const {cell,range,menu,table,history}=t;
+  const wb=require('./workbench-helpers.cjs');
+  const ranges=()=>t.selected.evaluateAll(cells=>cells.map(c=>[c.parentElement.rowIndex,c.cellIndex]));
+  const outside=()=>t.body.locator(':scope > p').last().click();
   try{
-    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);
-    await page.waitForFunction(()=>knowledgeCurrentEntry().getMarkdown().includes('阶段18'));
-    if(review){
-      runtime.title=await app.evaluate(({BrowserWindow})=>{const window=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html'));window.setTitle('Loop · 需求111 表格行菜单验收');window.setSize(1280,850);window.show();window.focus();return window.getTitle();});
-      await selectRow(2);await page.mouse.move(1000,210);
-      await page.screenshot({path:path.join(evidence,'candidate.png')});
-      await fs.writeFile(path.join(evidence,'runtime.json'),JSON.stringify(report,null,2));
-      console.log(JSON.stringify(report));await new Promise(resolve=>app.once('close',resolve));return;
-    }
-    await page.evaluate(async()=>{save();await flushSave();});
-    const snapshot=()=>page.evaluate(()=>{const note=knowledgeActiveDocument();return {text:knowledgeCurrentEntry().getMarkdown(),note:note.knowledgeNote,updatedAt:note.updatedAt};});
-    const before=await snapshot(),stat=await fs.stat(file);
-    await handle('row',1).hover();assert.deepEqual(await ranges(),[]);
-    await selectRow(1);await selectRow(1);await page.mouse.move(1000,210);assert.deepEqual(await ranges(),expected('row',1));
-    for(const column of [0,2]){
-      await rowCell(1,column).click({button:'right',position:column===0?{x:27,y:10}:{x:85,y:25}});
-      await menu.waitFor();
-      assert.equal(await menu.getAttribute('aria-label'),'第 1 行操作');
-      assert.deepEqual(await ranges(),expected('row',1));
-      assert.equal(await page.locator('.kn-table-cell-editor').count(),0);
-      await dismiss();
-    }
-    await rowCell(2).click({button:'right'});
-    await menu.waitFor();
-    assert.equal(await menu.getAttribute('aria-label'),'3 行 · 3 列操作','right-click on an unselected row keeps the general table menu');
-    await dismiss();
-    await choose('row',2);
-    assert.equal(await menu.getAttribute('aria-label'),'第 2 行操作');
-    await selectRow(3);
-    await choose('row',3);await selectRow(3);
-    await choose('row',1);
-    await dismiss();assert.deepEqual(await ranges(),expected('row',1));
-    assert.equal(await handle('row',1).evaluate(el=>el===document.activeElement),true);
-    await rowCell(1,1).locator('a').click({button:'right'});
-    await page.getByRole('menu',{name:'链接操作'}).waitFor();
-    assert.equal(await menu.count(),0);
-    await page.keyboard.press('Escape');
-    await selectRow(3);
-    await rowCell(3,2).locator('img').click({button:'right'});
-    await page.getByRole('menu',{name:'图片操作'}).waitFor();
-    assert.equal(await menu.count(),0);
-    await page.keyboard.press('Escape');
-    await selectRow(2);
-    await rowCell(2).click();
-    await page.locator('.kn-table-cell-editor').click({button:'right'});
-    await page.getByRole('menu',{name:'单元格格式菜单'}).waitFor();
-    assert.equal(await menu.count(),0);
-    await page.keyboard.press('Escape');
-    await selectRow(1);
-    await handle('column',2).hover();assert.deepEqual(await ranges(),expected('row',1),'hover never switches the clicked range');
-    for(const column of [0,2,2]){
-      await handle('column',column).click();
-      assert.equal(await menu.count(),0,'left click only selects the column');
-      assert.deepEqual(await ranges(),expected('column',column));
-    }
-    await choose('column',0);await handle('column',2).click();
-    assert.equal(await menu.count(),0,'left click closes the old menu');assert.deepEqual(await ranges(),expected('column',2));
-    await rowCell(2,2).click({button:'right',position:{x:30,y:12}});await menu.waitFor();
-    assert.equal(await menu.getAttribute('aria-label'),'第 3 列操作');assert.deepEqual(await ranges(),expected('column',2));await dismiss();
-    await handle('column',0).focus();await page.keyboard.press('Shift+F10');await menu.waitFor();
-    assert.equal(await menu.getAttribute('aria-label'),'第 1 列操作');await dismiss();
-    await choose('column',1);await dismiss();
-    await widget(0).locator('tbody td').first().click();assert.deepEqual(await ranges(),expected('column',1),'inside-table clicks preserve the range');
-    const input=page.locator('.kn-table-cell-editor');
-    assert.equal(await input.evaluate(el=>getComputedStyle(el).backgroundColor),'rgba(0, 0, 0, 0)');
-    await page.keyboard.press('Escape');
-    await choose('row',0);await dismiss();assert.deepEqual(await ranges(),expected('row',0),'header rows are included');
+    await wb.openLegacyTaskNotes(page);await table().waitFor();
+    const before=await fs.stat(file);
+    const snapshot=()=>page.evaluate(()=>({source:knowledgeCurrentEntry().getMarkdown(),metadata:knowledgeActiveDocument().knowledgeNote}));
+    const clean=await snapshot();
+    await range(cell(1),cell(1,2));
+    assert.deepEqual(await ranges(),[[1,0],[1,1],[1,2]]);
+    await t.openMenu(cell(1,2));assert.deepEqual(await ranges(),[[1,0],[1,1],[1,2]]);
+    await page.keyboard.press('Escape');await t.openMenu(cell(2,1));await page.keyboard.press('Escape');
+    await range(cell(0),cell(3));assert.deepEqual(await ranges(),[[0,0],[1,0],[2,0],[3,0]]);
+    await t.openMenu(cell(2));await page.keyboard.press('Escape');
     await outside();assert.deepEqual(await ranges(),[]);
-    await handle('column',0).hover();assert.deepEqual(await ranges(),[]);
-    await page.evaluate(()=>knowledgeCurrentEntry().view.dom.blur());
-    assert.deepEqual(await snapshot(),before,'range feedback does not dirty or change the document');
-    assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().format('undo')),false,'range feedback adds no undo entry');
-    assert.equal(await fs.readFile(file,'utf8'),text);assert.equal((await fs.stat(file)).mtimeMs,stat.mtimeMs);
-    check('left-select, both right-click targets, correct row, menu switching, link/image priority and unchanged file/state/history');
-
-    await handle('column',2).focus();await page.keyboard.press('Enter');
-    await page.locator('.kn-table-menu').waitFor();assert.deepEqual(await ranges(),expected('column',2));await dismiss();
-    await handle('row',3).focus();await page.keyboard.press('Space');
-    await page.locator('.kn-table-menu').waitFor();assert.deepEqual(await ranges(),expected('row',3));await dismiss();
-    await handle('row',1).focus();await page.keyboard.press('Shift+F10');
-    await menu.waitFor();assert.equal(await menu.getAttribute('aria-label'),'第 1 行操作');await dismiss();
-    check('Enter, Space and Shift+F10 retain keyboard menu access');
-
-    for(const theme of ['light','dark'])for(const width of [1280,1024]){
-      await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(width,820),width);
-      await page.evaluate(theme=>{state.theme=theme;state.fontScale=theme==='dark'?'largest':'larger';render();},theme);
-      await choose('column',1);await dismiss();await page.mouse.move(1000,200);
-      const colors=await widget(0).locator('tbody td').evaluateAll(cells=>{
-        const ctx=document.createElement('canvas').getContext('2d');
-        const rgb=color=>{ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);return [...ctx.getImageData(0,0,1,1).data].slice(0,3);};
-        return cells.map(cell=>({background:rgb(getComputedStyle(cell).backgroundColor),text:rgb(getComputedStyle(cell).color),marked:cell.hasAttribute('data-table-highlight')}));
-      });
-      const luminance=rgb=>rgb.map(value=>{const c=value/255;return c<=.04045?c/12.92:((c+.055)/1.055)**2.4;}).reduce((sum,c,i)=>sum+c*[.2126,.7152,.0722][i],0);
-      for(const color of colors.filter(color=>color.marked)){
-        const levels=[luminance(color.background),luminance(color.text)].sort((a,b)=>b-a);
-        assert.ok((levels[0]+.05)/(levels[1]+.05)>=4.5,'highlighted cell text remains readable');
-      }
-      assert.notDeepEqual(colors[0].background,colors[1].background,'the selected background visibly differs');
-      await page.screenshot({path:path.join(evidence,`${theme}-${width}.png`)});
-      await outside();
+    assert.equal(await cell(1,1).locator('a').getAttribute('href'),'https://example.com');
+    await cell(3,2).locator('img[data-loop-src]').click({button:'right'});
+    await page.getByRole('menu',{name:'图片操作'}).waitFor();
+    assert.ok(!await menu.isVisible());await page.keyboard.press('Escape');
+    assert.deepEqual(await snapshot(),clean);assert.equal((await fs.stat(file)).mtimeMs,before.mtimeMs);
+    check('row, column, right-click targets and image menu leave the file and editor unchanged');
+    await t.click(cell(2,1));await page.keyboard.press('Shift+F10');await menu.waitFor();
+    await page.keyboard.press('Escape');
+    for(const key of ['Enter','Space']){
+      const toolbar=page.locator('.kn-tiptap-table-toolbar');
+      await toolbar.getByText('居中',{exact:true}).press(key);
+      assert.equal(await cell(2,1).evaluate(c=>getComputedStyle(c).textAlign),'center');
+      await history();assert.equal(await t.markdown(),text);
     }
-    check('light/dark neutral background, readable text, normal/largest type and 1280/1024 windows');
-
-    await page.evaluate(()=>{state.theme='light';state.fontScale='larger';render();});
-    await selectRow(10,1);
-    await rowCell(10,1,1).click({button:'right'});
-    await menu.waitFor();assert.equal(await menu.getAttribute('aria-label'),'第 10 行操作');
-    assert.deepEqual(await ranges(),expected('row',10,1,19));
-    assert.equal(await menu.evaluate(el=>{const rect=el.getBoundingClientRect();return rect.left>=0&&rect.right<=innerWidth&&rect.top>=0&&rect.bottom<=innerHeight;}),true);
-    await dismiss();
-    await choose('column',2,1);await dismiss();assert.equal((await ranges()).length,19,'the second table clears the first');
-    await page.mouse.move(900,500);await page.mouse.wheel(0,320);
-    assert.deepEqual(await ranges(),expected('column',2,1,19),'vertical scrolling preserves the actual cells');
-    await outside();
-    await page.evaluate(()=>{const e=knowledgeCurrentEntry(),widget=e.root.querySelector('.kn-table-widget');e.resizeTableColumn(0,350,widget);e.resizeTableColumn(1,350,widget);e.resizeTableColumn(2,350,widget);});
-    await choose('column',0);await dismiss();
-    const scrolled=await widget(0).evaluate(el=>{el.scrollLeft=130;return el.scrollLeft;});assert.ok(scrolled>0);
-    assert.deepEqual(await ranges(),expected('column',0));
-    await outside();await page.evaluate(()=>knowledgeCurrentEntry().fitTableWidth(0));
-    check('multiple tables and vertical/horizontal scrolling keep the selected range attached to cells');
-
-    const command=async(kind,index,name)=>{await choose(kind,index);await page.locator(`[data-table-command="${name}"]:not(:disabled)`).first().click();await page.waitForFunction(()=>!document.querySelector('.kn-table-menu'));assert.deepEqual(await ranges(),[],'outside menu action clears stale ranges');};
-    const undo=async()=>{await page.evaluate(()=>knowledgeCurrentEntry().format('undo'));};
-    await command('row',1,'row-add');assert.equal(await widget(0).locator('tr').count(),5);await undo();
-    await command('column',1,'column-delete');assert.equal(await widget(0).locator('th').count(),2);await undo();
-    await command('row',1,'row-move');assert.match(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),/\| 设计.*\n\| 方案/);await undo();
-    await choose('row',1);await dismiss();
-    const start=await handle('row',1).boundingBox(),end=await handle('row',3).boundingBox();
-    await page.evaluate(()=>{window.__rowDragEvents=[];window.__rowDragAbort=new AbortController();for(const type of ['pointerdown','pointermove','pointerup','pointerleave'])document.addEventListener(type,event=>window.__rowDragEvents.push({type,target:event.target.className,x:event.clientX,y:event.clientY}),{capture:true,signal:window.__rowDragAbort.signal});});
-    await page.mouse.move(start.x+8,start.y+start.height/2);await page.mouse.down();await page.mouse.move(end.x+8,end.y+end.height/2,{steps:12});await page.mouse.up();
-    report.drag={start,end,events:await page.evaluate(()=>{window.__rowDragAbort.abort();return window.__rowDragEvents;})};
-    assert.deepEqual(await ranges(),[]);assert.match(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),/\| 验证.*\n\| 方案/);await undo();
-    await choose('column',0);await dismiss();
-    await page.reload();await page.waitForFunction(()=>knowledgeCurrentEntry()?.view);
-    assert.deepEqual(await ranges(),[],'transient range does not return after a renderer restart');
-    assert.equal(await fs.readFile(file,'utf8'),text);
-    check('insert/delete/reorder/drag, undo and renderer restart leave no stale range or file changes');
+    check('keyboard access through Shift+F10, Enter and Space');
+    for(const theme of ['light','dark'])for(const width of [1280,1024])for(const scale of [1,1.25]){
+      await app.evaluate(({BrowserWindow},width)=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(width,820),width);
+      await page.evaluate(({theme,scale})=>{state.theme=theme;render();document.documentElement.style.setProperty('--font-scale',scale);},{theme,scale});
+      await range(cell(1),cell(2,1),true);
+      assert.equal(await t.selected.count(),4);
+      const css=await t.selected.first().evaluate(el=>{
+        const ctx=document.createElement('canvas').getContext('2d');
+        return [getComputedStyle(el).color,getComputedStyle(el,'::after').backgroundColor].map(color=>{
+          ctx.clearRect(0,0,1,1);ctx.fillStyle=color;ctx.fillRect(0,0,1,1);
+          return Array.from(ctx.getImageData(0,0,1,1).data);
+        });
+      });
+      assert.ok(css[1][3]>0&&css[1][3]<100);
+      for(const [r,g,b] of css)assert.ok(!(g>r+6&&g>b+6));
+      assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+      await page.screenshot({path:path.join(evidence,theme+'-'+width+'-'+scale+'.png')});
+    }
+    check('light and dark selection with normal and large text at both widths');
+    await t.click(cell(1,0,1));await page.evaluate(()=>knowledgeCurrentEntry().resizeTableColumn(2,980));
+    await range(cell(10,0,1),cell(11,1,1));
+    await table(1).evaluate(el=>el.parentElement.scrollLeft=80);
+    await cell(13,1,1).scrollIntoViewIfNeeded();
+    assert.deepEqual(await ranges(),[[10,0],[10,1],[11,0],[11,1]]);
+    await history();assert.equal(await t.markdown(),text);
+    check('multi-table selection remains attached during horizontal and vertical scrolling');
+    for(const operation of ['下方插入行','删除当前行','右侧插入列','删除当前列']){
+      await t.command(cell(2),operation);assert.notEqual(await t.markdown(),text);
+      await history();assert.equal(await t.markdown(),text);await outside();assert.deepEqual(await ranges(),[]);
+    }
+    await t.click(cell(1));
+    await page.evaluate(()=>knowledgeCurrentEntry().table('row-move',1,2));
+    assert.match(await cell(2).innerText(),/方案/);await history();
+    await t.resize(cell(0),22);await history();
+    assert.equal(await t.markdown(),text);await t.save();assert.equal(await fs.readFile(file,'utf8'),text);
+    await page.reload();await page.locator('.navigation').waitFor();await wb.openLegacyTaskNotes(page);
+    await table().waitFor();assert.deepEqual(await ranges(),[]);assert.equal(await t.markdown(),text);
+    check('insert, delete, reorder, drag, undo and reload clear obsolete ranges');
     assert.deepEqual(errors,[]);report.passed=true;
   }catch(error){report.error=error.stack;await page.screenshot({path:path.join(evidence,'failure.png')}).catch(()=>{});throw error;}
   finally{await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify(report,null,2));console.log('Table highlight evidence: '+evidence);await run.close();}

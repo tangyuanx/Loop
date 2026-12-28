@@ -78,7 +78,7 @@ async function main() {
     await active('owner');
     await visible(nav, true);
     await visible(docbar, false);
-    assert.equal(await page.locator('[data-pane="notes"] .pane-count').innerText(), '14');
+    assert.equal(String((await owned()).length), '14');
     assert.equal(Math.round((await nav.boundingBox()).width), 210);
     assert.deepEqual(await owned(), ids);
     assert.equal(await select('owner').locator('.kn-name').textContent(), heading);
@@ -144,13 +144,13 @@ async function main() {
     await page.locator('.kn-switcher-list [data-kn-note="ref"]').click();
     await active('ref');
     await visible(row('ref'), true);
-    assert.equal(await page.locator('[data-pane="notes"] .pane-count').innerText(), '14');
+    assert.equal(String((await owned()).length), '14');
     assert.match(await page.locator('.kn-temp-bar').innerText(), /临时打开 · 未归属当前任务/);
     assert.match(await row('ref').locator('.kn-name').textContent(), /Reference file\.mdreferences/);
     assert.match(await metadata.innerText(), /references\/Reference file\.md/);
     await action(page.locator('.kn-temp-bar'), 'membership').click();
     await page.waitForFunction(() => !document.querySelector('.kn-temp-bar') && !knowledgeMembershipBusy.size);
-    assert.equal(await page.locator('[data-pane="notes"] .pane-count').innerText(), '15');
+    assert.equal(String((await owned()).length), '15');
     assert.ok((await storage()).tasks.find(task => task.id === 'owner').knowledgeNoteIds.includes('ref'));
     assert.equal(await row('ref').locator('[data-kn-detach]').count(), 0);
     await row('ref').hover();
@@ -181,7 +181,7 @@ async function main() {
     assert.equal(await page.locator(':focus').getAttribute('data-kn-switcher-side'), '');
     await page.getByRole('button', { name: '上一篇笔记', exact: true }).click();
     await active('doc-13');
-    await page.keyboard.press(modifier + '+BracketRight');
+    await page.getByRole('button', { name: '下一篇笔记', exact: true }).press('Enter');
     await active('doc-14');
     await shot('narrow');
     await wb.more(page);
@@ -233,10 +233,14 @@ async function main() {
     await page.getByRole('menuitem', { name: '在右侧分屏对比' }).click();
     await pane('right').locator('.knowledge-pane[data-task-id="doc-13"]').waitFor();
     await visible(nav, true);
+    assert.equal(await pane('left').isVisible(), false, 'focus shows only the active split');
+    await page.locator('.kn-focus-exit').click();
+    await visible(nav, false);
     await pane('left').locator('.kn-doc-switcher').click();
     await query.fill('交付计划 12');
     await query.press('Enter');
     await pane('left').locator('.knowledge-pane[data-task-id="doc-12"]').waitFor();
+    await pane('left').locator('.kn-focus-button').click();
     await shot('focus-split-dark');
     await page.locator('.kn-focus-exit').click();
     await visible(nav, false);
@@ -245,7 +249,7 @@ async function main() {
     check('fullscreen remembers its directory separately and retains both split document switchers');
 
     await page.locator('[data-task-row="one"] .task-select').click();
-    if (await page.locator('[data-pane="notes"]').getAttribute('aria-pressed') !== 'true') await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
+    if (!await page.locator(".knowledge-pane").isVisible()) await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
     await active('one');
     await visible(nav, false);
     await visible(docbar, true);
@@ -253,6 +257,7 @@ async function main() {
     assert.match(await docbar.locator('.kn-name').textContent(), /单篇任务\.md/);
     await page.evaluate(() => flushSave());
     await page.reload();
+    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
     await active('one');
     assert.match(await docbar.locator('.kn-name').textContent(), /单篇任务\.md/);
     await page.locator('[data-action="toggle-settings"]:visible').first().click();

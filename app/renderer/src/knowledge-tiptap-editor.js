@@ -10,21 +10,24 @@ import { TaskItem } from '@tiptap/extension-task-item';
 import { AllSelection, NodeSelection, Plugin, PluginKey, Selection, TextSelection } from '@tiptap/pm/state';
 import {
   CellSelection, TableMap, TableView, cellAround, columnResizingPluginKey, findTable,
-  goToNextCell, selectionCell, selectedRect, isInTable, handlePaste, updateColumnsOnResize,
+  goToNextCell, selectionCell, selectedRect, isInTable, handlePaste, updateColumnsOnResize, moveTableRow, moveTableColumn,
 } from '@tiptap/pm/tables';
 import { DOMParser, Fragment, Slice } from '@tiptap/pm/model';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { closeHistory, undoDepth, redoDepth } from '@tiptap/pm/history';
-import { Transform } from '@tiptap/pm/transform';
-import { EditorState, Transaction, MapMode, Text } from '@codemirror/state';
+import { Transform, Step, StepResult } from '@tiptap/pm/transform';
+import { EditorState, Transaction, MapMode, Text, Prec } from '@codemirror/state';
 import { EditorView, keymap, drawSelection, placeholder as sourcePlaceholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, undo, redo, undoDepth as sourceUndoDepth, redoDepth as sourceRedoDepth } from '@codemirror/commands';
+import { autocompletion } from '@codemirror/autocomplete';
+import { indentWithTab, isolateHistory } from '@codemirror/commands';
+import { indentUnit } from '@codemirror/language';
 import { markdown } from '@codemirror/lang-markdown';
 import { yamlFrontmatter } from '@codemirror/lang-yaml';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { GFM } from '@lezer/markdown';
 import { SearchQuery } from '@codemirror/search';
-import { documentFormat } from './knowledge-format.js';
+import { documentFormat, typedSpacing, spacingAt } from './knowledge-format.js';
 import { KnowledgeFind, knowledgeFindMarks } from './knowledge-search.js';
 import { markdownToTiptapHTML, tiptapJSONToMarkdown, normalizeTableColwidths, tableHeaderScope } from './knowledge-tiptap-markdown.js';
 import { clipboardTable, normalizeClipboardTables, serializeTableGrid } from './knowledge-table-clipboard.js';
@@ -48,6 +51,15 @@ const formatCommands = {
   blockquote: 'toggleBlockquote', codeBlock: 'toggleCodeBlock', hr: 'setHorizontalRule',
   undo: 'undo', redo: 'redo', unlink: 'unsetLink',
 };
+// Row heights are local note metadata. Carry them in the editor history
+// alongside structural edits without inserting formatting into Markdown.
+class TableHeightsStep extends Step {
+  constructor(before, after) { super(); this.before = before; this.after = after; }
+  apply(doc) { return StepResult.ok(doc); }
+  invert() { return new TableHeightsStep(this.after, this.before); }
+  map() { return this; }
+}
+
 const tableCommands = {
   'merge-cells': 'mergeCells', 'split-cell': 'splitCell',
   'row-before': 'addRowBefore', 'row-add': 'addRowAfter', 'row-delete': 'deleteRow',
@@ -307,6 +319,7 @@ function independentColumnResizing() {
           function finish(width, resetHandle = true) {
             win.removeEventListener('mousemove', move);
             win.removeEventListener('mouseup', release);
+            win.removeEventListener('keydown', escape, true);
             win.removeEventListener('blur', blur);
             cancel = null;
             const current = view.state;
@@ -337,6 +350,12 @@ function independentColumnResizing() {
             finish(event.clientX === startX ? startWidth : widthAt(event.clientX));
           }
 
+          function escape(event) {
+            if (event.key !== 'Escape') return;
+            event.preventDefault();
+            event.stopPropagation();
+            finish(startWidth);
+          }
           function blur() { finish(startWidth); }
 
           event.preventDefault();
@@ -346,6 +365,7 @@ function independentColumnResizing() {
           display(startWidth);
           win.addEventListener('mousemove', move);
           win.addEventListener('mouseup', release);
+          win.addEventListener('keydown', escape, true);
           win.addEventListener('blur', blur);
           return true;
         },
@@ -442,7 +462,12 @@ function pasteTableContent(view, event) {
     return cell.create(null, paragraph.create(null, inline));
   })));
   event.preventDefault();
-  if (inTable) return handlePaste(view, event, new Slice(Fragment.fromArray(rows), 0, 0));
+  if (inTable) {
+    view.dispatch(closeHistory(state.tr));
+    const pasted = handlePaste(view, event, new Slice(Fragment.fromArray(rows), 0, 0));
+    view.dispatch(closeHistory(view.state.tr));
+    return pasted;
+  }
   view.dispatch(closeHistory(state.tr.replaceSelectionWith(table.create(null, rows))).scrollIntoView());
   return true;
 }
@@ -722,7 +747,20 @@ export class TiptapKnowledgeEditor {
         attributes: { class: 'kn-tiptap-content', role: 'textbox', 'aria-multiline': 'true', 'aria-label': '编辑笔记', 'data-enhanced': 'true' },
         handleKeyDown: (view, event) => this.finishTableOnEnter(view, event) ||
           this.copySelectedImage(event) || richSelectionKeys(view, event),
-        handleTextInput: replaceLinkLabel,
+        handleTextInput: (view, from, to, text, insert) => {
+          if (replaceLinkLabel(view, from, to, text, insert)) return true;
+          if (this.composing || !options.autoSpacing?.() || from !== to) return false;
+          const pos = view.state.doc.resolve(from);
+          if (pos.parent.type.spec.code || pos.marks().some(mark => ['link', 'code'].includes(mark.type.name))) return false;
+          const left = pos.nodeBefore?.text || '', right = pos.nodeAfter?.text || '';
+          if (/[\\/@]/.test(left.split(/\s/).pop() + text + right.split(/\s/)[0])) return false;
+          const boundary = /(?:\p{Script=Han}\p{Script=Latin}|\p{Script=Latin}\p{Script=Han})/u;
+          const prefix = boundary.test(left.slice(-1) + text[0]) ? ' ' : '';
+          const suffix = boundary.test(text.at(-1) + right[0]) && right ? ' ' : '';
+          if (!prefix && !suffix) return false;
+          view.dispatch(view.state.tr.insertText(prefix + text + suffix, from, to).scrollIntoView());
+          return true;
+        },
         handlePaste: pasteMixedTableBlocks,
         transformPastedHTML: normalizeClipboardTables,
         handleDOMEvents: {
@@ -745,6 +783,11 @@ export class TiptapKnowledgeEditor {
       onTransaction: ({ transaction, appendedTransactions }) => {
         const transactions = [transaction, ...(appendedTransactions ?? [])];
         for (const tr of transactions) {
+          for (const step of tr.steps) {
+            if (!(step instanceof TableHeightsStep)) continue;
+            this.options.tableRowHeights = step.after;
+            this.options.onTableRowHeightsChange?.(step.after);
+          }
           for (const job of this.uploads) if (job.surface === 'edit') job.pos = tr.mapping.map(job.pos, 1);
         }
         if (transactions.some(tr => tr.docChanged || tr.selectionSet || tr.storedMarksSet)) {
@@ -756,6 +799,9 @@ export class TiptapKnowledgeEditor {
       },
       onUpdate: () => this.reportChange(),
     });
+    // Include ProseMirror's trailing caret paragraph in the clean snapshot.
+    // A first click on a terminal table or fence must never dirty the file.
+    this.tiptap.view.dispatch(this.tiptap.state.tr.setMeta('addToHistory', false));
     this.applyLegacyWidths();
     this.baseline = this.tiptap.state.doc;
     this.sourceFormat = this.core.sourceFormat(this.originalMarkdown);
@@ -765,11 +811,50 @@ export class TiptapKnowledgeEditor {
         doc: this.sourceFormat.text,
         extensions: [
           history(), drawSelection(), EditorView.lineWrapping,
+          EditorState.transactionFilter.of(transaction => {
+            if (!transaction.docChanged || !options.autoSpacing?.() || this.loading ||
+                !transaction.isUserEvent('input.type')) return transaction;
+            if (this.composing) {
+              this.spacingRanges = [];
+              transaction.changes.iterChangedRanges((_a, _b, from, to) => this.spacingRanges.push({ from, to }));
+              return transaction;
+            }
+            const changes = typedSpacing(transaction);
+            return changes.length ? [transaction, { changes, sequential: true }] : transaction;
+          }),
           yamlFrontmatter({ content: markdown({ extensions: [GFM] }) }), ...knowledgeFindMarks,
           sourcePlaceholder(options.placeholder || ''),
           EditorView.contentAttributes.of({ 'aria-label': 'Markdown 源码' }),
-          keymap.of([...defaultKeymap, ...historyKeymap]),
+          indentUnit.of('    '),
+          autocompletion({ override: [context => {
+            const match = context.matchBefore(/\[\[[^\[\]\n]*$/);
+            if (!match || this.core.excludedRanges(context.state.doc.toString()).some(range =>
+              match.from >= range[0] && match.from < range[1])) return null;
+            return {
+              from: match.from + 2,
+              options: (options.getNotes?.() ?? []).map(note => ({
+                label: this.core.noteTitle(note),
+                detail: note.knowledgeNote?.filePath,
+                apply: (view, _completion, from, to) => {
+                  const link = this.core.stableLink(note);
+                  if (view.state.sliceDoc(to, to + 2) === ']]') to += 2;
+                  view.dispatch({ changes: { from: from - 2, to, insert: link },
+                    selection: { anchor: from - 2 + link.length }, userEvent: 'input.complete' });
+                },
+              })),
+            };
+          }] }),
+          Prec.highest(keymap.of([{ key: 'Enter', run: view => {
+            const { doc, selection: { main } } = view.state;
+            const line = doc.lineAt(main.head);
+            if (!main.empty || main.head !== line.to || !/^\s*[-+*]\s+\[[xX ]\]\s*$/.test(line.text)) return false;
+            view.dispatch({ changes: { from: line.from, to: line.to }, userEvent: 'input' });
+            return true;
+          } }])),
+          keymap.of([indentWithTab, ...defaultKeymap, ...historyKeymap]),
           EditorView.domEventHandlers({
+            paste: event => this.transferImages(event, event.clipboardData),
+            drop: (event, view) => this.transferImages(event, event.dataTransfer, view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? undefined),
             compositionstart: () => { this.ime = true; },
             compositionend: () => { this.finishComposition(); },
           }),
@@ -850,6 +935,11 @@ export class TiptapKnowledgeEditor {
     this.compositionTimer = setTimeout(() => {
       if (this.destroyed || this.ime) return;
       if (this.composing) { this.finishComposition(); return; }
+      if (this.mode === 'source' && this.spacingRanges?.length && this.options.autoSpacing?.()) {
+        const changes = spacingAt(this.source.state, this.spacingRanges);
+        if (changes.length) this.source.dispatch({ changes, userEvent: 'input.type.compose' });
+      }
+      this.spacingRanges = null;
       this.reportChange();
       if (this.pendingAssets.length) this.acceptSavedAssetReferences(this.pendingAssets.splice(0));
       for (const job of this.uploads) if (job.image) this.insertUploadedImage(job);
@@ -895,10 +985,32 @@ export class TiptapKnowledgeEditor {
     if (doc.eq(this.baseline)) return this.originalMarkdown;
     if (this.serializedDoc !== doc) {
       this.serializedDoc = doc;
-      this.serializedMarkdown = this.preserveImageReferenceSource(doc) ??
+      this.serializedMarkdown = this.preserveTaskMarkers(doc) ?? this.preserveImageReferenceSource(doc) ??
         tiptapJSONToMarkdown(this.tiptap.getJSON(), { originalMarkdown: this.originalMarkdown });
     }
     return this.serializedMarkdown;
+  }
+
+  // A checkbox edit only changes its marker. Keep untouched Markdown bytes,
+  // including mixed line endings and optional spacing in legacy documents.
+  preserveTaskMarkers(doc) {
+    if (!/\[[ xX]\]/.test(this.originalMarkdown) || doc.content.size !== this.baseline.content.size) return null;
+    const changed = new Map();
+    let count = 0;
+    this.baseline.descendants((node, pos) => {
+      if (node.type.name !== 'taskItem') return;
+      const current = doc.nodeAt(pos);
+      if (current?.type === node.type && current.attrs.checked !== node.attrs.checked) changed.set(count, current.attrs.checked);
+      count++;
+    });
+    if (!changed.size) return null;
+    let index = 0;
+    const markdown = this.originalMarkdown.replace(/^([ \t]*(?:[-+*]|\d+[.)])[ \t]+\[)([ xX])(?=\])/gm, (all, prefix) => {
+      const checked = changed.get(index++);
+      return checked === undefined ? all : prefix + (checked ? 'x' : ' ');
+    });
+    if (index !== count) return null;
+    return createDocument(markdownToTiptapHTML(markdown), this.tiptap.schema).eq(doc) ? markdown : null;
   }
 
   preserveImageReferenceSource(doc) {
@@ -1054,8 +1166,22 @@ export class TiptapKnowledgeEditor {
     });
   }
 
+  async copyCode(button) {
+    const text = button.closest('.kn-code')?.querySelector('pre code')?.textContent;
+    if (text == null) return;
+    try {
+      await navigator.clipboard.writeText(text.replace(/\n$/, ''));
+      button.textContent = '已复制';
+    } catch {
+      button.textContent = '复制失败';
+    }
+    setTimeout(() => { if (button.isConnected) button.textContent = '复制'; }, 1800);
+  }
+
   handleLinkClick(event) {
     if (this.mode === 'preview' && this.readHost.contains(event.target)) {
+      const copy = event.target.closest('.kn-code-copy');
+      if (copy) return void this.copyCode(copy);
       const wiki = event.target.closest('[data-note-target]');
       if (wiki) {
         event.preventDefault();
@@ -1717,7 +1843,7 @@ export class TiptapKnowledgeEditor {
       const project = pos => link.from + clamp(pos - link.labelFrom, link.labelTo - link.labelFrom);
       source.dispatch({
         changes: { from: link.from, to: link.to, insert: doc.sliceString(link.labelFrom, link.labelTo) },
-        selection: { anchor: project(main.anchor), head: project(main.head) }, userEvent: 'input.format',
+        selection: { anchor: project(main.anchor), head: project(main.head) }, userEvent: 'input.format', annotations: isolateHistory.of('full'),
       });
       source.focus();
       return true;
@@ -1732,19 +1858,38 @@ export class TiptapKnowledgeEditor {
         else if (indent) changes.push({ from: line.from, to: line.from + indent.length });
       }
       if (!changes.length) return false;
-      source.dispatch({ changes, userEvent: 'input.format' });
+      source.dispatch({ changes, userEvent: 'input.format', annotations: isolateHistory.of('full') });
       source.focus();
       return true;
     }
     if (marks[action]) {
       const marker = marks[action];
-      const wrapped = doc.sliceString(Math.max(0, main.from - marker.length), main.from) === marker &&
-        doc.sliceString(main.to, main.to + marker.length) === marker;
-      const from = wrapped ? main.from - marker.length : main.from;
-      const to = wrapped ? main.to + marker.length : main.to;
-      const anchor = wrapped ? from : from + marker.length;
-      source.dispatch({ changes: { from, to, insert: wrapped ? text : marker + text + marker },
-        selection: { anchor, head: anchor + text.length }, userEvent: 'input.format' });
+      const changes = [];
+      const first = doc.lineAt(main.from), last = doc.lineAt(Math.max(main.from, main.to - 1));
+      for (let n = first.number; n <= last.number; n++) {
+        const line = doc.line(n);
+        let from = Math.max(line.from, main.from), to = Math.min(line.to, main.to);
+        if (!main.empty) {
+          if (from === line.from) from += /^\s*(?:(?:#{1,6}|>|[-+*](?: \[[ xX]\])?|\d+[.)])\s+)?/.exec(line.text)[0].length;
+          to -= /\s*$/.exec(doc.sliceString(Math.min(from, to), to))[0].length;
+          if (to <= from) continue;
+        }
+        const wrapped = doc.sliceString(Math.max(0, from - marker.length), from) === marker &&
+          doc.sliceString(to, to + marker.length) === marker;
+        const part = doc.sliceString(from, to);
+        if (wrapped) changes.push({ from: from - marker.length, to: to + marker.length, insert: part });
+        else if (part.length > marker.length * 2 && part.startsWith(marker) && part.endsWith(marker))
+          changes.push({ from, to, insert: part.slice(marker.length, -marker.length) });
+        else changes.push({ from, to, insert: marker + part + marker });
+      }
+      if (!changes.length) return false;
+      const single = changes.length === 1;
+      const item = changes[0];
+      const padding = item.insert.length > item.to - item.from ? marker.length : 0;
+      const start = item.from + padding, end = item.from + item.insert.length - padding;
+      const span = single ? [start, end] : [main.from, main.to + changes.reduce((d, c) => d + c.insert.length - c.to + c.from, 0)];
+      const [anchor, head] = main.anchor > main.head ? span.reverse() : span;
+      source.dispatch({ changes, selection: { anchor, head }, userEvent: 'input.format', annotations: isolateHistory.of('full') });
       source.focus();
       return true;
     }
@@ -1754,19 +1899,25 @@ export class TiptapKnowledgeEditor {
       const changes = [];
       for (let line = first.number; line <= last.number; line++) {
         const current = doc.line(line);
+        if (first.number !== last.number && !current.text.trim()) continue;
         const marker = /^(\s*)(?:#{1,6} +|[-*+] +(?:\[[ xX]\] +)?|\d+[.)] +|> *)?/.exec(current.text);
         const next = action === 'heading' ? (level ? '#'.repeat(level) + ' ' : '')
-          : action === 'orderedList' ? (line - first.number + 1) + '. ' : prefix[action];
+          : action === 'orderedList' ? (changes.length + 1) + '. ' : prefix[action];
         changes.push({ from: current.from + marker[1].length, to: current.from + marker[0].length, insert: next });
       }
-      source.dispatch({ changes, userEvent: 'input.format' });
+      source.dispatch({ changes, userEvent: 'input.format', annotations: isolateHistory.of('full') });
       source.focus();
       return true;
     }
     if (action === 'link' && this.safeURL(value)) return this.insertText('[' + (text || value).replace(/[\[\]\\]/g, '\\$&') + '](' + value.replace(/[()\\]/g, '\\$&') + ')');
     if (action === 'codeBlock') {
       const fence = '`'.repeat(Math.max(3, ...Array.from(text.matchAll(/`+/g), ([run]) => run.length + 1)));
-      return this.insertText('\n\n' + fence + '\n' + text + '\n' + fence + '\n\n');
+      const opening = '\n\n' + fence + 'text\n';
+      const cursor = main.from + opening.length;
+      source.dispatch({ changes: { from: main.from, to: main.to, insert: opening + text + '\n' + fence + '\n\n' },
+        selection: { anchor: cursor, head: cursor + text.length }, annotations: isolateHistory.of('full') });
+      source.focus();
+      return true;
     }
     if (action === 'hr') return this.insertText('\n\n---\n\n');
     if (action === 'diagram') return this.insertText('\n\n```mermaid\n' + mermaidExample + '\n```\n\n');
@@ -1781,6 +1932,25 @@ export class TiptapKnowledgeEditor {
       return { node: selection.node, pos: selection.from, start: selection.from + 1 };
     }
     return findTable(doc.resolve(clamp(pos, doc.content.size)));
+  }
+
+  mapTableHeights(tr, operation, from, to) {
+    const table = this.currentTable(), before = this.options.tableRowHeights;
+    if (!table || !before?.length || !tr.docChanged) return tr;
+    const i = this.tableIndex(table.pos), after = before.slice();
+    if (operation === 'delete') after.splice(i, 1);
+    else if (before[i]?.length && operation.startsWith('row-')) {
+      const rows = Array.from({ length: table.node.childCount }, (_, r) => before[i][r] || 0);
+      const { top, bottom } = selectedRect(this.tiptap.state);
+      if (operation === 'row-move') rows.splice(to, 0, rows.splice(from, 1)[0]);
+      else if (operation === 'row-delete') rows.splice(top, bottom - top);
+      else if (operation === 'row-before') rows.splice(top, 0, 0);
+      else if (operation === 'row-add') rows.splice(bottom, 0, 0);
+      else return tr;
+      if (rows.length) after[i] = rows;
+      else after.splice(i, 1);
+    } else return tr;
+    return tr.step(new TableHeightsStep(before, after));
   }
 
   table(operation, index, value) {
@@ -1801,6 +1971,10 @@ export class TiptapKnowledgeEditor {
       }
       applied = commands.insertTable({ rows, cols, withHeaderRow });
     } else if (this.mode === 'source' || !this.currentTable()) return false;
+    else if (operation === 'row-move' || operation === 'column-move') {
+      const move = operation === 'row-move' ? moveTableRow : moveTableColumn;
+      applied = move({ from: index, to: value })(tiptap.state, tr => tiptap.view.dispatch(closeHistory(this.mapTableHeights(tr, operation, index, value))));
+    }
     else if (operation === 'align') applied = this.alignCells(value ?? index);
     else if (operation === 'cell') applied = this.replaceCellText(String(value ?? ''));
     else if (operation === 'row-fit') applied = this.setRowHeight(this.activeTableRow(), 0);
@@ -1817,7 +1991,11 @@ export class TiptapKnowledgeEditor {
       }).mergeCells().run();
     }
     else if (operation === 'delete' && tiptap.state.selection.node?.type.name === 'table') applied = commands.deleteSelection();
-    else if (tableCommands[operation]) applied = commands[tableCommands[operation]]();
+    else if (tableCommands[operation]) applied = tiptap.chain()[tableCommands[operation]]()
+      .command(({ tr }) => {
+        closeHistory(this.mapTableHeights(tr, operation));
+        return true;
+      }).run();
     if (applied) this.focusEditingSurface();
     return !!applied;
   }
@@ -1987,9 +2165,9 @@ export class TiptapKnowledgeEditor {
       this.appliedRowHeightsDoc = this.tiptap.state.doc;
       this.appliedRowHeightsFirstTable = tables[0];
       this.appliedRowHeights = this.options.tableRowHeights;
-      if (this.appliedRowHeights?.length) tables.forEach((table, index) => {
+      tables.forEach((table, index) => {
         [...table.rows].forEach(row => {
-          const height = isHeaderRow(row) || row.parentElement === table.tHead ? 0 : this.appliedRowHeights[index]?.[row.rowIndex];
+          const height = isHeaderRow(row) || row.parentElement === table.tHead ? 0 : this.appliedRowHeights?.[index]?.[row.rowIndex];
           const value = height ? height + 'px' : '';
           if (row.style.height !== value) row.style.height = value;
         });
@@ -2034,12 +2212,13 @@ export class TiptapKnowledgeEditor {
     const height = value ? Math.max(32, Math.round(clamp(value, 1600))) : 0;
     const index = this.tableIndex(table.pos);
     const heights = [...(this.options.tableRowHeights ?? [])];
-    const rows = [...(heights[index] ?? [])];
+    const rows = Array.from(row.closest('table').rows, (_, i) => heights[index]?.[i] || 0);
+    if (rows[row.rowIndex] === height) return false;
     rows[row.rowIndex] = height;
     heights[index] = rows;
-    this.options.tableRowHeights = heights;
-    row.style.height = height ? height + 'px' : '';
-    this.options.onTableRowHeightsChange?.(heights);
+    const { state, view } = this.tiptap;
+    view.dispatch(closeHistory(state.tr.step(new TableHeightsStep(this.options.tableRowHeights ?? [], heights))));
+    view.dispatch(closeHistory(view.state.tr));
     this.queueToolbar();
     return true;
   }
@@ -2079,11 +2258,25 @@ export class TiptapKnowledgeEditor {
       else if (drag) drag.row.style.height = drag.original;
       this.rowResize = null;
     });
-    handle.addEventListener('lostpointercapture', () => {
-      if (this.rowResize) this.rowResize.row.style.height = this.rowResize.original;
+    const cancel = () => {
+      if (!this.rowResize) return;
+      this.rowResize.row.style.height = this.rowResize.original;
       this.rowResize = null;
       this.queueToolbar();
-    });
+    };
+    const { signal } = this.events;
+    window.addEventListener('blur', cancel, { signal });
+    window.addEventListener('keydown', event => {
+      if (this.rowResize && event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      }
+    }, { signal, capture: true });
+    document.addEventListener('pointerleave', cancel, { signal });
+    handle.addEventListener('dblclick', () => this.setRowHeight(this.activeTableRow(), 0));
+    handle.addEventListener('pointercancel', cancel);
+    handle.addEventListener('lostpointercapture', cancel);
     return handle;
   }
 
@@ -2215,7 +2408,7 @@ export class TiptapKnowledgeEditor {
       this.reportChange();
       if (this.find?.active) this.find.update();
     } else {
-      this.source.dispatch({ changes: result.changes, userEvent: 'input.format' });
+      this.source.dispatch({ changes: result.changes, userEvent: 'input.format', annotations: isolateHistory.of('full') });
       if (this.mode === 'preview') this.renderReading();
     }
     return result;
@@ -2307,7 +2500,7 @@ export class TiptapKnowledgeEditor {
       const offset = this.source.lineBlockAtHeight(top - this.source.documentTop).from;
       return headings.findLastIndex(heading => heading.offset <= offset);
     }
-    if (this.mode === 'edit' && (!this.tiptap || this.tiptap.isDestroyed || !this.tiptap.isMounted)) return -1;
+    if (this.mode === 'edit' && (!this.tiptap || this.tiptap.isDestroyed || !this.tiptap.view.dom.isConnected)) return -1;
     const lines = this.navigationLines();
     const entries = this.mode === 'edit' ? this.richLocations(lines) : this.readingLocations();
     const visible = entries.findLast(entry => /^H[1-6]$/.test(entry.tag) && (entry.element
@@ -2420,7 +2613,18 @@ export class TiptapKnowledgeEditor {
     } catch (error) {
       this.uploads.delete(job);
       this.status.textContent = this.uploads.size ? '正在上传图片…' : '';
-      this.options.onFeedback?.(error.message || '图片上传失败');
+      const message = error.message || '图片上传失败';
+      this.options.onFeedback?.(message);
+      if (!this.destroyed) {
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = '重试';
+        retry.addEventListener('click', () => {
+          if (this.mode === 'preview') return;
+          void this.upload(file);
+        });
+        this.status.replaceChildren(message + ' ', retry);
+      }
       return false;
     }
   }

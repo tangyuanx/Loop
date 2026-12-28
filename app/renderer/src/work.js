@@ -9,7 +9,7 @@
 // All data, phase resolution, queue reconciliation, persistence, the unlock
 // password and the import pipeline are the project's own, reached through
 // globalThis.LoopWorkNavigationBridge and LoopWorkNavigationModel
-// (the model is byte-identical to the Demo's loop-work-model.js).
+// shared with desktop storage.
 // ============================================================
 
 (() => {
@@ -157,7 +157,7 @@
         </fieldset>
         <fieldset><legend>每日时间</legend>
           <div class="work15-time-grid">${TIME_POINTS.map(([label, key]) => `<label>${label}<input type="time" name="${key}" value="${esc(schedule[key])}" required /></label>`).join("")}</div>
-          <p>午休和深度工作由相邻时间自动填充；每日学习至少 60 分钟。</p>
+          <p>午休和深度工作由相邻时间自动填充。</p>
         </fieldset>
         <fieldset><legend>周五例会</legend>
           <div class="work15-range">
@@ -302,7 +302,7 @@
       ${list.map((task, index) => `<div class="work15-task">
         <span class="work15-rank">${String(index + 1).padStart(2, "0")}</span>
         <div class="work15-task-copy"><button type="button" data-work15="task" data-task-id="${esc(task.id)}">${esc(task.title || "未命名任务")}</button><p>${esc(model.resolveNextAction(task))}</p></div>
-        <select class="work15-duration" data-work15-estimate="${esc(task.id)}" aria-label="${esc(task.title)}的预计时长">${[...new Set([30, 45, 60, 90, task.estimateMinutes || 60])].sort((a, b) => a - b).map((n) => `<option value="${n}" ${n === (task.estimateMinutes || 60) ? "selected" : ""}>${n} 分钟</option>`).join("")}</select>
+        <select class="work15-duration" data-work15-estimate="${esc(task.id)}" aria-label="${esc(task.title)}的预计时长"><option value="0">不设置</option>${[...new Set([30, 45, 60, 90, task.estimateMinutes])].filter(Boolean).sort((a, b) => a - b).map((n) => `<option value="${n}" ${n === task.estimateMinutes ? "selected" : ""}>${n} 分钟</option>`).join("")}</select>
         ${interactive ? view.task?.id === task.id ? '<span class="work15-queue-current">当前</span>' : `<button class="text-button" type="button" data-work15="choose" data-task-id="${esc(task.id)}">现在开始</button>` : ""}
       </div>`).join("") || '<p class="work15-empty">队列中没有未完成任务。</p>'}
       ${blockedIds.length ? `<h3 class="prefs-subheading">已暂停</h3>${blockedIds.map((id) => `<div class="work15-task"><div class="work15-task-copy"><button type="button" data-work15="task" data-task-id="${esc(id)}">${esc(taskById(data, id)?.title || "未命名任务")}</button></div><button class="text-button" type="button" data-work15="recover" data-task-id="${esc(id)}">恢复到队列</button></div>`).join("")}` : ""}`;
@@ -317,15 +317,15 @@
     if (!ui.importDraft) {
       ui.importDraft = {
         raw: "", group: data.navigation.config.growth.sourceGroupId || data.groups[0]?.id || "",
-        minutes: 60, preview: null, selected: new Set(), estimates: {}, error: "",
+        minutes: 0, preview: null, selected: new Set(), estimates: {}, error: "",
       };
     }
     const draft = ui.importDraft;
     dialog("批量添加任务", `<main class="work15-body work15-import">
       <p class="work15-note">支持纯文本、JSON 任务列表与 Loop 学习计划。导入前可选择任务、调整时长并跳过重复项。</p>
       <div class="work15-import-fields">
-        <label>添加到<select id="work15-import-group">${data.groups.map((group) => `<option value="${esc(group.id)}" ${group.id === draft.group ? "selected" : ""}>${esc(group.title)}</option>`).join("")}</select></label>
-        <label>默认时长<select id="work15-import-minutes">${[30, 45, 60, 90].map((n) => `<option value="${n}" ${n === draft.minutes ? "selected" : ""}>${n} 分钟</option>`).join("")}</select></label>
+        <label>添加到<select id="work15-import-group"><option value="">未分组</option>${data.groups.map((group) => `<option value="${esc(group.id)}" ${group.id === draft.group ? "selected" : ""}>${esc(group.title)}</option>`).join("")}</select></label>
+        <label>文本默认时长<select id="work15-import-minutes"><option value="0">不设置</option>${[30, 45, 60, 90].map((n) => `<option value="${n}" ${n === draft.minutes ? "selected" : ""}>${n} 分钟</option>`).join("")}</select></label>
       </div>
       <div class="work15-file"><label for="work15-import-file">任务列表</label><input type="file" id="work15-import-file" accept=".json,.txt,.md" aria-label="选择 JSON 或文本文件" /></div>
       <textarea id="work15-import-raw" aria-label="待导入任务内容" placeholder="每行一个任务，或粘贴 JSON 任务列表">${esc(draft.raw)}</textarea>
@@ -340,9 +340,9 @@
     dialog("核对导入任务", `<main class="work15-body">
       <p class="work15-note">${preview.items.length} 项，${preview.existingTasks.length} 项重复</p>
       <ul class="work15-preview">${preview.items.map((item, index) => `<li>
-        <input type="checkbox" id="work15-item-${index}" data-work15-check="${index}" ${draft.selected.has(item.key) ? "checked" : ""} ${item.duplicateReason ? "disabled" : ""} />
-        <label for="work15-item-${index}">${esc(item.title)}${item.duplicateReason ? "<small>重复 · 跳过</small>" : ""}</label>
-        <input type="number" min="1" max="720" required data-work15-minutes="${index}" aria-label="${esc(item.title)}的预计时长（分钟）" value="${draft.estimates[item.key] || item.estimateMinutes}" ${item.duplicateReason ? "disabled" : ""} />
+        <input type="checkbox" id="work15-item-${index}" data-work15-check="${index}" ${draft.selected.has(item.key) ? "checked" : ""} />
+        <label for="work15-item-${index}">${esc(item.title)}${item.duplicateReason ? "<small>同名或已导入 · 可勾选</small>" : ""}</label>
+        <input type="number" min="1" placeholder="选填" data-work15-minutes="${index}" aria-label="${esc(item.title)}的预计时长（分钟）" value="${esc(draft.estimates[item.key] ?? (item.estimateMinutes || ""))}" />
       </li>`).join("")}</ul>
       <p class="work15-preview-summary" id="work15-preview-summary"></p>
     </main>`, `${btn("back-import", "返回编辑")}${btn("import-confirm", "添加所选任务", true)}`);
@@ -355,9 +355,9 @@
     const list = draft.preview.items.filter((item) => draft.selected.has(item.key));
     const box = document.querySelector("#work15-preview-summary");
     if (!box) return;
-    const invalid = [...document.querySelectorAll(".work15-preview input[type=number]")].some((input) => draft.selected.has(draft.preview.items[Number(input.dataset.work15Minutes)].key) && !input.validity.valid);
-    const minutes = list.reduce((sum, item) => sum + Number(draft.estimates[item.key] || item.estimateMinutes), 0);
-    box.innerHTML = `<span>已选择 ${list.length} 项</span><span${invalid ? ' class="work15-error"' : ""}>${invalid ? "时长需为 1–720 的整数分钟" : `预计 ${minutes} 分钟`}</span>`;
+    const invalid = [...document.querySelectorAll(".work15-preview input[type=number]")].some((input) => draft.selected.has(draft.preview.items[Number(input.dataset.work15Minutes)].key) && (!input.validity.valid || model.parseEstimate(input.value) === null));
+    const minutes = list.reduce((sum, item) => sum + Number(draft.estimates[item.key] ?? item.estimateMinutes), 0);
+    box.innerHTML = `<span>已选择 ${list.length} 项</span><span${invalid ? ' class="work15-error"' : ""}>${invalid ? "时长请填写正整数分钟或留空" : `预计 ${minutes} 分钟`}</span>`;
     const confirm = document.querySelector('[data-work15="import-confirm"]');
     if (confirm) confirm.disabled = !list.length || invalid;
   }
@@ -497,7 +497,7 @@
     if (event.target.id === "work15-import-raw" && ui.importDraft) ui.importDraft.raw = event.target.value;
     if (event.target.dataset.work15Minutes !== undefined && ui.importDraft?.preview) {
       const item = ui.importDraft.preview.items[Number(event.target.dataset.work15Minutes)];
-      if (event.target.validity.valid) ui.importDraft.estimates[item.key] = Number(event.target.value);
+      ui.importDraft.estimates[item.key] = event.target.value;
       summary();
     }
   });
@@ -597,12 +597,16 @@
       draft.group = document.querySelector("#work15-import-group").value;
       draft.minutes = Number(document.querySelector("#work15-import-minutes").value);
       const group = groupById(data, draft.group);
-      if (!group) { draft.error = "请先选择目标分组，再预览任务。"; importOpen(); return; }
-      const preview = model.previewTaskBatchImport(draft.raw, data.tasks, { groupId: draft.group || "ungrouped", defaultEstimateMinutes: draft.minutes });
+      if (draft.group && !group) { draft.error = "请先选择目标分组，再预览任务。"; importOpen(); return; }
+      const preview = model.previewTaskBatchImport(draft.raw, data.tasks, { groupId: draft.group, defaultEstimateMinutes: draft.minutes });
       if (!preview.valid) { draft.error = preview.errors[0]?.message || "任务列表无效"; importOpen(); return; }
       draft.preview = preview;
-      draft.selected = new Set(preview.newTasks.map((item) => item.key));
-      draft.estimates = {};
+      if (draft.previewRaw !== draft.raw || draft.previewGroup !== draft.group) {
+        draft.selected = new Set(preview.newTasks.map(item => item.key));
+        if (draft.previewRaw !== draft.raw) draft.estimates = {};
+      }
+      draft.previewRaw = draft.raw;
+      draft.previewGroup = draft.group;
       draft.error = "";
       importPreview();
     } else if (action === "import-confirm") {
@@ -610,7 +614,7 @@
       const items = draft.preview.items.filter((item) => draft.selected.has(item.key));
       if (!items.length) return;
       const estimateMinutesByKey = {};
-      items.forEach((item) => { estimateMinutesByKey[item.key] = draft.estimates[item.key] || item.estimateMinutes; });
+      items.forEach((item) => { estimateMinutesByKey[item.key] = draft.estimates[item.key] ?? item.estimateMinutes; });
       const result = bridge.importTaskBatch(draft.raw, {
         groupId: draft.group,
         defaultEstimateMinutes: draft.minutes,

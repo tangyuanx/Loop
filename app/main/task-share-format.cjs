@@ -35,11 +35,11 @@ function validateTask(value) {
   requireFormat(task.deadlineAt === undefined || dateValue(task.deadlineAt));
   requireFormat(task.priority === undefined || ['high', 'medium', 'low'].includes(task.priority));
   requireFormat(Array.isArray(nodeStates) && Array.isArray(notes) && Array.isArray(resources));
-  assertSize(nodeStates.length, 24); assertSize(notes.length, limits.notes); assertSize(resources.length, limits.assets);
+  assertSize(nodeStates.length, limits.nodes); assertSize(notes.length, limits.notes); assertSize(resources.length, limits.assets);
   const statuses = new Set(['todo', 'done', 'review']);
   for (const status of nodeStates) {
     requireFormat(record(status) && packageKey.test(status.id) && !statuses.has(status.id) &&
-      isText(status.name, 96) && status.name.trim() && /^#[a-f\d]{6}$/i.test(status.color));
+      isText(status.name) && status.name.trim() && /^#[a-f\d]{6}$/i.test(status.color));
     statuses.add(status.id);
   }
   const ids = new Set();

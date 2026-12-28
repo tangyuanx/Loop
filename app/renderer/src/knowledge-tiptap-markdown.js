@@ -383,7 +383,13 @@ const sameMark = (a, b) => a?.type === b?.type && (a?.type !== 'link' ||
 
 function escapeMarkdown(value, escapeBrackets = true) {
   const characters = escapeBrackets ? /[\\`*_\[\]<>!&~]/g : /[\\`*_<>!&~]/g;
-  return value.replace(characters, '\\$&').replace(/={2,}/g, run => run.replace(/=/g, '\\='));
+  return value.replace(characters, (character, i) => {
+    // Intraword underscores and Windows path separators before alphanumerics
+    // are already literal CommonMark. Keep these readable when editing a cell.
+    if (character === '_' && /\w/.test(value[i - 1] || '') && /\w/.test(value[i + 1] || '')) return character;
+    if (character === '\\' && /\w/.test(value[i + 1] || '')) return character;
+    return '\\' + character;
+  }).replace(/={2,}/g, run => run.replace(/=/g, '\\='));
 }
 
 function escapeInlineHTML(value) {
@@ -712,6 +718,7 @@ export function tiptapJSONToMarkdown(docJSON, options = {}) {
   // separates block content with blank lines, so omit these empty paragraphs.
   const body = markdownBlocks(withoutTableCaretParagraphs(bodyNodes));
   const originalBody = (options.originalMarkdown ?? '').slice(original.length);
+  const newline = originalBody.match(/\r\n|\r|\n/)?.[0] || '\n';
   const ending = body ? originalBody.match(/[\r\n]+$/)?.[0] ?? '' : '';
-  return frontmatter + (frontmatter && body && !/[\r\n]$/.test(frontmatter) ? '\n' : '') + body + ending;
+  return frontmatter + (frontmatter && body && !/[\r\n]$/.test(frontmatter) ? '\n' : '') + body.replace(/\n/g, newline) + ending;
 }

@@ -77,49 +77,52 @@ async function main(){
   const {page,app,errors}=run;
   try{
     await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
-    await page.waitForFunction(count=>document.querySelectorAll('.kn-table-widget tbody tr').length===count,samples.length);
-    await page.waitForFunction(()=>[...document.querySelectorAll('.kn-table-widget img')].filter(el=>el.complete&&el.naturalWidth).length===6);
+    await page.waitForFunction(count=>document.querySelectorAll('.kn-tiptap-content tbody tr:has(td)').length===count,samples.length);
+    await page.waitForFunction(()=>[...document.querySelectorAll('.kn-tiptap-content img')].filter(el=>el.complete&&el.naturalWidth).length===6);
     const results=[];
     for(const theme of ['light','dark']){
       await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows().find(window=>window.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(...size),theme==='light'?[1280,850]:[1024,768]);
       await page.evaluate(theme=>{state.theme=theme;render();},theme);
-      const table=page.locator('.kn-table-widget').first();
+      const table=page.locator('.kn-tiptap-content table').first();
       for(const [row,sample] of samples.entries())for(const column of [1,2,3]){
-        const cell=table.locator('tbody tr').nth(row).locator('td').nth(column);
+        const cell=table.locator('tbody tr:has(td)').nth(row).locator('td').nth(column);
         await cell.scrollIntoViewIfNeeded();
         const before=await cell.evaluate(capture,sample);
         await cell.click({position:{x:7,y:8}});
-        const field=cell.locator('.kn-table-cell-visual');
+        const field=cell;
         await field.waitFor();
         const focus=await field.evaluate(el=>({
           shadow:getComputedStyle(el).boxShadow,
           outline:getComputedStyle(el).outlineStyle,
-          parent:getComputedStyle(el.closest('td')).boxShadow,
+          parent:getComputedStyle(el.closest('table')).boxShadow,
+          focus:el.closest('.kn-tiptap-content')===document.activeElement,
         }));
         assert.equal(focus.parent,'none');
         assert.equal(focus.outline,'none');
-        const rgb=focus.shadow.match(/rgb\((\d+), (\d+), (\d+)\)/);
-        assert.ok(rgb,focus.shadow);
-        assert.equal(rgb[1],rgb[2]);assert.equal(rgb[2],rgb[3]);
+        assert.equal(focus.focus,true);
+        assert.equal(focus.shadow,'none');
         const editing=await cell.evaluate(capture,sample);
         compare(before,editing,`${theme} ${sample.name} col${column}`);
-        await field.press('Enter');await field.waitFor({state:'detached'});
+        await page.evaluate(()=>knowledgeCurrentEntry().tiptap.commands.blur());
         compare(before,await cell.evaluate(capture,sample),`${theme} ${sample.name} col${column} after`);
         results.push({theme,sample:sample.name,column,before,editing});
       }
       await page.screenshot({path:path.join(evidence,theme+'.png')});
     }
-    const rightList=page.locator('.kn-table-widget tbody tr').first().locator('td').last();
+    const rightList=page.locator('.kn-tiptap-content tbody tr:has(td)').first().locator('td').last();
     await rightList.scrollIntoViewIfNeeded();
     const point=await rightList.locator('li').nth(1).evaluate(el=>{
-      const range=new Range();range.setStart(el.firstChild,3);range.collapse(true);
+      const range=new Range();range.setStart(el.querySelector('p').firstChild,3);range.collapse(true);
       const bounds=range.getBoundingClientRect();return {x:bounds.x,y:bounds.y+bounds.height/2};
     });
     await page.mouse.click(point.x,point.y);
     await page.keyboard.insertText('X');
-    assert.equal(await rightList.locator('.kn-table-cell-visual ol > li').nth(1).locator('p').first().innerText(),'secXond');
-    await page.keyboard.press('Escape');
+    assert.equal(await rightList.locator('ol > li').nth(1).locator('p').first().innerText(),'secXond');
+    await page.keyboard.press('ControlOrMeta+z');
     assert.equal(await rightList.locator('ol > li').nth(1).evaluate(el=>el.firstChild.textContent),'second');
+
+    assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),notes);
+    await page.evaluate(()=>saveKnowledgeTask('geometry'));
     assert.equal(await fs.readFile(file,'utf8'),notes);
     assert.deepEqual(errors,[]);
     await fs.writeFile(path.join(evidence,'result.json'),JSON.stringify(results,null,2));

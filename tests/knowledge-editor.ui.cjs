@@ -65,6 +65,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
    };
   });
   const url=`http://127.0.0.1:${server.address().port}/app/renderer/index.html`;
+  page.setDefaultTimeout(5000);
   await page.goto(url);await page.waitForFunction(()=>typeof state!=='undefined'&&state.tasks.some(t=>t.id==='a'));
   async function choose(id){await page.evaluate(id=>{knowledgeOpen(state.tasks.find(t=>t.id===id));knowledgeAttach(knowledgeFindDocument(id));},id);await page.waitForFunction(id=>knowledgeCurrentEntry(id)?.view && document.querySelector('.knowledge-pane')?.dataset.taskId===id,id,{timeout:5000}).catch(async error=>{console.log('CHOOSE DEBUG',await page.evaluate(()=>({active:state.activeTaskId,pane:state.taskPane,body:document.querySelector('.workspace')?.innerText.slice(0,1000),keys:[...milkdownEditors.keys()],errors:typeof dataProtectionMessage!=='undefined'?dataProtectionMessage:''})));throw error;});}
   const markdown=()=>page.evaluate(()=>knowledgeCurrentEntry().getMarkdown());
@@ -76,7 +77,9 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   for(const name of ['edit','preview','source']){await mode(name);assert.equal(await markdown(),windowsSource);}
   assert.equal((await page.evaluate(()=>saveKnowledgeTask('d'))).success,true);
   assert.equal(await fs.readFile(dPath,'utf8'),windowsSource);
-  await mode('preview');await page.locator('.kn-reading input[data-task-pos]').first().click();
+  await mode('preview');assert.equal(await page.locator('.kn-reading input[data-task-pos]').first().isDisabled(),true);
+  await mode('edit');
+  await page.locator('.kn-tiptap-content input[type=checkbox]').first().click();
   await mode('source');await append('\n新增中文😀\n');
   assert.equal((await page.evaluate(()=>saveKnowledgeTask('d'))).success,true);
   assert.equal(await fs.readFile(dPath,'utf8'),windowsSource.replace('- [ ]','- [x]')+'\r\n新增中文😀\r\n');
@@ -102,8 +105,8 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   await choose('a');assert.equal(await markdown(),original);
   console.log('UI workspace: compact controls preserve selection, source, history and page width.');
   await mode('edit');
-  assert.ok(await page.locator('.kn-list-bullet').count()>0);
-  await choose('b');const workspaceOriginal=await markdown();
+  assert.ok(await page.locator('.kn-tiptap-content li').count()>0);
+  await choose('b');await mode('source');const workspaceOriginal=await markdown();
   assert.equal(await page.locator('.cm-foldGutter,.cm-foldPlaceholder,.kn-fold-toggle').count(),0,'body folding has been removed');
   assert.equal(await markdown(),workspaceOriginal,'removing folding controls preserves every source paragraph');
   assert.equal(await page.locator('.knowledge-insert-toolbar button').count(),0);
@@ -122,10 +125,10 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   await page.waitForFunction(()=>knowledgeCurrentEntry()?.getMarkdown().includes('```mermaid'));
   assert.match(await markdown(),/```mermaid\nflowchart LR/);
   await mode('preview');await page.waitForSelector('.kn-reading .kn-mermaid svg');
-  await mode('edit');await page.keyboard.press(process.platform==='darwin'?'Meta+z':'Control+z');
+  await mode('source');await page.evaluate(()=>knowledgeCurrentEntry().view.focus());await page.keyboard.press(process.platform==='darwin'?'Meta+z':'Control+z');
   assert.equal(await markdown(),workspaceOriginal);
   await wb.context(page);await page.keyboard.press('Escape');
-  assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().view.hasFocus),true);
+  assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().view.contentDOM===document.activeElement),true);
   await page.locator('[data-kn-action="find"]').click();
   await page.locator('.kn-find input[name="search"]').fill('查找');
   assert.equal(await page.locator('.kn-find input[name="search"]').getAttribute('aria-label'),'查找当前笔记');
@@ -163,7 +166,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
     await page.locator(`[data-action="set-settings-choice"][data-key="${key}"][data-value="${value}"]`).click();
   };
   await setting('knowledge-width','wide');await setting('knowledge-mode','preview');
-  await page.locator('[data-action="toggle-settings"]').click();
+  await page.locator('.topbar-back-btn').click();
   await page.waitForFunction(()=>knowledgeCurrentEntry()?.mode==='preview');
   assert.ok(await page.locator('.knowledge-page.width-wide').count());
   assert.equal(await markdown(),workspaceOriginal);
@@ -184,7 +187,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   await page.locator('[data-action="set-settings-page"][data-page="tasks"]').click();
   await openNoteSettings();
   assert.equal(await page.locator('.set-doc h2').innerText(),'外观');
-  await page.locator('[data-action="toggle-settings"]').click();
+  await page.locator('.topbar-back-btn').click();
   if(!await page.locator('.kn-outline').count())await wb.panels(page);
   assert.equal(await page.locator('.kn-side-panel').count(),1);
   assert.equal(await page.locator('.kn-backlink').count(),0,'outline and backlinks have independent entry points');
@@ -197,13 +200,13 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   // Same view and undo history in all three modes; no serialization at switches.
   await page.evaluate(()=>window.__firstCM=knowledgeCurrentEntry().view);
   for(const name of ['source','preview','edit','preview','source','edit']){await mode(name);assert.equal(await markdown(),original);assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().view===window.__firstCM),true);}
-  await page.waitForSelector('.cm-line.kn-h1');
-  assert.ok(await page.locator('.cm-line.kn-h1').evaluate(el=>
-    parseFloat(getComputedStyle(el).fontSize)>parseFloat(getComputedStyle(el.closest('.cm-content')).fontSize)));
+  await page.waitForSelector('.kn-tiptap-content h1');
+  assert.ok(await page.locator('.kn-tiptap-content h1').evaluate(el=>
+    parseFloat(getComputedStyle(el).fontSize)>parseFloat(getComputedStyle(el.closest('.kn-tiptap-content')).fontSize)));
   await mode('preview');
   const readingLeft=await page.locator('.kn-reading').evaluate(el=>el.getBoundingClientRect().left);
   await mode('edit');
-  assert.ok(Math.abs(await page.locator('.cm-content').evaluate(el=>el.getBoundingClientRect().left)-readingLeft)<1,'live and reading content start at the same edge');
+  assert.ok(Math.abs(await page.locator('.kn-tiptap-content').evaluate(el=>el.getBoundingClientRect().left)-readingLeft)<1,'live and reading content start at the same edge');
   await mode('preview');
   for(const selector of ['h1','h6','strong','em','s','mark','code','blockquote','table','img','.footnotes','.katex','.kn-callout','.kn-wiki','.kn-embed'])assert.ok(await page.locator('.kn-reading '+selector).count(),selector);
   await page.waitForSelector('.kn-reading .kn-mermaid svg',{timeout:10000}).catch(async e=>{console.log('DIAGRAM DEBUG',await page.locator('.kn-reading .kn-mermaid').evaluateAll(es=>es.map(el=>el.outerHTML)));throw e;});
@@ -224,7 +227,9 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   assert.match(await page.locator('.kn-reading .kn-embed-body').innerText(),/可嵌入的段落/);
   console.log('UI check 2: Checkbox edits the authoritative Markdown at the precise source offset.');
   // Checkbox edits the authoritative Markdown at the precise source offset.
-  await page.locator('.kn-reading input[data-task-pos]').first().click();await diskContains('- [x] 尚未完成');
+  assert.equal(await page.locator('.kn-reading input[data-task-pos]').first().isDisabled(),true);
+  await mode('edit');
+  await page.locator('.kn-tiptap-content input[type=checkbox]').first().click();await diskContains('- [x] 尚未完成');
   await mode('source');
   await page.evaluate(()=>{const e=knowledgeCurrentEntry();const at=e.getMarkdown().indexOf('中文输入');e.view.dispatch({selection:{anchor:at,head:at+4}});e.format('bold');});
   assert.match(await markdown(),/\*\*中文输入\*\*/);await page.evaluate(()=>knowledgeCurrentEntry().format('undo'));assert.ok(!(await markdown()).includes('**中文输入**'));
@@ -248,71 +253,75 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   await append('\n- 第一层');await page.keyboard.press('Tab');assert.match(await markdown(),/    - 第一层$/);await page.keyboard.press('Shift+Tab');assert.match(await markdown(),/\n- 第一层$/);
   console.log('UI check 5: Completion is backed by the real note ID, and can be selected with a keyboard.');
   // Completion is backed by the real note ID, and can be selected with a keyboard.
-  await append('\n\n[[');await page.keyboard.type('目标');await page.waitForSelector('.cm-tooltip-autocomplete');await page.keyboard.press('Enter');
+  await append('\n\n[[');await page.keyboard.type('目标');await page.locator('.cm-tooltip-autocomplete [role=option][aria-selected=true]').filter({hasText:'目标笔记'}).waitFor();
+  await page.waitForTimeout(100);await page.keyboard.press('Enter');
   assert.match(await markdown(),/\[\[note:note-b\|目标笔记\]\]/);
   console.log('UI check 6: Modify a table via the same editor transaction and undo history.');
   // Actual mouse coordinates must select the visible cell without replacing
   // the table with source, changing its height, or moving the editing field.
   await choose('c');await mode('edit');
+  const currentCell=()=>page.evaluate(()=>knowledgeCurrentEntry().tiptap.state.selection.$from.parent.textContent);
+  const fillCell=async value=>{await page.evaluate(()=>{const t=knowledgeCurrentEntry().tiptap,{$from}=t.state.selection;t.commands.setTextSelection({from:$from.start(),to:$from.end()});});await page.keyboard.insertText(value);};
   const cellRows=[['表头甲','表头乙','表头丙'],...Array.from({length:12},(_,i)=>[`甲${i+1}`,i===3?'':`乙${i+1}`,i===5?'a\\|b':`丙${i+1}`])];
   const tableSource='# 表格点击回归\n\n标题下面的正文\n\n'+cellRows.map((row,i)=>(i===1?'| --- | --- | --- |\n':'')+'| '+row.join(' | ')+' |').join('\n')+'\n\n表格后正文\n\n## 末尾标题\n\n末尾正文';
-  await page.evaluate(source=>{const e=knowledgeCurrentEntry();e.view.dispatch({changes:{from:0,to:e.view.state.doc.length,insert:source},selection:{anchor:0}});},tableSource);
+  await page.evaluate(source=>{const e=knowledgeCurrentEntry();e.replaceMarkdown(source);e.setSelection({start:0,end:0});},tableSource);
   for(const width of [1024,1440]){
     await page.setViewportSize({width,height:900});
     for(let r=0;r<cellRows.length;r++)for(let c=0;c<3;c++){
-      const cell=page.locator('.kn-table-widget tr').nth(r).locator('th,td').nth(c);
+      const cell=page.locator('.kn-tiptap-content table tr').nth(r).locator('th,td').nth(c);
       await cell.scrollIntoViewIfNeeded();const before=await cell.boundingBox();
-      const height=await page.locator('.kn-table-widget table').evaluate(el=>el.getBoundingClientRect().height);
+      const height=await page.locator('.kn-tiptap-content table').evaluate(el=>el.getBoundingClientRect().height);
       await page.mouse.click(before.x+before.width/2,before.y+before.height/2);
-      const input=cell.locator('.kn-table-cell-editor');await input.waitFor();
-      assert.equal(await input.inputValue(),cellRows[r][c],`visible row ${r}, column ${c}`);
-      assert.equal(await input.evaluate(el=>el===document.activeElement),true);
+      const input=cell;
+      assert.equal(await currentCell(),cellRows[r][c].replace('\\|','|'),`visible row ${r}, column ${c}`);
+      assert.equal(await input.evaluate(el=>el.closest('.kn-tiptap-content')===document.activeElement),true);
       const after=await input.boundingBox();assert.ok(Math.abs(before.y-after.y)<2,'cell stays at clicked vertical position');
-      assert.equal(await page.locator('.kn-table-widget table').evaluate(el=>el.getBoundingClientRect().height),height);
+      assert.equal(await page.locator('.kn-tiptap-content table').evaluate(el=>el.getBoundingClientRect().height),height);
       assert.equal(await markdown(),tableSource);
     }
   }
-  const header=page.locator('.kn-table-widget th').nth(1);await header.click();
-  const headerInput=header.locator('.kn-table-cell-editor');await headerInput.press('End');await page.keyboard.type('X');
+  const header=page.locator('.kn-tiptap-content th').nth(1);await header.click();
+  const headerInput=page.keyboard;await headerInput.press('End');await page.keyboard.type('X');
   assert.equal(await markdown(),tableSource.replace('表头乙','表头乙X'));
   await headerInput.press(process.platform==='darwin'?'Meta+z':'Control+z');
-  assert.equal(await markdown(),tableSource);assert.equal(await headerInput.inputValue(),'表头乙');
-  await headerInput.press('Tab');assert.equal(await page.locator('.kn-table-cell-editor').inputValue(),'表头丙');
-  await page.keyboard.press('Shift+Tab');assert.equal(await page.locator('.kn-table-cell-editor').inputValue(),'表头乙');
-  await page.keyboard.press('Escape');assert.equal(await page.locator('.kn-table-cell-editor').count(),0);
-  const bodyCell=page.locator('.kn-table-widget tbody tr').nth(4).locator('td').nth(2);
-  await bodyCell.click();const bodyInput=bodyCell.locator('.kn-table-cell-editor');
-  await bodyInput.fill('修订 | 单元格');
+  assert.equal(await markdown(),tableSource);assert.equal(await currentCell(),'表头乙');
+  await headerInput.press('Tab');assert.equal(await currentCell(),'表头丙');
+  await page.keyboard.press('Shift+Tab');assert.equal(await currentCell(),'表头乙');
+  await page.keyboard.press('Escape');assert.equal(await page.locator('.kn-tiptap-cell-menu:visible').count(),0);
+  const bodyCell=page.locator('.kn-tiptap-content tbody tr:has(td)').nth(4).locator('td').nth(2);
+  await bodyCell.click();await fillCell('修订 | 单元格');
   const editedTable=tableSource.replace('丙5','修订 \\| 单元格');assert.equal(await markdown(),editedTable);
   await page.evaluate(()=>saveKnowledgeTask('c'));await choose('b');await choose('c');await mode('edit');
-  assert.equal(await markdown(),editedTable);assert.match(await page.locator('.kn-table-widget').innerText(),/修订 \| 单元格/);
-  const imeCell=page.locator('.kn-table-widget tbody tr').nth(0).locator('td').nth(0);
-  await imeCell.click();await page.locator('.kn-table-cell-editor').press('End');
+  assert.equal(await markdown(),editedTable);assert.match(await page.locator('.kn-tiptap-content table').innerText(),/修订 \| 单元格/);
+  const imeCell=page.locator('.kn-tiptap-content tbody tr:has(td)').nth(0).locator('td').nth(0);
+  await imeCell.click();await page.keyboard.press('End');
   await cdp.send('Input.imeSetComposition',{text:'中文候选',selectionStart:4,selectionEnd:4});
-  await page.waitForTimeout(1300);assert.equal(await page.locator('.kn-table-cell-editor').evaluate(el=>el===document.activeElement),true);
+  await page.waitForTimeout(1300);assert.equal(await page.locator('.kn-tiptap-content').evaluate(el=>el===document.activeElement),true);
   await cdp.send('Input.insertText',{text:'中文单元格😀'});
   assert.match(await markdown(),/甲1中文单元格😀/);
-  await page.locator('.cm-line.kn-h1').click();
-  assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().view.state.doc.lineAt(knowledgeCurrentEntry().view.state.selection.main.head).number),1);
-  await page.locator('.cm-line').filter({hasText:'标题下面的正文'}).click();
-  assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().view.state.doc.lineAt(knowledgeCurrentEntry().view.state.selection.main.head).text),'标题下面的正文');
+  await page.locator('.kn-tiptap-content h1').click();
+  assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().tiptap.state.selection.$from.parent.attrs.level),1);
+  await page.locator('.kn-tiptap-content p').filter({hasText:'标题下面的正文'}).click();
+  assert.equal(await currentCell(),'标题下面的正文');
   // Short rows, optional outer pipes and multiple tables preserve exact targets.
   const sparseSource='甲 | 乙 | 丙\n--- | --- | ---\n一\n\n| 丁 | 戊 | 己 |\n| --- | --- | --- |\n| 二 | | |';
-  await page.evaluate(source=>{const e=knowledgeCurrentEntry();e.view.dispatch({changes:{from:0,to:e.view.state.doc.length,insert:source},selection:{anchor:0}});},sparseSource);
-  await page.locator('.kn-table-widget').nth(0).locator('tbody td').nth(2).click();
-  await page.locator('.kn-table-cell-editor').fill('补全');
-  assert.equal(await markdown(),sparseSource.replace('\n一\n','\n一 |  | 补全\n'));
-  await page.locator('.kn-table-widget').nth(1).locator('tbody td').nth(1).click();
-  await page.locator('.kn-table-cell-editor').fill('第二表');
+  await page.evaluate(source=>{const e=knowledgeCurrentEntry();e.replaceMarkdown(source);e.setSelection({start:0,end:0});},sparseSource);
+  await page.locator('.kn-tiptap-content table').nth(0).locator('tbody td').nth(2).click();
+  await fillCell('补全');
+  assert.match(await markdown(),/一 \| +\| 补全/);
+  await page.locator('.kn-tiptap-content table').nth(1).locator('tbody td').nth(1).click();
+  await fillCell('第二表');
   // Empty cells are written with canonical padding instead of being appended
   // against the delimiter ("| 第二表|" eroded one space per edit).
-  assert.match(await markdown(),/\| 二 \| 第二表 \| \|/);
-  await page.locator('.kn-table-cell-editor').press(process.platform==='darwin'?'Meta+s':'Control+s');
-  assert.equal(await page.locator('.kn-table-cell-editor').evaluate(el=>el===document.activeElement),true);
+  assert.match(await markdown(),/\| 二 \| 第二表 \| +\|/);
+  await page.keyboard.press(process.platform==='darwin'?'Meta+s':'Control+s');
+  assert.equal(await page.locator('.kn-tiptap-content').evaluate(el=>el===document.activeElement),true);
   await choose('a');await mode('source');
-  // Modify a table via the same editor transaction and undo history.
-  await page.evaluate(()=>{const e=knowledgeCurrentEntry(),at=e.getMarkdown().indexOf('| 一');e.view.dispatch({selection:{anchor:at+3}});e.table('column-add',1);});
-  assert.equal(await page.evaluate(()=>LoopKnowledgeCore.tableAt(knowledgeCurrentEntry().getMarkdown(),knowledgeCurrentEntry().view.state.selection.main.head).rows[0].length),5);
+  await mode('edit');
+  await page.locator('.kn-tiptap-content table th').first().click();
+  assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().table('column-add')),true);
+  assert.equal(await page.locator('.kn-tiptap-content table th').count(),5);
+  await mode('source');
   console.log('UI check 7: Upload anchor maps around text typed before the async staging reply.');
   // Upload anchor maps around text typed before the async staging reply.
   delayUpload=300;
@@ -331,8 +340,8 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
     const file=new File([Uint8Array.from(atob(png.split(',')[1]),c=>c.charCodeAt(0))],'剪贴.png',{type:'image/png'}),data=new DataTransfer();data.items.add(file);
     knowledgeCurrentEntry().view.contentDOM.dispatchEvent(new ClipboardEvent('paste',{bubbles:true,clipboardData:data}));
   },PNG);
-  await page.waitForSelector('.kn-upload-status button');assert.ok(!(await markdown()).includes('剪贴.png'));
-  failStage=false;await page.locator('.kn-upload-status button').first().click();await page.waitForFunction(()=>knowledgeCurrentEntry().getMarkdown().includes('剪贴.png'));
+  await page.waitForSelector('.kn-tiptap-upload-status button');assert.ok(!(await markdown()).includes('剪贴.png'));
+  failStage=false;await page.locator('.kn-tiptap-upload-status button').first().click();await page.waitForFunction(()=>knowledgeCurrentEntry().getMarkdown().includes('剪贴.png'));
   await page.evaluate(png=>{
     const e=knowledgeCurrentEntry(),file=new File([Uint8Array.from(atob(png.split(',')[1]),c=>c.charCodeAt(0))],'拖入.png',{type:'image/png'}),data=new DataTransfer();data.items.add(file);
     const rect=e.view.contentDOM.getBoundingClientRect();e.view.contentDOM.dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:data,clientX:rect.x+10,clientY:rect.y+10}));
@@ -373,8 +382,11 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   assert.equal(await page.locator('.kn-outline-link').count(),outlineSize);
   console.log('UI check 12: Search and switch on Chinese text, create an independent note without creating a task.');
   // Search and switch on Chinese text, create an independent note without creating a task.
-  await page.evaluate(()=>knowledgeShowSwitcher());await page.locator('#kn-switcher-query').fill('知识笔记新建');await page.locator('#kn-create-note').click();
-  await page.waitForFunction(()=>knowledgeCurrentEntry()?.getMarkdown().includes('# 知识笔记新建'));
+  await page.evaluate(()=>knowledgeShowSwitcher());await page.locator('#kn-switcher-query').fill('知识笔记新建');const ids=await page.evaluate(()=>knowledgeNotes().map(n=>n.id));
+  await page.locator('.kn-quick-foot [data-kn-action=new-note]').click();
+  await page.waitForFunction(ids=>knowledgeCurrentEntry()?.view&&!ids.includes(knowledgeActiveDocument().id),ids);
+  assert.equal(await markdown(),'');
+  await mode('source');await append('# 知识笔记新建');
   const createdId=await page.evaluate(()=>knowledgeActiveDocument().id);await page.waitForTimeout(1700);
   const owner=await page.evaluate(()=>knowledgeActiveDocument().knowledgeNote.taskId);assert.equal(owner,createdId);
   console.log("UI check 13: Reuse Loop's real Recently Deleted transaction and restore operation.");
@@ -391,7 +403,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   await require('./knowledge-tables-and-links.cjs')({page,profile,fs,readTaskData,choose,mode,markdown,append,pause,wb,setChosenPath:p=>chosenPath=p});
 
   await require('./knowledge-table-design.cjs')({page,choose,mode,markdown});
-  await require('./knowledge-editor-boundaries.cjs')({page,choose,mode,markdown});await choose('c');
+  await require('./knowledge-editor-boundaries.cjs')({page,choose,mode,markdown});await choose('c');await mode('source');
   console.log('UI check 15: Long document: no editor replacement, no input-triggered shell render.');
   // Long document: no editor replacement, no input-triggered shell render.
   await page.evaluate(()=>{const e=knowledgeCurrentEntry();window.__longDOM=e.view.contentDOM;window.__renderCount=0;const before=render;render=function(){window.__renderCount++;return before();};e.view.dispatch({changes:{from:0,to:e.view.state.doc.length,insert:('# 长文\n\n正文 **强调** 与 `代码`。\n\n').repeat(3000)}});});
@@ -408,7 +420,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
    if(!await page.locator('.kn-outline').count())await wb.panels(page);
    assert.equal(await page.locator('.knowledge-body').evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
    if(screenshots)await page.screenshot({path:path.join(screenshots,`knowledge-outline-${theme}-${width}.png`)});
-   await page.getByRole('button',{name:'关闭大纲',exact:true}).click();
+   await wb.panels(page);
   }
   assert.deepEqual(errors,[]);
   console.log('PASS: original Markdown, three modes, rich rendering, IME, history, find/replace, lists, completion, tables, async images, failure/retry/recovery, A/B race, concurrent saves, conflict detection, rename/backlinks, create/delete/restore, long document and light/dark responsive UI.');

@@ -240,7 +240,7 @@
     const editingDraft = manage24TitleDrafts.get(editingId);
     const draft = `
       <div class="nav-group-editor${adding ? " grp-inline-add" : ""}" data-manage24-group-editor="${manage24Attr(editingId || "new")}">
-        <input id="group-title" placeholder="${adding ? "分组名称" : ""}" aria-label="${editingGroup ? "重命名分组" : "新建分组名称"}" aria-describedby="manage24-group-error" maxlength="24" value="${manage24Attr(editingDraft !== undefined ? editingDraft : editingGroup?.title || "")}"${manage24NameAttrs(session)} />
+        <input id="group-title" placeholder="${adding ? "分组名称" : ""}" aria-label="${editingGroup ? "重命名分组" : "新建分组名称"}" aria-describedby="manage24-group-error" value="${manage24Attr(editingDraft !== undefined ? editingDraft : editingGroup?.title || "")}"${manage24NameAttrs(session)} />
       </div>
       <p class="group-error" id="manage24-group-error" role="status" ${session?.error || state.groupError ? '' : 'hidden'}>${manage24Esc(session?.error || state.groupError || '')}</p>`;
     const rows = manage24SortedGroups().map((group) => {
@@ -279,7 +279,7 @@
 
   /** The Demo's `.manage24-row-title` editor: 26px, transparent, 1px bottom rule. */
   function manage24RowEditorMarkup() {
-    return `<div class="manage24-row-title"><input id="manage24-row-title" class="manage24-row-title-input" maxlength="160" aria-label="任务名称" aria-describedby="manage24-row-error" value="${manage24Attr(manage24RowTitleSession.value)}"${manage24NameAttrs(manage24RowTitleSession)}><span class="manage24-inline-error" id="manage24-row-error" role="status">${manage24Esc(manage24RowTitleSession.error || "")}</span></div>`;
+    return `<div class="manage24-row-title"><input id="manage24-row-title" class="manage24-row-title-input" aria-label="任务名称" aria-describedby="manage24-row-error" value="${manage24Attr(manage24RowTitleSession.value)}"${manage24NameAttrs(manage24RowTitleSession)}><span class="manage24-inline-error" id="manage24-row-error" role="status">${manage24Esc(manage24RowTitleSession.error || "")}</span></div>`;
   }
 
   const manage24BaseTaskRow = renderShellTaskRow;
@@ -381,16 +381,13 @@
     }
   }
 
-  function manage24ResizeTitle() {
-    const el = document.getElementById("manage24-title");
-    if (!el) return;
-    if (el.tagName === "INPUT") return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }
-
   function manage24TitleEditorMarkup(task) {
-    return `<h1 class="task-title"${manage24TitleSession.width ? ` style="width:${manage24TitleSession.width}px"` : ""}><input id="manage24-title" class="manage24-title-input" type="text" maxlength="160" aria-label="${shellTaskIsNote(task) ? "速记" : "任务"}标题" aria-describedby="manage24-title-error" value="${escAttr(manage24TitleSession.value)}"${manage24NameAttrs(manage24TitleSession)} /><p id="manage24-title-error" class="manage24-inline-error" role="status">${manage24Esc(manage24TitleSession.error || "")}</p></h1>`;
+    const session = manage24TitleSession;
+    const attrs = `id="manage24-title" class="manage24-title-input" aria-label="${shellTaskIsNote(task) ? "速记" : "任务"}标题" aria-describedby="manage24-title-error"${manage24NameAttrs(session)}`;
+    const editor = session.location === "topbar"
+      ? `<input ${attrs} type="text" value="${manage24Attr(session.value)}">`
+      : `<textarea ${attrs} rows="1">${manage24Esc(session.value)}</textarea>`;
+    return `<h1 class="task-title"${session.width ? ` style="width:${session.width}px"` : ""}>${editor}<p id="manage24-title-error" class="manage24-inline-error" role="status">${manage24Esc(session.error || "")}</p></h1>`;
   }
 
   function manage24BeginTitle(task, button) {
@@ -414,7 +411,6 @@
     const input = document.getElementById("manage24-title");
     input?.focus({ preventScroll: true });
     input?.select();
-    manage24ResizeTitle();
   }
 
   async function manage24EndTitle({ cancel = false, fromBlur = false } = {}) {
@@ -487,7 +483,6 @@
 
   function manage24GroupNameIssue(value, groupId) {
     if (!value) return "请输入分组名称";
-    if (state.taskGroups.some(group => group.id !== groupId && group.title.trim().toLocaleLowerCase() === value.toLocaleLowerCase())) return "分组名称已存在";
     return "";
   }
 
@@ -904,7 +899,7 @@
       ${shellSurfaceHeader(quick ? "速记属性" : "任务属性")}
       <div class="manage24-body">
         <div class="manage24-fields">
-          <div class="manage24-full"><label for="manage24-property-title">标题</label><input id="manage24-property-title" name="title" maxlength="160" value="${manage24Attr(draft.title)}" aria-describedby="manage24-property-error"></div>
+          <div class="manage24-full"><label for="manage24-property-title">标题</label><input id="manage24-property-title" name="title" value="${manage24Attr(draft.title)}" aria-describedby="manage24-property-error"></div>
           <div class="manage24-full"><label for="manage24-property-group">分组</label><select id="manage24-property-group" name="groupId">${known ? "" : manage24Option(draft.groupId, "分组已不存在", draft.groupId)}${choices.map((choice) => manage24Option(choice.id, choice.title, draft.groupId)).join("")}</select></div>
           ${quick ? "" : `<div class="manage24-full"><label id="manage24-priority-label">优先级</label><div class="manage24-choices" role="group" aria-labelledby="manage24-priority-label">${MANAGE24_PRIORITIES.map(([value, label]) => `<button type="button" class="manage24-choice" data-manage24-priority="${value}" aria-pressed="${draft.priority === value}">${label}</button>`).join("")}</div></div>`}
         </div>
@@ -916,10 +911,10 @@
             <div><label for="manage24-time-input">截止时间</label><input id="manage24-time-input" name="time" type="time" value="${manage24Attr(draft.time)}"></div>
             <div class="manage24-full"><label for="manage24-reminder">提醒</label><select id="manage24-reminder" name="reminder">${Object.entries(deadlineReminderLabels).map(([value, label]) => manage24Option(value, label, draft.reminder)).join("")}</select></div>
             <div><label for="manage24-cycle">循环</label><select id="manage24-cycle" name="cycle">${Object.entries(recurrenceFrequencyLabels).map(([value, label]) => manage24Option(value, label, draft.cycle)).join("")}</select></div>
-            <div><label for="manage24-cycle-interval">循环间隔</label><input id="manage24-cycle-interval" name="interval" type="number" min="1" max="99" value="${draft.interval}"></div>
+            <div><label for="manage24-cycle-interval">循环间隔</label><input id="manage24-cycle-interval" name="interval" type="number" min="1" value="${draft.interval}"></div>
             <div><label for="manage24-cycle-time">进入今日的时间</label><input id="manage24-cycle-time" name="cycleTime" type="time" value="${manage24Attr(draft.cycleTime)}"></div>
             <div class="manage24-full" id="manage24-weekdays" ${draft.cycle === "weekly" ? "" : "hidden"}><label>重复日期</label><div class="manage24-tags">${MANAGE24_WEEKDAY_ORDER.map((day) => `<label><input type="checkbox" name="weekday" value="${day}" ${draft.weekdays.includes(day) ? "checked" : ""}>${SHELL_WEEKDAY_NAMES[day].slice(1)}</label>`).join("")}</div></div>
-            <div class="manage24-full"><label for="manage24-estimate">预计时长 · 可选</label><input type="number" id="manage24-estimate" name="estimate" min="1" max="720" value="${manage24Attr(draft.estimate)}" placeholder="分钟"></div>
+            <div class="manage24-full"><label for="manage24-estimate">预计时长 · 可选</label><input type="number" id="manage24-estimate" name="estimate" min="1" value="${manage24Attr(draft.estimate)}" placeholder="分钟"></div>
           </div>
           <p class="schedule-hint">截止与循环可能使任务自动出现在今日；移动分组不会改变安排。</p>
         </div>`}
@@ -958,9 +953,11 @@
     let error = "";
     if (!String(draft.title || "").trim()) error = "请输入标题后再保存";
     else if (!choices.some((choice) => choice.id === draft.groupId)) error = "目标分组已不存在，请重新选择";
-    else if (draft.cycle !== "none" && (!Number.isInteger(draft.interval) || draft.interval < 1 || draft.interval > 99)) error = "循环间隔须为 1 至 99 的整数";
-    else if ((draft.date && !draft.time) || (draft.cycle !== "none" && !draft.cycleTime)) error = "请补全截止或循环的时间";
-    else if (estimate && (!/^\d+$/.test(estimate) || Number(estimate) < 1 || Number(estimate) > 720)) error = "请检查预计时长（1–720 分钟）";
+    else if (draft.cycle !== "none" && (!Number.isSafeInteger(draft.interval) || draft.interval < 1)) error = "循环间隔须为正整数";
+    else if (manage24Node("#manage24-date")?.validity.badInput ||
+      (draft.date && (!LoopTaskClosure.followUpDate(draft.date) || !LoopTaskClosure.timeOfDay(draft.time))) ||
+      (draft.cycle !== "none" && !LoopTaskClosure.timeOfDay(draft.cycleTime))) error = "请补全截止或循环的时间";
+    else if (manage24Node("#manage24-estimate")?.validity.badInput || (estimate && (!Number.isSafeInteger(Number(estimate)) || Number(estimate) < 1))) error = "预计时长请填写正整数分钟，或留空";
     if (error) {
       const host = manage24Node("#manage24-property-error");
       if (host) host.textContent = error;
@@ -1371,13 +1368,14 @@
       event.target.removeAttribute("aria-invalid");
     }
     if (event.target.id === "manage24-title" && manage24TitleSession) {
-      manage24TitleSession.value = String(event.target.value || "").replace(/\n/g, "");
+      const value = event.target.value.replace(/[\r\n]+/g, " ");
+      if (event.target.value !== value) event.target.value = value;
+      manage24TitleSession.value = value;
       manage24TitleDrafts.set(manage24TitleSession.id, manage24TitleSession.value);
       manage24TitleSession.error = "";
       const error = document.getElementById("manage24-title-error");
       if (error) error.textContent = "";
       event.target.removeAttribute("aria-invalid");
-      manage24ResizeTitle();
     }
     if (event.target.id === "group-title" && state.editingGroupId) {
       manage24TitleDrafts.set(state.editingGroupId, event.target.value);

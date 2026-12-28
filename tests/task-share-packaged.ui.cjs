@@ -46,7 +46,7 @@ async function launch(profile) {
   const executable = process.env.LOOP_APP_EXECUTABLE;
   const env = { ...process.env, LOOP_USER_DATA_DIR: profile };
   delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ executablePath: executable || require('electron'), args: executable ? [] : [root], cwd: root, env });
+  const app = await _electron.launch({ executablePath: executable || require('electron'), args: executable ? [] : [root, ...(env.LOOP_UI_TEST_HIDDEN === '1' ? ['--loop-ui-test-hidden'] : [])], cwd: root, env });
   try {
     let page;
     const deadline = Date.now() + 20000;
@@ -166,12 +166,31 @@ async function importedPack(run, input) {
     assert.equal(preview.files.length, 2);
     assert.equal(preview.deadlineAt, deadline);
     assert.equal((await readTaskData(profile)).tasks.length, 1);
-    const revision = await page.evaluate(async () => (await window.personalTaskTrack.storage.read()).shareRevision);
+    // This first import deliberately goes through IPC for the replay check.
+    // Drain startup saves and consume the receipt just like the import dialog,
+    // so a stale renderer autosave cannot race the subsequent reload.
+    const revision = await page.evaluate(async () => {
+      await flushAllDataForTransfer();
+      return taskShareRevision;
+    });
     const payload = { token: preview.token, title: taskTitle, groupId: '', revision };
-    const receipt = assertSuccess(await page.evaluate(payload => window.personalTaskTrack.taskShare.commit(payload), payload));
+    const receipt = assertSuccess(await page.evaluate(async payload => {
+      taskShareCommitBusy = true;
+      try {
+        const result = await window.personalTaskTrack.taskShare.commit(payload);
+        if (result.success) {
+          applyTaskShareImport(result);
+          pendingPayload = null;
+        }
+        return result;
+      } finally {
+        taskShareCommitBusy = false;
+      }
+    }, payload));
     importedId = receipt.task.id;
     const replay = assertSuccess(await page.evaluate(payload => window.personalTaskTrack.taskShare.commit(payload), payload));
     assert.equal(replay.task.id, importedId);
+    assert.equal(await page.evaluate(() => taskShareRevision), receipt.revision);
     const saved = await readTaskData(profile);
     assert.equal(saved.tasks.length, 2);
     assert.equal(saved.tasks.find(task => task.id === recipientTaskId).description, existing.description);

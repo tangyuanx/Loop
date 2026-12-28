@@ -65,6 +65,9 @@ async function toolbarGeometry(pane) {
   let run;
   const start = async seed => launchRepository(seed, 'prototype-parity', '', [], { profile });
   try {
+    const bound = await require('../app/main/knowledge-file.cjs').readKnowledgeDocument(file);
+    data.knowledgeDocuments.push({ id: 'legacy-bound', title: '外部文件名', notes: bound.content,
+      knowledgeNote: { ...bound, noteId: 'legacy-bound', filePath: file, documentState: 'SAVED', dirty: false } });
     run = await start(data);
     let { page, app } = run;
     const shot = name => !toolbarOnly || name.startsWith('1024-split-table-toolbar')
@@ -325,6 +328,11 @@ async function toolbarGeometry(pane) {
     await page.locator('[data-kn-layout="merge"]').click();
     await page.locator('[data-pane="flow"]').click();
     await modKey('o');
+    await page.locator('.resource-local-editor .kn-reading').waitFor();
+    assert.equal(await page.evaluate(() => resourceViews.get(resourceWorkbench.active).content), bound.content);
+    assert.equal(await page.locator('[data-resource-action="unlock"]:visible').count(), 1);
+    await note();
+    await page.evaluate(() => knowledgeAttach(knowledgeFindDocument('legacy-bound')));
     await page.waitForFunction(() => knowledgeActiveDocument()?.knowledgeNote?.filePath?.endsWith('外部文件名.md'));
     assert.equal(await app.evaluate(() => testPar.picks), 1);
     await page.locator('[data-kn-status-meta] [data-kn-action="copy-path"]').click();
@@ -400,15 +408,15 @@ async function toolbarGeometry(pane) {
       [root.dataset.os, root.dataset.theme] = saved;
       return expected;
     });
-    assert.deepEqual(platformPalette, [['#64666f', '#7e8089'], ['#989aa3', '#7c7e88']]);
+    assert.deepEqual(platformPalette, [['#5d606a', '#686b75'], ['#9ca0ab', '#858894']]);
     await shot('1440-dark-three-planes');
-    await page.locator('.work15-nav').press('Enter');
+    await page.locator('.work15-pill').press('Enter');
     for (const tab of ['current', 'schedule', 'queue']) {
       await page.locator(`[data-work15="tab"][data-tab="${tab}"]`).click();
       await shot('1440-dark-work-' + tab);
     }
     await page.locator('.dialog-head [data-work15="close"]').click();
-    assert.equal(await page.locator('.work15-nav').evaluate(el => el === document.activeElement), true);
+    assert.equal(await page.locator('.work15-pill').evaluate(el => el === document.activeElement), true);
 
     // Use actual BrowserWindow bounds and IPC. The real widget stays hidden.
     await page.evaluate(async () => {
@@ -458,12 +466,12 @@ async function toolbarGeometry(pane) {
     await page.locator('[data-recovery26="undo"]').click();
     await page.waitForFunction(() => state.tasks.some(task => task.id === 'restore-member') && !recovery26Busy);
 
-    const groupMenu = page.locator('[data-manage24="group-menu"][data-group-id="parity-group"]');
     const deleteGroup = async () => {
-      await groupMenu.press('Enter');
-      await page.locator('[data-manage24="group-delete"][data-group-id="parity-group"]').click();
-      await page.locator('#manage24-delete-group [value="delete"]').check();
-      await page.locator('#manage24-delete-group button[type="submit"]').click();
+      await page.getByRole('button',{name:'分组：归档验证分组',exact:true}).click({button:'right'});
+      await page.getByRole('menuitem',{name:'删除分组…'}).click();
+      const dialog = page.getByRole('dialog',{name:'删除分组'});
+      await dialog.locator('[name=groupPolicy][value=delete]').check();
+      await dialog.locator('button[type=submit]').click();
       await page.waitForFunction(() => !state.tasks.some(task => task.id === 'restore-member') && !recovery26Busy);
     };
     await deleteGroup();

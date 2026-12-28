@@ -973,13 +973,25 @@ body .agenda-scroll .agenda-empty { margin: 0; padding: 6px 20px; }
 body .agenda-timeline { position: relative; margin: 14px 20px 20px 64px; border-left: 1px solid var(--line); }
 body .agenda-hour { height: 38px; position: relative; border-top: 1px dashed var(--line); }
 body .agenda-hour span { position: absolute; left: -44px; top: -7px; width: 36px; text-align: right; font: 10px var(--font-mono); color: var(--workspace-muted); }
+body .agenda-slot-heading { display: flex; align-items: center; justify-content: space-between; }
+body .agenda-slot-index { padding-inline: 14px; }
+body .agenda-slot-index button {
+  width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; padding: 4px 6px; font-size: var(--type-12);
+}
+body .agenda-slot-index time { color: var(--workspace-muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
+body .agenda-slot-index button:hover, body button.agenda-block:hover { background: var(--workspace-hover); }
 body .agenda-block {
   position: absolute;
-  inset-inline: 8px 0;
+  text-align: left;
+  box-sizing: border-box;
+  inset-inline-start: calc(100% * var(--lane) / var(--lanes) + min(4px, 10% / var(--lanes)));
+  width: calc(100% / var(--lanes) - min(4px, 10% / var(--lanes)));
+  min-height: 0;
   border-radius: 6px;
   background: var(--accent-position-soft);
   box-shadow: inset 2px 0 var(--accent-position);
-  padding: 5px 9px;
+  padding: 0 min(6px, 10% / var(--lanes));
   overflow: hidden;
   font-size: 12px;
   line-height: 16px;
@@ -995,7 +1007,7 @@ body .agenda-block small {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-body .agenda-now { position: absolute; inset-inline: -4px 0; border-top: 1px solid var(--status-danger); }
+body .agenda-now { pointer-events: none; position: absolute; inset-inline: -4px 0; border-top: 1px solid var(--status-danger); }
 body .agenda-now::before { content: ""; position: absolute; top: -4px; width: 7px; height: 7px; border-radius: 50%; background: var(--status-danger); }
 body .calendar-day .day-count.sr-only {
   position: absolute;

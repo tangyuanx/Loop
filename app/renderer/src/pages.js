@@ -77,7 +77,7 @@ function shellCalendarAgendaItem(task, occurrence, now) {
   return `<div class="agenda-item ${done ? "is-done" : ""}" role="button" tabindex="0" ${shellCalendarTaskAttrs(task)}>
     ${occurrence ? "" : shellCalendarCompleteButton(task)}
     <time>${esc(occurrence ? normalizeTaskRecurrence(task.recurrence).time : shellTimeLabel(task.deadlineAt))}</time>
-    <span class="agenda-task-label">${esc(task.title)}<small>${esc(done && task.conclusion ? task.conclusion : shellGroupTitle(task.groupId))}${overdue ? ' · <span class="cal-overdue">逾期</span>' : ""}</small></span>
+    <span class="agenda-task-label">${esc(task.title)}<small>${esc(done && task.conclusion ? task.conclusion : shellGroupTitle(task.groupId))}${normalizeTaskRecurrence(task.recurrence).frequency === 'none' ? '' : ' · 循环 · ' + esc(recurrenceSummaryLabel(task.recurrence))}${overdue ? ' · <span class="cal-overdue">逾期</span>' : ""}</small></span>
     ${canReschedule ? `<div class="agenda-acts">
       ${overdue ? `<button class="agenda-pill" type="button" data-action="calendar-defer-task" data-task-id="${id}">顺延</button>` : ""}
       <button class="agenda-pill" type="button" data-action="calendar-reschedule-menu" data-task-id="${id}" aria-haspopup="dialog" aria-expanded="false">改期</button></div>` : ""}
@@ -129,11 +129,16 @@ function renderShellCalendar() {
   const navigation = normalizeCurrentWorkNavigation();
   const phases = state.uiPreferences.workNavigationEnabled && navigation.config.workdays.includes(selected.getDay())
     ? workNavigationModel.phasesForDate(navigation, selected).filter(phase => phase.type !== "break") : [];
-  const hourStart = 8, hourEnd = 21, rowHeight = 38;
+  const slots = dayPlan(selectedKey).slots || [];
+  const shownPhases = LoopTaskClosure.agendaColumns([
+    ...phases.map(phase => ({ title: phase.label, start: phase.start, end: phase.end })),
+    ...slots,
+  ]);
+  const hourStart = Math.min(8, Math.floor((shownPhases[0]?.from ?? 480) / 60));
+  const hourEnd = shownPhases.reduce((end, slot) => Math.max(end, Math.ceil(slot.to / 60)), 21);
   const from = hourStart * 60, to = hourEnd * 60;
   const minutes = now.getHours() * 60 + now.getMinutes();
-  const timeTop = minute => (minute - from) / 60 * rowHeight;
-  const shownPhases = phases.filter(phase => workNavigationModel.minutes(phase.end) > from && workNavigationModel.minutes(phase.start) < to);
+  const timeTop = minute => (minute - from) / 60 * 38;
   const weekEnd = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
   const agendaOpen = state.calendarAgendaOpen === true;
   return `<div class="month-controls calendar-header">
@@ -159,13 +164,18 @@ function renderShellCalendar() {
           ${agenda.length ? agenda.map(task => shellCalendarAgendaItem(task, false, now)).join("") : '<p class="agenda-empty">当天没有截止的任务</p>'}
           ${cycles.length ? `<h3>循环</h3>${cycles.map(task => shellCalendarAgendaItem(task, true, now)).join("")}` : ""}
           ${renderShellCalendarUnscheduled(selectedKey)}
-          <h3>日程</h3>
-          <div class="agenda-timeline" aria-label="08:00 至 21:00">
+          <h3 class="agenda-slot-heading">日程<button type="button" class="text-button" data-action="agenda-slot" data-date="${selectedKey}">＋ 添加时段</button></h3>
+          ${slots.length ? `<div class="agenda-slot-index">${shownPhases.filter(item => item.id).map(slot =>
+            `<button type="button" data-action="agenda-slot" data-date="${selectedKey}" data-slot="${escAttr(slot.id)}" title="${escAttr(slot.title)}"><time>${slot.start} – ${slot.end}</time> ${esc(slot.title)}</button>`).join("")}</div>` : ""}
+          <div class="agenda-timeline" aria-label="${hourStart}:00 至 ${hourEnd}:00">
             ${Array.from({ length: hourEnd - hourStart + 1 }, (_, index) => `<div class="agenda-hour"><span>${String(index + hourStart).padStart(2, "0")}:00</span></div>`).join("")}
-            ${shownPhases.map(phase => {
-              const top = timeTop(Math.max(from, workNavigationModel.minutes(phase.start)));
-              const end = timeTop(Math.min(to, workNavigationModel.minutes(phase.end)));
-              return `<div class="agenda-block" style="top:${top}px;height:${Math.max(1, end - top - 3)}px">${esc(phase.label)}<small>${esc(phase.start)} – ${esc(phase.end)}</small></div>`;
+            ${shownPhases.map(slot => {
+              const tag = slot.id ? "button" : "div";
+              const attrs = slot.id ? `type="button" data-action="agenda-slot" data-date="${selectedKey}" data-slot="${escAttr(slot.id)}"` : "";
+              const label = `${slot.title} · ${slot.start} – ${slot.end}`;
+              const height = timeTop(slot.to) - timeTop(slot.from);
+              return `<${tag} class="agenda-block" ${attrs} title="${escAttr(label)}" aria-label="${escAttr(label)}"
+                style="top:${timeTop(slot.from)}px;height:${Math.max(1, height - 2)}px;--lane:${slot.column};--lanes:${slot.columns}">${esc(slot.title)}<small>${slot.start} – ${slot.end}</small></${tag}>`;
             }).join("")}
             ${selectedKey === todayKey && minutes >= from && minutes <= to ? `<div class="agenda-now" style="top:${timeTop(minutes)}px" title="${escAttr(shellTimeLabel(now))}"></div>` : ""}
           </div>

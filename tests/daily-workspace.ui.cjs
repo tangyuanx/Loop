@@ -189,6 +189,9 @@ test('workspace location and valid recent jumps survive a real restart, with his
 
     run = await launchRepository(null, 'daily-session-restart', '', [], { profile });
     page = run.page;
+    // Motion emulation belongs to each window. Keep the same instant reveal
+    // after restart so we never record an intermediate smooth-scroll frame.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.waitForFunction(() => state.knowledgeOpen && resourceWorkbenchNote()?.id === 'memo');
     await page.waitForFunction(() => document.querySelector('[data-knowledge-scroll]')?.scrollTop === 720);
     assert.equal(await action(page, 'workspace-back').isDisabled(), true);
@@ -221,7 +224,7 @@ test('workspace location and valid recent jumps survive a real restart, with his
     run = await launchRepository(null, 'daily-flow-restart', '', [], { profile });
     await selected(run.page, 'alpha', 'flow', 'step-42');
     assert.equal(await run.page.evaluate(() => state.activeGroupId), 'work');
-    await run.page.waitForFunction(() => document.querySelector('[data-processing-flow-scroll]')?.scrollTop > 1000);
+    await run.page.waitForFunction(top => document.querySelector('[data-processing-flow-scroll]')?.scrollTop === top, top);
     await run.page.evaluate(async () => {
       const owner = state.tasks.find(task => task.id === 'alpha');
       owner.nodes = owner.nodes.filter(node => node.id !== 'step-42');
@@ -267,6 +270,11 @@ test('quick notes continuously triage into child and root nodes, single and batc
     assert.equal(await form.locator('[data-qm-source]').textContent(), notes[2]);
     await form.locator('#qmSearch').press('Escape');
     await page.locator('.note-ws [data-action="quick-convert"]').click();
+    await page.waitForFunction(() => state.lightFloatId === 'quick-2');
+    await page.keyboard.press('Escape');
+    await page.locator('.navigation [data-value="today"]').click();
+    if (!await page.locator('.today-quick-inbox').isVisible()) await action(page, 'toggle-quick-inbox').click();
+    await quickRow('quick-3').locator('.task-select').click();
     await selected(page, 'quick-3', 'flow');
     await action(page, 'quick-batch-convert').click();
     const batch = page.locator('#quick-batch-form');
@@ -287,7 +295,9 @@ test('quick notes continuously triage into child and root nodes, single and batc
     for (const index of [2, 3, 4]) {
       const converted = saved.tasks.find(task => task.id === `quick-${index}`);
       assert.equal(converted.captureSource, '');
-      assert.equal(converted.notes, notes[index]);
+      assert.equal(converted.kind, 'light');
+      assert.equal(converted.title, notes[index]);
+      assert.equal(converted.notes, '');
     }
     assert.deepEqual(run.errors, []);
   } finally {

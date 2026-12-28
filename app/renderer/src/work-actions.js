@@ -251,6 +251,7 @@ function transferWorkNode(source, nodeId, promote) {
         const { siblings, index } = shellNodeSiblings(source, nodeId);
         const marks = LoopTaskClosure.nextActions(source).map(n => n.id);
         const other = LoopTaskClosure.nextActions(target).map(n => n.id);
+        const moved = new Set(flatten(promote ? node.children : [node]).map(item => item.id));
         if (promote) {
           Object.assign(target, { groupId: source.groupId, description: node.note, conclusion: node.conclusion,
             hypothesis: node.hypothesis, promotedFrom: { taskId: source.id, nodeId } });
@@ -263,7 +264,7 @@ function transferWorkNode(source, nodeId, promote) {
         if (promote) node.children = [];
         source.updatedAt = now();
         LoopTaskClosure.setNextActions(source, marks);
-        LoopTaskClosure.setNextActions(target, other.concat(marks));
+        LoopTaskClosure.setNextActions(target, other.concat(marks.filter(id => moved.has(id))));
         return { ok: true, message: promote ? "已升级为独立任务" : `已移动 ${total} 个节点`,
           reveal() {
             if (!findNode(source.nodes, state.selectedNodeId)) state.selectedNodeId = "";
@@ -393,6 +394,7 @@ function openProgress(task, trigger) {
       return workTransaction(() => {
         dest.hypothesis = [dest.hypothesis, text].filter(Boolean).join("\n\n");
         dest.hypothesisUpdatedAt = dest.updatedAt = now();
+        dest.history = [["刚刚", "追加任务进展"], ...(dest.history || [])].slice(0, BRIEF21_HISTORY_LIMIT);
         const refresh = () => { if (!shellIsWide() && shellActiveTask() === dest) render(); };
         return { ok: true, message: `已向「${dest.title}」追加进展`,
           reveal() { refresh(); shellRestoreFocus("", shellFocusReference(trigger)); }, restore: refresh };

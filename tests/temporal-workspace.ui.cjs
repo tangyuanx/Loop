@@ -72,6 +72,8 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     await page.locator('[data-work15="kind"][data-kind="work"]').click();
     await page.locator('select[data-work15-estimate="b"]').selectOption('90', { force: true });
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'b').estimateMinutes), 90);
+    await page.locator('select[data-work15-estimate="b"]').selectOption('0', { force: true });
+    assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'b').estimateMinutes), 0);
     await page.locator('[data-work15="skip"]').click();
     assert.deepEqual((await queue()).slice(0, 3), ['b', 'a', 'long']);
     await page.locator('[data-work15="defer"]').click();
@@ -97,7 +99,7 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     // Navigation uses the same actionable check as the other completion controls.
     await page.locator('[data-work15="complete"]').click();
     const readiness = page.locator('.journey17-ready');
-    assert.match(await readiness.innerText(), /尚未填写处理结论/);
+    assert.match(await readiness.innerText(), /处理结论（选填）/);
     await readiness.getByRole('button', { name: '关闭', exact: true }).click();
     await open();
     await page.evaluate(() => {
@@ -135,20 +137,25 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     await page.locator('[data-work15="preview"]').click();
     assert.equal(await page.locator('.work15-preview li').count(), 2);
     assert.equal(await page.evaluate(() => state.tasks.length), countBefore, 'preview never writes');
-    await page.locator('[data-work15-minutes="0"]').fill('721');
+    await page.locator('[data-work15-minutes="0"]').fill('1.5');
     assert.equal(await page.locator('[data-work15="import-confirm"]').isDisabled(), true);
     await page.locator('[data-work15-minutes="0"]').fill('');
-    assert.equal(await page.locator('[data-work15="import-confirm"]').isDisabled(), true);
-    await page.locator('[data-work15-minutes="0"]').fill('90');
+    assert.equal(await page.locator('[data-work15="import-confirm"]').isDisabled(), false);
+    await page.locator('[data-work15-minutes="0"]').fill('1441');
     await page.locator('[data-work15-check="1"]').uncheck();
     await page.locator('[data-work15="import-confirm"]').click();
     const imported = await page.evaluate(() => state.tasks.find(t => t.title === '只在确认后添加的学习任务'));
-    assert.equal(imported.estimateMinutes, 90); assert.equal(imported.origin.kind, 'learning-plan'); assert.equal(imported.groupId, 'growth');
+    assert.equal(imported.estimateMinutes, 1441); assert.equal(imported.origin.kind, 'learning-plan'); assert.equal(imported.groupId, 'growth');
     assert.equal(await page.evaluate(() => state.tasks.length), countBefore + 1);
     await open(); await tab('queue'); await page.locator('[data-work15="import"]').click();
     await page.locator('#work15-import-raw').fill('1. 只在确认后添加的学习任务\n2. 新任务\n3. 新任务');
     await page.locator('[data-work15="preview"]').click();
-    assert.equal(await page.locator('.work15-preview input[type="checkbox"]:disabled').count(), 2);
+    assert.equal(await page.locator('.work15-preview input[type="checkbox"]:disabled').count(), 0);
+    assert.equal(await page.locator('.work15-preview input[type="checkbox"]:not(:checked)').count(), 2);
+    await page.locator('[data-work15-check="2"]').check();
+    await page.locator('[data-work15="back-import"]').click();
+    await page.locator('[data-work15="preview"]').click();
+    assert.equal(await page.locator('[data-work15-check="2"]').isChecked(), true);
     await page.locator('[data-work15="back-import"]').click();
     await page.locator('#work15-import-raw').fill('{invalid json');
     await page.locator('[data-work15="preview"]').click();
@@ -156,6 +163,22 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     assert.equal(await page.evaluate(() => state.tasks.length), countBefore + 1);
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('.work15-pill').getAttribute('aria-expanded'), 'false');
+    await open(); await tab('queue'); await page.locator('[data-work15="import"]').click();
+    const longTitle = '同名导入'.repeat(80);
+    await page.locator('#work15-import-group').selectOption('', { force: true });
+    await page.locator('#work15-import-minutes').selectOption('0', { force: true });
+    await page.locator('#work15-import-raw').fill([longTitle, longTitle].join('\n'));
+    await page.locator('[data-work15="preview"]').click();
+    assert.equal(await page.locator('[data-work15-minutes="0"]').inputValue(), '');
+    await page.locator('[data-work15-check="1"]').check();
+    await page.locator('[data-work15="import-confirm"]').click();
+    await page.evaluate(() => flushSave());
+    const stored = JSON.parse(await fs.readFile(path.join(run.profile, 'task-data.json'), 'utf8'));
+    const duplicates = stored.tasks.filter(t => t.title === longTitle);
+    assert.equal(duplicates.length, 2);
+    assert.notEqual(duplicates[0].id, duplicates[1].id);
+    assert.ok(duplicates.every(t => t.groupId === '' && t.estimateMinutes === 0));
+    assert.equal(stored.tasks.find(t => t.id === imported.id).estimateMinutes, 1441);
     check('learning JSON and text preview, estimates, selection, duplicates and invalid input');
     await at('2026-10-27T23:59');
     await page.evaluate(() => LoopWorkNavigationBridge.setRuntime({ workQueueIds: ['b', 'long', 'tomorrow'], activeWorkTaskId: 'b', manualPhaseId: 'growth', manualPhaseExpiresAt: new Date(2026, 9, 28, 1).toISOString() }));
@@ -173,8 +196,28 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     await at('2026-10-27T10:20');
     await page.locator('.navigation [data-action="toggle-calendar"]').click();
     await page.evaluate(() => { state.calendarMonth = '2026-10-01'; state.calendarSelectedDate = '2026-10-27'; render(); });
-    assert.match(await page.locator('.agenda').innerText(), /循环 · 每天/);
-    assert.match(await page.locator('.calendar-legend').innerText(), /当前截止日/);
+    if (!await page.locator('.agenda').count()) await page.locator('[data-action="toggle-calendar-agenda"]').click();
+    assert.match(await page.locator('.agenda').innerText(), /循环/);
+    assert.match(await page.locator('.agenda-head').innerText(), /项截止/);
+    const form = page.locator('#work-form');
+    for (const title of ['接听电话', '跟进部署']) {
+      await page.locator('.agenda-slot-heading button').click();
+      await form.locator('[name=title]').fill(title);
+      await form.locator('[name=start]').fill('10:00');
+      await form.locator('[name=end]').fill('11:00');
+      await form.locator('[type=submit]').click();
+      await form.waitFor({ state: 'detached' });
+    }
+    const blocks = page.locator('.agenda-timeline [data-slot]');
+    const [first, second] = await blocks.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().toJSON()));
+    assert.ok(first.width > 0 && second.width > 0 && first.right <= second.left && first.top === second.top);
+    await page.locator('.agenda-slot-index button').first().click();
+    await form.locator('[data-remove-slot]').click();
+    assert.equal(await blocks.count(), 2, 'removal needs confirmation');
+    await form.locator('[data-remove-slot]').click();
+    await form.waitFor({ state: 'detached' });
+    assert.equal(await blocks.count(), 1);
+    check('overlapping slots occupy separate columns and deletion requires confirmation');
     assert.equal(await page.locator('.calendar-day[tabindex="0"]').count(), 1);
     await page.locator('.calendar-day[tabindex="0"]').focus(); await page.keyboard.press('ArrowRight');
     assert.equal(await page.evaluate(() => state.calendarSelectedDate), '2026-10-28');
@@ -185,41 +228,50 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     await page.locator('.calendar-day[tabindex="0"]').focus(); await page.keyboard.press('PageDown');
     assert.equal(await page.evaluate(() => state.calendarSelectedDate), '2026-03-28');
     await page.locator('[data-action="calendar-today"]').click();
-    await page.locator('[data-action="open-calendar-task"][data-task-id="growth-a"]').click();
+    await page.locator('.agenda-item[data-task-id="growth-a"]').first().click();
     await page.locator('[data-action="return-global-page"]').click(); await settle(page);
     assert.equal(await page.evaluate(() => state.calendarSelectedDate), '2026-10-27');
     assert.equal(await page.evaluate(() => document.activeElement.dataset.taskId), 'growth-a');
-    await page.locator('[data-action="apply-calendar-date"]').click();
+    await page.evaluate(()=>action({action:'apply-calendar-date'}));
     assert.ok((await page.evaluate(() => filteredTasks().map(t => t.id))).includes('growth-a'));
     assert.ok(!(await page.evaluate(() => filteredTasks().map(t => t.id))).includes('tomorrow'));
     await page.locator('[data-action="return-global-page"]').click();
     check('deadline calendar, recurrence label, keyboard, month-end clamp and exact return');
     await page.locator('.navigation [data-value="today"]').click();
     await page.locator('.heading-list-actions [data-action="toggle-review"]').click();
-    for (const preset of ['week', 'month', 'year', 'all', 'custom']) {
-      await page.locator(`[data-action="set-review-preset"][data-preset="${preset}"]`).first().click();
+    for (const preset of ['week', 'month', 'quarter']) {
+      await page.locator('[data-action="set-review-preset"][data-preset="'+preset+'"]').click();
       assert.equal(await page.evaluate(() => state.reviewPreset), preset);
     }
-    await page.evaluate(() => { state.reviewDateField = 'created'; state.reviewStartDate = '2026-10-27'; state.reviewEndDate = '2026-10-27'; render(); });
-    assert.equal(await page.locator('.review-task-title[data-task-id="tomorrow"]').count(), 0);
-    assert.equal(await page.locator('.review-task-title[data-task-id="long"]').count(), 1);
-    assert.match(await page.locator('.review-table .date').first().innerText(), /2026-10-27/);
-    await page.locator('.temporal-summary summary').first().click();
-    assert.ok((await page.locator('.temporal-summary[open] .summary').innerText()).length > 180);
-    await page.locator('.review-task-title[data-task-id="long"]').click();
+    // The current dashboard shows resolved and pending work separately.
+    // Older saved ranges and date fields must still be readable by the model.
+    for (const reviewPreset of ['year', 'all', 'custom']) {
+      await page.evaluate(reviewPreset => Object.assign(state, { reviewPreset, reviewStartDate:'2026-10-27', reviewEndDate:'2026-10-27' }) && render(), reviewPreset);
+      assert.equal(await page.evaluate(() => state.reviewPreset), reviewPreset);
+    }
+    const tasksByDate = field => page.evaluate(field => {
+      state.reviewDateField=field;
+      return reviewTasks().map(x=>({id:x.task.id,status:x.task.status}));
+    }, field);
+    const created=await tasksByDate('created');
+    assert.ok(created.some(row=>row.id==='long'));
+    assert.ok(!created.some(row=>row.id==='tomorrow'));
+    assert.ok((await tasksByDate('updated')).every(row=>row.id));
+    const resolved=await tasksByDate('resolved');
+    assert.ok(resolved.some(row=>row.id==='done'));
+    assert.ok(resolved.every(row=>row.status==='done'));
+    await page.locator('.review-closed[data-task-id="done"]').click();
     await page.locator('[data-action="return-global-page"]').click(); await settle(page);
-    assert.equal(await page.evaluate(() => document.activeElement.dataset.taskId), 'long');
-    assert.equal(await page.evaluate(() => state.reviewDateField), 'created');
-    await page.evaluate(() => { state.reviewDateField = 'resolved'; render(); });
-    assert.ok((await page.evaluate(() => reviewTasks().map(x => x.task.status))).every(x => x === 'done'));
-    await page.evaluate(() => { state.reviewDateField = 'updated'; render(); });
-    assert.equal(await page.locator('.review-table th').last().innerText(), '更新日期');
-    await page.locator('#review-end').fill('2026-10-26'); await page.locator('#review-end').press('Tab');
-    await page.waitForFunction(() => state.reviewEndDate === '2026-10-26');
-    assert.equal(await page.locator('#review-end').getAttribute('aria-invalid'), 'true');
-    assert.equal(await page.locator('.review-table').count(), 0);
-    assert.match(await page.locator('#review-range-error').innerText(), /不能早于/);
-    check('five review ranges, all date fields, inclusive local end, long content and error');
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.taskId), 'done');
+    await page.locator('[data-action="open-review-range"]').click();
+    const popup=page.locator('.rv-range-pop');
+    await popup.locator('[name=start]').fill('2026-10-27');
+    await popup.locator('[name=end]').fill('2026-10-26');
+    await popup.getByRole('button',{name:'应用'}).click();
+    assert.match(await popup.getByRole('alert').innerText(), /早于|晚于/);
+    assert.equal(await page.evaluate(()=>state.reviewEndDate),'2026-10-27');
+    await page.keyboard.press('Escape');
+    check('current and legacy ranges, all date fields, inclusive local end, exact return and error');
 
     // One batched layout/input inspection, with both themes and real window sizes.
     for (const theme of ['light', 'dark']) for (const width of [1280, 1024]) {
@@ -245,7 +297,8 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
             if (state === 'focus') await input.focus();
             const styles = await input.evaluate(e => [e, e.parentElement].map(e => { const s = getComputedStyle(e); return { border: s.borderColor, borderWidth: s.borderWidth, outline: s.outline, shadow: s.boxShadow, background: s.backgroundColor }; }));
             for (const s of styles) {
-              assert.equal(s.shadow, 'none');
+              for(const match of s.shadow.matchAll(/rgba?\((\d+), (\d+), (\d+)/g))
+                assert.ok(!(Number(match[2])>Number(match[1])+6 && Number(match[2])>Number(match[3])+6),'no green shadow');
               for (const color of [s.borderWidth !== '0px' ? s.border : '', !s.outline.includes('none') ? s.outline : '']) {
                 for (const match of color.matchAll(/rgb\((\d+), (\d+), (\d+)\)/g)) assert.ok(!(Number(match[2]) > Number(match[1]) + 12 && Number(match[2]) > Number(match[3]) + 8), JSON.stringify(s));
               }
@@ -260,15 +313,15 @@ const settle = page => page.evaluate(() => new Promise(r => requestAnimationFram
     }
     check('28 theme/window layouts, input and parent default/hover/focus');
     await page.locator('.navigation [data-action="toggle-settings"]').click();
-    await page.evaluate(() => { activeSettingsPage = 'advanced'; render(); });
+    await page.locator('.set-nav [data-page="updates"]').click();
     assert.equal(await page.locator('.work15-weekdays input').count(), 7);
     await page.locator('.work15-weekdays input[value="4"]').focus();
     await page.keyboard.press('Tab');
-    const weekdayFocus = await page.locator('.work15-weekdays input[value="5"] + span').evaluate(e => ({ label: e.textContent, outline: getComputedStyle(e).outline, offset: getComputedStyle(e).outlineOffset }));
-    assert.equal(weekdayFocus.label, '五'); assert.equal(weekdayFocus.offset, '-2px');
+    const weekdayFocus = await page.locator('.work15-weekdays input[value="5"] + span').evaluate(e => ({ label: e.textContent, shadow:getComputedStyle(e).boxShadow, outline: getComputedStyle(e).outline, offset: getComputedStyle(e).outlineOffset }));
+    assert.equal(weekdayFocus.label, '五'); assert.notEqual(weekdayFocus.shadow,'none');
     assert.doesNotMatch(weekdayFocus.outline, /2px/);
     report.weekdayFocus = weekdayFocus;
-    await page.locator('.navigation [data-value="all"]').click();
+    await page.locator('.topbar-back-btn').click();await page.locator('.navigation [data-value="active"]').click();
     await page.evaluate(() => { state.tasks = state.tasks.filter(t => t.status === 'done'); state.workNavigation.runtime.activeWorkTaskId = ''; render(); });
     await open(); await tab('queue');
     assert.match(await page.locator('.work15-empty').innerText(), /没有未完成任务/);

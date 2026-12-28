@@ -22,6 +22,9 @@ let shellConclusionDraft = null;
 const shellConclusionDrafts = new Map();
 const shellTitleDrafts = new Map();
 let shellFlowSelectionOnly = false;
+// Earlier files stored a separate node record. Only an explicit action can
+// open that record. Navigating to a node continues to select it inline.
+let shellRecordKey = '';
 let shellLocatingFlowNode = false;
 const shellExpandedConclusions = new Set();
 const shellExpandedTitles = new Set();
@@ -236,7 +239,7 @@ function shellFormatNodePath(path) {
 
 function renderShellNodeDraft(task, depth = 0) {
   const parentId = state.focusNodeTitleId ? shellParentIdOf(task, state.focusNodeTitleId) : null;
-  return `<li class="flow-item node-draft" style="${shellFlowIndentStyle(depth)}"><div class="flow-row adding"><div class="flow-node-main"><span class="collapse empty" aria-hidden="true"></span><span class="node-status-slot"><span class="node-status todo" role="img" aria-label="未完成"><span class="st-dot"></span></span></span><span class="flow-title-edit"><textarea class="node-title-input" id="node-title-draft" rows="1" aria-label="${parentId ? "子节点标题" : "节点标题"}" placeholder="写下这一步…" maxlength="160" autocomplete="off" data-shell-node-draft="1" data-node-id="${escAttr(state.focusNodeTitleId)}">${esc(shellNodeTitle(task, state.focusNodeTitleId))}</textarea></span></div></div></li>`;
+  return `<li class="flow-item node-draft" style="${shellFlowIndentStyle(depth)}"><div class="flow-row adding"><div class="flow-node-main"><span class="collapse empty" aria-hidden="true"></span><span class="node-status-slot"><span class="node-status todo" role="img" aria-label="未完成"><span class="st-dot"></span></span></span><span class="flow-title-edit"><textarea class="node-title-input" id="node-title-draft" rows="1" aria-label="${parentId ? "子节点标题" : "节点标题"}" placeholder="写下这一步…" autocomplete="off" data-shell-node-draft="1" data-node-id="${escAttr(state.focusNodeTitleId)}">${esc(shellNodeTitle(task, state.focusNodeTitleId))}</textarea></span></div></div></li>`;
 }
 
 function shellNodeTitle(task, nodeId) {
@@ -253,7 +256,7 @@ function shellIsDraftNode(task, node) {
 
 function renderShellNodeTitle(task, node, selected = node.id === state.selectedNodeId) {
   if (shellNodeRenameDraft?.taskId === task.id && shellNodeRenameDraft.nodeId === node.id) {
-    return `<textarea class="node-title-input node-title-rename" data-shell-node-rename="1" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" rows="1" aria-label="修改节点标题" maxlength="160" autocomplete="off">${esc(shellNodeRenameDraft.value)}</textarea>`;
+    return `<textarea class="node-title-input node-title-rename" data-shell-node-rename="1" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" rows="1" aria-label="修改节点标题" autocomplete="off">${esc(shellNodeRenameDraft.value)}</textarea>`;
   }
   return `<button class="node-title" type="button" data-action="select-flow-node" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" title="${escAttr(node.title)}" aria-pressed="${selected}">${esc(node.title)}</button>`;
 }
@@ -307,7 +310,7 @@ ${esc(draft.value)}</textarea></div>`;
   const rendered = typeof renderMarkdown === "function" ? renderMarkdown(value, { editableTableCells: true }) : esc(value);
   return `<div class="flow-conclusion" ${host}>
     <div class="node-conclusion-text" ${attrs} title="双击编辑结论"><div class="node-conclusion-preview md-concl">${rendered}</div></div>
-    <div class="nnote-bar">${done ? `<button type="button" data-action="toggle-done-conclusion" ${attrs} aria-expanded="true">收起</button>` : ""}<button type="button" data-action="edit-node-conclusion" ${attrs}>编辑</button></div>
+    <div class="nnote-bar">${node.note?.trim() ? `<button type="button" class="node-record-action" data-action="open-node-record" ${attrs} title="在浮窗中编辑原节点记录">原记录</button>` : ""}${done ? `<button type="button" data-action="toggle-done-conclusion" ${attrs} aria-expanded="true">收起</button>` : ""}<button type="button" data-action="edit-node-conclusion" ${attrs}>编辑</button></div>
   </div>`;
 }
 
@@ -492,7 +495,7 @@ function renderShellFlow(task, { unifiedScroll = false } = {}) {
         <button class="icon-button flow-toolbar-add" type="button" data-action="add-root-node" data-task-id="${escAttr(task.id)}" aria-label="新增节点" title="新增节点">${shellIcon("plus")}<span>节点</span></button>
       </div>
     </div>`;
-  const content = `<section class="flow-pane${empty ? " flow-empty" : ""}" aria-label="层级处理流">
+  const content = `<section class="flow-pane${empty ? " flow-empty" : ""}" aria-label="层级处理流" ${shellRecordKey && state.nodeDetailFullscreen ? "inert" : ""}>
     <div class="flow-scroll" data-context="flow-root" data-task-id="${escAttr(task.id)}"${unifiedScroll ? "" : ` data-processing-flow-scroll data-processing-flow-view="${escAttr(processingFlowViewKey(task))}"`}>
       ${empty ? "" : renderShellFlowPathbar(task)}
       <div class="flow-outline${maxDepth === 0 ? " flow-flat" : ""}" style="--flow-depth:${maxDepth};${shellFlowIndentStyle(maxDepth)};--flow-title-track:${state.flowWidths.title}fr;--flow-note-track:${state.flowWidths.note}fr">
@@ -546,9 +549,10 @@ function renderShellNodeRecord(task, node) {
   return `<section class="node-record-window" role="dialog" aria-modal="false" aria-labelledby="node-record-window-title" data-node-id="${escAttr(node.id)}">
     <header class="node-record-window-head" data-record-window-handle>
       <h2 id="node-record-window-title" title="${escAttr(node.title || "未命名节点")}">${esc(node.title || "未命名节点")}</h2>
+      <button class="text-button" type="button" data-action="toggle-node-reading" aria-pressed="${Boolean(state.nodeDetailFullscreen)}">${state.nodeDetailFullscreen ? "编辑" : "阅读"}</button>
       <button class="icon-button node-record-window-close" type="button" data-action="close-node-detail" aria-label="关闭节点记录" title="关闭">${briefFieldIcon("x")}</button>
     </header>
-    <textarea class="record-editor" id="record-draft" data-shell-node-record="${escAttr(node.id)}" aria-label="处理记录：${escAttr(node.title)}">${esc(record)}</textarea>
+    ${state.nodeDetailFullscreen ? `<div class="record-reading" tabindex="0">${renderShellRecord(record)}</div>` : `<textarea class="record-editor" id="record-draft" data-shell-node-record="${escAttr(node.id)}" aria-label="处理记录：${escAttr(node.title)}">${esc(record)}</textarea>`}
     <footer class="node-record-window-foot">
       <div class="node-record-window-meta"><span class="node-record-window-status ${status}"><i aria-hidden="true"></i>${esc(shellNodeStatusLabel(status))}</span><span aria-hidden="true">·</span><time data-record-updated-at datetime="${escAttr(updatedAt || "")}">${esc(shellNodeRecordTime(updatedAt))}</time></div>
       <span data-record-count>${Array.from(record).length} 字</span>
@@ -705,11 +709,12 @@ function shellBeforeRender() {
     draft.hadFocus = draft.editor && document.activeElement === draft.editor;
   }
   const changed = task?.id !== shellLastFlowTaskId || state.selectedNodeId !== shellLastFlowNodeId;
-  if (task && state.selectedNodeId && !shellFlowReveal && !shellPendingFlow && !shellRestoringFlowView && (changed || shellLocatingFlowNode)) {
+  if (task && state.selectedNodeId && !shellFlowReveal && !shellPendingFlow && !shellRestoringFlowView && (changed && !shellFlowSelectionOnly || shellLocatingFlowNode)) {
     shellNodePath(task, state.selectedNodeId).slice(0, -1).forEach((node) => { node.collapsed = false; });
   }
   shellFlowFocus = null;
   const active = document.activeElement;
+  if (state.taskPane !== 'flow' || !task || shellRecordKey !== shellConclusionKey(task.id, state.selectedNodeId)) shellRecordKey = '';
   const mountedRecord = document.querySelector("[data-shell-node-record]");
   if (mountedRecord) {
     const key = `${mountedRecord.closest(".workspace")?.dataset.taskId}:${mountedRecord.dataset.shellNodeRecord}`;
@@ -1622,7 +1627,7 @@ function shellBindQuickWorkspace() {
     if (!task || shellQuickText(task) === input.value) return;
     if (!task.notes) task.description = "";
     task.notes = input.value;
-    task.title = task.notes.trim().split(/\r?\n/, 1)[0].slice(0, 160);
+    task.title = task.notes.trim().split(/\r?\n/, 1)[0];
     task.knowledgeNote.title = task.title;
     task.updatedAt = now();
     document.querySelector("[data-quick-word-count]").textContent = `${task.notes.length} 字`;
@@ -1649,6 +1654,8 @@ function renderShellWorkspace(task, visibleTaskCount) {
   const quick = resourceQuickItem(task, materials);
   const unifiedScroll = pane === "flow" && !quick;
   const flow = pane === "flow" ? renderShellFlow(task, { unifiedScroll }) : null;
+  const record = flow && shellRecordKey && shellRecordKey === shellConclusionKey(task.id, state.selectedNodeId)
+    ? findNode(task.nodes, state.selectedNodeId) : null;
   const content = flow ? flow.content : pane === "notes" ? renderShellNotes(task) : renderShellHistory(task);
   return `<section class="task-work-area ${shellTaskInfoCollapsed.has(task.id) ? "task-info-collapsed" : ""}${quick ? " task-resource-split" : ""}">
       <div class="task-work-main${unifiedScroll ? " is-unified-scroll" : ""}"${unifiedScroll ? ` data-processing-flow-scroll data-processing-flow-view="${escAttr(processingFlowViewKey(task))}"` : ""}>
@@ -1660,6 +1667,7 @@ function renderShellWorkspace(task, visibleTaskCount) {
               aria-valuemin="36" aria-valuemax="72" aria-valuenow="${resourceQuickRatio}"></div>${renderTaskResourceQuick(quick, materials)}` : content}
         </div>
       </div>
+      ${record ? renderShellNodeRecord(task, record) : ""}
       ${quick ? "" : renderShellTaskInfo(task)}
     </section>`;
 }

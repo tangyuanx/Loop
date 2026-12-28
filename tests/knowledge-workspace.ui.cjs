@@ -11,7 +11,11 @@ const long = Array.from({length:600},(_,i)=>`## 标题 ${i+1}\n\n第 ${i+1} 段�
 const results = {checks:[],inputs:[],performance:null,errors:[]};
 let h;
 async function settle(p) { await p.evaluate(async()=>{await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));}); }
-async function choose(p,id) { await p.locator(`[data-task-row="${id}"] .task-select`).click();await require('./workbench-helpers.cjs').openLegacyTaskNotes(p);await p.waitForFunction(id=>state.activeTaskId===id&&knowledgeCurrentEntry()?.view&&document.querySelector('.knowledge-pane')?.dataset.taskId===knowledgeActiveDocument()?.id,id); }
+async function choose(p,id) {
+  if(await p.locator('.resource-reader').isVisible())await wb.openLegacyTaskNotes(p);
+  await p.locator(`[data-task-row="${id}"] .task-select`).click();await wb.openLegacyTaskNotes(p);
+  if(await p.locator('.kn-empty-document').isVisible())await p.locator('.kn-empty-document [data-kn-action="new-note"]').click();
+  await p.waitForFunction(id=>state.activeTaskId===id&&knowledgeCurrentEntry()?.view&&document.querySelector('.knowledge-pane')?.dataset.taskId===knowledgeActiveDocument()?.id,id); }
 function neutral(css,label) {
   for(const key of ['borderTopColor','borderBottomColor','outlineColor','boxShadow']) {
     if(key==='outlineColor'&&css.outlineStyle==='none')continue;
@@ -23,7 +27,7 @@ function neutral(css,label) {
 }
 (async()=>{
  await fs.mkdir(out,{recursive:true});
- h=await launchRepository({activeTaskId:'note',tasks:[task('note',{title:'工作记录',notes:original}),task('other',{title:'另一份笔记',notes:'# 另一份笔记\n\n独有目标正文\n\n[[工作记录]]'}),task('long',{title:'长笔记',notes:long}),task('empty',{title:'空笔记',notes:''})]},'stage04');
+ h=await launchRepository({activeTaskId:'note',tasks:[task('note',{title:'工作记录',notes:original,knowledgeNoteIds:['note','other'],knowledgeNote:{noteId:'note',title:'工作记录',documentState:'DRAFT'}}),task('other',{title:'另一份笔记',notes:'# 另一份笔记\n\n独有目标正文\n\n[[工作记录]]'}),task('long',{title:'长笔记',notes:long}),task('empty',{title:'空笔记',notes:''})]},'stage04');
  const {app,page:p}=h;p.on('pageerror',e=>results.errors.push(e.message));
  try {
   results.runtime=await app.evaluate(({app})=>({appPath:app.getAppPath(),userData:app.getPath('userData'),versions:process.versions}));
@@ -37,6 +41,7 @@ function neutral(css,label) {
   await choose(p,'note');await p.evaluate(()=>{globalThis.__stage4Editor=knowledgeCurrentEntry();globalThis.__stage4View=knowledgeCurrentEntry().view;});
   for(const value of ['source','preview','edit'])await wb.mode(p,value);
   for(const width of ['wide','full','default'])await wb.width(p,width);
+  if(await p.locator('.kn-directory').isVisible())await wb.closeNoteDirectory(p);
   if(!await p.locator('.kn-outline').count())await wb.panels(p);
   await p.locator('.kn-side-panel').waitFor();
   assert.equal(await p.locator('.kn-side-panel header strong').innerText(),'大纲');
@@ -49,10 +54,12 @@ function neutral(css,label) {
   assert.equal(await p.locator('.kn-backlinks').count(),0);
   await wb.mode(p,'preview');
   const block=p.locator('.kn-reading .kn-code[data-lang="js"]');
+  const hidden=process.env.LOOP_UI_TEST_HIDDEN==='1';
+  if(hidden) await p.evaluate(()=>{navigator.clipboard.writeText=async value=>{globalThis.sampleCopy=value;};});
   await block.hover();
   await block.getByRole('button',{name:'复制代码'}).click();
   await block.getByText('已复制',{exact:true}).waitFor();
-  assert.equal(await app.evaluate(({clipboard})=>clipboard.readText()),'const sample = 42;');
+  assert.equal(hidden?await p.evaluate(()=>globalThis.sampleCopy):await app.evaluate(({clipboard})=>clipboard.readText()),'const sample = 42;');
   await wb.mode(p,'edit');
   await p.keyboard.press('ControlOrMeta+/');
   await p.waitForFunction(()=>knowledgeCurrentEntry()?.mode==='source');
@@ -66,8 +73,8 @@ function neutral(css,label) {
   await choose(p,'other');await choose(p,'note');
   assert.equal(await p.evaluate(()=>knowledgeCurrentEntry()===globalThis.__stage4Editor&&knowledgeCurrentEntry().view===globalThis.__stage4View),true);
   assert.equal(await p.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),original);
-  await p.evaluate(()=>{const e=knowledgeCurrentEntry();e.view.dispatch({selection:{anchor:0}});e.view.focus()});
-  await p.keyboard.type('undo-marker');await wb.mode(p,'source');await wb.width(p,'wide');
+  await wb.mode(p,'source');await p.evaluate(()=>{const e=knowledgeCurrentEntry();e.view.dispatch({selection:{anchor:0}});e.view.focus()});
+  await p.keyboard.type('undo-marker');await wb.mode(p,'edit');await wb.mode(p,'source');await wb.width(p,'wide');
   await p.evaluate(()=>knowledgeCurrentEntry().view.focus());await p.keyboard.press('ControlOrMeta+z');assert.equal(await p.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),original);
   await p.keyboard.press(process.platform==='darwin'?'Meta+Shift+z':'Control+y');assert.ok((await p.evaluate(()=>knowledgeCurrentEntry().getMarkdown())).startsWith('undo-marker'));
   await p.keyboard.press('ControlOrMeta+z');await p.evaluate(()=>saveKnowledgeTask('note'));
@@ -78,17 +85,17 @@ function neutral(css,label) {
   await p.evaluate(()=>localStorage.setItem('loop-knowledge-editor-preferences','{"mode":"unknown","width":"__proto__"}'));await p.reload();await p.locator('.app').waitFor();await choose(p,'note');
   assert.deepEqual(await p.evaluate(()=>[state.markdownMode,state.knowledgeWidth]),['source','full'],'published global preferences take priority over an old local cache');
   results.checks.push('mode/width survive reload via global preferences; stale local cache cannot override them');
-  await wb.more(p);await p.locator('[data-kn-action="switcher"]').click();const query=p.locator('#kn-switcher-query');await query.fill('独有目标正文');
+  await wb.more(p);await p.locator('.wb-more-menu [data-kn-action="switcher"]').click();const query=p.locator('#kn-switcher-query');await query.fill('另一份笔记');
   await query.dispatchEvent('compositionstart');await query.dispatchEvent('keydown',{key:'Enter',code:'Enter',isComposing:true,keyCode:229});assert.equal(await query.count(),1);
   await query.dispatchEvent('compositionend');await query.press('Enter');await p.waitForFunction(()=>knowledgeActiveDocument()?.id==='other');
   assert.equal(await p.evaluate(()=>state.activeTaskId),'note','switching a document keeps its task workspace');
-  await p.locator('[data-kn-document="note"]').click();await p.waitForFunction(()=>knowledgeActiveDocument()?.id==='note'&&knowledgeCurrentEntry()?.root?.isConnected);
+  await wb.selectNote(p,'note');await p.waitForFunction(()=>knowledgeActiveDocument()?.id==='note'&&knowledgeCurrentEntry()?.root?.isConnected);
   results.checks.push('switcher composition confirm does not open/create note; committed Enter opens matching real note');
   const readCSS=el=>{const s=getComputedStyle(el);return Object.fromEntries(['backgroundColor','borderTopColor','borderBottomColor','outlineColor','outlineStyle','boxShadow','fontFamily'].map(k=>[k,s[k]]));};
   for(const theme of ['light','dark']) {
    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(1280,820));
    await p.evaluate(t=>{state.theme=t;render()},theme);await wb.mode(p,'edit');
-   await p.locator('[data-kn-document="note"]').dblclick();
+   await wb.showNoteDirectory(p);await p.locator('[data-kn-document="note"]').dblclick();
    const rename=p.locator('.kn-inline-rename input');
    neutral(await rename.evaluate(readCSS),'inline rename');
    neutral(await rename.locator('..').evaluate(readCSS),'inline rename parent');
@@ -104,26 +111,31 @@ function neutral(css,label) {
     }
    }
    await p.keyboard.press('Escape');await p.evaluate(()=>{const view=knowledgeCurrentEntry().view;view.dispatch({selection:{anchor:view.state.selection.main.head}});view.focus();});await settle(p);
+   await wb.mode(p,'source');await p.locator('.cm-content').focus();await settle(p);
    const cm=await p.locator('.cm-content').evaluate(readCSS);neutral(cm,'CodeMirror');
    const caret=await p.locator('.cm-editor.cm-focused .cm-cursor').first().evaluate(el=>{const s=getComputedStyle(el);return {width:parseFloat(s.borderLeftWidth),style:s.borderLeftStyle,color:s.borderLeftColor};});
    assert.ok(caret.width>=1&&caret.style==='solid','the focused document has a visible neutral caret');
-   assert.equal(await p.evaluate(()=>knowledgeCurrentEntry().view.hasFocus),true);
-   await p.locator('.kn-table-widget tbody td').first().click();const cell=p.locator('.kn-table-cell-editor');await cell.waitFor();const css=await cell.evaluate(readCSS);neutral(css,'table');assert.equal(css.backgroundColor,'rgba(0, 0, 0, 0)');
+   assert.equal(await p.evaluate(()=>knowledgeCurrentEntry().view.contentDOM===document.activeElement),true);
+   await wb.mode(p,'edit');const cell=p.locator('.kn-tiptap-content tbody td p').first();await cell.click();await cell.waitFor();const css=await cell.evaluate(readCSS);neutral(css,'table');assert.equal(css.backgroundColor,'rgba(0, 0, 0, 0)');
    await p.keyboard.press('Escape');await settle(p);await p.screenshot({path:path.join(out,theme+'-edit.png')});
    await wb.mode(p,'preview');if(!await p.locator('.kn-outline').count())await wb.panels(p);await settle(p);await p.screenshot({path:path.join(out,theme+'-reading-panels.png')});
    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(1024,680));await settle(p);
    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);await p.screenshot({path:path.join(out,theme+'-1024.png')});
-   await p.locator('.kn-side-panel [data-kn-action="panels"]').click();await wb.mode(p,'source');await p.screenshot({path:path.join(out,theme+'-source.png')});
+   await wb.panels(p);await wb.mode(p,'source');await p.screenshot({path:path.join(out,theme+'-source.png')});
   }
   results.checks.push('light/dark 1280/1024; search default/hover/focus + parents; CodeMirror keyboard cue; transparent table editing; reading/source/outline');
   await choose(p,'empty');await wb.mode(p,'edit');await p.screenshot({path:path.join(out,'empty.png')});
   const start=performance.now();await choose(p,'long');await settle(p);const openMs=performance.now()-start;
   await p.locator('.knowledge-body').evaluate(el=>{el.scrollTop=el.scrollHeight*.45;});
+  if(await p.locator('.kn-directory').isVisible())await wb.closeNoteDirectory(p);
+  if(!await p.locator('.kn-outline').count())await wb.panels(p);
+  await settle(p);await p.locator('.knowledge-body').evaluate(el=>{el.scrollTop=el.scrollHeight*.45;});
   await p.waitForFunction(()=>Number(document.querySelector('.kn-outline-link.is-active')?.dataset.knHeading)>30);
+  await wb.mode(p,'source');
   const measure=await p.evaluate(async()=>{const e=knowledgeCurrentEntry(),body=document.querySelector('.knowledge-body');globalThis.__longEntry=e;const doc=e.getMarkdown();body.scrollTop=body.scrollHeight*.6;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const before=body.scrollTop;const samples=[];for(let i=0;i<6;i++){const t=performance.now();render();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));samples.push(performance.now()-t)}return {characters:doc.length,lines:e.view.state.doc.lines,dom:document.querySelectorAll('*').length,scrollBefore:before,scrollAfter:document.querySelector('.knowledge-body').scrollTop,renderTwoFramesMs:samples,sameEntry:knowledgeCurrentEntry()===globalThis.__longEntry};});
   assert.equal(measure.sameEntry,true);assert.ok(Math.abs(measure.scrollAfter-measure.scrollBefore)<4);
   const text=await p.evaluate(()=>knowledgeCurrentEntry().getMarkdown());await wb.mode(p,'preview');await wb.mode(p,'source');await wb.mode(p,'edit');assert.equal(await p.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),text);
-  await p.evaluate(()=>{const e=knowledgeCurrentEntry();e.view.dispatch({selection:{anchor:e.view.state.doc.length}});e.view.focus()});const inputStart=performance.now();await p.keyboard.type('perf-marker');await settle(p);const inputMs=performance.now()-inputStart;await p.keyboard.press('ControlOrMeta+z');assert.equal(await p.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),text);
+  await wb.mode(p,'source');await p.evaluate(()=>{const e=knowledgeCurrentEntry();e.view.dispatch({selection:{anchor:e.view.state.doc.length}});e.view.focus()});const inputStart=performance.now();await p.keyboard.type('perf-marker');await settle(p);const inputMs=performance.now()-inputStart;await p.keyboard.press('ControlOrMeta+z');assert.equal(await p.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),text);
   results.performance={openMs,inputMs,...measure};results.checks.push('600-heading long note: modes preserve text; repeated render keeps view/scroll; physical-keyboard API input undone');
   await p.evaluate(()=>saveKnowledgeTask(state.activeTaskId));await fs.copyFile(path.join(h.profile,'task-data.json'),path.join(out,'verified-task-data.json'));
   assert.deepEqual(results.errors,[]);

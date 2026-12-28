@@ -66,7 +66,7 @@ function normalizeTodayWidgetPreferences(value) {
 }
 
 function normalizeQuickCaptureDraft(value) {
-  return String(value || "").slice(0, 4000);
+  return String(value || "");
 }
 
 function normalizeFrameAnchor(value) {
@@ -1137,8 +1137,8 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
     ipcMain.handle("today-widget:create-task", (event, payload) => {
       if (!isWidgetSender(event)) return rejectUnknownSender("today-widget:create-task");
       const raw = payload && typeof payload === "object" ? payload : {};
-      const title = String(raw.title || "").trim().slice(0, 240);
-      const description = String(raw.description || "").slice(0, 4000);
+      const title = String(raw.title || "").trim();
+      const description = String(raw.description || "");
       if (!title) return { success: false, code: "INVALID_TITLE" };
       return requestMainMutation("today-widget:create-task", {
         title,
@@ -1150,7 +1150,7 @@ function createTodayWidgetController({ app, BrowserWindow, globalShortcut, ipcMa
       if (!isWidgetSender(event)) return rejectUnknownSender("today-widget:update-task-title");
       const raw = payload && typeof payload === "object" ? payload : {};
       const taskId = normalizeTaskId(raw.taskId);
-      const title = String(raw.title || "").trim().slice(0, 240);
+      const title = String(raw.title || "").trim();
       if (!taskId) return { success: false, code: "TASK_NOT_FOUND" };
       if (!title) return { success: false, code: "INVALID_TITLE" };
       return requestMainMutation("today-widget:update-task-title", { taskId, title });
@@ -1339,7 +1339,7 @@ function normalizeSnapshot(value) {
     completedToday: Math.max(0, Math.floor(Number(raw.completedToday) || 0)),
     completedItems: (Array.isArray(raw.completedItems) ? raw.completedItems : []).map(item => ({
       taskId: normalizeTaskId(item?.taskId),
-      title: String(item?.title || "未命名任务").slice(0, 240),
+      title: String(item?.title || "未命名任务"),
       time: /^\d{2}:\d{2}$/.test(item?.time || "") ? item.time : "",
     })).filter(item => item.taskId),
     // the Demo marks the row open in the main window with .current
@@ -1347,7 +1347,7 @@ function normalizeSnapshot(value) {
     appearance: normalizeTodayWidgetAppearance(raw.appearance),
     items: (Array.isArray(raw.items) ? raw.items : []).map((item) => ({
       taskId: normalizeTaskId(item?.taskId),
-      title: String(item?.title || "未命名任务").slice(0, 240),
+      title: String(item?.title || "未命名任务"),
       // An empty next step is meaningful: the Demo renders the line only when the
       // record actually has one, which is what decides the row height.
       nextText: String(item?.nextText || "").slice(0, 500),
@@ -1361,7 +1361,7 @@ function normalizeSnapshot(value) {
     })).filter((item) => item.taskId),
     quickCaptures: (Array.isArray(raw.quickCaptures) ? raw.quickCaptures : []).map((item) => ({
       taskId: normalizeTaskId(item?.taskId),
-      title: String(item?.title || "未命名速记").slice(0, 240),
+      title: String(item?.title || "未命名速记"),
       description: String(item?.description || "").slice(0, 500),
       createdAt: String(item?.createdAt || "").slice(0, 40),
       updatedAt: String(item?.updatedAt || "").slice(0, 40),

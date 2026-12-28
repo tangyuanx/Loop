@@ -21,6 +21,41 @@
     return Boolean(task.tags?.blocked && task.blockedFollowUpAt && task.blockedFollowUpAt <= day && task.status !== "done");
   }
 
+  function normalizeSlots(entries) {
+    const ids = new Set();
+    return (Array.isArray(entries) ? entries : []).flatMap(entry => {
+      const id = text(entry?.id).trim();
+      const title = text(entry?.title).trim();
+      const start = timeOfDay(entry?.start);
+      const end = timeOfDay(entry?.end);
+      if (!id || ids.has(id) || !title || !start || !end || start >= (end === "00:00" ? "24:00" : end)) return [];
+      ids.add(id);
+      return [{ id, title, start, end }];
+    });
+  }
+
+  // Each connected cluster uses its own column count. Touching intervals
+  // reuse the same column and do not squeeze the next independent cluster.
+  function agendaColumns(entries) {
+    const minute = time => Number(time.slice(0, 2)) * 60 + Number(time.slice(3));
+    const sorted = entries.map(entry => ({ ...entry, from: minute(entry.start), to: minute(entry.end) || 1440 }))
+      .sort((a, b) => a.from - b.from || b.to - a.to);
+    let ends = [], first = 0, until = 0;
+    function finish(index) {
+      while (first < index) sorted[first++].columns = ends.length;
+      ends = [];
+    }
+    sorted.forEach((slot, index) => {
+      if (slot.from >= until) finish(index);
+      const free = ends.findIndex(end => end <= slot.from);
+      slot.column = free < 0 ? ends.length : free;
+      ends[slot.column] = slot.to;
+      until = Math.max(until, slot.to);
+    });
+    finish(sorted.length);
+    return sorted;
+  }
+
   function normalizeDayPlans(plans) {
     const days = new Set();
     return (Array.isArray(plans) ? plans : []).flatMap(plan => {
@@ -29,7 +64,7 @@
       days.add(id);
       const ids = Array.isArray(plan.focus) ? plan.focus : [];
       return [{ id, focus: [...new Set(ids.filter(id => typeof id === "string" && id.trim()))],
-        folded: plan.folded === true }];
+        folded: plan.folded === true, ...(Array.isArray(plan.slots) ? { slots: normalizeSlots(plan.slots) } : {}) }];
     });
   }
 
@@ -187,6 +222,6 @@
       .replace(/^(?:(?:[-*+]\s+)?\[[ xX]\]\s+|(?:[-*+•]|\d+[.、)])\s+)/, "").trim()).filter(Boolean);
   }
 
-  return { timeOfDay, followDue, normalizeDayPlans, splitLines, nextActions, setNextActions, marked, followUpDate, nextActionNode, normalizeFields, toggleNextAction, preserveMissingFields,
+  return { timeOfDay, normalizeSlots, agendaColumns, followDue, normalizeDayPlans, splitLines, nextActions, setNextActions, marked, followUpDate, nextActionNode, normalizeFields, toggleNextAction, preserveMissingFields,
     nextActionSummary, blockedContext, buildSubtreeMarkdown, reviewOpenItem, buildReviewMarkdown };
 });

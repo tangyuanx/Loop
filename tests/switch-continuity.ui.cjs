@@ -17,7 +17,7 @@ const wb = require('./workbench-helpers.cjs');
       tags: { today: true }, nodes: [], history: [], notes: '# 笔记\n\n' + '长文阅读与草稿。\n\n'.repeat(180) }));
     await fs.writeFile(path.join(profile, 'task-data.json'), JSON.stringify({ version: 2, knowledgeSchemaVersion: 1, tasks, taskGroups: groups, activeGroupId: 'a' }));
     const env = { ...process.env, LOOP_USER_DATA_DIR: profile }; delete env.ELECTRON_RUN_AS_NODE;
-    app = await _electron.launch({ executablePath: require('electron'), args: [repository], cwd: repository, env });
+    app = await _electron.launch({ executablePath: require('electron'), args: [repository, ...(env.LOOP_UI_TEST_HIDDEN === '1' ? ['--loop-ui-test-hidden'] : [])], cwd: repository, env });
     await app.firstWindow();
     let page;
     for (let i = 0; i < 100 && !page; i++) {
@@ -51,8 +51,14 @@ const wb = require('./workbench-helpers.cjs');
       };
     });
     await page.evaluate(() => document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+    await page.waitForFunction(() => state.tasks.some(task => task.id === 'a') && !state.taskListCollapsed);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     const panes = ['flow', 'history'];
     const button = name => page.locator(`.pane-tab[data-pane="${name}"]`);
+    // History intentionally hides the list. Collapse it explicitly so the
+    // stationary-switch regression uses a common viewport for both panes.
+    await page.locator('.task-list-pane [data-action="toggle-task-list"]').click();
+    await page.locator('.task-list-pane').waitFor({ state: 'hidden' });
     const before = Object.fromEntries(await Promise.all(panes.map(async name => [name, await button(name).boundingBox()])));
     for (const name of ['history', 'flow', 'history', 'flow', 'history', 'flow']) {
       const rect = before[name];
@@ -64,12 +70,13 @@ const wb = require('./workbench-helpers.cjs');
     const followed = await app.evaluate(() => global.__pointerRegression);
     if (await page.evaluate(() => LoopContinuity28.preferences().available)) assert.ok(followed.arms > 0);
     assert.equal(followed.starts, 0, 'stationary buttons never request a system cursor move');
-    await require('./workbench-helpers.cjs').openLegacyTaskNotes(page);
+    await page.locator('.breadcrumb [data-action="toggle-task-list"]').click();
+    await wb.openLegacyTaskNotes(page);
     await page.waitForFunction(() => knowledgeCurrentEntry('a')?.view);
     await page.evaluate(() => { render(); window.__editorA = knowledgeCurrentEntry('a').view; });
     for (let i = 0; i < 4; i++) {
       await page.evaluate(() => document.querySelector('.nav-button[data-setting-button="task-filter"][data-value="today"]').click());
-      await page.evaluate(() => document.querySelector('.nav-button[data-setting-button="task-filter"][data-value="all"]').click());
+      await page.evaluate(() => document.querySelector('.nav-button[data-setting-button="task-filter"][data-value="active"]').click());
     }
     assert.equal(await page.evaluate(() => __editorA === knowledgeCurrentEntry()?.view), true);
     await page.evaluate(() => document.querySelector('[data-action="select-nav-group"][data-group-id="b"]').click());
@@ -81,7 +88,7 @@ const wb = require('./workbench-helpers.cjs');
       window.__releaseColdEditor();
     });
     await page.waitForFunction(() => knowledgeCurrentEntry('b')?.view && pendingMilkdownMounts.size === 0);
-    assert.match(await page.locator('.cm-content').innerText(), /外部刷新内容/);
+    assert.match(await page.locator('.kn-tiptap-content').innerText(), /外部刷新内容/);
     await page.evaluate(() => { window.__editorB = knowledgeCurrentEntry('b').view; });
     for (let i = 0; i < 3; i++) {
       await page.evaluate(() => document.querySelector('[data-action="select-nav-group"][data-group-id="a"]').click());

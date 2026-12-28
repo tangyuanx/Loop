@@ -1092,9 +1092,6 @@ function recovery26Notice(message, tone = "", attrs = "") {
 function recovery26GroupNameProblem(name) {
   const title = String(name ?? "").trim();
   if (!title) return "分组名称不能为空";
-  if (state.taskGroups.some(group => group.title.trim().toLowerCase() === title.toLowerCase())) {
-    return `已存在同名分组「${title}」，请修改名称后再恢复。`;
-  }
   return "";
 }
 

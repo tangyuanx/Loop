@@ -430,8 +430,31 @@ async function checkFocus(page, selector) {
     await inspector.locator('[data-ti-field="recurrence"][data-ti-val="weekly"]').click();
     assert.equal(await page.evaluate(() => lightFloatTask()?.estimateMinutes), 30);
     assert.equal(await page.evaluate(() => lightFloatTask()?.recurrence?.frequency), 'weekly');
-    await page.keyboard.press('Escape');
+    await inspector.locator('[data-manage24="properties"]').click();
     await inspector.waitFor({ state: 'hidden' });
+    const properties = page.locator('#manage24-property-form');
+    await properties.locator('[data-manage24="time"]').click();
+    const estimate = properties.locator('#manage24-estimate');
+    const saveProperties = properties.locator('[type="submit"]');
+    assert.equal(await estimate.inputValue(), '30');
+    await estimate.fill('-1');
+    await saveProperties.click();
+    assert.match(await properties.locator('#manage24-property-error').innerText(), /正整数/);
+    assert.equal(await page.evaluate(() => lightFloatTask().estimateMinutes), 30);
+    await properties.locator('#manage24-cycle-interval').fill('125');
+    await estimate.fill('1445');
+    await saveProperties.click();
+    await properties.waitFor({ state: 'detached' });
+    assert.deepEqual(await page.evaluate(() => [lightFloatTask().estimateMinutes, lightFloatTask().recurrence.interval]), [1445, 125]);
+    await sheet().locator('[data-action="open-task-menu"]').click();
+    await page.locator('[data-task-menu] [data-action="show-task-metadata"]').click();
+    await inspector.locator('[data-manage24="properties"]').click();
+    await properties.locator('[data-manage24="time"]').click();
+    assert.equal(await estimate.inputValue(), '1445');
+    await estimate.fill('');
+    await saveProperties.click();
+    await properties.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => lightFloatTask().estimateMinutes), 0);
 
     // Light task Focus Mode + Focus Timer Pill + layered Esc exit
     await sheet().locator('[data-action="open-task-menu"]').click();

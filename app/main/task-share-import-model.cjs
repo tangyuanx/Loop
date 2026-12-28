@@ -7,7 +7,6 @@ const BUILTIN_STATES = [
   { id: 'done', name: '已完成' },
   { id: 'review', name: '待确认' },
 ];
-const MAX_CUSTOM_STATES = 24;
 const UNGROUPED = 'group_ungrouped';
 
 function importError(code, message, detail = {}) {
@@ -64,8 +63,7 @@ function importedStateName(name, occupiedNames) {
   if (!occupiedNames.has(nameKey(name))) return name;
   for (let index = 1; ; index += 1) {
     const suffix = index === 1 ? '（导入）' : `（导入 ${index}）`;
-    const base = name.slice(0, 24 - suffix.length).replace(/[\uD800-\uDBFF]$/u, '');
-    const candidate = `${base}${suffix}`;
+    const candidate = `${name}${suffix}`;
     if (!occupiedNames.has(nameKey(candidate))) return candidate;
   }
 }
@@ -79,7 +77,6 @@ function mapNodeStates(data, pack, usedStatuses, statusMap, ids, idFactory) {
   const definitions = new Map((pack.nodeStates ?? []).map(state => [state.id, state]));
   const mapped = new Map();
   const nodeStates = existing.slice();
-  const statusConflicts = [];
 
   for (const status of usedStatuses) {
     if (builtInIds.has(status)) {
@@ -99,15 +96,11 @@ function mapNodeStates(data, pack, usedStatuses, statusMap, ids, idFactory) {
       mapped.set(status, target);
       continue;
     }
-    const name = definition.name.trim().slice(0, 24);
+    const name = definition.name.trim();
     const color = definition.color.toLowerCase();
     const matching = existing.find(state => nameKey(state.name) === nameKey(name) && state.color.toLowerCase() === color);
     if (matching) {
       mapped.set(status, matching.id);
-      continue;
-    }
-    if (nodeStates.length >= MAX_CUSTOM_STATES) {
-      statusConflicts.push({ id: status, name, color });
       continue;
     }
     const importName = importedStateName(name, occupiedNames);
@@ -115,9 +108,6 @@ function mapNodeStates(data, pack, usedStatuses, statusMap, ids, idFactory) {
     occupiedNames.add(nameKey(importName));
     nodeStates.push({ id, name: importName, color });
     mapped.set(status, id);
-  }
-  if (statusConflicts.length) {
-    throw importError('IMPORT_STATUS_CAPACITY', '自定义节点状态已达上限，请为剩余状态选择对应项。', { statusConflicts, availableStatuses });
   }
   return { nodeStates, mapped };
 }

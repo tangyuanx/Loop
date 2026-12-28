@@ -106,7 +106,7 @@ const tasks = [
     await undo();
     assert.equal(await deadline('pending'), due);
     await day(24).locator('.cal-wcard').getByRole('button', { name: /^完成任务/ }).click();
-    await page.locator('.journey17-ready').getByRole('heading', { name: '还有 2 项未完成' }).waitFor();
+    await page.locator('.journey17-ready').getByRole('heading', { name: '完成检查' }).waitFor();
     await page.keyboard.press('Escape');
     await day(26).locator('.cal-wcard').getByRole('button', { name: /^完成任务/ }).click();
     assert.equal(await page.evaluate(() => state.tasks.find(task => task.id === 'ready').status), 'done');
@@ -117,6 +117,7 @@ const tasks = [
     await day(27).hover();
     await create.click();
     assert.equal(await page.evaluate(() => state.createDraft.deadline), '2026-11-27');
+    await page.locator('[data-entry16="complex"]').click();
     await page.locator('#create-title').fill('从日历新建');
     await page.locator('#create-form [type=submit]').click();
     await page.waitForFunction(() => state.tasks.some(task => task.title === '从日历新建'));

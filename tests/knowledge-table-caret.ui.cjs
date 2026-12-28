@@ -35,18 +35,18 @@ const repository=path.resolve(__dirname,'..');
     await page.evaluate(async source=>{window.editor=await LoopKnowledgeEditor.create({root:document.querySelector('#editor'),markdown:source,mode:'edit',noteId:'caret-regression'});await document.fonts.ready;},source);
     const settled=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     async function clickText(text,offset=6){
-      const line=page.locator('.cm-line').filter({hasText:text}).first();
+      const line=page.locator('.cm-line:visible, .kn-tiptap-content:visible > p').filter({hasText:text}).first();
       await line.scrollIntoViewIfNeeded();await settled();
-      const target=await line.evaluate((el,offset)=>{
-        const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let node,remaining=offset;
+      const target=await line.evaluate((el,{text,offset})=>{
+        const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let node,remaining=el.textContent.indexOf(text)+offset;
         while((node=walker.nextNode())){if(remaining<node.length)break;remaining-=node.length;}
         if(!node)throw new Error('Text offset outside line');
         const range=document.createRange();range.setStart(node,remaining);range.setEnd(node,remaining+1);
         const r=range.getBoundingClientRect();
-        return {x:r.left+0.2,y:(r.top+r.bottom)/2,expected:editor.view.posAtDOM(node,remaining)};
-      },offset);
+        return {x:r.left+0.2,y:(r.top+r.bottom)/2,expected:(editor.mode==='edit'?editor.tiptap.view:editor.source).posAtDOM(node,remaining)};
+      },{text,offset});
       await page.mouse.click(target.x,target.y);await settled();
-      const actual=await page.evaluate(()=>({head:editor.view.state.selection.main.head,caret:editor.view.coordsAtPos(editor.view.state.selection.main.head),cursor:editor.root.querySelector('.cm-cursor')?.getBoundingClientRect().toJSON()}));
+      const actual=await page.evaluate(()=>({head:editor.view.state.selection.main.head,caret:(editor.mode==='edit'?editor.tiptap.view:editor.source).coordsAtPos(editor.view.state.selection.main.head),cursor:editor.mode==='edit'?getSelection().getRangeAt(0).getBoundingClientRect().toJSON():editor.root.querySelector('.cm-cursor')?.getBoundingClientRect().toJSON()}));
       assert.equal(actual.head,target.expected,`${text}: click at ${target.y} selected ${actual.head}, expected ${target.expected}`);
       assert.ok(actual.caret.top<=target.y+1&&actual.caret.bottom>=target.y-1,`${text}: caret shifted vertically`);
       assert.ok(actual.cursor&&actual.cursor.top<=target.y+1&&actual.cursor.bottom>=target.y-1,`${text}: painted cursor shifted vertically`);
@@ -54,14 +54,14 @@ const repository=path.resolve(__dirname,'..');
     }
     for(const theme of ['light','dark'])for(const width of [1280,1024])for(const scale of [1,1.25]){
       await page.setViewportSize({width,height:820});
-      await page.evaluate(({theme,scale})=>{document.documentElement.dataset.theme=theme;document.documentElement.style.setProperty('--font-scale',scale);editor.view.requestMeasure();},{theme,scale});
+      await page.evaluate(({theme,scale})=>{document.documentElement.dataset.theme=theme;document.documentElement.style.setProperty('--font-scale',scale);editor.source.requestMeasure();},{theme,scale});
       await settled();
       for(const prefix of ['首表之后','次表之后'])for(const number of ['01','02','06','12'])await clickText(prefix+number);
     }
     // Table edits, wrapping and width changes must not leave stale body geometry.
-    await page.evaluate(()=>{editor.resizeTableColumn(1,140);editor.view.requestMeasure();});
-    await page.locator('.kn-table-widget tbody td').first().click();
-    await page.locator('.kn-table-cell-editor').fill('长内容 '.repeat(25));
+    await page.locator('.kn-tiptap-content td').first().click();
+    assert.equal(await page.evaluate(()=>editor.resizeTableColumn(1,140)),true);
+    await page.keyboard.insertText('长内容 '.repeat(25));
     await page.keyboard.press('Escape');await settled();
     await clickText('首表之后01');await clickText('次表之后02');
     await page.keyboard.insertText('定位插入');

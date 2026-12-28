@@ -151,3 +151,32 @@ test('multiline captures, legacy next actions, invalid marks and Notion round tr
   synced.tasks[0].nodes[0].status = 'done';
   assert.equal(closure.nextActionSummary(synced.tasks[0]), nextTitle);
 });
+
+test('agenda preserves overlaps, reuses lanes, and rejects malformed times and duplicate IDs', () => {
+  const slot = (id, start, end) => ({ id, title: '日程', start, end });
+  const slots = [
+    slot('a', '09:00', '11:00'), slot('b', '09:30', '10:00'),
+    slot('c', '10:00', '11:00'), slot('d', '23:55', '00:00'),
+  ];
+  const dayPlans = [{ id: '2028-02-29', slots: [
+    ...slots, slots[0], slot('e', '09:00', '08:00'), slot('f', '12:59', '24:00'),
+    { ...slots[1], id: 'g', title: '  ' },
+  ] }];
+  const [day] = normalizeTaskData({ dayPlans, tasks: [task()] }).dayPlans;
+  assert.deepEqual(day.slots, slots);
+  const layout = closure.agendaColumns([...day.slots].reverse());
+  assert.deepEqual(layout.map(({ id, column, columns }) => [id, column, columns]),
+    [['a', 0, 2], ['b', 1, 2], ['c', 1, 2], ['d', 0, 1]]);
+  assert.equal(layout.at(-1).to, 1440);
+});
+
+test('blocked follow-ups remain due across days and clear invalid dates and times', () => {
+  const owner = task({ ...context, tags: { blocked: true }, blockedFollowUpTime: '23:59' });
+  assert.equal(closure.followDue(owner, '2026-12-17'), false);
+  assert.equal(closure.followDue(owner, '2026-12-19'), true);
+  assert.equal(closure.followDue({ ...owner, status: 'done' }, '2026-12-19'), false);
+  assert.equal(closure.normalizeFields({ ...owner, blockedFollowUpTime: '25:00' }).blockedFollowUpTime, '');
+  const invalid = closure.normalizeFields({ ...owner, blockedFollowUpAt: '2026-02-29' });
+  assert.equal(invalid.blockedFollowUpAt, '');
+  assert.equal(invalid.blockedFollowUpTime, '');
+});

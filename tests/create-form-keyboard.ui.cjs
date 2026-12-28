@@ -156,7 +156,7 @@ const { launchRepository, task } = require('./electron-ui-helpers.cjs');
     await form.locator('[data-entry16="blocked"]').click();
     await form.locator('[data-entry16="later"]').click();
     await form.locator('[data-entry16="date"]').click();
-    await form.getByRole('button', { name: '下周一', exact: true }).click();
+    await form.locator('#entry16-section').getByRole('button', { name: '下周一', exact: true }).click();
     await title.fill('连续创建第一条');
     await form.getByRole('button', { name: '创建并继续' }).click();
     await form.getByText(/已创建「连续创建第一条」/).waitFor();

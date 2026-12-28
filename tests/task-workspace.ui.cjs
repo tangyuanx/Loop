@@ -11,7 +11,7 @@ const settle = page => page.evaluate(async()=>{
 (async()=>{
  let run;
  try{
-  let deep=node('depth-12');for(let i=11;i>=0;i--)deep=node('depth-'+i,[deep]);
+  let deep=node('depth-32');for(let i=31;i>=0;i--)deep=node('depth-'+i,[deep]);
   run=await launchRepository({tasks:[task('work',{nodes:[node('parent',[node('child',[node('grandchild')]),node('sibling')]),node('other'),deep,
    node('big',Array.from({length:200},(_,i)=>node('large-'+i)))]}),task('second')]},'task-workspace');
   const {app,page,profile,errors}=run;
@@ -44,19 +44,23 @@ const settle = page => page.evaluate(async()=>{
   await page.evaluate(()=>window.LoopContinuity28.restorePreferences({continuous:false,follow:false}));
   await collapse('parent').click();assert.equal(await title('child').count(),0);
   await collapse('parent').click();await page.evaluate(()=>window.LoopContinuity28.restorePreferences({continuous:true,follow:false}));
-  await title('child').click();await settle(page);const record=page.locator('[data-shell-node-record]');
+  const openRecord=async id=>{
+   await page.locator(`[data-conclusion-node="${id}"]`).hover();
+   await page.locator(`.node-record-action[data-node-id="${id}"]`).click();await settle(page);
+  };
+  await openRecord('child');const record=page.locator('[data-shell-node-record]');
   await record.focus();await record.evaluate(e=>e.setSelectionRange(e.value.length,e.value.length));await page.keyboard.type(' undo');
   await page.evaluate(()=>{window.__record=document.querySelector('[data-shell-node-record]');render()});
   assert.equal(await page.evaluate(()=>window.__record===document.querySelector('[data-shell-node-record]')),true,'native textarea survives a same-node render');
   assert.match(await record.inputValue(),/undo/);await page.keyboard.press('Meta+z');assert.equal(await record.inputValue(),'记录 child','record Undo survives render');
   await page.keyboard.press('Meta+Shift+z');assert.equal(await record.inputValue(),'记录 child undo','Redo uses the same draft path');
   await page.keyboard.press('Meta+z');
-  await page.keyboard.insertText('，切换前的未保存草稿');await title('other').click();await settle(page);
+  await page.keyboard.insertText('，切换前的未保存草稿');await title('other').click({position:{x:8,y:8}});await settle(page);
   assert.match(await page.evaluate(()=>findNode(shellActiveTask().nodes,'child').note),/未保存草稿/);
-  await title('child').click();await settle(page);assert.equal(await page.evaluate(()=>window.__record===document.querySelector('[data-shell-node-record]')),true);
+  await openRecord('child');assert.equal(await page.evaluate(()=>window.__record===document.querySelector('[data-shell-node-record]')),true);
   await record.fill('长记录\n'.repeat(180));await record.evaluate(e=>{e.scrollTop=450;e.setSelectionRange(10,20);e.focus()});
   await page.evaluate(()=>render());assert.equal(await record.evaluate(e=>e.selectionStart),10);assert.equal(await record.evaluate(e=>e.scrollTop),450);
-  await title('other').click();await settle(page);await title('child').click();await settle(page);
+  await title('other').click({position:{x:8,y:8}});await settle(page);await openRecord('child');
   assert.equal(await record.evaluate(e=>e.scrollTop),450,'each record keeps its own textarea scroll');
   await page.evaluate(()=>{window.__recordBeforeReplacement=document.querySelector('[data-shell-node-record]');state.tasks=normalizeTasks(structuredClone(state.tasks));render()});
   assert.equal(await page.evaluate(()=>window.__recordBeforeReplacement===document.querySelector('[data-shell-node-record]')),false,'a replaced/restored model cannot inherit another edit journal');
@@ -65,7 +69,7 @@ const settle = page => page.evaluate(async()=>{
   await page.locator('[data-action="toggle-node-reading"]').click();await settle(page);
   await page.locator('[data-action="close-node-detail"]').click();await settle(page);
   assert.equal(await page.evaluate(()=>document.activeElement.classList.contains('node-title')&&document.activeElement.dataset.nodeId==='child'),true);
-  await title('depth-12').scrollIntoViewIfNeeded();await title('depth-12').focus();await page.keyboard.press('ArrowLeft');assert.equal(await page.evaluate(()=>document.activeElement.dataset.nodeId),'depth-11');
+  await title('depth-32').scrollIntoViewIfNeeded();await title('depth-32').focus();await page.keyboard.press('ArrowLeft');assert.equal(await page.evaluate(()=>document.activeElement.dataset.nodeId),'depth-31');
   const originalSubtree = await page.evaluate(()=>structuredClone(findNode(shellActiveTask().nodes,'parent')));
   await title('parent').scrollIntoViewIfNeeded();await title('parent').click({button:'right'});
   await page.getByRole('menuitem',{name:'删除节点…'}).click();
@@ -82,10 +86,10 @@ const settle = page => page.evaluate(async()=>{
   for(const theme of ['light','dark']){
    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(1024,720));
    await page.evaluate(theme=>{state.theme=theme;render()},theme);await settle(page);
-   await title('child').focus();await page.keyboard.press('Enter');await settle(page);
-   assert.equal(await page.locator('.inspector').evaluate(e=>e.classList.contains('flow-drawer')),true);
-   const styles=await page.locator('[data-shell-node-record]').evaluate(e=>{const c=getComputedStyle(e),p=getComputedStyle(e.closest('.inspector'));return {background:c.backgroundColor,outline:c.outlineStyle,shadow:c.boxShadow,parent:p.outlineStyle}});
-   assert.equal(styles.background,'rgba(0, 0, 0, 0)');assert.equal(styles.outline,'none');assert.equal(styles.parent,'none');
+   await openRecord('child');await record.focus();
+   assert.equal(await page.locator('.node-record-window').isVisible(),true);
+   const styles=await page.locator('[data-shell-node-record]').evaluate(e=>{const c=getComputedStyle(e),p=getComputedStyle(e.closest('.node-record-window'));return {background:c.backgroundColor,outline:c.outlineStyle,shadow:c.boxShadow,parent:p.outlineStyle}});
+   assert.equal(styles.outline,'none');assert.ok([styles.background,styles.parent].every(s=>!s.includes('0, 128, 0')));
    await page.keyboard.press('Escape');await settle(page);
   }
   assert.deepEqual(errors,[]);

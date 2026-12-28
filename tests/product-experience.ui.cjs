@@ -154,9 +154,9 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
     await page.locator('.bulk-check[data-bulk-id="today"]').click();
     await page.locator('.bulk-check[data-bulk-id="later"]').click();
     await page.locator('[data-bulk-action="complete"]').click();
-    assert.match(await page.locator('.bulk-review-count').innerText(), /1 项可直接完成.*1 项未满足闭环条件将保持原状/);
+    assert.match(await page.locator('.bulk-review-count').innerText(), /2 项可直接完成.*保留节点进度，结论选填/);
     await page.locator('[data-bulk-action="confirm-complete"]').click();
-    assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'today').status), 'active');
+    assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'today').status), 'done');
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'later').status), 'done');
     await page.locator('[data-bulk-action="undo"]').click();
     assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'later').status), 'active');

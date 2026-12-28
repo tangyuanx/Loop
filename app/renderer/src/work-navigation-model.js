@@ -40,11 +40,11 @@
     return JSON.parse(JSON.stringify(value));
   }
 
-  function text(value, max = 5000) {
+  function text(value, max) {
     return typeof value === "string" ? value.slice(0, max) : "";
   }
 
-  function identifier(value, max = 160) {
+  function identifier(value, max) {
     return text(value, max).trim();
   }
 
@@ -58,8 +58,17 @@
     return Math.max(min, Math.min(max, Math.round(number)));
   }
 
+  // Zero is the stored representation of an unset estimate. Invalid input
+  // remains distinguishable so an import can reject the whole batch.
+  function parseEstimate(value) {
+    if (value == null || (typeof value === "string" && !value.trim())) return 0;
+    if (typeof value !== "string" && typeof value !== "number") return null;
+    const minutes = Number(value);
+    return Number.isSafeInteger(minutes) && minutes >= 0 ? minutes : null;
+  }
+
   function normalizeTime(value, fallback = "") {
-    const candidate = text(value, 5).trim();
+    const candidate = text(value).trim();
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(candidate)) return fallback;
     return candidate;
   }
@@ -130,9 +139,6 @@
       || minutes(schedule.fridayMeetingEnd) <= minutes(schedule.fridayMeetingStart)) {
       errors.push({ field: "fridayMeetingStart", message: "周五例会必须位于下午工作时段内" });
     }
-    if (minutes(schedule.learningEnd) - minutes(schedule.learningStart) < 60) {
-      errors.push({ field: "learningEnd", message: "每日学习时间不能少于 60 分钟" });
-    }
     return { valid: errors.length === 0, errors };
   }
 
@@ -163,7 +169,6 @@
 
   function validatePhaseSchedule(phases) {
     const errors = [];
-    let previousEnd = -1;
     phases.forEach((phase, index) => {
       const start = minutes(phase.start);
       const end = minutes(phase.end);
@@ -172,10 +177,6 @@
       if (start >= 0 && end >= 0 && end <= start) {
         errors.push({ field: `phases[${index}].end`, message: "结束时间必须晚于开始时间" });
       }
-      if (start >= 0 && previousEnd >= 0 && start < previousEnd) {
-        errors.push({ field: `phases[${index}].start`, message: "时间段不能与上一阶段重叠" });
-      }
-      if (end >= 0) previousEnd = end;
     });
     return { valid: errors.length === 0, errors };
   }
@@ -265,7 +266,7 @@
           sourceGroupId,
           autoAdvance: boolean(growth.autoAdvance, true),
           weekendEnabled: boolean(growth.weekendEnabled, true),
-          weekendDurationMinutes: integer(growth.weekendDurationMinutes, 60, 60, 720),
+          weekendDurationMinutes: parseEstimate(growth.weekendDurationMinutes) || 60,
           weekendStartTime: normalizeTime(growth.weekendStartTime, ""),
         },
       },
@@ -370,14 +371,14 @@
       if (!startedAt) {
         return { phase: growthPhase, mode: "weekend-ready", remainingMinutes: duration, manual: false, weekend: true };
       }
-      const endAt = new Date(startedAt.getTime() + duration * 60000);
+      const elapsed = (now.getTime() - startedAt.getTime()) / 60000;
       if (now < startedAt) {
         return { phase: growthPhase, mode: "next", remainingMinutes: Math.ceil((startedAt - now) / 60000), manual: false, weekend: true };
       }
-      if (now >= endAt) {
+      if (elapsed >= duration) {
         return { phase: growthPhase, mode: "ended", remainingMinutes: 0, manual: false, weekend: true };
       }
-      return { phase: growthPhase, mode: "active", remainingMinutes: Math.ceil((endAt - now) / 60000), manual: false, weekend: true };
+      return { phase: growthPhase, mode: "active", remainingMinutes: Math.ceil(duration - elapsed), manual: false, weekend: true };
     }
 
     return { phase: null, mode: "off-day", remainingMinutes: 0, manual: false, weekend: false };
@@ -482,9 +483,9 @@
     if (!isRecord(task)) return "";
     const nodes = flattenNodes(task.nodes, []);
     const blocked = nodes.find((node) => node.status === "blocked" && identifier(node.title));
-    if (blocked) return identifier(blocked.title, 1000);
+    if (blocked) return identifier(blocked.title);
     const open = nodes.find((node) => (node.status === "todo" || node.status === "review") && identifier(node.title));
-    if (open) return identifier(open.title, 1000);
+    if (open) return identifier(open.title);
     const recovery = normalizeRecovery(task.navigationRecovery);
     if (recovery.nextAction) return recovery.nextAction;
     return firstDescriptionLine(task.description) || "补充下一动作";
@@ -504,9 +505,9 @@
       errors.push({ field: `tasks[${taskIndex}].nodes[${nodeIndex}]`, message: "节点必须是对象" });
       return null;
     }
-    const title = identifier(value.title, 240);
+    const title = identifier(value.title);
     if (!title) errors.push({ field: `tasks[${taskIndex}].nodes[${nodeIndex}].title`, message: "节点标题不能为空" });
-    return title ? { title, order: integer(value.order, nodeIndex + 1, 1, 10000) } : null;
+    return title ? { title, order: integer(value.order, nodeIndex + 1, 1, Number.MAX_SAFE_INTEGER) } : null;
   }
 
   function validateLearningPlan(value) {
@@ -516,16 +517,12 @@
     if (value.type !== "loop-learning-plan") errors.push({ field: "type", message: "type 必须为 loop-learning-plan" });
     const plan = isRecord(value.plan) ? value.plan : {};
     const planId = identifier(plan.id);
-    const planTitle = identifier(plan.title, 240);
-    const targetGroup = identifier(plan.targetGroup, 240);
+    const planTitle = identifier(plan.title);
+    const targetGroup = identifier(plan.targetGroup);
     if (!planId) errors.push({ field: "plan.id", message: "计划 ID 不能为空" });
     if (!planTitle) errors.push({ field: "plan.title", message: "计划标题不能为空" });
-    if (!targetGroup) errors.push({ field: "plan.targetGroup", message: "目标分组不能为空" });
     if (!Array.isArray(value.tasks) || value.tasks.length === 0) {
       errors.push({ field: "tasks", message: "至少需要一项学习任务" });
-    }
-    if (Array.isArray(value.tasks) && value.tasks.length > 1000) {
-      errors.push({ field: "tasks", message: "单次最多导入 1000 项任务" });
     }
     const itemIds = new Set();
     const normalizedTasks = (Array.isArray(value.tasks) ? value.tasks : []).map((raw, index) => {
@@ -534,22 +531,22 @@
         return null;
       }
       const itemId = identifier(raw.itemId);
-      const title = identifier(raw.title, 240);
-      const estimateMinutes = integer(raw.estimateMinutes, 0, 0, 720);
+      const title = identifier(raw.title);
+      const estimateMinutes = parseEstimate(raw.estimateMinutes);
       if (!itemId) errors.push({ field: `tasks[${index}].itemId`, message: "itemId 不能为空" });
       if (itemIds.has(itemId)) errors.push({ field: `tasks[${index}].itemId`, message: "itemId 在计划内重复" });
       if (itemId) itemIds.add(itemId);
       if (!title) errors.push({ field: `tasks[${index}].title`, message: "标题不能为空" });
-      if (estimateMinutes < 1) errors.push({ field: `tasks[${index}].estimateMinutes`, message: "预计分钟数必须大于 0" });
+      if (estimateMinutes === null) errors.push({ field: `tasks[${index}].estimateMinutes`, message: "预计时长请填写整数分钟或留空" });
       const nodes = (Array.isArray(raw.nodes) ? raw.nodes : [])
         .map((node, nodeIndex) => normalizePlanNode(node, index, nodeIndex, errors))
         .filter(Boolean);
-      return itemId && title && estimateMinutes > 0 ? {
+      return itemId && title && estimateMinutes !== null ? {
         itemId,
-        order: integer(raw.order, index + 1, 1, 100000),
+        order: integer(raw.order, index + 1, 1, Number.MAX_SAFE_INTEGER),
         title,
         estimateMinutes,
-        description: text(raw.description, 20000).trim(),
+        description: text(raw.description).trim(),
         nodes,
       } : null;
     }).filter(Boolean);
@@ -567,15 +564,15 @@
 
   function learningOriginKey(value) {
     const origin = normalizeOrigin(value);
-    return origin ? `${origin.planId}\u0000${origin.itemId}` : "";
+    return origin?.kind === "learning-plan" ? JSON.stringify([origin.planId, origin.itemId]) : "";
   }
 
   function previewLearningPlanImport(value, tasks = []) {
     const validation = validateLearningPlan(value);
     if (!validation.valid) return { ...validation, newTasks: [], existingTasks: [], totalMinutes: 0 };
     const existingKeys = new Set(tasks.map((task) => learningOriginKey(task.origin)).filter(Boolean));
-    const newTasks = validation.plan.tasks.filter((task) => !existingKeys.has(`${validation.plan.id}\u0000${task.itemId}`));
-    const existingTasks = validation.plan.tasks.filter((task) => existingKeys.has(`${validation.plan.id}\u0000${task.itemId}`));
+    const newTasks = validation.plan.tasks.filter((task) => !existingKeys.has(JSON.stringify([validation.plan.id, task.itemId])));
+    const existingTasks = validation.plan.tasks.filter((task) => existingKeys.has(JSON.stringify([validation.plan.id, task.itemId])));
     return {
       valid: true,
       errors: [],
@@ -587,7 +584,7 @@
   }
 
   function normalizedTitleKey(value) {
-    return identifier(value, 240).replace(/\s+/g, " ").toLocaleLowerCase();
+    return identifier(value).replace(/\s+/g, " ").toLocaleLowerCase();
   }
 
   function stableTextHash(value) {
@@ -605,25 +602,22 @@
       return null;
     }
     const itemId = identifier(raw.itemId);
-    const title = identifier(raw.title, 240);
-    const hasEstimate = raw.estimateMinutes !== undefined && raw.estimateMinutes !== null && raw.estimateMinutes !== "";
-    const rawEstimate = Number(raw.estimateMinutes);
-    const validEstimate = !hasEstimate || (Number.isFinite(rawEstimate) && rawEstimate >= 1 && rawEstimate <= 720);
-    const estimateMinutes = validEstimate && hasEstimate ? Math.round(rawEstimate) : 60;
+    const title = identifier(raw.title);
+    const estimateMinutes = parseEstimate(raw.estimateMinutes);
     if (!itemId) errors.push({ field: `tasks[${index}].itemId`, message: "itemId 不能为空" });
     if (!title) errors.push({ field: `tasks[${index}].title`, message: "标题不能为空" });
-    if (!validEstimate) errors.push({ field: `tasks[${index}].estimateMinutes`, message: "预计分钟数必须在 1–720 之间" });
+    if (estimateMinutes === null) errors.push({ field: `tasks[${index}].estimateMinutes`, message: "预计时长请填写整数分钟或留空" });
     const nodes = (Array.isArray(raw.nodes) ? raw.nodes : [])
       .map((node, nodeIndex) => normalizePlanNode(node, index, nodeIndex, errors))
       .filter(Boolean);
     return itemId && title ? {
       itemId,
-      order: integer(raw.order, index + 1, 1, 100000),
+      order: integer(raw.order, index + 1, 1, Number.MAX_SAFE_INTEGER),
       title,
       estimateMinutes,
       kind: raw.kind === "light" && !nodes.length ? "light" : "complex",
       memo: typeof raw.memo === "string" ? raw.memo : "",
-      description: text(raw.description, 20000).trim(),
+      description: text(raw.description).trim(),
       nodes,
     } : null;
   }
@@ -635,11 +629,10 @@
     if (value.type !== "loop-task-batch") errors.push({ field: "type", message: "type 必须为 loop-task-batch" });
     const batch = isRecord(value.batch) ? value.batch : {};
     const batchId = identifier(batch.id);
-    const batchTitle = identifier(batch.title, 240) || "批量任务";
-    const targetGroup = identifier(batch.targetGroup, 240);
+    const batchTitle = identifier(batch.title) || "批量任务";
+    const targetGroup = identifier(batch.targetGroup);
     if (!batchId) errors.push({ field: "batch.id", message: "批次 ID 不能为空" });
     if (!Array.isArray(value.tasks) || value.tasks.length === 0) errors.push({ field: "tasks", message: "至少需要一项任务" });
-    if (Array.isArray(value.tasks) && value.tasks.length > 1000) errors.push({ field: "tasks", message: "单次最多导入 1000 项任务" });
     const itemIds = new Set();
     const normalizedTasks = (Array.isArray(value.tasks) ? value.tasks : []).map((raw, index) => {
       const item = normalizeTaskBatchItem(raw, index, errors);
@@ -669,19 +662,16 @@
   }
 
   function parseTaskBatchText(value, options = {}) {
-    const defaultEstimateMinutes = integer(options.defaultEstimateMinutes, 60, 1, 720);
-    const raw = text(value, 500000);
+    const defaultEstimateMinutes = parseEstimate(options.defaultEstimateMinutes ?? 60);
+    const raw = text(value);
     const sourceLines = raw.split(/\r?\n/);
     const errors = [];
     const tasks = [];
+    if (defaultEstimateMinutes === null) errors.push({ field: "defaultEstimateMinutes", message: "默认时长请填写整数分钟或留空" });
     sourceLines.forEach((line, index) => {
       if (!line.trim() || /^\s*```/.test(line) || /^\s*#{1,6}\s+/.test(line)) return;
       const title = stripTaskListPrefix(line);
       if (!title) return;
-      if (title.length > 240) {
-        errors.push({ field: `lines[${index + 1}]`, message: `第 ${index + 1} 行超过 240 个字符` });
-        return;
-      }
       tasks.push({
         itemId: `line-${index + 1}`,
         order: tasks.length + 1,
@@ -692,7 +682,6 @@
       });
     });
     if (!tasks.length) errors.push({ field: "tasks", message: "至少需要一项任务" });
-    if (tasks.length > 1000) errors.push({ field: "tasks", message: "单次最多导入 1000 项任务" });
     const signature = tasks.map((task) => normalizedTitleKey(task.title)).join("\n");
     return {
       valid: errors.length === 0,
@@ -709,8 +698,8 @@
   function taskBatchOriginKey(value) {
     const origin = normalizeOrigin(value);
     if (!origin) return "";
-    if (origin.kind === "learning-plan") return `learning-plan\u0000${origin.planId}\u0000${origin.itemId}`;
-    return `task-batch\u0000${origin.batchId}\u0000${origin.itemId}`;
+    if (origin.kind === "learning-plan") return JSON.stringify([origin.kind, origin.planId, origin.itemId]);
+    return JSON.stringify([origin.kind, origin.batchId, origin.itemId]);
   }
 
   function previewTaskBatchImport(value, tasks = [], options = {}) {
@@ -741,7 +730,7 @@
     if (!validation.valid) return { ...validation, items: [], newTasks: [], existingTasks: [], totalMinutes: 0 };
     const groupId = identifier(options.groupId);
     const existingTitles = new Set(tasks
-      .filter((task) => !groupId || identifier(task?.groupId) === groupId)
+      .filter((task) => options.groupId === undefined || identifier(task?.groupId) === groupId)
       .map((task) => normalizedTitleKey(task?.title))
       .filter(Boolean));
     const existingOrigins = new Set(tasks.map((task) => taskBatchOriginKey(task?.origin)).filter(Boolean));
@@ -787,6 +776,7 @@
     normalizeRecovery,
     normalizeOrigin,
     normalizeTime,
+    parseEstimate,
     validatePhaseSchedule,
     normalizeSchedule,
     validateSchedule,

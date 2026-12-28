@@ -262,6 +262,10 @@ window.addEventListener('keydown',event=>{
     event.preventDefault();event.stopImmediatePropagation();
     const entry=knowledgeCurrentEntry(),cell=entry?.activeTableCell;
     if(!entry||cell?.composing)return;
+    if(entry.mode==='edit'&&entry.currentTable?.()&&entry.tiptap.state.selection.empty){
+      const caret=entry.tiptap.view.coordsAtPos(entry.tiptap.state.selection.head);
+      entry.openCellMenu({x:caret.left,y:caret.bottom});return;
+    }
     if(entry.mode==='edit'&&event.target.closest('.kn-table-widget')?.tableControls?.rangeContextMenu(event.target))return;
     const field=cell&&entry.tableField(cell),coords=field?.getBoundingClientRect()||entry.view.coordsAtPos(entry.view.state.selection.main.head);
     workbenchFormatMenu(field||entry.root,coords?{x:coords.left,y:coords.bottom}:null);return;

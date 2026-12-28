@@ -17,7 +17,7 @@ const data = { tasks: [{ id: "data-test", title: "数据保护候选", conclusio
 async function start(profile) {
   const env = { ...process.env, LOOP_USER_DATA_DIR: profile };
   delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ executablePath: require("electron"), args: [repository], cwd: repository, env });
+  const app = await _electron.launch({ executablePath: require("electron"), args: [repository, ...(env.LOOP_UI_TEST_HIDDEN === '1' ? ['--loop-ui-test-hidden'] : [])], cwd: repository, env });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
   const errors = [];
@@ -29,6 +29,7 @@ async function start(profile) {
 
 async function interceptQuitPrompt(app) {
   await app.evaluate(({ dialog }) => {
+    process.env.LOOP_UI_TEST_QUIT_RECOVERY = "1";
     dialog.showMessageBox = (_parent, options) => new Promise(resolve => {
       globalThis.quitPrompt = options;
       globalThis.answerQuitPrompt = response => resolve({ response });
@@ -55,6 +56,7 @@ async function discardAndWaitForExit(app) {
   const closed = app.waitForEvent("close", { timeout: 10000 });
   await app.evaluate(() => { answerQuitPrompt(1); });
   await closed;
+  await app.assertHiddenWindowAudit?.();
 }
 
 (async () => {
@@ -80,7 +82,10 @@ async function discardAndWaitForExit(app) {
     }
     for (const theme of ["light", "dark"]) {
       await page.evaluate(theme => { state.theme = theme; render(); }, theme);
-      for (const input of await page.locator("[data-backup-password]").all()) {
+      await page.locator('[data-action="open-encrypted-backup"]').click();
+      const fields = page.locator("#encrypted-backup-fields input");
+      assert.equal(await fields.count(), 2);
+      for (const input of await fields.all()) {
         await input.focus();
         const colors = await input.evaluate(element => {
           const result = [];
@@ -96,6 +101,7 @@ async function discardAndWaitForExit(app) {
         };
         assert.equal(colors.some(item => green(item.border) || item.outlineWidth !== "0px" && green(item.outline) || green(item.shadow)), false);
       }
+      await page.keyboard.press("Escape");
     }
 
     const archive = path.join(root, "encrypted.loopbackup");
@@ -103,12 +109,19 @@ async function discardAndWaitForExit(app) {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: destination });
       dialog.showMessageBox = async () => ({ response: 1 });
     }, archive);
-    await page.locator('[data-backup-password="export"]').fill("my independent backup password");
-    await page.locator('[data-backup-password="import"]').fill("different restore password");
-    await page.locator("[data-backup-action='export']").click();
-    await page.locator("[data-backup-status]").filter({ hasText: "加密备份已保存" }).waitFor();
-    assert.equal(await page.locator('[data-backup-status="restore"]').textContent(), "");
-    assert.equal(await page.locator('[data-backup-password="import"]').inputValue(), "different restore password");
+    await page.locator('[data-action="open-encrypted-backup"]').click();
+    await page.locator('#backup-export-password').fill("my independent backup password");
+    await page.locator('#backup-export-confirmation').fill("different password");
+    const submit = page.locator('[form="encrypted-backup-fields"]');
+    assert.equal(await submit.isDisabled(), true);
+    await page.locator('#backup-export-confirmation').fill("my independent backup password");
+    await submit.click();
+    await page.locator("#overlay [data-backup-status]").filter({ hasText: "已保存" }).waitFor();
+    assert.equal(await page.locator('#backup-export-password').inputValue(), "");
+    await page.keyboard.press("Escape");
+    await page.locator('[data-action="open-backup-restore"]').click();
+    assert.equal(await page.locator('#backup-import-password').inputValue(), "");
+    await page.keyboard.press("Escape");
     assert.equal((await fs.readFile(archive)).subarray(0, 8).toString(), "LOOPBK2E");
 
     await page.evaluate(async () => {
@@ -273,6 +286,7 @@ async function discardAndWaitForExit(app) {
       activeSettingsPage = "data";
       render();
     });
+    await run.page.locator('.set-adv[data-adv="data"] summary').click();
     await run.page.locator("[data-upgrade-message]").filter({ hasText: "升级自检通过，本次升级备份已清理" }).waitFor();
     assert.equal((await fs.readdir(path.join(cleanAppDataPath, "Personal Task Track Upgrade Backups"))).length, 0);
     assert.deepEqual(run.errors, []);

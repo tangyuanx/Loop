@@ -6572,7 +6572,10 @@ test("extended task cycles survive production storage and use local calendar cad
         sparse: localDateKey(nextRecurrenceDate(tasks.sparse.recurrence, at("2026-02-01"))),
         reminder: deadlineReminderSnapshot(at("2026-02-28")).find(task => task.id === "loop-cycle:month"),
         reminderTarget: desktopReminderBinding({ taskId: "loop-cycle:month" }).items[0].id,
-        invalidInterval: normalizeTaskRecurrence({frequency: "monthly", interval: 113, anchorDate: "2026-02-31"}).interval,
+        largeInterval: normalizeTaskRecurrence({frequency: "monthly", interval: 113, anchorDate: "2026-02-31"}).interval,
+        invalidIntervals: [0, -1, 1.3, Infinity].map(interval => normalizeTaskRecurrence({frequency: "monthly", interval}).interval),
+        longWeeks: recurrenceUpcomingLabels({frequency:"weekly", interval:150, weekdays:[1], anchorDate:"2026-01-05", time:"09:00"}, new Date("2026-01-05T10:00"), 1),
+        unreachable: recurrenceUpcomingLabels({frequency:"daily",interval:Number.MAX_SAFE_INTEGER,anchorDate:"2026-01-01"}, new Date("2026-01-02T10:00"), 1),
       };
     })()`);
     assert.deepEqual(result.daily, [false, true, true]);
@@ -6588,7 +6591,10 @@ test("extended task cycles survive production storage and use local calendar cad
     assert.equal(result.reminderTarget, "month");
     assert.deepEqual(deadlineReminderGroups([result.reminder], new Date("2026-02-28T08:59")), []);
     assert.equal(deadlineReminderGroups([result.reminder], new Date("2026-02-28T09:00"))[0].tasks[0].id, "loop-cycle:month");
-    assert.equal(result.invalidInterval, 99);
+    assert.equal(result.largeInterval, 113);
+    assert.deepEqual(result.invalidIntervals, [1, 1, 1, 1]);
+    assert.deepEqual(result.longWeeks, ["11月20日 周一 09:00"]);
+    assert.deepEqual(result.unreachable, []);
   } finally {
     await fs.rm(profile, { recursive: true, force: true });
   }

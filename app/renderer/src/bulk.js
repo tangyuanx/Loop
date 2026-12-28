@@ -49,8 +49,8 @@ function shellBulkReason(task) {
   if (shellTaskIsNote(task)) return "";
   if (!taskCompletionBlocker(task)) return "";
   const unfinished = shellNodeList(task).filter((node) => node.status !== "done").length;
-  if (unfinished) return `还有 ${unfinished} 个节点未完成`;
-  return "待补充任务结论";
+  if (unfinished) return `保留 ${unfinished} 个未完成节点的进度`;
+  return "未写结论（选填）";
 }
 
 // ------------------------------------------------------------
@@ -230,17 +230,17 @@ function shellBulkDeadline() {
 function shellBulkReviewComplete() {
   const list = shellBulkSelected();
   const checks = list.map((task) => ({ task, reason: shellBulkReason(task) }));
-  const eligible = checks.filter(({ reason }) => !reason).length;
+  const eligible = checks.filter(({ task }) => task.status !== "done").length;
   const blocked = list.length - eligible;
   const modal = shellListCompactDialog({
     title: "完成所选任务",
     icon: "check",
     className: "bulk-review",
     returnFocus: '[data-bulk-action="complete"]',
-    body: `<p class="bulk-review-count">共选 <span class="mono">${list.length}</span> 项：<strong>${eligible} 项可直接完成</strong>${blocked ? `，${blocked} 项未满足闭环条件将保持原状` : ""}。</p>
+    body: `<p class="bulk-review-count">共选 <span class="mono">${list.length}</span> 项：<strong>${eligible} 项可直接完成</strong>（保留节点进度，结论选填）${blocked ? `，${blocked} 项已完成，保持原状` : ""}。</p>
     <ul class="bulk-rev-list">${checks.map(({ task, reason }) => `<li><div class="br-t"><b>${esc(task.title)}</b><span class="${reason ? "warn" : "ok"}">${esc(reason || (shellTaskIsNote(task) ? "速记可直接完成" : "处理流与结论检查通过"))}</span></div>
       ${reason && task.status !== "done" ? `<button type="button" class="button ghost bulk-inspect" data-bulk-action="inspect" data-bulk-value="${escAttr(task.id)}">查看</button>` : ""}</li>`).join("")}</ul>`,
-    footer: `${SHELL_LIST_MODAL_CANCEL}<button type="button" class="button primary" data-bulk-action="confirm-complete" ${eligible ? "" : "disabled"}>完成 ${eligible} 项</button>`,
+    footer: `${SHELL_LIST_MODAL_CANCEL}<button type="button" class="button primary" data-bulk-action="confirm-complete" ${eligible ? "" : "disabled"}>直接完成 ${eligible} 项</button>`,
   });
   modal.querySelector('.modal-f [data-action="close-dialog"]').focus();
 }
@@ -333,7 +333,7 @@ function shellBulkActionRun(action, element) {
       shellBulkReviewComplete();
       return true;
     case "confirm-complete": {
-      const eligible = list.filter((task) => !shellBulkReason(task));
+      const eligible = list.filter(task => task.status !== "done");
       shellBulkApply(eligible, ["status", "recurrence", "resolvedAt"], (task) => {
         const occurrence = recurringOccurrenceKey(task);
         task.status = "done";

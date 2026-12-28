@@ -433,9 +433,15 @@ const settle = p => p.evaluate(() => new Promise(r => requestAnimationFrame(() =
     await widget.waitForFunction(() => Number(getComputedStyle(document.documentElement).getPropertyValue('--font-scale')) > 1);
     const shortResize = await widget.evaluate(() => personalTaskTrack.todayWidget.resize({ height: 180, edge: 'bottom' }));
     await widget.waitForFunction(height => Math.abs(document.querySelector('.today-widget').offsetHeight - height) <= 1, shortResize.height);
-    await capture.fill('长'.repeat(241) + '\n' + '补充内容。\n'.repeat(8));
+    const longTitle = '长'.repeat(241);
+    const longBody = '补充内容。'.repeat(810);
+    await capture.fill(longTitle + '\n' + longBody);
     await capture.press('Enter');
-    await widget.getByText('标题最多 240 字，可将详情放在下一行').waitFor();
+    await page.waitForFunction(([title, body]) => state.tasks.some(t => t.title === title && t.description === body), [longTitle, longBody]);
+    await widget.waitForFunction(() => !document.querySelector('#widget-capture').value);
+    await capture.fill('   \n' + '补充内容。\n'.repeat(8));
+    await capture.press('Enter');
+    await widget.getByText('请输入第一行标题').waitFor();
     assert.equal(await widget.locator('#toast .toast').count(), 0);
     const panelBounds = await widget.locator('.today-widget').boundingBox();
     const feedbackBounds = await feedback.boundingBox();

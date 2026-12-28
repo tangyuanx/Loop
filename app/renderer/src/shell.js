@@ -277,7 +277,7 @@ function renderShellGroupNavigation() {
   const editingGroup = state.taskGroups.find((group) => group.id === editing);
   const draft = `
     <div class="nav-group-editor">
-      <input id="group-title" aria-label="${editing ? "重命名分组" : "新建分组名称"}" maxlength="24" value="${escAttr(editingGroup?.title || "")}" />
+      <input id="group-title" aria-label="${editing ? "重命名分组" : "新建分组名称"}" value="${escAttr(editingGroup?.title || "")}" />
       <button type="button" data-action="commit-group-edit" aria-label="保存分组">${shellIcon("check")}</button>
       <button type="button" data-action="cancel-group-edit" aria-label="取消分组编辑">${shellIcon("close")}</button>
     </div>`;

@@ -5,7 +5,7 @@
     return (Array.isArray(value)?value:[]).filter(item=>{
       if(!item||!customId(item.id)||ids.has(item.id)||typeof item.name!=='string'||!item.name.trim()||names.has(item.name.trim().toLocaleLowerCase()))return false;
       ids.add(item.id);names.add(item.name.trim().toLocaleLowerCase());return true;
-    }).slice(0,24).map(item=>({id:item.id,name:item.name.trim().slice(0,24),color:/^#[0-9a-f]{6}$/i.test(item.color)?item.color:'#81735e'}));
+    }).map(item=>({id:item.id,name:item.name.trim(),color:/^#[0-9a-f]{6}$/i.test(item.color)?item.color:'#81735e'}));
   }
   const normalizeStatus=value=>value==='done'?'done':value==='review'?'review':customId(value)?value:'todo';
   return {normalizeDefinitions,normalizeStatus,customId};

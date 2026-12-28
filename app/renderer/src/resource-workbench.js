@@ -668,7 +668,7 @@ function renderWorkbenchNoteHead(note, quick = false) {
   const status = resourceNoteSavePresentation(note);
   const origin = node ? `<button class="resource-pill" type="button" data-resource-action="origin" data-key="${escAttr(key)}">来源 · ${esc(node.title)}</button>` : "";
   return `<header class="resource-doc-head resource-doc-head-lite">
-    <input class="resource-doc-title" data-resource-title="${escAttr(note.id)}" aria-label="笔记标题" value="${escAttr(resourceNoteTitle(note))}" maxlength="160">
+    <input class="resource-doc-title" data-resource-title="${escAttr(note.id)}" aria-label="笔记标题" value="${escAttr(resourceNoteTitle(note))}">
     ${quick ? (origin ? `<div class="resource-meta">${origin}</div>` : "") : `
       <div class="resource-meta resource-meta-single">
         <span data-resource-note-status data-state="${escAttr(status.state)}">${esc(status.text)}</span>
@@ -938,7 +938,7 @@ function renameResource(key, button) {
   if (!item || resourcePreventEdit(item)) return;
   const label = item.note ? "重命名笔记" : "重命名显示名称";
   const dialog = shellMountSurface(`<div class="surface-popover resource-menu" role="dialog" aria-label="${label}">
-    ${shellSurfaceHeader(label)}<form><input type="text" autofocus aria-label="${label}" maxlength="160" required value="${escAttr(item.title)}">
+    ${shellSurfaceHeader(label)}<form><input type="text" autofocus aria-label="${label}" required value="${escAttr(item.title)}">
     <button class="button" type="submit">保存</button></form></div>`, button, 280);
   const field = dialog.querySelector("input");
   field.select();
@@ -1026,7 +1026,7 @@ function createWorkbenchNote(title, { markdown = "", owner, sourceNode } = {}) {
     shellToast("工作区暂时无法写入。");
     return null;
   }
-  const name = String(title || "").trim().slice(0, 160) || "未命名";
+  const name = String(title || "").trim() || "未命名";
   const note = knowledgeAddDocument(name, markdown, owner);
   const key = resourceNoteKey(note.id);
   if (sourceNode && owner) note.sourceNodeId = sourceNode.id;
@@ -1200,7 +1200,7 @@ function showResourceTaskAdd(task, button) {
     <header><strong>添加关联资料</strong><button class="icon-button" type="button" data-action="close-dialog" aria-label="关闭">${shellIcon("close")}</button></header>
     <form data-resource-add="note">
       <label for="resource-add-note">${shellIcon("note")}新建关联笔记</label>
-      <div class="resource-add-line"><div class="resource-add-field"><input autofocus type="text" id="resource-add-note" maxlength="160" placeholder="输入标题，或留空直接新建…" autocomplete="off"></div>
+      <div class="resource-add-line"><div class="resource-add-field"><input autofocus type="text" id="resource-add-note" placeholder="输入标题，或留空直接新建…" autocomplete="off"></div>
         <button type="submit" class="button primary">新建</button></div>
     </form>
     <section>

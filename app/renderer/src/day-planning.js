@@ -345,3 +345,47 @@ function useFlowTemplate(preferred) {
     },
   });
 }
+
+function openAgendaSlot(day, slotId, trigger) {
+  if (!LoopTaskClosure.followUpDate(day)) return;
+  const slot = dayPlan(day).slots?.find(item => item.id === slotId);
+  if (slotId && !slot) return;
+  const snapshot = JSON.stringify(slot);
+  workDialog({ title: slot ? "编辑时段" : "添加时段", icon: "clock", trigger, confirm: "保存时段",
+    body: workField("日程名称", `<input name="title" value="${escAttr(slot?.title || "")}" required>`)
+      + `<div class="day-dates">${workField("开始", `<input type="time" name="start" required value="${slot?.start || "09:00"}">`)}
+        ${workField("结束", `<input type="time" name="end" required value="${slot?.end || "10:00"}">`)}</div>
+        <p>${day} · 可与其他时段重叠，结束时间 00:00 表示次日零点。</p>`
+      + (slot ? '<button type="button" class="text-button" data-remove-slot>移除此时段</button>' : ""),
+    bind(form) {
+      form.querySelector("[data-remove-slot]")?.addEventListener("click", event => {
+        const button = event.currentTarget;
+        button.textContent = "确认移除";
+        button.value = "remove";
+        button.formNoValidate = true;
+        event.preventDefault();
+        button.type = "submit";
+      }, { once: true });
+    },
+    submit(form, button) {
+      const remove = button?.value === "remove";
+      const current = dayPlan(day);
+      const slots = current.slots || [];
+      if (JSON.stringify(slots.find(item => item.id === slotId)) !== snapshot) return;
+      const { title, start, end } = form.elements;
+      const [entry] = LoopTaskClosure.normalizeSlots([{ id: slotId || id("slot"), title: title.value, start: start.value, end: end.value }]);
+      if (!remove && !entry) return { ok: false, message: "请填写日程名称，结束时间须晚于开始时间。" };
+      return workTransaction(() => {
+        current.slots = slots.filter(item => item.id !== slotId);
+        if (!remove) current.slots.push(entry);
+        if (!state.dayPlans.includes(current)) state.dayPlans.push(current);
+        return { ok: true, message: remove ? "已移除时段" : "已保存时段",
+          reveal() {
+            render();
+            const selector = remove ? ":not([data-slot])" : `[data-slot="${CSS.escape(entry.id)}"]`;
+            document.querySelector(`[data-action="agenda-slot"]${selector}`)?.focus();
+          } };
+      });
+    },
+  });
+}

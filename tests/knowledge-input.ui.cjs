@@ -21,11 +21,15 @@ async function main() {
       knowledgeActiveDocument()?.id === id, id);
     await wb.minimizeTaskInfo(page);
   };
-  const end = () => page.evaluate(() => {
-    const editor = knowledgeCurrentEntry();
-    editor.view.dispatch({ selection: { anchor: editor.view.state.doc.length } });
-    editor.view.focus();
-  });
+  const end = async () => {
+    // Let CodeMirror restore focus before moving the caret in the live editor.
+    await page.locator('.knowledge-pane .cm-content:visible').focus();
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
+    await page.waitForFunction(() => {
+      const view = knowledgeCurrentEntry().source;
+      return view.hasFocus && view.state.selection.main.head === view.state.doc.length;
+    });
+  };
   const journal = () => page.evaluate(() => {
     window.inputView = knowledgeCurrentEntry().view;
     window.inputRenders = 0;
@@ -84,7 +88,10 @@ async function main() {
     await wb.mode(page, 'source');
     await end();
     await journal();
-    await page.keyboard.insertText('\n源码输入');
+    assert.equal(await page.evaluate(() => knowledgeCurrentEntry().source.state.selection.main.head), original.length);
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText('源码输入');
+
     await assertPersisted(original + '\n源码输入');
     await assertStable();
     const noteId = await page.evaluate(() => knowledgeActiveDocument().knowledgeNote.noteId);

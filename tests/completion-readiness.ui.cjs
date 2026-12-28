@@ -53,9 +53,9 @@ const nodes = [
     await p.waitForFunction(() => document.activeElement?.matches('.journey17-ready .modal-f .primary'));
     assert.equal(await locator.evaluate(el => el === document.activeElement), true);
   };
-  const assertDialog = async (title, force, primaryLabel) => {
-    await dialog.getByRole('heading', {name:title, exact:true}).waitFor();
-    assert.deepEqual(await dialog.locator('.modal-f button').allTextContents(), [force, '取消', primaryLabel]);
+  const assertDialog = async () => {
+    await dialog.getByRole('heading', {name:"完成检查", exact:true}).waitFor();
+    assert.deepEqual(await dialog.locator('.modal-f button').allTextContents(), ['取消', '直接完成']);
     assert.doesNotMatch(await dialog.innerText(), /Shift|长按|看演示|保留原有进度|已记录/);
     await assertFocus(primary);
     assert.equal(await dialog.evaluate(el => {
@@ -160,9 +160,9 @@ const nodes = [
         el.getBoundingClientRect().top > el.closest('[data-processing-flow-scroll]').getBoundingClientRect().bottom),true);
       assert.equal(await p.locator('.flow-row[data-node-id="pending"]').count(),0);
       await complete('blocked');
-      await assertDialog('还有 2 项未完成','强制完成','去写结论');
-      assert.match(await dialog.innerText(), /处理结论\s*尚未填写\s*去填写/);
-      assert.match(await dialog.innerText(), /4 个未完成节点\s*33\.2\.1 验证迟到/);
+      await assertDialog();
+      assert.match(await dialog.innerText(), /处理结论（选填）\s*去写结论/);
+      assert.match(await dialog.innerText(), /4 个未完成节点，直接完成将保留这些节点的进度。\s*33\.2\.1\s+验证迟到/);
       await shot(theme+'-both');
       await p.keyboard.press('Tab');
       assert.equal(await dialog.getByRole('button',{name:'关闭',exact:true}).evaluate(el=>el===document.activeElement),true);
@@ -174,20 +174,20 @@ const nodes = [
       assert.equal(await dialog.count(),0);
       assert.equal(await ring('blocked').evaluate(el=>el===document.activeElement),true);
       await complete('blocked');
-      await primary.click(); await settle();
+      await dialog.getByRole('button',{name:'去写结论',exact:true}).click(); await settle();
       assert.equal(await dialog.count(),0);
       const conclusion=p.locator('[data-brief21-key="blocked:conclusion"]');
       assert.equal(await conclusion.evaluate(el=>el===document.activeElement),true,'opens the collapsed brief and focuses the conclusion');
       await conclusion.fill('本任务的处理结论'); await conclusion.press('ControlOrMeta+Enter');
       await complete('blocked');
-      await assertDialog('还有 4 个未完成节点','强制完成','查看未完成节点');
+      await assertDialog();
       assert.deepEqual(await dialog.locator('.journey17-node').evaluateAll(rows => rows.map(row => row.dataset.nextNode)), ['pending','second','third']);
       assert.deepEqual(await dialog.locator('.journey17-node .journey17-number').allTextContents(), ['33.2.1','33.2.2','45']);
       assert.equal(await dialog.getByText('待确认',{exact:true}).count(),1);
       assert.equal(await dialog.getByText('另有 1 个未完成节点',{exact:true}).count(),1);
       await shot(theme+'-nodes');
       await watchJump();
-      await primary.press('Enter');
+      await dialog.getByRole('button',{name:'查看未完成节点'}).press('Enter');
       await assertJump('pending', pendingIds, theme+'-node-destination');
       const locate = p.locator('.flow-toolbar-add');
       await p.keyboard.press('ControlOrMeta+f');
@@ -207,7 +207,7 @@ const nodes = [
       assert.deepEqual(await pendingView(), beforeReveal);
       assert.equal(await locate.evaluate(el => el === document.activeElement), true);
       await dock.getByRole('button', {name:'返回完成检查', exact:true}).click();
-      await assertDialog('还有 4 个未完成节点','强制完成','查看未完成节点');
+      await assertDialog();
       await p.keyboard.press('Escape');
 
       await p.evaluate(() => {
@@ -230,7 +230,7 @@ const nodes = [
         await assertJump(id, pendingIds);
       }
       await dock.getByRole('button', {name:'返回完成检查', exact:true}).click();
-      await assertDialog('还有 4 个未完成节点','强制完成','查看未完成节点');
+      await assertDialog();
       await p.keyboard.press('Escape');
       assert.deepEqual(await renderedIds(), branchIds, 'returning from completion restores the focused branch');
       assert.equal(await options.isEnabled(), true);
@@ -244,16 +244,16 @@ const nodes = [
       assert.equal(await row('second').count(), 1);
       await complete('blocked');
       await watchJump();
-      await primary.click();
+      await dialog.getByRole('button',{name:'查看未完成节点'}).click();
       await assertJump('pending', pendingIds);
       assert.equal(await p.evaluate(()=>shellReviewOnly),true);
       await dock.getByRole('button', {name:'返回完成检查', exact:true}).click();
-      await assertDialog('还有 4 个未完成节点','强制完成','查看未完成节点');
+      await assertDialog();
       assert.equal(await options.getAttribute('aria-label'), '处理流视图 · 仅待确认');
       assert.equal(await options.isEnabled(), true);
       assert.equal(await row('pending').count(), 0);
       assert.equal(await row('second').count(), 1);
-      await primary.click();
+      await dialog.getByRole('button',{name:'查看未完成节点'}).click();
       await assertJump('pending', pendingIds);
       for (const [index, id] of pendingIds.entries()) {
         if (index === pendingIds.length - 1) {
@@ -275,7 +275,7 @@ const nodes = [
         await dock.getByRole('button', {name:'查看完成检查', exact:true}).click();
         await dialog.getByRole('heading', {name:'完成检查', exact:true}).waitFor();
         await assertFocus(primary);
-        await dialog.getByRole('button', {name:'完成任务', exact:true}).click();
+        await dialog.getByRole('button', {name:'直接完成', exact:true}).click();
       }
       await p.waitForFunction(()=>state.tasks.find(t=>t.id==='blocked').status==='done' && !pendingTaskCompletions.size);
       if (usesThreePlaneLight) {
@@ -297,10 +297,10 @@ const nodes = [
         state.journeyReceipt={id:'other',kind:'created',date:loopTodayKey()}; render();
       });
       await complete('empty');
-      await assertDialog('尚未填写处理结论','直接完成','去写结论');
-      assert.equal(await dialog.locator('.modal-b').innerText(),'只缺结论');
+      await assertDialog();
+      assert.match(await dialog.locator('.modal-b').innerText(),/只缺结论[\s\S]*选填/);
       await shot(theme+'-conclusion');
-      await primary.press('Space'); await settle();
+      await dialog.getByRole('button',{name:'去写结论',exact:true}).press('Space'); await settle();
       assert.equal(await p.evaluate(()=>state.activeTaskId),'empty');
       assert.equal(await p.locator('[data-brief21-key="empty:conclusion"]').evaluate(el=>el===document.activeElement),true);
       assert.equal(await p.locator('[data-brief21-key="empty:conclusion"]').inputValue(),'');
@@ -320,7 +320,7 @@ const nodes = [
         return runTaskCompletion('blocked',{calendar:route==='calendarOpen'});
       },route);
       await watchJump();
-      await primary.click();
+      await dialog.getByRole('button',{name:'查看未完成节点'}).click();
       await assertJump('pending', ['pending']);
     }
     await p.evaluate(()=>{ markNodeStatus('blocked','pending','done'); save(); render(); });

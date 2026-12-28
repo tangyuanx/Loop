@@ -77,6 +77,7 @@ const data = {
     await form.locator('textarea').fill('进展记录');
     await submit();
     assert.equal((await read('target')).hypothesis, '进展记录');
+    assert.equal((await read('target')).history[0][1], '追加任务进展');
     assert.equal(await page.evaluate(() => state.activeTaskId), 'quick');
     await undo();
     assert.equal((await read('target')).hypothesis, '');

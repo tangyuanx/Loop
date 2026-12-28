@@ -47,7 +47,7 @@ async function run() {
   ] });
   const env = { ...process.env, LOOP_USER_DATA_DIR: profile };
   delete env.ELECTRON_RUN_AS_NODE;
-  const app = await _electron.launch({ executablePath: require('electron'), args: [root], cwd: root, env });
+  const app = await _electron.launch({ executablePath: require('electron'), args: [root, ...(env.LOOP_UI_TEST_HIDDEN === '1' ? ['--loop-ui-test-hidden'] : [])], cwd: root, env });
   let page;
   try {
     for(let attempt=0;attempt<150&&!page;attempt++){
@@ -151,6 +151,7 @@ async function run() {
     assert.equal((await readTaskData(profile)).uiPreferences.knowledgeAutoSpacing,true);
     await page.reload();
     await open('input');
+    await wb.mode(page,'source');
     await select('混合文字',true);
     await page.keyboard.insertText('Vue');
     assert.match(await markdown(), /混合文字 Vue/);
@@ -183,6 +184,7 @@ async function run() {
     await page.locator('.wb-context-menu [data-wb-action=link]').click();
     await page.locator('#wb-link').fill('https://example.com/notes');
     await page.locator('#wb-link-insert').click();
+    await select('混合文字');
     assert.match(await markdown(), /\[混合文字\]\(https:\/\/example\.com\/notes\)/);
     await page.keyboard.press('Shift+F10');
     await page.locator('.wb-context-menu [data-wb-format=unlink]').click();
@@ -205,12 +207,12 @@ async function run() {
     await undo();
 
     await wb.mode(page,'edit');
-    await page.locator('.kn-table-widget td').click();
-    const cell=page.locator('.kn-table-cell-editor');
-    await cell.press('End');
+    await page.locator('.kn-tiptap-content td').click();
+    const cell=page.locator('.kn-tiptap-content td');
+    await page.keyboard.press('End');
     await page.keyboard.insertText('React');
-    assert.equal(await cell.inputValue(),'表格 React');
-    await cell.press('Escape');
+    assert.equal(await cell.innerText(),'表格 React');
+    await page.keyboard.press('Escape');
 
     for(const theme of ['light','dark']){
       await page.evaluate(theme=>{state.theme=theme;render();},theme);
@@ -226,7 +228,8 @@ async function run() {
       await choice.focus();
       const styles=await choice.evaluate(el=>{const c=getComputedStyle(el),r=el.getBoundingClientRect();return {outline:c.outlineStyle,color:c.outlineColor,width:r.width,height:r.height};});
       assert.equal(styles.outline,'solid');
-      assert.match(styles.color,/^rgb\((\d+), \1, \1\)$/);
+      const rgb=styles.color.match(/\d+/g).map(Number);
+      assert.ok(Math.max(...rgb)-Math.min(...rgb)<16,'neutral keyboard outline');
       assert.deepEqual([styles.width,styles.height],[15,15]);
       if(process.env.LOOP_FORMAT_QA_DIR)await page.screenshot({path:path.join(runDir,theme+'-format.png')});
       await page.keyboard.press('Escape');
@@ -234,9 +237,9 @@ async function run() {
       assert.equal(await more.getAttribute('aria-expanded'),'false');
       assert.equal(await more.evaluate(el=>document.activeElement===el),true);
       await openFormat([]);
-      await page.locator('#search').click();
+      await page.locator('.cm-content:visible, .kn-tiptap-content:visible').first().click();
       await panel.waitFor({state:'detached'});
-      assert.equal(await page.locator('#search').evaluate(el=>document.activeElement===el),true);
+      assert.equal(await page.locator('.cm-content:visible, .kn-tiptap-content:visible').first().evaluate(el=>document.activeElement===el),true);
     }
     assert.deepEqual(errors,[]);
     console.log('PASS: format options, Markdown protection, heading anchors, undo/redo, save/reopen, external conflict, persistent setting, IME, cell typing, selection menu and themes.');

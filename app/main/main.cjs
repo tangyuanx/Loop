@@ -1445,7 +1445,10 @@ app.whenReady().then(async () => {
 });
 
 app.on("before-quit", (event) => {
-  if (!hiddenUiTest && !isQuitting && !updateInstallPrepared && requestRecoveryShutdown(event)) return;
+  // Only the isolated quit-recovery suite installs a dialog fixture and
+  // explicitly requests the production flush path for a hidden test window.
+  const checkRecovery = !hiddenUiTest || process.env.LOOP_UI_TEST_QUIT_RECOVERY === "1";
+  if (checkRecovery && !isQuitting && !updateInstallPrepared && requestRecoveryShutdown(event)) return;
   // Stop filesystem watchers as soon as shutdown begins. The window `closed`
   // event is a secondary cleanup path, not the lifecycle guarantee.
   knowledgeWatcher.closeAll();

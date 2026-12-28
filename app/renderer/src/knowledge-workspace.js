@@ -1155,7 +1155,9 @@ function knowledgeRequestClose(noteId, trigger, onClosed = null, beforeClose = n
   const popupReturn = trigger?.closest(".kn-quick-switch")?.dataset.returnFocus;
   const returnFocus = popupReturn || (trigger?.dataset.knDetach
     ? `[data-kn-detach="${CSS.escape(noteId)}"]`
-    : `[data-kn-document="${CSS.escape(noteId)}"]`);
+    : document.querySelector('.kn-directory [aria-current=true]')?.getClientRects().length
+      ? `[data-kn-document="${CSS.escape(noteId)}"]`
+      : '.knowledge-pane [data-wb-action="more"]');
   shellKnowledgeDialog('关闭前保存笔记？',
     `<p class="knowledge-dialog-copy">「${esc(LoopKnowledgeCore.noteTitle(note))}」还有未保存到文件的内容。</p>
      <p class="knowledge-dialog-copy" role="status" data-kn-close-status></p>
@@ -1976,7 +1978,7 @@ function knowledgeRename(task,trigger,documentTitle = Boolean(trigger?.dataset.k
   const tabSelector=`[data-kn-document="${CSS.escape(task.id)}"]`;
   const tab=trigger?.dataset.knDocument?document.querySelector(tabSelector):null;
   const name = documentTitle ? knowledgeDisplayName(task, false).name : LoopKnowledgeCore.noteTitle(task);
-  const input=`<input id="kn-rename-title" value="${escAttr(name)}" maxlength="200" aria-label="笔记名称" aria-describedby="kn-rename-error">`;
+  const input=`<input id="kn-rename-title" value="${escAttr(name)}" aria-label="笔记名称" aria-describedby="kn-rename-error">`;
   const message='<p id="kn-rename-error" class="kn-rename-error" role="alert"></p>';
   let surface,error;
   if(tab){

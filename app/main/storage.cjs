@@ -461,7 +461,7 @@ function normalizeTasks(tasks, documents = []) {
         conclusion: normalizeText(task.conclusion),
         history: normalizeTaskHistory(task.history),
         navigationRecovery: workNavigationModel.normalizeRecovery(task.navigationRecovery),
-        estimateMinutes: clampNumber(task.estimateMinutes, 0, 0, 720),
+        estimateMinutes: workNavigationModel.parseEstimate(task.estimateMinutes) ?? 0,
         origin: workNavigationModel.normalizeOrigin(task.origin),
         createdAt,
         updatedAt,
@@ -559,7 +559,7 @@ function normalizeTaskRecurrence(value) {
     : legacyWeekdays;
   return {
     frequency: RECURRENCE_FREQUENCIES.has(raw.frequency) ? raw.frequency : "none",
-    interval: Math.max(1, Math.min(99, Math.trunc(Number(raw.interval)) || 1)),
+    interval: Number.isSafeInteger(Number(raw.interval)) && Number(raw.interval) > 0 ? Number(raw.interval) : 1,
     anchorDate: normalizeLocalDateKey(raw.anchorDate),
     weekdays,
     time: /^([01]\d|2[0-3]):[0-5]\d$/.test(raw.time || "") ? raw.time : "09:00",

@@ -106,7 +106,7 @@ function registerTaskShare({ ipcMain, dialog, shell, app, getWindow, store, expo
     assertShare(source?.task && Array.isArray(source.notes) && Array.isArray(source.nodeStates) && Array.isArray(source.task.nodes),
       'SHARE_SCOPE', '请选择有效的分享范围。');
     assertSize(source.notes.length, limits.notes);
-    assertSize(source.nodeStates.length, 24);
+    assertSize(source.nodeStates.length, limits.nodes);
     for (const note of source.notes) assertSize(Buffer.byteLength(note.content || ''), limits.note);
     assertSize(source.notes.reduce((bytes, note) => bytes + Buffer.byteLength(note.content || ''), 0), limits.notesBytes);
     const lease = await makeLease(win, 'export');

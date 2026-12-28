@@ -84,7 +84,7 @@ function shellRestoreFocus(selector, reference) {
   window.requestAnimationFrame(() => {
     if (document.activeElement !== document.body && document.activeElement?.isConnected !== false) return;
     const replacement = shellFocusTarget(selector, reference);
-    if (replacement !== initial) replacement?.focus({ preventScroll: true });
+    replacement?.focus({ preventScroll: true });
   });
 }
 
@@ -363,7 +363,7 @@ function shellRenderCreateDialog(focusSelector) {
       <div class="entry16-body">
         ${quick ? "" : `<div class="entry16-title-row">
           <div class="entry16-title-field">
-            <input id="create-title" name="title" maxlength="160" autocomplete="off" value="${escAttr(draft.title)}" placeholder="任务标题" aria-label="任务标题" aria-required="true" aria-describedby="entry16-error" aria-invalid="${error === "请输入标题后再保存"}" />
+            <input id="create-title" name="title" autocomplete="off" value="${escAttr(draft.title)}" placeholder="任务标题" aria-label="任务标题" aria-required="true" aria-describedby="entry16-error" aria-invalid="${error === "请输入标题后再保存"}" />
             <p class="error" role="status" id="entry16-error">${error === "请输入标题后再保存" ? esc(error) : ""}</p>
           </div>
         </div>`}
@@ -436,7 +436,7 @@ function shellOpenSaveTaskTemplate(task) {
   const form = shellListCompactDialog({
     title: "存为任务模板", icon: "note", formId: "save-task-template", returnFocus,
     body: `<label for="task-template-name">模板名称</label><div class="list-modal-field">
-      <input id="task-template-name" maxlength="160" required value="${escAttr(task.title.slice(0, 160))}"></div>
+      <input id="task-template-name" required value="${escAttr(task.title)}"></div>
       <p class="template-empty">保留分组、简报标题与 ${LoopTaskTemplates.count(task.nodes)} 个处理节点。节点重置为待办。</p>
       <p class="error" role="alert"></p>`,
     footer: `${SHELL_LIST_MODAL_CANCEL}<button type="submit" class="button primary">保存模板</button>`,
@@ -573,7 +573,7 @@ async function shellSubmitCreateDialog(event) {
   const quick = draft.kind === "quick";
   const keepOpen = !quick && form.dataset.continue === "true";
   delete form.dataset.continue;
-  const title = quick ? draft.quickText.trim().split(/\r?\n/, 1)[0].slice(0, 160) : draft.title.trim();
+  const title = quick ? draft.quickText.trim().split(/\r?\n/, 1)[0] : draft.title.trim();
   if (!title) {
     state.createError = "请输入标题后再保存";
     shellRenderCreateDialog("#create-title");
@@ -770,7 +770,7 @@ function shellJourneyRevealTask(taskId) {
   render();
 }
 
-/** Show only the requirements that still block task completion. */
+/** Review progress before finishing without changing the underlying node states. */
 function shellCompletionReadiness(taskId, trigger, readiness, { undoStatus = false } = {}) {
   const task = state.tasks.find((item) => item.id === taskId);
   if (!task) return;
@@ -787,19 +787,15 @@ function shellCompletionReadiness(taskId, trigger, readiness, { undoStatus = fal
   const dot = review => `<span class="journey17-dot${review ? " review" : ""}" aria-hidden="true"></span>`;
   const taskName = task.title || "未命名任务";
   let body = `<p class="journey17-task-name">${shellIcon("note")}<span title="${escAttr(taskName)}">${esc(taskName)}</span></p>`;
-  if (count && missingConclusion) {
-    body += `<ul class="journey17-checks">
-      <li class="journey17-check">${dot(false)}
-        <div class="journey17-check-text"><strong>处理结论</strong><small>尚未填写</small></div>
-        <button class="button ghost" type="button" ${conclusionAction}>去填写</button>
-      </li>
-      <li class="journey17-check">${dot(true)}
-        <div class="journey17-check-text"><strong>${nodeLabel}</strong><small title="${escAttr(name(remaining[0]))}"><span class="journey17-number">${esc(number(remaining[0]))}</span> ${esc(name(remaining[0]))}</small></div>
-        <button class="button ghost" type="button" ${nodeAction(remaining[0])}>查看节点</button>
-      </li>
-    </ul>`;
-  } else if (count) {
-    body += `<ul class="journey17-checks">
+  if (missingConclusion) {
+    body += `<div class="journey17-check">
+      <div class="journey17-check-text"><strong>处理结论（选填）</strong></div>
+      <button class="button ghost" type="button" ${conclusionAction}>去写结论</button>
+    </div>`;
+  }
+  if (count) {
+    body += `<p>还有 ${nodeLabel}，直接完成将保留这些节点的进度。</p>
+      <ul class="journey17-checks">
       ${remaining.slice(0, 3).map(node => `<li><button class="journey17-check journey17-node" type="button" ${nodeAction(node)}>
         ${dot(node.status === "review")}<span class="journey17-number">${esc(number(node))}</span>
         <span class="journey17-node-name" title="${escAttr(name(node))}">${esc(name(node))}</span>
@@ -807,7 +803,8 @@ function shellCompletionReadiness(taskId, trigger, readiness, { undoStatus = fal
         ${shellIcon("chevron", "journey17-arrow")}
       </button></li>`).join("")}
       ${count > 3 ? `<li class="journey17-more">另有 ${count - 3} 个未完成节点</li>` : ""}
-    </ul>`;
+    </ul>
+    <button class="text-button" type="button" ${pendingAction}>查看未完成节点</button>`;
   }
   if (ready) body += '<p class="journey17-check">待处理节点已清零，任务结论已填写。</p>';
   if (undoStatus) body += '<button type="button" class="text-button" data-action="undo-flow-status">撤销上一次节点状态</button>';
@@ -818,11 +815,9 @@ function shellCompletionReadiness(taskId, trigger, readiness, { undoStatus = fal
       ? `[data-action="${CSS.escape(trigger.dataset.action)}"][data-task-id="${CSS.escape(task.id)}"]`
       : "";
   const dialog = shellListCompactDialog({
-    title: ready ? "完成检查" : count && missingConclusion ? "还有 2 项未完成" : missingConclusion ? "尚未填写处理结论" : `还有 ${nodeLabel}`,
-    icon: "info", className: "journey17-ready", returnFocus, body,
-    footer: `${ready ? "" : `<button class="button ghost modal-start" type="button" data-journey17="force" ${record}>${count ? "强制完成" : "直接完成"}</button>`}
-      ${SHELL_LIST_MODAL_CANCEL}
-      <button class="button primary" type="button" ${ready ? `data-journey17="complete" ${record}` : missingConclusion ? conclusionAction : pendingAction}>${ready ? "完成任务" : missingConclusion ? "去写结论" : "查看未完成节点"}</button>`,
+    title: "完成检查", icon: "info", className: "journey17-ready", returnFocus, body,
+    footer: `${SHELL_LIST_MODAL_CANCEL}
+      <button class="button primary" type="button" data-journey17="${ready ? "complete" : "force"}" ${record}>直接完成</button>`,
   });
   dialog?.querySelector(".primary")?.focus({ preventScroll: true });
   return dialog;
@@ -1003,7 +998,7 @@ function shellBindCreateDialog() {
     const action = button.dataset.entry16;
     if (button.dataset.composerType) {
       if (button.dataset.composerType === "quick" && !draft.quickText) draft.quickText = draft.title;
-      if (button.dataset.composerType === "task" && !draft.title) draft.title = draft.quickText.trim().split(/\r?\n/, 1)[0].slice(0, 160);
+      if (button.dataset.composerType === "task" && !draft.title) draft.title = draft.quickText.trim().split(/\r?\n/, 1)[0];
       draft.kind = button.dataset.composerType;
       draft.sectionOpen = "";
       focus = "#create-title";
@@ -1219,7 +1214,7 @@ function shellTitleEditor(trigger, nodeId) {
   const title = node ? node.title : task.title;
   const label = node ? "节点标题" : shellTaskIsNote(task) ? "速记标题" : "任务标题";
   shellMountSurface(
-    `<form class="surface-popover" id="title-form" role="dialog" aria-modal="true" aria-label="修改标题">${shellSurfaceHeader(label)}<label for="editable-title">标题</label><input name="title" id="editable-title" value="${escAttr(title)}" required maxlength="160" autofocus /><footer><button type="submit" class="button primary">保存</button></footer></form>`,
+    `<form class="surface-popover" id="title-form" role="dialog" aria-modal="true" aria-label="修改标题">${shellSurfaceHeader(label)}<label for="editable-title">标题</label><input name="title" id="editable-title" value="${escAttr(title)}" required autofocus /><footer><button type="submit" class="button primary">保存</button></footer></form>`,
     trigger,
     340,
   );
@@ -1323,7 +1318,7 @@ function shellNodeStatesManager() {
     <form class="node-state-form">
       <input name="id" type="hidden"><input name="color" type="hidden" value="${palette[0][1]}">
       <div class="node-state-swatches" role="group" aria-label="状态颜色">${palette.map(([name, color]) => `<button type="button" data-state-color="${color}" style="--swatch:${color}" aria-label="${name}" aria-pressed="false"></button>`).join("")}</div>
-      <div class="node-state-add"><input name="name" maxlength="24" required autocomplete="off" placeholder="例如：等待外部回复" aria-label="状态名称" aria-describedby="node-state-error"><button class="button primary" type="submit">新增状态</button><button class="button" type="button" data-cancel-state hidden>取消编辑</button></div>
+      <div class="node-state-add"><input name="name" required autocomplete="off" placeholder="例如：等待外部回复" aria-label="状态名称" aria-describedby="node-state-error"><button class="button primary" type="submit">新增状态</button><button class="button" type="button" data-cancel-state hidden>取消编辑</button></div>
     </form><p class="node-state-error" id="node-state-error" role="alert"></p>
   </div>`, '<button class="button" data-action="close-dialog">完成</button>', 460, '[data-action="manage-node-states"]');
   const form = document.querySelector('.node-state-form');
@@ -1342,7 +1337,7 @@ function shellNodeStatesManager() {
   const refresh = () => {
     const row = (status, actions) => `<div class="node-state-row">${shellNodeStatusChip(status)}${actions}</div>`;
     list.innerHTML = `<h3>内置状态</h3>${['todo', 'review', 'done'].map(status => row(status, '<small>内置</small>')).join('')}
-      <h3>自定义状态（${state.nodeStates.length}/24）</h3>${state.nodeStates.map(({ id }) => row(id,
+      <h3>自定义状态（${state.nodeStates.length}）</h3>${state.nodeStates.map(({ id }) => row(id,
         `<button class="text-button" type="button" data-state-edit="${escAttr(id)}">编辑</button><button class="text-button" type="button" data-state-delete="${escAttr(id)}">删除</button>`)).join('')}`;
   };
   const reset = () => {
@@ -1372,7 +1367,6 @@ function shellNodeStatesManager() {
     event.preventDefault();if(busy||composing)return;
     const name=form.elements.name.value.trim(),color=form.elements.color.value;
     if(!name||Object.values(SHELL_NODE_STATUS_LABELS).includes(name)||state.nodeStates.some(item=>item.name.toLocaleLowerCase()===name.toLocaleLowerCase()&&item.id!==form.elements.id.value)){error.textContent='请输入不重复的状态名称';return;}
-    if(!form.elements.id.value&&state.nodeStates.length>=24){error.textContent='最多可添加24种状态';return;}
     const stateId=form.elements.id.value||'custom_'+id('state');form.elements.id.value=stateId;
     let changed;
     const previous=state.nodeStates.find(item=>item.id===stateId);
@@ -2667,7 +2661,7 @@ function shellDockPanelMarkup(task, mode, custom) {
       + `<div class="pp-options">${option("mark", "blocked", "卡住", "遇到阻塞或等待外部依赖", tags.blocked)}
         ${option("mark", "later", "稍后", "暂缓推进，不占用当前精力", tags.later)}</div>
       ${tags.blocked || hasContext ? `<div class="pp-blocked-context">
-        <label class="pp-lbl">原因或等待对象<input class="pp-in" type="text" data-blocked-field="blockedReason" maxlength="240" value="${escAttr(task.blockedReason || "")}"></label>
+        <label class="pp-lbl">原因或等待对象<input class="pp-in" type="text" data-blocked-field="blockedReason" value="${escAttr(task.blockedReason || "")}"></label>
         <label class="pp-lbl">下次跟进<input class="pp-in" type="date" data-blocked-field="blockedFollowUpAt" value="${LoopTaskClosure.followUpDate(task.blockedFollowUpAt)}"></label>
         <label class="pp-lbl">跟进时间<input class="pp-in" type="time" data-blocked-field="blockedFollowUpTime" value="${LoopTaskClosure.timeOfDay(task.blockedFollowUpTime)}"></label>
         ${dayShortcuts()}
@@ -2693,7 +2687,7 @@ function shellDockPanelMarkup(task, mode, custom) {
     ${custom ? `<div class="pp-custom">
       <div class="pp-inputs">
         <span class="pp-lbl">每</span>
-        <input class="pp-in num" type="number" min="1" max="99" step="1" data-pi="interval" value="${rule.interval}" aria-label="循环间隔">
+        <input class="pp-in num" type="number" min="1" step="1" data-pi="interval" value="${rule.interval}" aria-label="循环间隔">
         <select class="pp-in sel" data-pi="unit" aria-label="循环单位">${DOCK_RECURRENCE_UNITS.map(([value, label]) => `<option value="${value}" ${rule.frequency === value ? "selected" : ""}>${label}</option>`).join("")}</select>
       </div>
       ${rule.frequency === "weekly" ? `<div class="pp-wdays" role="group" aria-label="选择循环星期">${recurrenceWeekdayOrder.map((day) => choice("weekday", day, SHELL_WEEKDAY_LABELS[day], rule.weekdays.includes(day), "")).join("")}</div>` : ""}
@@ -2845,7 +2839,14 @@ function shellOpenDockPanel(task, mode, trigger) {
       const deadline = safeDate(current.deadlineAt);
       if (input.dataset.pi === "date") setDeadline(current, input.value, deadline ? shellTimeLabel(deadline) : "");
       if (input.dataset.pi === "time") setDeadline(current, deadline ? localDateKey(deadline) : loopTodayKey(), input.value);
-      if (input.dataset.pi === "interval") setCycle(current, { interval: input.value });
+      if (input.dataset.pi === "interval") {
+        const interval = Number(input.value);
+        if (!Number.isSafeInteger(interval) || interval < 1) {
+          input.value = normalizeTaskRecurrence(current.recurrence).interval;
+          return;
+        }
+        setCycle(current, { interval });
+      }
       if (input.dataset.pi === "unit") setCycle(current, { frequency: input.value });
     }, input.dataset.pi === "unit");
   });
@@ -3326,6 +3327,9 @@ async function shellAction(data, event) {
   if (shellTemporalAction(data, trigger)) return true;
   const task = lightFloatTask() || shellActiveTask();
   switch (data.action) {
+    case "agenda-slot":
+      openAgendaSlot(data.date, data.slot, trigger);
+      return true;
     case "day-focus":
       openDayFocus(trigger);
       return true;
@@ -3824,7 +3828,16 @@ async function shellAction(data, event) {
       }
       return true;
     }
+    case "open-node-record": {
+      if (!task || task.id !== data.taskId || !findNode(task.nodes, data.nodeId)?.note?.trim()) return true;
+      flushNodeNoteDrafts({ persist: true });
+      selectNodeForInspector(task.id, data.nodeId);
+      shellRecordKey = shellConclusionKey(task.id, data.nodeId);
+      requestAnimationFrame(() => document.querySelector('.node-record-window-close')?.focus({ preventScroll: true }));
+      return true;
+    }
     case "toggle-node-reading":
+      flushNodeNoteDrafts({ persist: true });
       state.nodeDetailFullscreen = !state.nodeDetailFullscreen;
       return true;
     case "toggle-note-preview":
@@ -4159,6 +4172,7 @@ async function shellAction(data, event) {
     case "close-node":
     case "close-node-detail":
       flushNodeNoteDrafts({ persist: true });
+      if (shellRecordKey) exitNodeDetail({ restoreFocus: true });
       state.selectedNodeId = "";
       state.recordDraft = "";
       state.nodeDetailFullscreen = false;
@@ -5036,7 +5050,7 @@ function shellBindFlowColumns() {
   const outline=handle.closest('.flow-outline');
   const setWidth=width=>{
     const columns=getComputedStyle(outline.querySelector('.flow-column-head')).gridTemplateColumns.split(' ').map(parseFloat),total=columns[0]+columns[1];
-    const minimum=260+(Number.parseFloat(getComputedStyle(outline).getPropertyValue('--flow-depth'))||0)*24;
+    const minimum = 260 + Math.min(8, Number.parseFloat(getComputedStyle(outline).getPropertyValue('--flow-depth')) || 0) * 16;
     const ratio=Math.max(190/690,Math.min(510/690,Math.max(minimum,Math.min(total-240,width))/total));
     state.flowWidths={title:Math.round(ratio*690),note:690-Math.round(ratio*690)};
     outline.style.setProperty('--flow-title-track',state.flowWidths.title+'fr');outline.style.setProperty('--flow-note-track',state.flowWidths.note+'fr');

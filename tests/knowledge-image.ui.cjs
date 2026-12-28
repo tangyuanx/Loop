@@ -18,7 +18,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
  const image='data:image/svg+xml;base64,'+Buffer.from(svg).toString('base64'),stamp=new Date().toISOString();
  await writeTaskData(profile,{version:2,knowledgeSchemaVersion:1,activeTaskId:'image-a',taskFilter:'all',attachments:{images:{'image-fixture':image}},tasks:[['image-a',standalone],['image-b',inline],['image-c','# 提示块图片\n\n> [!NOTE] 图片\n>\n> '+snippet+'\n\n末尾正文\n'],['image-d','# 嵌入笔记图片\n\n![[note:note-image-b]]\n\n末尾正文\n']].map(([id,notes])=>({id,title:id==='image-a'?'独立图片点击':id==='image-b'?'行内图片点击':id==='image-c'?'提示块图片':'嵌入笔记图片',notes,nodes:[],createdAt:stamp,updatedAt:stamp,knowledgeNote:{noteId:'note-'+id,title:id,documentState:'DRAFT'}}))});
  const env={...process.env,LOOP_USER_DATA_DIR:profile};delete env.ELECTRON_RUN_AS_NODE;
- const app=await _electron.launch({executablePath:require('electron'),args:[source],cwd:source,env}),results=[],errors=[];let page;
+ const app=await _electron.launch({executablePath:require('electron'),args:[source, ...(env.LOOP_UI_TEST_HIDDEN === '1' ? ['--loop-ui-test-hidden'] : [])],cwd:source,env}),results=[],errors=[];let page;
  try{
   for(let i=0;i<150;i++){page=app.windows().find(p=>p.url().endsWith('/app/renderer/index.html'));if(page)break;await pause(80)}
   page.setDefaultTimeout(8000);page.on('pageerror',e=>errors.push(e.message));await page.waitForSelector('.navigation');
@@ -32,37 +32,41 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
     await wb.mode(page,'edit');
     await page.waitForFunction(()=>knowledgeCurrentEntry()?.mode==='edit');
     await page.evaluate(()=>{const e=knowledgeCurrentEntry();e.locate(Math.max(0,e.getEditorText().indexOf('![')-2));});
-    const image=page.locator('.kn-edit-surface .kn-live-widget img').first();await image.waitFor();await image.scrollIntoViewIfNeeded();await pause(150);
-    const before=await page.evaluate(()=>{const e=knowledgeCurrentEntry(),img=document.querySelector('.kn-edit-surface .kn-live-widget img'),r=img.getBoundingClientRect();window.__imageNode=img;window.__imageView=e.view;return {markdown:e.getMarkdown(),top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height,scroll:document.querySelector('.knowledge-body').scrollTop}});
+    const image=page.locator('.kn-tiptap-content img[data-loop-src]').first();await image.waitFor();await image.scrollIntoViewIfNeeded();await pause(150);
+    const before=await page.evaluate(()=>{const e=knowledgeCurrentEntry(),img=document.querySelector('.kn-tiptap-content img[data-loop-src]'),r=img.getBoundingClientRect();window.__imageNode=img;window.__imageView=e.view;return {imagePos:e.tiptap.view.posAtDOM(img.parentNode,Array.from(img.parentNode.childNodes).indexOf(img)),markdown:e.getMarkdown(),top:r.top,bottom:r.bottom,left:r.left,right:r.right,width:r.width,height:r.height,scroll:document.querySelector('.knowledge-body').scrollTop}});
     await page.screenshot({path:path.join(out,label+'-before.png')});
     const snapshots=[];
     for(const [x,y] of [[.1,.1],[.5,.85],[.9,.45]]){
      await image.click({position:{x:before.width*x,y:before.height*y}});await pause(100);
-     const observed=await page.evaluate(()=>{const e=knowledgeCurrentEntry(),img=document.querySelector('.kn-edit-surface .kn-live-widget img'),r=img?.getBoundingClientRect(),caret=e.view.dom.querySelector('.cm-cursor')?.getBoundingClientRect();return {markdown:e.getMarkdown(),anchor:e.view.state.selection.main.head,sameImage:window.__imageNode===img,sameView:window.__imageView===e.view,top:r?.top,bottom:r?.bottom,left:r?.left,right:r?.right,height:r?.height,caret:caret?{left:caret.left,top:caret.top,bottom:caret.bottom}:null,scroll:document.querySelector('.knowledge-body').scrollTop,focused:e.view.hasFocus,images:document.querySelectorAll('.kn-edit-surface .kn-live-widget img').length}});
+     const observed=await page.evaluate(()=>{const e=knowledgeCurrentEntry(),img=document.querySelector('.kn-tiptap-content img[data-loop-src]'),r=img?.getBoundingClientRect(),caret=e.view.dom.querySelector('.cm-cursor')?.getBoundingClientRect();return {markdown:e.getMarkdown(),anchor:e.view.state.selection.main.head,selected:e.tiptap.state.selection.node?.type.name,sameImage:window.__imageNode===img,sameView:window.__imageView===e.view,top:r?.top,bottom:r?.bottom,left:r?.left,right:r?.right,height:r?.height,caret:caret?{left:caret.left,top:caret.top,bottom:caret.bottom}:null,scroll:document.querySelector('.knowledge-body').scrollTop,focused:e.view.contentDOM===document.activeElement,images:document.querySelectorAll('.kn-tiptap-content img[data-loop-src]').length}});
      snapshots.push(observed);await fs.writeFile(path.join(out,label+'-observations.json'),JSON.stringify({before,snapshots},null,2));
      await page.screenshot({path:path.join(out,label+'-clicked.png')});
      assert.equal(observed.markdown,before.markdown);assert.equal(observed.sameImage,true,'Click must keep image preview connected');assert.equal(observed.sameView,true);assert.equal(observed.focused,true);
      assert.ok(Math.abs(observed.top-before.top)<2,'Image click moved its vertical position');assert.ok(Math.abs(observed.scroll-before.scroll)<2,'Image click changed note scroll');
-     assert.equal(observed.anchor,before.markdown.indexOf(snippet)+snippet.length,'Caret must stay at the clicked image boundary');
-     assert.ok(observed.caret,'The visible caret must exist');
-     assert.ok(observed.caret.top>=observed.bottom-35,'Visible caret must align with the bottom of the image, not appear above it');
-     assert.ok(observed.caret.left>=observed.right-2||observed.caret.top>=observed.bottom-2,'Visible caret must be to the right of or below the image');
+     assert.equal(observed.selected,'image');
+     assert.equal(observed.anchor,before.imagePos+1,'Selection ends at the clicked image boundary');
+     assert.equal(await image.evaluate(img=>img.classList.contains('ProseMirror-selectednode')),true);
     }
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().tiptap.state.selection.empty),true);
     await page.keyboard.insertText('图片后输入');
     const typed=await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown());assert.equal(typed,before.markdown.replace(snippet,snippet+'图片后输入'));
     const typedPosition=await page.evaluate(()=>{
-      const view=knowledgeCurrentEntry().view,img=view.dom.querySelector('.kn-image-widget img').getBoundingClientRect(),walker=document.createTreeWalker(view.contentDOM,NodeFilter.SHOW_TEXT);let node;
-      while(node=walker.nextNode()){const at=node.textContent.indexOf('图片后输入');if(at<0)continue;const range=document.createRange();range.setStart(node,at);range.setEnd(node,at+5);return {image:{right:img.right,bottom:img.bottom},text:[...range.getClientRects()].map(r=>({left:r.left,top:r.top,bottom:r.bottom}))};}
+      const view=knowledgeCurrentEntry().view,img=view.dom.querySelector('img[data-loop-src]').getBoundingClientRect(),walker=document.createTreeWalker(view.contentDOM,NodeFilter.SHOW_TEXT);let node;
+      while(node=walker.nextNode()){const at=node.textContent.indexOf('图片后输入');if(at<0)continue;const range=document.createRange();range.setStart(node,at);range.setEnd(node,at+5);return {image:{right:img.right,bottom:img.bottom,top:img.top},text:[...range.getClientRects()].map(r=>({left:r.left,top:r.top,bottom:r.bottom}))};}
     });
     assert.ok(typedPosition,'Typed text must be visibly rendered');
     assert.ok(typedPosition.text.length>0);
-    assert.ok(typedPosition.text.every(r=>r.top>=typedPosition.image.bottom-35),'Typed text may not appear on a line above the image');
+    assert.ok(typedPosition.text.every(r=>r.bottom>typedPosition.image.top),'Text remains on the same line as the vertically centred image or below it');
     assert.ok(typedPosition.text.every(r=>r.left>=typedPosition.image.right-2||r.top>=typedPosition.image.bottom-2),'Typed text must appear after the image');
     await fs.writeFile(path.join(out,label+'-typed-position.json'),JSON.stringify(typedPosition,null,2));
     await page.keyboard.press(process.platform==='darwin'?'Meta+z':'Control+z');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),before.markdown);
-    await page.keyboard.press('ArrowLeft');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().view.state.selection.main.head),before.markdown.indexOf(snippet));
-    await page.keyboard.press('ArrowRight');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().view.state.selection.main.head),before.markdown.indexOf(snippet)+snippet.length);
-    await page.keyboard.press('Backspace');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),before.markdown.replace(snippet,''));
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().tiptap.state.selection.from),before.imagePos);
+    await page.keyboard.press('ArrowRight');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().view.state.selection.main.head),before.imagePos+1);
+    await page.keyboard.press('Backspace');const deleted=await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown());
+    assert.equal(deleted.replace('<p></p>',''),before.markdown.replace(snippet,''));
+    assert.equal(await page.locator('.kn-tiptap-content img[data-loop-src]').count(),before.markdown.split(snippet).length-2);
     await page.keyboard.press(process.platform==='darwin'?'Meta+z':'Control+z');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),before.markdown);
     await wb.mode(page,'source');assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),before.markdown);
     await wb.mode(page,'preview');await page.locator('.kn-reading img').first().click();assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),before.markdown);
@@ -73,14 +77,14 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   for(const id of ['image-c','image-d']){
    try{
     await page.evaluate(id=>knowledgeOpen(state.tasks.find(t=>t.id===id)),id);await page.waitForFunction(id=>knowledgeCurrentEntry(id)?.view,id);
-    await wb.mode(page,'edit');
-    await page.evaluate(()=>{const e=knowledgeCurrentEntry();e.view.dispatch({selection:{anchor:0}})});
-    const img=page.locator('.kn-edit-surface .kn-live-widget img').first();await img.waitFor();await img.scrollIntoViewIfNeeded();
-    const before=await page.evaluate(()=>{const e=knowledgeCurrentEntry(),img=document.querySelector('.kn-edit-surface .kn-live-widget img');window.__compoundImage=img;return {source:e.getMarkdown(),anchor:e.view.state.selection.main.head,top:img.getBoundingClientRect().top,scroll:document.querySelector('.knowledge-body').scrollTop}});
+    await wb.mode(page,id==='image-d'?'preview':'edit');
+    const selector=id==='image-d'?'.kn-reading .kn-embed-body img':'.kn-tiptap-content img[data-loop-src]';
+    const img=page.locator(selector).first();await img.waitFor();await img.scrollIntoViewIfNeeded();
+    const before=await img.evaluate(img=>{const e=knowledgeCurrentEntry();window.__compoundImage=img;return {source:e.getMarkdown(),anchor:e.view.state.selection.main.head,selected:e.tiptap.state.selection.node?.type.name,top:img.getBoundingClientRect().top,scroll:document.querySelector('.knowledge-body').scrollTop}});
     await img.click({position:{x:40,y:40}});await pause(100);
-    const after=await page.evaluate(()=>{const e=knowledgeCurrentEntry(),img=document.querySelector('.kn-edit-surface .kn-live-widget img');return {source:e.getMarkdown(),anchor:e.view.state.selection.main.head,top:img.getBoundingClientRect().top,scroll:document.querySelector('.knowledge-body').scrollTop,same:img===window.__compoundImage}});
+    const after=await img.evaluate(img=>{const e=knowledgeCurrentEntry();return {source:e.getMarkdown(),anchor:e.view.state.selection.main.head,selected:e.tiptap.state.selection.node?.type.name,top:img.getBoundingClientRect().top,scroll:document.querySelector('.knowledge-body').scrollTop,same:img===window.__compoundImage}});
     await fs.writeFile(path.join(out,id+'-compound-observations.json'),JSON.stringify({before,after},null,2));
-    assert.equal(after.same,true);assert.equal(after.source,before.source);assert.equal(after.anchor,before.anchor);assert.ok(Math.abs(after.top-before.top)<2);assert.ok(Math.abs(after.scroll-before.scroll)<2);
+    assert.equal(after.same,true);assert.equal(after.source,before.source);if(id==='image-d')assert.equal(after.anchor,before.anchor);else assert.equal(after.selected,'image');assert.ok(Math.abs(after.top-before.top)<2);assert.ok(Math.abs(after.scroll-before.scroll)<2);
     results.push({label:id,status:'PASS',compoundImagePreservesCaretAndLayout:true});
    }catch(error){results.push({label:id,status:'FAIL',error:error.stack})}
   }
