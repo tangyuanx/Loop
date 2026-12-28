@@ -1,0 +1,9 @@
+{
+  "appId": "io.github.tangyuanx.loop.mobile",
+  "appName": "Loop",
+  "loggingBehavior": "none",
+  "webDir": "dist",
+  "ios": { "contentInset": "never" },
+  "android": { "allowMixedContent": false, "webContentsDebuggingEnabled": false },
+  "server": { "cleartext": false }
+}

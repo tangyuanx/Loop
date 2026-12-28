@@ -104,7 +104,7 @@ function notionFixture({ pageSize = 2 } = {}) {
             return [200, { id: sourceId, properties: database.properties }];
           }
           if (route === "/databases" && method === "POST") {
-            database = { id: databaseId, parent: body.parent, url: "https://www.notion.so/" + databaseId, data_sources: [{ id: sourceId }],
+            database = { id: databaseId, parent: body.parent, description: body.description, url: "https://www.notion.so/" + databaseId, data_sources: [{ id: sourceId }],
               properties: Object.fromEntries(Object.entries(body.initial_data_source.properties)
                 .map(([name, v], index) => [name, { id: "p" + index, type: Object.keys(v)[0] }])) };
             return [200, database];
