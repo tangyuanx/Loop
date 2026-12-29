@@ -3,7 +3,7 @@ const path = require('node:path');
 const {createHash} = require('node:crypto');
 const {execFileSync} = require('node:child_process');
 const {
-  platforms, stableTag, commitSha, candidateBranch, verifyPayload,
+  platforms, stableTag, commitSha, verifyPayload,
   validateRemoteRelease, readReleaseTag, ensureReleaseTag, assertReleaseTag,
 } = require('./release-draft.cjs');
 const {githubReleaseApi, releaseList} = require('./github-release-api.cjs');
@@ -12,11 +12,15 @@ const semver = require('semver');
 
 const workflowPath = '.github/workflows/release.yml';
 const gateNames = [
-  'Check candidate source', 'Windows installer upgrade', 'Verify complete candidate payload',
+  'Check candidate source', 'Verify complete candidate payload', 'Windows installed / Windows installer upgrade',
+  ...['editing', 'documents'].map(suite => 'Windows installed / ' + suite),
   ...platforms.flatMap(platform => [
-    `Native desktop checks (${platform})`, `Release ${platform}`, `Verify task package on ${platform}`,
-    ...['editing', 'documents'].map(suite => `Packaged knowledge (${platform}, ${suite})`),
+    platform + ' build / Build and verify publication payload',
+
+    ...['flow', 'navigation', 'resources', 'knowledge'].map(suite => 'Native ' + platform + ' / ' + suite),
   ]),
+  'Windows exchange / Import and first-save the peer task', 'Native Windows / memo',
+  'Native Windows / layout', 'Native Windows / workbench',
 ];
 const numericId = /^[1-9]\d{0,14}$/;
 
@@ -26,8 +30,7 @@ async function inspectCandidate(api, {repo, runId, tag, verifySource}) {
   }
   const workflow = await api('actions/workflows/release.yml');
   const run = await api('actions/runs/' + runId);
-  const canonicalRef = run.event === 'push' ? candidateBranch.test(run.head_branch || '') :
-    run.event === 'workflow_dispatch' && run.head_branch === 'main';
+  const canonicalRef = ['push', 'workflow_dispatch'].includes(run.event) && run.head_branch === 'main';
   if (String(run.id) !== runId || workflow.path !== workflowPath || run.workflow_id !== workflow.id ||
       run.path?.split('@')[0] !== workflowPath || run.repository?.full_name !== repo ||
       run.head_repository?.full_name !== repo || !canonicalRef || !commitSha.test(run.head_sha || '') ||
@@ -46,9 +49,7 @@ async function inspectCandidate(api, {repo, runId, tag, verifySource}) {
   }
   const {artifacts, total_count: artifactCount} = await api(`actions/runs/${runId}/artifacts?per_page=100`);
   if (artifactCount !== artifacts.length) throw Error('Unexpected candidate artifact count');
-  const artifactIds = platforms.map(platform => {
-    const name = 'release-payload-' + platform;
-    const matches = artifacts.filter(artifact => artifact.name === name);
+  const artifactId = (name, matches) => {
     const artifact = matches[0];
     if (matches.length !== 1 || artifact.expired !== false || artifact.size_in_bytes <= 0 ||
         !numericId.test(String(artifact.id)) || artifact.workflow_run?.head_sha !== sha ||
@@ -56,8 +57,17 @@ async function inspectCandidate(api, {repo, runId, tag, verifySource}) {
       throw Error('Missing, expired or mismatched verified artifact: ' + name);
     }
     return String(artifact.id);
+  };
+  if (!numericId.test(String(run.run_attempt))) throw Error('Missing candidate run attempt');
+  const verificationName = 'release-verification-' + run.run_attempt;
+  const verificationId = artifactId(verificationName, artifacts.filter(a => a.name === verificationName));
+  const artifactIds = platforms.map(platform => {
+    const prefix = 'release-payload-' + platform + '-';
+    const builds = artifacts.filter(a => a.name.startsWith(prefix) && numericId.test(a.name.slice(prefix.length)));
+    const latest = Math.max(...builds.map(a => Number(a.name.slice(prefix.length))));
+    return artifactId(prefix + latest, builds.filter(a => a.name === prefix + latest));
   }).join(',');
-  return {runId, tag, version, sha, artifactIds};
+  return {runId, tag, version, sha, artifactIds, verificationId};
 }
 
 function safeDraft(release, candidate, marker) {
@@ -182,13 +192,9 @@ function git(...args) {
 }
 
 function verifySource(sha, version) {
-  // First-parent history excludes unreviewed intermediate commits from a
-  // merged branch. Only a ref actually landed on main is eligible.
-  if (!git('rev-list', '--first-parent', 'HEAD').split('\n').includes(sha)) {
-    throw Error('Candidate SHA is not on main’s first-parent history');
-  }
-  if (git('rev-parse', sha + ':' + workflowPath) !== git('rev-parse', 'HEAD:' + workflowPath)) {
-    throw Error('Candidate ran a different version of the release gates');
+  if (git('rev-parse', 'HEAD') !== sha) throw Error('Candidate must be the selected main revision');
+  if (!git('ls-tree', sha, '--', 'docs/release-notes/v' + version + '.md')) {
+    throw Error('Missing candidate release notes');
   }
   const manifest = JSON.parse(git('show', sha + ':package.json'));
   const lock = JSON.parse(git('show', sha + ':package-lock.json'));
@@ -197,21 +203,52 @@ function verifySource(sha, version) {
   }
 }
 
+function verifyEvidence(evidence, candidate, assets) {
+  for (const key of ['repo', 'sha', 'runId', 'version', 'tag', 'artifactIds']) {
+    if (evidence.candidate?.[key] !== candidate[key]) throw Error('Verification record mismatch: ' + key);
+  }
+  if (!Array.isArray(evidence.assets) || evidence.assets.length !== assets.size) throw Error('Incomplete verification record');
+  const recorded = new Map(evidence.assets.map(asset => [asset.name, asset]));
+  for (const [name, asset] of assets) {
+    const entry = recorded.get(name);
+    if (!entry || entry.sha256 !== asset.sha256 || entry.sha512 !== asset.sha512 || entry.size !== asset.size) {
+      throw Error('Verification record does not match payload: ' + name);
+    }
+  }
+}
+
 async function main(command, payloadPath) {
+  if (command === 'rehearse') {
+    const {GITHUB_ACTIONS, GITHUB_REF, GITHUB_SHA: sha, GITHUB_RUN_ID: runId, GITHUB_REPOSITORY: repo,
+      VERIFIED_ARTIFACT_IDS: artifactIds, GH_TOKEN} = process.env;
+    if (GITHUB_ACTIONS !== 'true' || !GITHUB_REF?.startsWith('refs/heads/codex/release-validation/') ||
+        git('rev-parse', 'HEAD') !== sha || !numericId.test(runId || '')) throw Error('Expected the rehearsal checkout');
+    const version = require('../package.json').version;
+    const candidate = {repo, runId, sha, version, tag: 'v' + version, artifactIds};
+    const assets = verifyPayload(path.resolve(payloadPath), version, sha);
+    const evidence = JSON.parse(fs.readFileSync(path.join(payloadPath, 'release-verification.json'), 'utf8'));
+    verifyEvidence(evidence, candidate, assets);
+    const {api} = githubReleaseApi(repo, GH_TOKEN);
+    const latest = await api('releases/latest');
+    console.log(`Read-only rehearsal complete for ${sha}: ${assets.size} assets verified. Latest remains ${latest.tag_name}.`);
+    return;
+  }
   if (command === 'finalize') {
     const {GITHUB_ACTIONS, GITHUB_REF, GITHUB_EVENT_NAME, GITHUB_REPOSITORY: repo, GITHUB_SHA: sha,
-      GITHUB_WORKFLOW_REF, GITHUB_RUN_ID: runId, DRY_RUN, GH_TOKEN} = process.env;
-    if (GITHUB_ACTIONS !== 'true' || GITHUB_REF !== 'refs/heads/main' ||
+      GITHUB_WORKFLOW_REF, GITHUB_RUN_ID: runId, GH_TOKEN, MAC_PAYLOAD, WINDOWS_PAYLOAD} = process.env;
+    const rehearsal = GITHUB_EVENT_NAME === 'push' && GITHUB_REF?.startsWith('refs/heads/codex/release-validation/');
+    if (GITHUB_ACTIONS !== 'true' || (!rehearsal && GITHUB_REF !== 'refs/heads/main') ||
         !['push', 'workflow_dispatch'].includes(GITHUB_EVENT_NAME) ||
-        GITHUB_WORKFLOW_REF !== `${repo}/${workflowPath}@refs/heads/main` || !numericId.test(runId || '') ||
-        !commitSha.test(sha || '') || git('rev-parse', 'HEAD') !== sha || !['true', 'false'].includes(DRY_RUN)) {
+        GITHUB_WORKFLOW_REF !== `${repo}/${workflowPath}@${GITHUB_REF}` || !numericId.test(runId || '') ||
+        !commitSha.test(sha || '') || git('rev-parse', 'HEAD') !== sha ||
+        ![MAC_PAYLOAD, WINDOWS_PAYLOAD].every(id => numericId.test(id || '')) || MAC_PAYLOAD === WINDOWS_PAYLOAD) {
       throw Error('Finalization requires the trusted main release workflow and its exact checkout');
     }
     const version = require('../package.json').version, lock = require('../package-lock.json'), tag = 'v' + version;
     if (!stableTag.test(tag) || lock.version !== version || lock.packages?.['']?.version !== version) {
       throw Error('Finalization requires matching stable package and lockfile versions');
     }
-    const candidate = {repo, runId, sha, version, tag};
+    const candidate = {repo, runId, sha, version, tag, artifactIds: [MAC_PAYLOAD, WINDOWS_PAYLOAD].join(',')};
     const assets = verifyPayload(path.resolve(payloadPath), version, sha);
     const feeds = ['latest.yml', 'latest-mac.yml'].map(name => {
       const {version, files} = parseUpdateMetadata(fs.readFileSync(assets.get(name).file, 'utf8'));
@@ -221,9 +258,9 @@ async function main(command, payloadPath) {
     fs.writeFileSync('release-verification.json', JSON.stringify(evidence, null, 2) + '\n');
     console.log(JSON.stringify(evidence));
     const notes = fs.readFileSync(`docs/release-notes/${tag}.md`, 'utf8');
-    const result = await promoteRelease(githubReleaseApi(repo, GH_TOKEN), candidate, assets, notes, DRY_RUN === 'true');
-    const message = result ? `Verified public release ${result.html_url}` :
-      `Verified ${assets.size} assets and both update feeds for ${tag} at ${sha}. No remote writes.`;
+    if (!rehearsal) await promoteRelease(githubReleaseApi(repo, GH_TOKEN), candidate, assets, notes, true);
+    const message = `Verified ${assets.size} assets and both update feeds for ${tag} at ${sha}. ` +
+      (rehearsal ? 'Rehearsal only. This branch cannot be promoted.' : 'Ready for explicit promotion.');
     console.log(message);
     fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + '\n');
     return;
@@ -239,16 +276,18 @@ async function main(command, payloadPath) {
     repo, runId: process.env.CANDIDATE_RUN_ID, tag: process.env.RELEASE_TAG, verifySource,
   });
   if (command === 'inspect') {
-    fs.appendFileSync(process.env.GITHUB_OUTPUT, `artifact_ids=${candidate.artifactIds}\nrun_id=${candidate.runId}\n`);
+    fs.appendFileSync(process.env.GITHUB_OUTPUT, `artifact_ids=${candidate.artifactIds}\nverification_id=${candidate.verificationId}\nrun_id=${candidate.runId}\n`);
     return;
   }
   if (command !== 'promote' || candidate.artifactIds !== process.env.VERIFIED_ARTIFACT_IDS ||
+      candidate.verificationId !== process.env.VERIFICATION_ID ||
       !['true', 'false'].includes(process.env.DRY_RUN)) {
     throw Error('Invalid promotion invocation or candidate artifacts changed during download');
   }
   const assets = verifyPayload(path.resolve(payloadPath), candidate.version, candidate.sha);
-  const notesPath = `docs/release-notes/${candidate.tag}.md`;
-  const notes = git('ls-tree', candidate.sha, '--', notesPath) ? git('show', candidate.sha + ':' + notesPath) : candidate.tag;
+  const evidence = JSON.parse(fs.readFileSync(path.join(payloadPath, 'release-verification.json'), 'utf8'));
+  verifyEvidence(evidence, {...candidate, repo}, assets);
+  const notes = fs.readFileSync(`docs/release-notes/${candidate.tag}.md`, 'utf8');
   const dryRun = process.env.DRY_RUN === 'true';
   const result = await promoteRelease(client, {...candidate, repo}, assets, notes, dryRun);
   const message = result ? `Verified public release ${result.html_url}` :
@@ -257,5 +296,5 @@ async function main(command, payloadPath) {
   fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, message + '\n');
 }
 
-module.exports = {inspectCandidate, promoteRelease, gateNames};
+module.exports = {inspectCandidate, promoteRelease, gateNames, verifyEvidence};
 if (require.main === module) main(...process.argv.slice(2)).catch(error => {console.error(error.message); process.exitCode = 1;});

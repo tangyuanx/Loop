@@ -9,7 +9,12 @@ on:
       os:
         required: true
         type: string
+      peer:
+        type: string
+        required: false
     outputs:
+      receiver:
+        value: ${{ jobs.platform.outputs.receiver }}
       payload:
         value: ${{ jobs.platform.outputs.payload }}
       sender:
@@ -25,6 +30,7 @@ jobs:
     runs-on: ${{ inputs.os }}
     timeout-minutes: 25
     outputs:
+      receiver: ${{ steps.import.outputs.receiver }}
       payload: ${{ steps.payload.outputs.artifact-id }}
       sender: ${{ steps.sender.outputs.artifact-id }}
     steps:
@@ -125,3 +131,21 @@ jobs:
           compression-level: 0
           if-no-files-found: error
           retention-days: 7
+      - name: Verify the Mac archive on the build runner
+        if: inputs.platform == 'macOS'
+        uses: ./.github/actions/prepare-release-app
+        with:
+          platform: macOS
+          payload: ${{ steps.payload.outputs.artifact-id }}
+          download: 'false'
+      - name: Import the Windows sample using the verified Mac archive
+        if: inputs.platform == 'macOS'
+        id: import
+        uses: ./.github/actions/import-release-task
+        with:
+          peer: ${{ inputs.peer }}
+      - name: Verify Mac editing and documents without another runner allocation
+        if: inputs.platform == 'macOS'
+        uses: ./.github/actions/verify-release-knowledge
+        with:
+          suite: all

@@ -1,0 +1,56 @@
+name: Verify packaged knowledge
+description: Run the installed editing and document regressions on a verified application
+inputs:
+  suite:
+    description: editing, documents or all
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Test packaged clipboard, caret geometry and editing scroll
+      if: inputs.suite != 'documents'
+      shell: bash
+      run: node tests/knowledge-clipboard-caret.ui.cjs
+    - name: Test packaged editing scroll
+      if: inputs.suite != 'documents'
+      shell: bash
+      run: node tests/knowledge-scroll-stability.ui.cjs
+    - name: Preserve packaged editing evidence
+      if: ${{ !cancelled() && inputs.suite != 'documents' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: knowledge-evidence-${{ runner.os }}-editing-${{ github.run_attempt }}
+        path: |
+          .local-review/scroll-stability-120-*
+          .local-review/clipboard-caret-*
+        if-no-files-found: warn
+        retention-days: 7
+        include-hidden-files: true
+    - name: Test packaged task-note membership
+      if: inputs.suite != 'editing'
+      shell: bash
+      run: npm run test:ui:knowledge-membership
+    - name: Test packaged knowledge documents
+      if: inputs.suite != 'editing'
+      env:
+        LOOP_KNOWLEDGE_QA_DIR: ${{ runner.temp }}/knowledge-export
+        LOOP_CONFLICT_QA_DIR: ${{ runner.temp }}/knowledge-conflict
+        LOOP_FEEDBACK_QA_DIR: ${{ runner.temp }}/knowledge-feedback
+        LOOP_SEARCH_QA_DIR: ${{ runner.temp }}/knowledge-search
+      shell: bash
+      run: npm run test:ui:knowledge-release
+    - name: Preserve packaged knowledge regression evidence
+      if: ${{ !cancelled() && inputs.suite != 'editing' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: knowledge-evidence-${{ runner.os }}-documents-${{ github.run_attempt }}
+        path: |
+          .local-review/note-task-ownership-*
+          .local-review/table-headers-*
+          ${{ runner.temp }}/knowledge-export/evidence
+          ${{ runner.temp }}/knowledge-conflict/evidence
+          ${{ runner.temp }}/knowledge-feedback/evidence
+          ${{ runner.temp }}/knowledge-search/evidence
+        if-no-files-found: warn
+        retention-days: 7
+        include-hidden-files: true

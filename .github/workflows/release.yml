@@ -2,7 +2,7 @@ name: Release Desktop Apps
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/release-validation/**']
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
@@ -12,10 +12,6 @@ on:
         description: "Exact 40-character SHA of the selected main revision"
         required: true
         type: string
-      dry_run:
-        description: "Verify the full candidate without mutating releases or tags"
-        type: boolean
-        default: true
       intel_macos:
         description: "Use a hosted Intel Mac when Apple Silicon runners are unavailable"
         type: boolean
@@ -32,7 +28,7 @@ concurrency:
 jobs:
   prepare:
     name: Check candidate source
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/codex/release-validation/')
     runs-on: ubuntu-latest
     outputs:
       release: ${{ steps.route.outputs.release }}
@@ -62,7 +58,7 @@ jobs:
 
   macos:
     name: macOS build
-    needs: prepare
+    needs: [prepare, windows]
     if: needs.prepare.outputs.release == 'true'
     permissions:
       contents: read
@@ -70,6 +66,7 @@ jobs:
     uses: ./.github/workflows/release-build.yml
     with:
       platform: macOS
+      peer: ${{ needs.windows.outputs.sender }}
       os: ${{ inputs.intel_macos && 'macos-15-intel' || 'macos-latest' }}
 
   windows:
@@ -101,41 +98,32 @@ jobs:
       platform: ${{ matrix.platform }}
       os: ${{ matrix.os }}
 
-  macos-installed:
-    name: macOS installed
-    needs: [macos, windows]
-    uses: ./.github/workflows/release-installed.yml
-    with:
-      platform: macOS
-      os: ${{ inputs.intel_macos && 'macos-15-intel' || 'macos-latest' }}
-      payload: ${{ needs.macos.outputs.payload }}
-      peer: ${{ needs.windows.outputs.sender }}
-
   windows-installed:
     name: Windows installed
-    needs: [macos, windows]
+    needs: windows
     uses: ./.github/workflows/release-installed.yml
+    with:
+      payload: ${{ needs.windows.outputs.payload }}
+
+  windows-exchange:
+    name: Windows exchange
+    needs: [macos, windows]
+    uses: ./.github/workflows/release-exchange.yml
     with:
       platform: Windows
       os: windows-latest
       payload: ${{ needs.windows.outputs.payload }}
       peer: ${{ needs.macos.outputs.sender }}
 
-  publish:
-    name: Verify candidate and publish Latest
-    needs: [prepare, macos, windows, native, macos-installed, windows-installed]
-    if: github.ref == 'refs/heads/main' && needs.prepare.outputs.release == 'true' && !inputs.dry_run
+  verify:
+    name: Verify complete candidate payload
+    outputs:
+      verification_id: ${{ steps.record.outputs.artifact-id }}
+    needs: [prepare, macos, windows, native, windows-installed, windows-exchange]
+    if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: write
-      actions: read
-    concurrency:
-      group: release-publication
-      cancel-in-progress: false
-    env:
-      DRY_RUN: 'false'
-    steps: &finalize
+    timeout-minutes: 10
+    steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -150,8 +138,8 @@ jobs:
           WINDOWS_PAYLOAD: ${{ needs.windows.outputs.payload }}
           MAC_SENDER: ${{ needs.macos.outputs.sender }}
           WINDOWS_SENDER: ${{ needs.windows.outputs.sender }}
-          MAC_RECEIVER: ${{ needs.macos-installed.outputs.receiver }}
-          WINDOWS_RECEIVER: ${{ needs.windows-installed.outputs.receiver }}
+          MAC_RECEIVER: ${{ needs.macos.outputs.receiver }}
+          WINDOWS_RECEIVER: ${{ needs.windows-exchange.outputs.receiver }}
       - name: Download the verified macOS payload by immutable ID
         uses: actions/download-artifact@v4
         with:
@@ -168,28 +156,43 @@ jobs:
           run-id: ${{ github.run_id }}
           github-token: ${{ github.token }}
           path: candidate-payloads/release-payload-Windows
-      - name: Rehash all 12 assets and verify or publish the candidate
+      - name: Rehash all 12 assets and record the verified candidate
         run: node tools/promote-release.cjs finalize candidate-payloads
         env:
           GH_TOKEN: ${{ github.token }}
+          MAC_PAYLOAD: ${{ needs.macos.outputs.payload }}
+          WINDOWS_PAYLOAD: ${{ needs.windows.outputs.payload }}
       - name: Preserve the machine-readable asset verification
-        if: ${{ !cancelled() }}
+        id: record
         uses: actions/upload-artifact@v4
         with:
           name: release-verification-${{ github.run_attempt }}
           path: release-verification.json
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
 
+
   rehearse:
-    name: Verify candidate without publishing
-    needs: [prepare, macos, windows, native, macos-installed, windows-installed]
-    if: github.ref == 'refs/heads/main' && needs.prepare.outputs.release == 'true' && inputs.dry_run
+    name: Rehearse promotion without release writes
+    if: startsWith(github.ref, 'refs/heads/codex/release-validation/')
+    needs: [verify, macos, windows]
     runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      contents: read
-      actions: read
-    env:
-      DRY_RUN: 'true'
-    steps: *finalize
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --omit=dev --ignore-scripts
+      - uses: ./.github/actions/download-verified-release
+        with:
+          run_id: ${{ github.run_id }}
+          verification_id: ${{ needs.verify.outputs.verification_id }}
+          artifact_ids: ${{ needs.macos.outputs.payload }},${{ needs.windows.outputs.payload }}
+      - name: Recheck the exact release bytes without uploading
+        run: node tools/promote-release.cjs rehearse "$RUNNER_TEMP/candidate-payloads"
+        env:
+          VERIFIED_ARTIFACT_IDS: ${{ needs.macos.outputs.payload }},${{ needs.windows.outputs.payload }}
+          GH_TOKEN: ${{ github.token }}

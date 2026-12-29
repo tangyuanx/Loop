@@ -38,7 +38,7 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          changed=$(git diff --name-only "$BASE" HEAD -- app/renderer/src/light-task.js tests/light-task.ui.cjs)
+          changed=$(git diff --name-only "$BASE" HEAD -- app/renderer/src/light-task.js tests/light-task.ui.cjs tests/widget-workspace.ui.cjs)
           if [ -n "$changed" ]; then echo "light-task=true" >> "$GITHUB_OUTPUT"; fi
       - name: Route versioned main pushes to the release checks
         id: route
@@ -75,6 +75,9 @@ jobs:
       - run: npm run build:milkdown
       - run: npm run build:knowledge
       - run: npm run test:ui:light-task
+      - run: node tests/widget-workspace.ui.cjs
+        env:
+          LOOP_UI_TEST_HIDDEN: '1'
 
   node-records:
     name: Node records (${{ matrix.os }})

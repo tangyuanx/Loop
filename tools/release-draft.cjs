@@ -196,6 +196,12 @@ function isVersionedRelease(previous, version, hasNotes, hadNotes) {
 }
 
 function selectRelease({event, ref, sha, expectedSha, version, lock, previousVersion, hasNotes, hadNotes}) {
+  const rehearsal = event === 'push' && ref.startsWith('refs/heads/') && candidateBranch.test(ref.slice('refs/heads/'.length));
+  if (rehearsal) {
+    checkCandidate({event, ref, sha, version, lock});
+    if (!hasNotes) throw Error('Missing release notes for v' + version);
+    return true;
+  }
   if (ref !== 'refs/heads/main') throw Error('Desktop releases require trusted main');
   if (event === 'push') {
     if (!isVersionedRelease(previousVersion, version, hasNotes, hadNotes)) return false;
