@@ -80,7 +80,8 @@ function header(platform = 'darwin', delayedState = false) {
     },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../app/renderer/src/window25.js'), 'utf8'), context);
-  return { body, app, document, overlay, handlers, chromeColors, theme: value => { barBackground = value; }, state: value => onState(value), initial: value => resolveInitial(value),
+  return { body, app, document, overlay, handlers, chromeColors, publish: context.window.LoopWindow25.publishChromeColors,
+    theme: value => { barBackground = value; }, state: value => onState(value), initial: value => resolveInitial(value),
     render(options = {}) { replaceNav = options.nav === true; replaceBar = options.bar === true; focusEditor = options.focusEditor === true; if ('collapsed' in options) collapsed = options.collapsed; context.render(); },
     get: selector => body.querySelector(selector), all: selector => body.querySelectorAll(selector),
   };
@@ -118,6 +119,16 @@ test('native caption follows the rendered title bar across themes, independently
   h.theme('rgb(244, 244, 244)');
   h.render();
   assert.equal(h.chromeColors.at(-1).background, '#f4f4f4');
+});
+test('in-place theme changes publish the current Windows caption colors once without rebuilding the bar', () => {
+  const h = header('win32');
+  const bar = h.get('.topbar');
+  h.theme('rgb(36, 36, 36)');
+  h.publish();
+  h.publish();
+  assert.equal(h.get('.topbar'), bar);
+  assert.equal(h.chromeColors.length, 2);
+  assert.deepEqual({ ...h.chromeColors.at(-1) }, { background: '#242424', symbol: '#20242b', height: 48 });
 });
 test('Windows collapse and expand keep a single update slot and derive caption space from native geometry', async () => {
   const h = header('win32'); await Promise.resolve();

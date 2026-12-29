@@ -220,6 +220,7 @@
     }
   };
 
+  window.LoopWindow25 = { publishChromeColors };
   watchNativeGeometry();
   watchWindowState();
   render();

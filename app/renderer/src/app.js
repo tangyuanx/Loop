@@ -392,6 +392,7 @@ let dataProtectionMessage = "";
 let protectedWorkspaceAtStartup = null;
 let dataTransferInProgress = false;
 let dataBackupOperation = { busy: false, message: "", scope: "" };
+let automaticSnapshotBusy = false;
 let dataBackupOverview = null;
 let dataBackupOverviewTime = 0;
 let dataBackupOverviewPending = null;
@@ -2799,12 +2800,7 @@ function render() {
   captureMountedMilkdownDrafts();
   flushNodeNoteDrafts({ persist: false });
   save();
-  document.documentElement.dataset.theme = effectiveTheme();
-  document.documentElement.toggleAttribute?.("data-brief-sans", state.uiPreferences.briefSerif !== true);
-  document.documentElement.dataset.zhFont = state.zhFont;
-  document.documentElement.dataset.enFont = state.enFont;
-  document.documentElement.dataset.fontScale = state.fontScale;
-  applyLoopAppearance();
+  applyDocumentAppearance();
   if (task) state.activeTaskId = task.id;
   if (recurrencePopoverTaskId && recurrencePopoverTaskId !== task?.id) recurrencePopoverTaskId = "";
   if (taskGroupSelectTaskId && taskGroupSelectTaskId !== task?.id) taskGroupSelectTaskId = "";
@@ -2840,8 +2836,9 @@ function render() {
   } else stashKnowledgePane();
   cachedKnowledgePanes.forEach((_pane, taskId) => preservedEditors.add(noteDraftKey(taskId, "")));
   destroyMilkdownEditors(preservedEditors);
+  const { sidebarClosed, listClosed } = shellPaneVisibility();
   document.querySelector("#root").innerHTML = `
-    <main class="app ${state.navCollapsed ? "sidebar-hidden " : ""}${state.taskListCollapsed ? "list-collapsed " : ""}${shellWide ? "app-wide" : state.taskFocus ? "task-focus" : ""}" style="--list-preferred-width:${normalizeSidebarWidth(state.sidebarWidth)}px;--resource-index-width:${state.knowledgeOpen ? resourceWorkbench.width : 276}px">
+    <main class="app ${sidebarClosed ? "sidebar-hidden " : ""}${listClosed ? "list-collapsed " : ""}${shellWide ? "app-wide" : state.taskFocus ? "task-focus" : ""}" style="--list-preferred-width:${normalizeSidebarWidth(state.sidebarWidth)}px;--resource-index-width:${state.knowledgeOpen ? resourceWorkbench.width : 276}px">
       <div data-region="navigation"></div>
       <div data-region="topbar"></div>
       ${shellWide ? "" : '<div data-region="task-list"></div>'}
@@ -2868,7 +2865,6 @@ function render() {
       nextDraft.replaceWith(committingNodeDraft);
     }
   }
-  if (typeof shellSettingsRestoreView === "function") shellSettingsRestoreView(settingsFocus);
   if (state.trashOpen && typeof recovery26RestoreView === "function") recovery26RestoreView(trashFocus);
   if (retainedActivity && !retainedActivity.isConnected && retainedActivity.taskActivityRecord === task) {
     document.querySelector("[data-task-activity]")?.replaceWith(retainedActivity);
@@ -2889,6 +2885,7 @@ function render() {
   knowledgeBindDraftPrompt();
   syncContextMenuRoot();
   if (typeof shellAfterRender === "function") shellAfterRender();
+  if (typeof shellSettingsRestoreView === "function") shellSettingsRestoreView(settingsFocus);
   if (typeof shellBindFlowKeyboard === "function") shellBindFlowKeyboard();
   if (typeof shellBindKnowledge === "function") shellBindKnowledge();
   if (typeof bindResourceWorkbench === "function") bindResourceWorkbench();
@@ -4777,6 +4774,8 @@ function setWorkNavigationRuntime(patch = {}) {
 function updateWorkNavigationConfig(nextConfig) {
   const navigation = normalizeCurrentWorkNavigation();
   navigation.config = nextConfig;
+  navigation.runtime.manualPhaseId = "";
+  navigation.runtime.manualPhaseExpiresAt = "";
   if (nextConfig?.work?.autoAdvance) navigation.runtime.workAdvancePaused = false;
   if (nextConfig?.growth?.autoAdvance) navigation.runtime.growthAdvancePaused = false;
   state.workNavigation = workNavigationModel.normalizeWorkNavigation(navigation, {
@@ -4785,7 +4784,10 @@ function updateWorkNavigationConfig(nextConfig) {
   });
   reconcileWorkNavigationRuntime();
   save();
-  render();
+  if (state.settingsOpen) {
+    globalThis.LoopWork?.syncPill();
+    shellSettingsSyncControls();
+  } else render();
   return { success: true, navigation: state.workNavigation };
 }
 
@@ -5027,7 +5029,8 @@ globalThis.LoopWorkNavigationBridge = Object.freeze({
   setRuntime(patch) {
     setWorkNavigationRuntime(patch);
     save();
-    render();
+    if (state.settingsOpen) globalThis.LoopWork?.syncPill();
+    else render();
     return { success: true };
   },
   updateConfig: updateWorkNavigationConfig,
@@ -5049,6 +5052,10 @@ globalThis.LoopWorkNavigationBridge = Object.freeze({
   importTaskBatch,
   importLearningPlan,
   openSettings() {
+    if (document.querySelector("[data-settings-document]")) {
+      shellSettingsSwitchPage("updates");
+      return { success: true };
+    }
     activeSettingsPage = "updates";
     state.settingsOpen = true;
     state.calendarOpen = false;
@@ -5983,32 +5990,6 @@ function refreshUpdateSettings() {
   const slot = document.querySelector(".settings-update-slot");
   if (!slot) return;
   replaceUpdateSurfaceContent(slot, renderUpdateSettingsControls());
-  bindUpdateSettingsControls();
-}
-
-function bindUpdateSettingsControls(scope = document) {
-  const toggle = scope.querySelector("[data-update-automatic]");
-  if (toggle && toggle.dataset.updateBound !== "1") {
-    toggle.dataset.updateBound = "1";
-    toggle.addEventListener("click", async (event) => {
-    event.stopPropagation();
-    if (!desktopUpdates?.setAutomaticChecks || updatePreferenceInFlight) return;
-    updatePreferenceInFlight = true;
-    const previous = appUpdateState.automaticChecks;
-    appUpdateState = { ...appUpdateState, automaticChecks: !previous };
-    refreshUpdateSurfaces();
-    try {
-      appUpdateState = normalizeAppUpdateState(await desktopUpdates.setAutomaticChecks(!previous));
-    } catch {
-      appUpdateState = { ...appUpdateState, automaticChecks: previous, preferenceError: "PREFERENCE_FAILED" };
-    }
-    updatePreferenceInFlight = false;
-    refreshUpdateSurfaces();
-  });
-  }
-
-  // [data-update-action] is handled by one delegated listener (see
-  // bindUpdateActionDelegation) because the update surfaces re-render in place.
 }
 
 /**
@@ -6035,22 +6016,28 @@ function bindUpdateActionDelegation() {
   if (bindUpdateActionDelegation.bound) return;
   bindUpdateActionDelegation.bound = true;
   document.addEventListener("click", async (event) => {
-    const promptToggle = event.target.closest?.("[data-update-active-prompt]");
-    if (promptToggle) {
+    const toggle = event.target.closest?.("[data-update-automatic], [data-update-active-prompt]");
+    if (toggle) {
       event.stopPropagation();
-      if (!desktopUpdates?.setActivePrompt || updatePreferenceInFlight) return;
+      const automatic = toggle.hasAttribute("data-update-automatic");
+      const key = automatic ? "automaticChecks" : "activePrompt";
+      const apply = automatic ? desktopUpdates?.setAutomaticChecks : desktopUpdates?.setActivePrompt;
+      if (!apply || updatePreferenceInFlight || toggle.disabled) return;
+      const restore = settingsPendingFocus(toggle);
       updatePreferenceInFlight = true;
-      const previous = appUpdateState.activePrompt !== false;
-      appUpdateState = { ...appUpdateState, activePrompt: !previous };
-      if (!previous) updatePromptDismissed = false;
+      const previous = appUpdateState[key];
+      appUpdateState = { ...appUpdateState, [key]: !previous };
+      if (!automatic && !previous) updatePromptDismissed = false;
       refreshUpdateSurfaces();
       try {
-        appUpdateState = normalizeAppUpdateState(await desktopUpdates.setActivePrompt(!previous));
+        appUpdateState = normalizeAppUpdateState(await apply(!previous));
       } catch {
-        appUpdateState = { ...appUpdateState, activePrompt: previous, preferenceError: "PREFERENCE_FAILED" };
+        appUpdateState = { ...appUpdateState, [key]: previous, preferenceError: "PREFERENCE_FAILED" };
+      } finally {
+        updatePreferenceInFlight = false;
+        refreshUpdateSurfaces();
+        restore();
       }
-      updatePreferenceInFlight = false;
-      refreshUpdateSurfaces();
       return;
     }
 
@@ -6145,6 +6132,7 @@ function formatBackupBytes(value) {
 function refreshDataBackupOverview(force = false) {
   if (!desktopDataBackup?.overview || !document.querySelector("[data-backup-overview], .sb-pop")) return;
   if (dataBackupOverviewPending) return dataBackupOverviewPending;
+  if (automaticSnapshotBusy) return;
   if (!force && Date.now() - dataBackupOverviewTime < 10000) return;
   dataBackupOverviewPending = desktopDataBackup.overview().then(result => {
     dataBackupOverview = result;
@@ -6273,14 +6261,16 @@ function syncDataBackupControls() {
     status.textContent = !status.dataset.backupStatus || status.dataset.backupStatus === dataBackupOperation.scope
       ? dataBackupOperation.message : "";
   });
+  for (const button of document.querySelectorAll('[data-action="open-encrypted-backup"], [data-action="open-backup-restore"], [form="backup-restore-fields"]')) {
+    button.disabled = !desktopDataBackup || dataBackupOperation.busy || dataTransferInProgress || Boolean(dataProtectionMessage);
+  }
   const overview = document.querySelector("[data-backup-overview]");
   if (overview && dataBackupOverview) {
     const { automatic, usage, upgrade, directory } = dataBackupOverview;
     const verified = dataBackupOverview.snapshots || [];
     const automaticSwitch = document.querySelector("[data-backup-automatic]");
     if (automaticSwitch) {
-      automaticSwitch.disabled = !desktopDataBackup?.setAutomatic || !automatic || Boolean(dataProtectionMessage) || dataBackupOperation.busy;
-      automaticSwitch.setAttribute("aria-checked", String(automatic?.enabled === true));
+      syncSettingsSwitch(automaticSwitch, automatic?.enabled, automaticSnapshotBusy || !desktopDataBackup?.setAutomatic || !automatic || Boolean(dataProtectionMessage) || dataBackupOperation.busy || dataTransferInProgress);
     }
     const snapshots = document.querySelector("[data-verified-snapshots]");
     if (snapshots) {
@@ -7280,6 +7270,7 @@ function bindSettingButtons(scope = document) {
       }
       applySetting(event.currentTarget.dataset.settingButton, event.currentTarget.dataset.value);
       save();
+      if (event.currentTarget.closest("[data-settings-document]")) return shellSettingsSyncAppearance();
       render();
     });
   });
@@ -7824,7 +7815,6 @@ function bindTaskRepositoryRows(scope = document) {
   }
 
   bindSidebarUpdateControl();
-  bindUpdateSettingsControls();
   bindDataBackupControls();
 
   const feedbackPanel = document.querySelector(".feedback-panel");
@@ -8192,6 +8182,15 @@ function resizeTaskBriefTextarea(element) {
   element.style.overflowY = element.scrollHeight > maxHeight ? "auto" : "hidden";
 }
 
+function applyDocumentAppearance() {
+  document.documentElement.dataset.theme = effectiveTheme();
+  document.documentElement.toggleAttribute?.("data-brief-sans", state.uiPreferences.briefSerif !== true);
+  document.documentElement.dataset.zhFont = state.zhFont;
+  document.documentElement.dataset.enFont = state.enFont;
+  document.documentElement.dataset.fontScale = state.fontScale;
+  applyLoopAppearance();
+}
+
 function applySetting(key, value) {
   if (key === "theme") state.theme = normalizeTheme(value);
   if (key === "zh-font") state.zhFont = normalizeZhFont(value);
@@ -8277,11 +8276,16 @@ function bugReportPayload() {
 
 async function submitBugReport() {
   if (state.feedbackSubmitting) return false;
+  const dialog = Boolean(document.querySelector("#help14-form"));
+  const refresh = () => {
+    if (!dialog) render();
+    else if (document.querySelector("#help14-form")) shellHelpFeedbackDialog();
+  };
   const errors = validateBugReportDraft();
   if (Object.keys(errors).length) {
     state.feedbackErrors = errors;
     state.feedbackMessage = "请完善标记的内容";
-    render();
+    refresh();
     return false;
   }
 
@@ -8289,7 +8293,7 @@ async function submitBugReport() {
   state.feedbackErrors = {};
   state.feedbackMessage = "";
   state.feedbackResult = null;
-  render();
+  refresh();
 
   try {
     if (!desktopBugReports?.submit) throw new Error("SERVICE_NOT_AVAILABLE");
@@ -8299,6 +8303,7 @@ async function submitBugReport() {
       return false;
     }
     state.feedbackDraft = createEmptyFeedbackDraft();
+    if (dialog) syncIssueDraft();
     state.feedbackResult = result;
     return true;
   } catch {
@@ -8306,7 +8311,7 @@ async function submitBugReport() {
     return false;
   } finally {
     state.feedbackSubmitting = false;
-    render();
+    refresh();
   }
 }
 
@@ -9268,10 +9273,11 @@ async function action(data, event = null) {
     state.trashOpen = false;
   }
   if (["select-nav-group", "toggle-calendar", "toggle-review", "toggle-settings"].includes(data.action)) state.knowledgeOpen = false;
-  // The three-column shell owns the Demo's action vocabulary; anything it
-  // recognises is executed there and re-rendered, the legacy chain below
-  // keeps handling the remaining project commands.
-  if (typeof shellAction === "function" && await shellAction(data, event)) {
+  // Actions that already updated their own surface must not redraw the workspace,
+  // including when an IPC response arrives after navigation.
+  const result = typeof shellAction === "function" && await shellAction(data, event);
+  if (result === "local") return;
+  if (result) {
     if (!["note-format", "note-heading", "clear-search", "toggle-nav", "toggle-task-list", "toggle-task-info", "open-command-palette", "open-dock-schedule", "open-dock-priority", "open-dock-marks", "edit-node-conclusion", "toggle-done-conclusion", "select-flow-node", "locate-flow-result", "open-flow-locator", "close-flow-locator", "clear-locator", "exit-flow-reveal", "next-flow-pending", "finish-flow-task", "return-flow-completion", "cycle-node-status", "set-node-status", "undo-flow-status", "workspace-back", "workspace-forward"].includes(data.action)) render();
     return;
   }
@@ -9287,12 +9293,6 @@ async function action(data, event = null) {
   if (data.action === "show-today-widget") {
     void desktopTodayWidget?.show();
     return;
-  }
-  if (data.action === "toggle-today-widget-visibility") {
-    if (!desktopTodayWidget) return;
-    if (todayWidgetWindowState.visible) await desktopTodayWidget.hide();
-    else await desktopTodayWidget.show();
-    todayWidgetWindowState = await desktopTodayWidget.getState();
   }
   if (data.action === "toggle-global-search") {
     if (state.searchOpen) {
@@ -9317,11 +9317,6 @@ async function action(data, event = null) {
     state.taskPane = "flow";
     state.searchOpen = false;
     state.focusSearch = false;
-  }
-  if (data.action === "toggle-today-widget-click-through") {
-    if (!desktopTodayWidget) return;
-    await desktopTodayWidget.setPreferences({ clickThrough: todayWidgetWindowState.clickThrough !== true });
-    return;
   }
   if (data.action === "markdown-tool") {
     applyMarkdownTool(data.tool);
@@ -9502,7 +9497,13 @@ async function action(data, event = null) {
       state.feedbackOpen = false;
     }
   }
-  if (data.action === "toggle-theme") state.theme = effectiveTheme() === "dark" ? "light" : "dark";
+  if (data.action === "toggle-theme") {
+    applySetting("theme", effectiveTheme() === "dark" ? "light" : "dark");
+    if (state.settingsOpen) {
+      save();
+      return shellSettingsSyncAppearance();
+    }
+  }
   if (data.action === "close-settings") state.settingsOpen = false;
   if (data.action === "toggle-task-group-select") {
     const task = state.tasks.find((item) => item.id === data.taskId);
@@ -11761,6 +11762,31 @@ function initializeDeadlineReminderBridge() {
   unsubscribeDeadlineReminderTask = desktopDeadlineReminders.onOpenTask?.((entry) => void desktopReminderNavigate(entry));
 }
 
+let widgetPreferenceBusy = false;
+async function toggleTodayWidgetPreference(data, trigger) {
+  if (!desktopTodayWidget || widgetPreferenceBusy) return;
+  const restore = settingsPendingFocus(trigger);
+  widgetPreferenceBusy = true;
+  shellSettingsSyncWidget();
+  try {
+    if (data.action === "toggle-today-widget-visibility") {
+      if (todayWidgetWindowState.visible) await desktopTodayWidget.hide();
+      else await desktopTodayWidget.show();
+    } else {
+      const key = data.action === "toggle-today-widget-click-through" ? "clickThrough" : "alwaysOnTop";
+      await desktopTodayWidget.setPreferences({ [key]: !todayWidgetWindowState[key] });
+    }
+    todayWidgetWindowState = await desktopTodayWidget.getState();
+    syncTodayWidgetRestoreButton();
+  } catch {
+    showWorkspaceError("今日浮窗设置未保存，请重试");
+  } finally {
+    widgetPreferenceBusy = false;
+    shellSettingsSyncWidget();
+    restore();
+  }
+}
+
 function syncTodayWidgetRestoreButton() {
   const current = document.querySelector(".restore-widget");
   if (!desktopTodayWidget || todayWidgetWindowState.visible) {
@@ -11836,13 +11862,11 @@ async function initializeTodayWidgetBridge() {
   unsubscribeTodayWidgetReorder?.();
   unsubscribeTodayWidgetSchedule?.();
   unsubscribeTodayWidgetState = desktopTodayWidget.onState((nextState) => {
-    const previous = todayWidgetWindowState;
     todayWidgetWindowState = nextState && typeof nextState === "object" ? nextState : { visible: false };
     syncTodayWidgetRestoreButton();
     LoopFeatureGuides.sync();
     positionUpdatePrompt();
-    if (state.settingsOpen && (previous.visible !== todayWidgetWindowState.visible ||
-        previous.clickThrough !== todayWidgetWindowState.clickThrough)) render();
+    shellSettingsSyncWidget();
   });
   unsubscribeTodayWidgetOpenTask = desktopTodayWidget.onOpenTask(({ taskId, next } = {}) => {
     if (!taskId) return;
@@ -12245,6 +12269,9 @@ window.addEventListener("keydown", (event) => {
 
 window.addEventListener("resize", positionUpdatePrompt);
 window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener("change", () => {
-  if (state.theme === "system") render();
+  if (state.theme === "system") {
+    if (state.settingsOpen) shellSettingsSyncAppearance();
+    else render();
+  }
 });
 bootstrap();
