@@ -210,7 +210,8 @@ async function shot(page, name) {
     assert.deepEqual(await tree(), before);
     await workbench.getByRole('button', { name: '来源 · 发布核对', exact: true }).click();
     await workbench.waitFor({ state: 'detached' });
-    await tabs.getByRole('tab', { name: '处理流', exact: true, selected: true }).waitFor();
+    await tabs.getByRole('tab', { name: '上线准备', exact: true, selected: true }).waitFor();
+    await page.locator('.pane-tab[data-pane="flow"][aria-pressed="true"]').waitFor();
     await row(page, 'parent').waitFor();
     await page.waitForFunction(() => state.activeTaskId === 'work' && state.taskPane === 'flow' &&
       state.selectedNodeId === 'parent' && taskUnifiedTabState(shellActiveTask()).activeKey === 'flow');

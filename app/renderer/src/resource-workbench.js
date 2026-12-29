@@ -28,6 +28,7 @@ let resourcePickerBusy = false;
 let resourceTabDrag = "";
 let resourceTaskTabDrag = "";
 let resourceTabElements = new Map();
+const taskComparisonOrigins = new WeakMap();
 let resourceViewFrame = 0;
 let resourceViewPayload = "";
 let resourceResizeObserver;
@@ -117,6 +118,7 @@ function taskUnifiedTabState(task) {
     tt.splitWithFlow = false;
     tt.dualKey = "";
   }
+  if (!tt.splitWithFlow) taskComparisonOrigins.delete(tt);
   if (!Number.isFinite(tt.splitRatio)) tt.splitRatio = 38;
   return tt;
 }
@@ -130,10 +132,6 @@ function taskUnifiedCanvasState(task = resourceActiveComplexTask()) {
 
 function isTaskUnifiedNoteCanvas(task) {
   return Boolean(taskUnifiedCanvasState(task));
-}
-
-function isTaskUnifiedFlowSplit(task) {
-  return taskUnifiedCanvasState(task)?.splitWithFlow === true;
 }
 
 function resourceWorkbenchVisible() {
@@ -504,9 +502,10 @@ function renderTaskTopbarTabs(task) {
   const items = resourceTaskItems(task);
   if (!tt.openKeys.length && !items.length) return "";
   const flowSelected = tt.activeKey === "flow";
+  const shortcut = desktopPlatform === "darwin" ? "⌘" : "Ctrl+";
   const flowTab = `<div class="resource-tab task-flow-tab" role="presentation">
-    <button type="button" role="tab" data-resource-action="task-tab-select" data-key="flow" aria-selected="${flowSelected}" tabindex="${flowSelected ? 0 : -1}" title="${escAttr(task.title)} · 处理流 (⌘1)">
-      ${shellIcon("taskList")}<span>处理流</span>
+    <button type="button" role="tab" data-resource-action="task-tab-select" data-key="flow" aria-selected="${flowSelected}" tabindex="${flowSelected ? 0 : -1}" aria-description="返回处理流" title="${escAttr(task.title)} · 返回处理流 (${shortcut}1)">
+      ${shellIcon("taskList")}<span>${esc(task.title || "未命名任务")}</span>
     </button>
   </div>`;
   const docTabs = tt.openKeys.map((key, idx) => {
@@ -514,14 +513,13 @@ function renderTaskTopbarTabs(task) {
     if (!tab) return "";
     const selected = tt.activeKey === tab.key;
     return `<div class="resource-tab" role="presentation" draggable="true" data-resource-kind="${resourceKind(tab)}" data-task-tab-drag="${escAttr(tab.key)}">
-      <button type="button" role="tab" data-resource-tab="${escAttr(tab.key)}" data-resource-action="task-tab-select" data-key="${escAttr(tab.key)}" aria-selected="${selected}" tabindex="${selected ? 0 : -1}" title="${escAttr(tab.title)} (⌘${idx + 2})">${resourceKindIcon(tab)}<span>${esc(tab.title)}</span></button>
+      <button type="button" role="tab" data-resource-tab="${escAttr(tab.key)}" data-resource-action="task-tab-select" data-key="${escAttr(tab.key)}" aria-selected="${selected}" tabindex="${selected ? 0 : -1}" title="${escAttr(tab.title)}${idx < 8 ? ` (${shortcut}${idx + 2})` : ""}">${resourceKindIcon(tab)}<span>${esc(tab.title)}</span></button>
       <button type="button" data-resource-action="task-tab-close" data-key="${escAttr(tab.key)}" aria-label="关闭 ${escAttr(tab.title)}" title="关闭页签（不解除任务关联）">${shellIcon("close")}</button></div>`;
   }).join("");
-  const splitLabel = tt.splitWithFlow ? "退出对照" : "对照处理流";
   return `<div class="resource-tabbar resource-tabbar-inline task-unified-tabbar">
     <div class="resource-tabstrip" role="tablist" aria-label="任务与资料页签">${flowTab}${docTabs}</div>
     <button type="button" class="icon-button" data-resource-action="task-add" data-task-id="${escAttr(task.id)}" aria-haspopup="dialog" title="新建笔记或打开关联资料" aria-label="新建笔记或打开关联资料">${shellIcon("plus")}</button>
-    <button type="button" class="task-split-flow-toggle${tt.splitWithFlow ? " is-active" : ""}" data-resource-action="task-toggle-split" aria-pressed="${tt.splitWithFlow}" title="${tt.splitWithFlow ? "退出宽屏对照，回到大画布" : "宽屏两栏对照：左处理流 + 右完整知识工作台"}">${shellIcon("columns")}<span>${splitLabel}</span></button>
+    ${tt.splitWithFlow ? `<button type="button" class="task-split-flow-toggle" data-resource-action="task-toggle-split" title="结束与处理流对照，返回笔记">${shellIcon("columns")}<span>退出对照</span></button>` : ""}
   </div>`;
 }
 
@@ -1272,6 +1270,17 @@ function saveWorkbenchTitle(field, { commitDisk = false } = {}) {
   }
 }
 
+function returnToTaskFlow(task) {
+  workspaceRememberScroll();
+  const tt = taskUnifiedTabState(task);
+  tt.activeKey = "flow";
+  tt.splitWithFlow = false;
+  tt.dualKey = "";
+  state.taskPane = "flow";
+  saveResourceWorkbench();
+  render();
+}
+
 function openInTaskUnifiedTab(taskId, key, { splitWithFlow, focus = false } = {}) {
   const task = state.tasks.find(item => item.id === taskId);
   const item = task && resourceDescriptor(key);
@@ -1384,12 +1393,7 @@ function openResourceQuick(key, { focus = false, splitWithFlow } = {}) {
 function closeResourceQuick() {
   const task = resourceActiveComplexTask();
   if (task && isTaskUnifiedNoteCanvas(task)) {
-    const tt = taskUnifiedTabState(task);
-    tt.activeKey = "flow";
-    tt.splitWithFlow = false;
-    tt.dualKey = "";
-    saveResourceWorkbench();
-    render();
+    returnToTaskFlow(task);
     return;
   }
   const key = resourceQuickKey;
@@ -1738,7 +1742,9 @@ function showResourceNoteMenu(button, key) {
       ...(desc?.local && desc.kind === "markdown" && resourceDrafts.get(key)?.unlocked && !desc.mixedLineEndings
         ? [item("file-source", resourceModes.get(key) === "source" ? "返回正文排版" : "切换 Markdown 源码")] : []),
       ...(inTaskCanvas ? [
-        item("task-toggle-split", tt.splitWithFlow ? "退出对照处理流" : "对照处理流（宽屏两栏）"),
+        tt.splitWithFlow || taskComparisonRange(document.querySelector(".workspace")?.clientWidth)
+          ? item("task-toggle-split", tt.splitWithFlow ? "退出对照处理流" : "对照处理流")
+          : resourceMenuItem("task-toggle-split", "对照处理流（请加宽窗口）", key, 'disabled title="加宽窗口或收起侧栏后可用"'),
         item(other ? "task-close-dual" : "task-open-dual", other ? "合并双文档为单栏" : "与另一份资料左右对照"),
       ] : [
         item(other ? "exit-dual" : "split", other ? "合并为单栏视图" : "开启左右双栏对照"),
@@ -1799,10 +1805,13 @@ function resourceWorkbenchViewObscured() {
 function keepResourceTabVisible(tabs, tab) {
   const item = tab?.closest(".resource-tab");
   if (!item) return;
-  if (item.offsetLeft < tabs.scrollLeft) tabs.scrollLeft = item.offsetLeft;
-  else if (item.offsetLeft + item.offsetWidth > tabs.scrollLeft + tabs.clientWidth) {
-    tabs.scrollLeft = item.offsetLeft + item.offsetWidth - tabs.clientWidth;
-  }
+  // Leave room for the raised edge and the narrow-window overflow fade.
+  const inset = 2;
+  const left = item.offsetLeft - inset;
+  const end = item.offsetLeft + item.offsetWidth + inset;
+  const fade = resourceNarrow.matches && end < tabs.scrollWidth && tabs.clientWidth >= item.offsetWidth + 18 ? 14 : 0;
+  if (left < tabs.scrollLeft || item.offsetWidth + inset * 2 > tabs.clientWidth) tabs.scrollLeft = left;
+  else if (end + fade > tabs.scrollLeft + tabs.clientWidth) tabs.scrollLeft = end + fade - tabs.clientWidth;
 }
 
 function updateResourceTabOverflow(tabs) {
@@ -1834,20 +1843,15 @@ function reuseResourceTabs(strip) {
 
 function bindResourceWorkbench() {
   const element = document.querySelector("[data-resource-workbench]");
+  const tabs = document.querySelector(".topbar .resource-tabstrip");
   resourceResizeObserver?.disconnect();
-  if (!element) {
-    resourceTabElements.clear();
-    if (resourceViewPayload) {
-      resourceViewPayload = "";
-      void resourceBridge?.show({}).catch(() => {});
-    }
-    return;
-  }
-  const tabs = element.querySelector(".resource-tabstrip") || document.querySelector(".topbar .resource-tabstrip");
-  if (tabs) {
-    reuseResourceTabs(tabs);
+  const syncTabs = () => {
     keepResourceTabVisible(tabs, tabs.querySelector("[aria-selected='true']"));
     updateResourceTabOverflow(tabs);
+  };
+  if (tabs) {
+    reuseResourceTabs(tabs);
+    syncTabs();
   } else resourceTabElements.clear();
   if (tabs && !tabs.dataset.resourceScrollBound) {
     tabs.dataset.resourceScrollBound = "true";
@@ -1860,6 +1864,32 @@ function bindResourceWorkbench() {
     tabs.addEventListener("focusin", event => keepResourceTabVisible(tabs, event.target));
     tabs.addEventListener("scroll", () => updateResourceTabOverflow(tabs), { passive: true });
   }
+  // The task's tab strip survives while the flow or history owns the body.
+  // Layout can shrink after the initial render as the column widths settle.
+  if ((element || tabs) && typeof ResizeObserver === "function") {
+    const split = element?.closest(".task-unified-split");
+    resourceResizeObserver = new ResizeObserver(entries => {
+      if (tabs?.isConnected && entries.some(({ target }) => target === tabs || target.parentElement === tabs)) syncTabs();
+      if (split?.isConnected && !syncTaskComparisonSize(split)) return;
+      if (element?.isConnected) scheduleWorkbenchView();
+    });
+    if (tabs) {
+      resourceResizeObserver.observe(tabs);
+      for (const tab of tabs.children) resourceResizeObserver.observe(tab);
+    }
+    if (split) resourceResizeObserver.observe(split);
+    if (element) {
+      resourceResizeObserver.observe(element);
+      for (const viewport of element.querySelectorAll("[data-resource-view]")) resourceResizeObserver.observe(viewport);
+    }
+  }
+  if (!element) {
+    if (resourceViewPayload) {
+      resourceViewPayload = "";
+      void resourceBridge?.show({}).catch(() => {});
+    }
+    return;
+  }
   bindResourceIndexResize(element.querySelector("[data-index-resizer]"));
   bindResourceQuickDivider();
   bindTaskUnifiedSplitDivider();
@@ -1870,36 +1900,99 @@ function bindResourceWorkbench() {
   for (const key of [resourceVisibleKey(), state.knowledgeOpen && resourceWorkbench.companion, dualKey]) {
     if (key && !resourceViews.has(key)) void loadWorkbenchResource(key);
   }
-  if (typeof ResizeObserver === "function") {
-    resourceResizeObserver = new ResizeObserver(() => {
-      if (tabs) updateResourceTabOverflow(tabs);
-      scheduleWorkbenchView();
-    });
-    resourceResizeObserver.observe(element);
-    if (tabs) {
-      resourceResizeObserver.observe(tabs);
-      for (const tab of tabs.children) resourceResizeObserver.observe(tab);
-    }
-    for (const viewport of element.querySelectorAll("[data-resource-view]")) resourceResizeObserver.observe(viewport);
-  }
   scheduleWorkbenchView();
+}
+
+// Keep both panes readable inside the *available* workspace, even with a
+// resized task list. A narrower window must not change saved sidebar choices.
+function taskComparisonRange(width) {
+  if (!width) return null;
+  const flowMin = 360, noteMin = 480, divider = 1;
+  const min = Math.max(26, Math.ceil(flowMin * 100 / width));
+  const max = Math.min(54, Math.floor((width - noteMin - divider) * 100 / width));
+  return min <= max ? { min, max } : null;
+}
+
+function toggleTaskComparison(task, { resized = false } = {}) {
+  const tt = taskUnifiedTabState(task);
+  if (!tt.splitWithFlow) {
+    if (tt.activeKey === "flow") return;
+    if (!taskComparisonRange(document.querySelector(".workspace")?.clientWidth)) {
+      shellToast("对照需要更多空间，请加宽窗口或收起侧栏。");
+      document.querySelector('.task-unified-workbench [data-resource-action="note-menu"]')?.focus({ preventScroll: true });
+      return;
+    }
+    const note = resourceNote(tt.activeKey);
+    taskComparisonOrigins.set(tt, {
+      key: tt.activeKey, dualKey: tt.dualKey, nodeId: state.selectedNodeId,
+      editor: note && knowledgeCurrentEntry(note.id)?.captureNavigationState?.(),
+      updatedAt: note?.updatedAt,
+    });
+    tt.dualKey = "";
+    tt.splitWithFlow = true;
+    saveResourceWorkbench();
+    render();
+    document.querySelector(".task-split-flow-toggle")?.focus({ preventScroll: true });
+    return;
+  }
+
+  const origin = taskComparisonOrigins.get(tt);
+  const focusedEditor = resized && document.activeElement?.closest?.(".task-unified-workbench .milkdown-editor-host");
+  taskComparisonOrigins.delete(tt);
+  tt.splitWithFlow = false;
+  if (!resized && origin) {
+    if (tt.openKeys.includes(origin.key)) tt.activeKey = origin.key;
+    if (origin.dualKey && tt.openKeys.includes(origin.dualKey) && origin.dualKey !== tt.activeKey) tt.dualKey = origin.dualKey;
+    if (!origin.nodeId || findNode(task.nodes, origin.nodeId)) state.selectedNodeId = origin.nodeId;
+  }
+  saveResourceWorkbench();
+  render();
+  if (resized) {
+    if (focusedEditor?.isConnected) knowledgeCurrentEntry(focusedEditor.dataset.taskId)?.focusEditingSurface?.();
+    shellToast("已返回单栏。加宽窗口后可重新对照。");
+    return;
+  }
+  document.querySelector('.task-unified-workbench [data-resource-action="note-menu"]')?.focus({ preventScroll: true });
+  const note = resourceNote(tt.activeKey);
+  if (!origin?.editor || origin.key !== tt.activeKey || !note) return;
+  // The renderer settles the cached editor's viewport over two frames.
+  // New edits, scrolling or a different destination take precedence.
+  const revision = renderViewportEpoch;
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (revision !== renderViewportEpoch || taskUnifiedCanvasState() !== tt || tt.splitWithFlow ||
+        tt.activeKey !== origin.key || note.updatedAt !== origin.updatedAt) return;
+    const editor = knowledgeCurrentEntry(note.id);
+    if (editor?.getSelection?.().doc === origin.editor.selection?.doc) editor?.restoreNavigationState?.(origin.editor);
+  }));
+}
+
+function syncTaskComparisonSize(split, requested) {
+  const task = resourceActiveComplexTask();
+  if (!task) return false;
+  const tt = taskUnifiedTabState(task);
+  const range = taskComparisonRange(split.clientWidth);
+  if (!range) {
+    if (tt.splitWithFlow && split.clientWidth) toggleTaskComparison(task, { resized: true });
+    return false;
+  }
+  const divider = split.querySelector(".task-unified-split-divider");
+  const value = Math.round(Math.max(range.min, Math.min(range.max, requested ?? tt.splitRatio)));
+  split.style.setProperty("--task-unified-left", value + "%");
+  divider.setAttribute("aria-valuemin", range.min);
+  divider.setAttribute("aria-valuemax", range.max);
+  divider.setAttribute("aria-valuenow", value);
+  if (requested !== undefined && value !== tt.splitRatio) {
+    tt.splitRatio = value;
+    saveResourceWorkbench();
+  }
+  return true;
 }
 
 function bindTaskUnifiedSplitDivider() {
   const divider = document.querySelector(".task-unified-split-divider");
   if (!divider || !bindRenderElement(divider, "task-unified-split-divider")) return;
   const split = divider.parentElement;
-  const task = resourceActiveComplexTask();
-  if (!task) return;
-  const tt = taskUnifiedTabState(task);
-  const apply = value => {
-    const next = Math.round(Math.max(26, Math.min(54, value)));
-    tt.splitRatio = next;
-    split.style.setProperty("--task-unified-left", next + "%");
-    divider.setAttribute("aria-valuenow", next);
-    saveResourceWorkbench();
-    scheduleWorkbenchView();
-  };
+  const apply = value => syncTaskComparisonSize(split, value);
   divider.addEventListener("pointerdown", event => {
     if (event.button !== 0) return;
     divider.setPointerCapture(event.pointerId);
@@ -1911,7 +2004,8 @@ function bindTaskUnifiedSplitDivider() {
   });
   divider.addEventListener("dblclick", () => apply(38));
   divider.addEventListener("keydown", event => {
-    const value = { ArrowLeft: tt.splitRatio - 4, ArrowRight: tt.splitRatio + 4, Home: 26, End: 54 }[event.key];
+    const ratio = Number(divider.getAttribute("aria-valuenow"));
+    const value = { ArrowLeft: ratio - 4, ArrowRight: ratio + 4, Home: 26, End: 54 }[event.key];
     if (event.isComposing || value === undefined) return;
     event.preventDefault();
     apply(value);
@@ -1979,16 +2073,8 @@ async function resourceClick(command, button) {
     case "task-tab-select": {
       const task = resourceActiveComplexTask();
       if (!task) break;
-      const tt = taskUnifiedTabState(task);
-      if (key === "flow") {
-        tt.activeKey = "flow";
-        tt.splitWithFlow = false;
-        tt.dualKey = "";
-        saveResourceWorkbench();
-        render();
-      } else {
-        openInTaskUnifiedTab(task.id, key);
-      }
+      if (key === "flow") returnToTaskFlow(task);
+      else openInTaskUnifiedTab(task.id, key);
       break;
     }
     case "task-tab-close": {
@@ -1998,20 +2084,7 @@ async function resourceClick(command, button) {
     }
     case "task-toggle-split": {
       const task = resourceActiveComplexTask();
-      if (!task) break;
-      const tt = taskUnifiedTabState(task);
-      if (tt.splitWithFlow) {
-        tt.splitWithFlow = false;
-      } else {
-        const targetKey = tt.activeKey !== "flow" ? tt.activeKey : (tt.openKeys[0] || resourceTaskItems(task)[0]?.key);
-        if (!targetKey) { showResourceTaskAdd(task, button); break; }
-        if (!tt.openKeys.includes(targetKey)) tt.openKeys.push(targetKey);
-        tt.activeKey = targetKey;
-        tt.splitWithFlow = true;
-        tt.dualKey = "";
-      }
-      saveResourceWorkbench();
-      render();
+      if (task && isTaskUnifiedNoteCanvas(task)) toggleTaskComparison(task);
       break;
     }
     case "task-open-dual": {
@@ -2533,11 +2606,7 @@ document.addEventListener("keydown", event => {
         const num = Number(event.key);
         if (num === 1) {
           event.preventDefault();
-          tt.activeKey = "flow";
-          tt.splitWithFlow = false;
-          tt.dualKey = "";
-          saveResourceWorkbench();
-          render();
+          returnToTaskFlow(task);
           return;
         }
         const targetKey = tt.openKeys[num - 2];

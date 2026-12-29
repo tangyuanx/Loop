@@ -1192,6 +1192,7 @@ body .topbar .resource-tabbar-inline .resource-tabstrip {
   flex: 0 1 auto;
   min-width: 4px;
   min-height: 28px;
+  padding-inline: 2px;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1296,13 +1297,6 @@ body .topbar .task-flow-tab > button {
   padding-inline: 10px;
   font-weight: 500;
 }
-body .topbar .task-unified-tabbar .resource-tab button[data-resource-action="task-tab-close"] {
-  opacity: 0;
-  transition: opacity .12s ease, background .12s ease;
-}
-body .topbar .task-unified-tabbar .resource-tab:is(:hover, :focus-within, :has([aria-selected="true"])) button[data-resource-action="task-tab-close"] {
-  opacity: 1;
-}
 body .topbar .task-split-flow-toggle {
   flex: none;
   margin-left: auto;
@@ -1330,11 +1324,6 @@ body .topbar .task-split-flow-toggle svg {
 body .topbar .task-split-flow-toggle:hover {
   background: var(--workspace-hover);
   color: var(--workspace-text);
-}
-body .topbar .task-split-flow-toggle.is-active {
-  background: var(--workspace-hover);
-  color: var(--workspace-text);
-  box-shadow: inset 0 0 0 1px var(--workspace-line-strong);
 }
 body .topbar .task-topbar-add-note,
 body .topbar .light-return-chip {
@@ -1385,7 +1374,7 @@ body .topbar .light-return-chip svg {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(280px, var(--task-unified-left, 38%)) 1px minmax(420px, 1fr);
+  grid-template-columns: minmax(0, var(--task-unified-left, 38%)) 1px minmax(0, 1fr);
   overflow: hidden;
   background: var(--workspace-canvas);
 }
@@ -1403,9 +1392,15 @@ body .topbar .light-return-chip svg {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 16px 10px;
+  padding: 10px 14px 10px 20px;
   border-bottom: 1px solid var(--workspace-line);
 }
+.task-unified-split-head .flow-toolbar {
+  height: auto;
+  padding: 0;
+}
+.task-unified-split-head:has(.flow-search:not([hidden])) h2 { display: none; }
+.task-unified-split-head:has(.flow-search:not([hidden])) .flow-tools { flex-wrap: wrap; }
 .task-unified-split-head h2 {
   margin: 0;
   min-width: 0;
@@ -1420,8 +1415,13 @@ body .topbar .light-return-chip svg {
 .task-unified-split-flow-body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
-  padding: 10px 14px 32px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  --task-work-inset: 24px;
+}
+.task-unified-split-flow-body .flow-scroll {
+  padding-block-start: 10px;
   scrollbar-width: thin;
 }
 .task-unified-split-divider {
@@ -1429,6 +1429,7 @@ body .topbar .light-return-chip svg {
   width: 1px;
   background: var(--workspace-line);
   cursor: col-resize;
+  touch-action: none;
   z-index: 4;
 }
 .task-unified-split-divider::after {
@@ -1438,7 +1439,8 @@ body .topbar .light-return-chip svg {
 }
 .task-unified-split-divider:hover,
 .task-unified-split-divider:focus-visible {
-  background: var(--workspace-line-strong);
+  background: var(--workspace-secondary);
+  box-shadow: 0 0 0 1px var(--workspace-line-strong);
   outline: none;
 }
 .task-unified-split-kb {

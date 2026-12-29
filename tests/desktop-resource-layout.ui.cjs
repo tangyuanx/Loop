@@ -210,6 +210,11 @@ async function run() {
     await control("index", page.locator(".topbar")).click();
     await control("new-tab", page.locator(".topbar")).click();
     const newTab = strip.getByRole("tab", { name: "未命名", exact: true });
+    assert.ok(await newTab.evaluate(button => {
+      const tab = button.closest(".resource-tab").getBoundingClientRect();
+      const bar = button.closest('[role="tablist"]').getBoundingClientRect();
+      return tab.left > bar.left && tab.right < bar.right;
+    }), "a single knowledge tab has room for both edges");
     await newTab.dblclick();
     const heading = work.getByRole("textbox", { name: "笔记标题", exact: true });
     assert.equal(await heading.evaluate(input => input === document.activeElement), true);
@@ -319,8 +324,10 @@ async function run() {
     assert.ok(scroll > 0);
     await openChip(noteTitle);
     await quickEditor.waitFor();
-    await taskTabbar.locator('[data-resource-action="task-toggle-split"]').click();
+    assert.equal(await taskTabbar.locator('[data-resource-action="task-toggle-split"]').count(), 0);
+    await clickQuickMenu("task-toggle-split");
     await page.locator(".task-unified-split").waitFor();
+    assert.equal(await page.locator(".navigation").isVisible(), true);
     const separator = page.getByRole("separator", { name: "调整处理流与笔记宽度", exact: true });
     const initialWidth = (await quick.boundingBox()).width;
     await separator.press("ArrowLeft");

@@ -71,7 +71,7 @@
     "test:ui:knowledge-image": "node tests/knowledge-image.ui.cjs",
     "test:ui:knowledge-conflict": "node tests/knowledge-conflict.ui.cjs",
     "test:ui:knowledge-feedback": "node tests/knowledge-feedback.ui.cjs",
-    "test:ui:desktop-resource-layout": "node tests/desktop-resource-layout.ui.cjs",
+    "test:ui:desktop-resource-layout": "node tests/desktop-resource-layout.ui.cjs && npm run test:ui:task-note-unified",
     "test:ui:resource-workbench": "node tests/resource-workbench.ui.cjs",
     "test:ui:task-note-unified": "node tests/task-note-unified-tabs.ui.cjs",
     "test:ui:knowledge-release": "node tools/test-packaged-knowledge.cjs",
