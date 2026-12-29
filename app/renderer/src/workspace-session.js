@@ -32,7 +32,10 @@ function workspaceLocation() {
   if (desktopReminderScope) return null;
   const task = state.tasks.find(item => item.id === state.activeTaskId);
   const pane = shellTaskIsNote(task) ? "flow" : state.taskPane;
-  const quick = ["tasks", "today"].includes(route) && resourceQuickItem(task);
+  const unifiedKey = ["tasks", "today"].includes(route) && typeof isTaskUnifiedNoteCanvas === "function" && isTaskUnifiedNoteCanvas(task)
+    ? taskUnifiedTabState(task).activeKey : "";
+  const quick = !unifiedKey && ["tasks", "today"].includes(route) && resourceQuickItem(task);
+  const taskResourceKey = unifiedKey || quick?.key || "";
   return LoopWorkspaceSession.normalizePosition({
     route,
     groupId: state.activeGroupId,
@@ -41,8 +44,8 @@ function workspaceLocation() {
     pane,
     nodeId: state.selectedNodeId,
     noteId: pane === "notes" ? state.knowledgeWorkspace.activeId : "",
-    resourceKey: route === "knowledge" ? resourceWorkbench.active : quick?.key || "",
-    resourceSplit: Boolean(quick),
+    resourceKey: route === "knowledge" ? resourceWorkbench.active : taskResourceKey,
+    resourceSplit: Boolean(taskResourceKey),
     resourceListAuto: Boolean(quick && resourceListCollapsedAutomatically),
     listCollapsed: state.taskListCollapsed,
     month: route === "calendar" ? state.calendarMonth : "",
@@ -111,8 +114,23 @@ function workspaceApplyPosition(position) {
       saveResourceWorkbench();
     } else if (resourceDescriptor(position.resourceKey)) resourceRememberTab(position.resourceKey);
   } else {
-    const quickKey = position.resourceSplit && task && resourceTaskItems(task).find(item => item.key === position.resourceKey)?.key;
-    setResourceQuickPosition(taskId, quickKey || "");
+    let quickKey = "";
+    const taskKey = position.resourceSplit && task && position.resourceKey && resourceDescriptor(position.resourceKey) ? position.resourceKey : "";
+    if (task && !shellTaskIsNote(task) && task.kind !== "light" && typeof taskUnifiedTabState === "function") {
+      const tt = taskUnifiedTabState(task);
+      if (taskKey) {
+        if (!tt.openKeys.includes(taskKey)) tt.openKeys.push(taskKey);
+        tt.activeKey = taskKey;
+      } else {
+        tt.activeKey = "flow";
+        tt.splitWithFlow = false;
+      }
+      saveResourceWorkbench();
+      setResourceQuickPosition("", "");
+    } else {
+      quickKey = (position.resourceSplit && task && resourceTaskItems(task).find(item => item.key === position.resourceKey)?.key) || "";
+      setResourceQuickPosition(taskId, quickKey);
+    }
     resourceListCollapsedAutomatically = Boolean(quickKey && position.resourceListAuto);
     if (resourceListCollapsedAutomatically && !resourceQuickBreakpoint.matches) {
       state.taskListCollapsed = false;

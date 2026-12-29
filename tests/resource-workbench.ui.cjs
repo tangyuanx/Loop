@@ -63,7 +63,7 @@ async function run() {
     h = await launchRepository({ tasks: [], knownEmpty: true,
       uiPreferences: { lastSeenAppVersion: require("../package.json").version } }, "resource-workbench", "", [], { profile });
     const { page, app } = h;
-    const menuActions = new Set(["source", "split", "exit-dual", "outline", "file-source"]);
+    const menuActions = new Set(["source", "split", "exit-dual", "outline", "file-source", "expand"]);
     const click = async (action, scope = page) => {
       const target = scope.locator(`[data-resource-action="${action}"]`).first();
       if (scope === page && menuActions.has(action) && !(await target.isVisible().catch(() => false))) {
@@ -549,10 +549,10 @@ async function run() {
     await page.getByText("核对项目资料", { exact: true }).first().waitFor();
     await click("task-add");
     await page.locator(`.resource-add-results [data-key="${webKey}"]`).click();
-    await page.locator(".task-resource-split").waitFor();
+    await page.locator(".task-unified-workbench").waitFor();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
-    assert.equal(await page.evaluate(() => state.taskListCollapsed), true);
-    assert.equal(await page.locator(".task-resource-split [role='tablist']").count(), 0);
+    assert.equal(await page.locator(".app.list-collapsed").count(), 1);
+    assert.equal(await page.locator(".task-unified-tabbar [role='tablist']").count(), 1);
     assert.equal(await page.evaluate(() => resourceWorkbench.companion), noteKey);
     await page.waitForFunction(() => resourceDescriptor(resourceVisibleKey())?.status === "ready");
     await shot("light-1280-task-split");
@@ -562,7 +562,7 @@ async function run() {
     await page.locator(".resource-tabstrip").waitFor();
     assert.equal(await back.getAttribute("title"), "返回任务：交付处理流");
     await page.keyboard.press("Control+[");
-    await page.locator(".task-resource-split").waitFor();
+    await page.locator(".task-unified-workbench").waitFor();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "first-node");
     await page.keyboard.press("Control+]");
     await page.locator(".resource-tabstrip").waitFor();
@@ -667,8 +667,12 @@ async function run() {
       await page.locator(".resource-local-editor .kn-reading").filter({ visible: true }).waitFor();
       await page.locator('.navigation [data-value="active"]').click();
       if (await page.locator('.brief-materials').isVisible()) await page.locator('.brief-materials').click();
-      await page.locator(`[data-resource-action="quick-open"][data-key="${webKey}"]:visible`).click();
-      await page.locator(".task-resource-split").waitFor();
+      if (await page.locator(`[data-resource-action="quick-open"][data-key="${webKey}"]:visible`).count()) {
+        await page.locator(`[data-resource-action="quick-open"][data-key="${webKey}"]:visible`).click();
+      } else if (await page.locator(`.task-unified-tabbar [role="tab"][data-key="${webKey}"]`).count()) {
+        await page.locator(`.task-unified-tabbar [role="tab"][data-key="${webKey}"]`).click();
+      }
+      await page.locator(".task-unified-workbench").waitFor();
       await page.waitForFunction(() => resourceDescriptor(resourceVisibleKey())?.status === "ready");
       await shot(`${theme}-${width}-task-split`);
       await click("expand");

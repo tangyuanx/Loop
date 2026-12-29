@@ -311,7 +311,8 @@ function shellSettingsData() {
         <div class="data-stat"><div class="k">知识笔记</div><div class="v">${notes.size}</div><div class="sub">含托管附件与历史</div></div>
         <div class="data-stat"><div class="k">本机占用</div><div class="v" data-backup-usage>—</div><div class="sub" data-backup-count>正在读取快照</div></div>
       </div>
-      ${shellSettingsRow("数据目录", data?.directory || "正在读取数据目录…", `<button class="set-btn" type="button" data-action="reveal-workspace" ${desktopDataBackup?.reveal ? "" : "disabled"}>${desktopPlatform === "darwin" ? "在 Finder 中显示" : "在文件夹中显示"}</button>`, false, "data-backup-directory class=mono")}`)}
+      ${shellSettingsRow("数据目录", data?.directory || "正在读取数据目录…", `<button class="set-btn" type="button" data-action="reveal-workspace" ${desktopDataBackup?.reveal ? "" : "disabled"}>${desktopPlatform === "darwin" ? "在 Finder 中显示" : "在文件夹中显示"}</button>`, false, "data-backup-directory class=mono")}
+      ${shellSettingsRow("知识笔记默认保存位置", state.uiPreferences?.knowledgeDefaultSaveDir || "Loop 托管（新建与写作时仍可随时切换为本机目录）", `<span class="set-row-actions"><button class="set-btn" type="button" data-action="choose-global-note-dir" ${desktopKnowledgeFile?.chooseDirectory ? "" : "disabled"}>选择文件夹…</button>${state.uiPreferences?.knowledgeDefaultSaveDir ? '<button class="set-btn ghost" type="button" data-action="reset-global-note-dir">恢复托管</button>' : ""}</span>`, false, "data-global-note-dir class=mono")}`)}
     ${shellSettingsGroup("data-backup", "备份与自动快照", `
       ${shellSettingsAction("加密备份", "导出加密文件，包含任务、处理历史、笔记与附件", "导出备份…", 'data-action="open-encrypted-backup"', { disabled: restoreUnavailable, style: "primary", icon: "download" })}
       ${shellSettingsAction("从备份恢复", "恢复前会自动为当前工作区创建一份保护备份", "选择备份文件…", 'data-action="open-backup-restore"', { disabled: restoreUnavailable, icon: "share" })}

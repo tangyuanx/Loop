@@ -1287,3 +1287,367 @@ body .openloop.openloop-lite > .ol-why { flex: none; }
 body .openloop.openloop-lite > .ol-acts { display: none; flex: none; margin-left: auto; }
 body .openloop.openloop-lite:is(:hover, :focus-within) > .ol-why { display: none; }
 body .openloop.openloop-lite:is(:hover, :focus-within) > .ol-acts { display: inline-flex; }
+
+/* 7. 任务顶栏融合知识工作台页签（方案 B）+ 笔记保存位置一等属性 */
+body .topbar .task-unified-tabbar {
+  gap: 6px;
+}
+body .topbar .task-flow-tab > button {
+  padding-inline: 10px;
+  font-weight: 500;
+}
+body .topbar .task-unified-tabbar .resource-tab button[data-resource-action="task-tab-close"] {
+  opacity: 0;
+  transition: opacity .12s ease, background .12s ease;
+}
+body .topbar .task-unified-tabbar .resource-tab:is(:hover, :focus-within, :has([aria-selected="true"])) button[data-resource-action="task-tab-close"] {
+  opacity: 1;
+}
+body .topbar .task-split-flow-toggle {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  min-height: 0;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--workspace-secondary);
+  font-size: var(--type-12);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .14s ease, color .14s ease;
+}
+body .topbar .task-split-flow-toggle svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+body .topbar .task-split-flow-toggle:hover {
+  background: var(--workspace-hover);
+  color: var(--workspace-text);
+}
+body .topbar .task-split-flow-toggle.is-active {
+  background: var(--workspace-hover);
+  color: var(--workspace-text);
+  box-shadow: inset 0 0 0 1px var(--workspace-line-strong);
+}
+body .topbar .task-topbar-add-note,
+body .topbar .light-return-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 25px;
+  min-height: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--workspace-secondary);
+  font-size: var(--type-12);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+body .topbar .task-topbar-add-note {
+  margin-left: 8px;
+}
+body .topbar .light-return-chip {
+  margin-right: 4px;
+  background: var(--workspace-hover);
+  color: var(--workspace-text);
+}
+body .topbar .task-topbar-add-note:hover,
+body .topbar .light-return-chip:hover {
+  background: var(--workspace-hover);
+  color: var(--workspace-text);
+}
+body .topbar .task-topbar-add-note svg,
+body .topbar .light-return-chip svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+/* 宽屏两栏对照：左精简处理流 + 分隔条 + 右完整知识工作台 */
+.workspace:has(> .task-unified-split) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.task-unified-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, var(--task-unified-left, 38%)) 1px minmax(420px, 1fr);
+  overflow: hidden;
+  background: var(--workspace-canvas);
+}
+.task-unified-split-flow {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-navigation);
+}
+.task-unified-split-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px 10px;
+  border-bottom: 1px solid var(--workspace-line);
+}
+.task-unified-split-head h2 {
+  margin: 0;
+  min-width: 0;
+  flex: 1;
+  font-size: var(--type-14);
+  font-weight: 600;
+  color: var(--workspace-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-unified-split-flow-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 14px 32px;
+  scrollbar-width: thin;
+}
+.task-unified-split-divider {
+  position: relative;
+  width: 1px;
+  background: var(--workspace-line);
+  cursor: col-resize;
+  z-index: 4;
+}
+.task-unified-split-divider::after {
+  content: "";
+  position: absolute;
+  inset: 0 -4px;
+}
+.task-unified-split-divider:hover,
+.task-unified-split-divider:focus-visible {
+  background: var(--workspace-line-strong);
+  outline: none;
+}
+.task-unified-split-kb {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.task-unified-split-kb > .resource-workbench {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 笔记保存位置常驻可点击胶囊（文档头、新建弹窗、起始页） */
+body .resource-loc-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 240px;
+  min-height: 22px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--resource-subtle, var(--workspace-hover));
+  color: var(--workspace-secondary);
+  font-size: var(--type-11);
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background .14s ease, color .14s ease;
+}
+body .resource-loc-pill:hover {
+  background: var(--workspace-line);
+  color: var(--workspace-text);
+}
+body .resource-loc-pill svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  opacity: .78;
+}
+body .resource-loc-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resource-add-loc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 2px;
+  font-size: var(--type-11);
+  color: var(--workspace-muted);
+}
+.resource-add-loc-row .resource-loc-pill {
+  max-width: 196px;
+}
+.resource-add-local-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.resource-add-local-pair .resource-add-local {
+  min-width: 0;
+  padding-inline: 8px;
+}
+.resource-add-local-pair .resource-add-local span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resource-start-loc {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: var(--type-12);
+  color: var(--workspace-muted);
+}
+
+/* 关联任务选择弹窗搜索框（严格中性聚焦，禁止绿色外框） */
+.resource-task-picker-search {
+  margin: 2px 4px 6px;
+}
+body[data-foundation-enabled] .resource-menu .resource-task-picker-search > input {
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  outline: none;
+  font-size: var(--type-12);
+  color: inherit;
+  transition: none;
+}
+body[data-foundation-enabled] .resource-menu .resource-task-picker-search > input:is(:hover, :focus, :focus-visible) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+body[data-foundation-enabled] .resource-menu .resource-task-picker-search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--in-border-focus);
+}
+
+/* 处理流节点行内关联笔记徽标 */
+.node-kn-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 168px;
+  height: 20px;
+  padding: 0 6px;
+  margin-left: 4px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--workspace-hover);
+  color: var(--workspace-secondary);
+  font-size: var(--type-11);
+  line-height: 1;
+  cursor: pointer;
+  flex: none;
+  transition: background .14s ease, color .14s ease;
+}
+.node-kn-badge:hover {
+  background: var(--workspace-line);
+  color: var(--workspace-text);
+}
+.node-kn-badge svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  opacity: .72;
+}
+.node-kn-badge > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.node-kn-badge > small {
+  opacity: .72;
+  font-size: 10px;
+  flex: none;
+}
+
+/* 轻事项浮窗关联笔记条 */
+.lt-mat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--workspace-line);
+  background: var(--surface-navigation);
+}
+.lt-mat-pill,
+.lt-mat-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 180px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  font-size: var(--type-11);
+  cursor: pointer;
+  transition: background .14s ease, color .14s ease;
+}
+.lt-mat-pill {
+  background: var(--workspace-hover);
+  color: var(--workspace-text);
+}
+.lt-mat-pill:hover {
+  background: var(--workspace-line);
+}
+.lt-mat-add {
+  background: transparent;
+  color: var(--workspace-secondary);
+}
+.lt-mat-add:hover {
+  background: var(--workspace-hover);
+  color: var(--workspace-text);
+}
+.lt-mat-pill svg,
+.lt-mat-add svg {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  opacity: .76;
+}
+.lt-mat-pill > span,
+.lt-mat-add > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 设置页全局默认目录操作行 */
+.set-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}

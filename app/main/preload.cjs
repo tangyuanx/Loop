@@ -86,6 +86,8 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
   knowledgeFile: {
     reveal: filePath => ipcRenderer.invoke("knowledge-document:reveal", filePath),
     save: (payload) => ipcRenderer.invoke("knowledge-document:save", payload),
+    move: (payload) => ipcRenderer.invoke("knowledge-document:move", payload),
+    chooseDirectory: (payload) => ipcRenderer.invoke("knowledge-document:choose-directory", payload),
     rename: (payload) => ipcRenderer.invoke("knowledge-document:rename", payload),
     stageAssets: (payload) => ipcRenderer.invoke("knowledge-document:stage-assets", payload),
     read: (payload) => ipcRenderer.invoke("knowledge-document:read", payload),

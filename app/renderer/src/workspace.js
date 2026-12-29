@@ -369,6 +369,10 @@ function renderShellFlowNode(task, node, depth = 0, path = "") {
         return `<span class="node-collapsed-count">${subDone}/${sub.length}</span>${review ? `<span class="node-collapsed-review">${node.status === "review" ? "含 " : ""}${review} 待确认</span>` : ""}`;
       })()
     : "";
+  const sourceNotes = typeof resourceSourceNotes === "function" ? resourceSourceNotes(task.id, node.id) : [];
+  const sourceNoteBadge = sourceNotes.length
+    ? `<button class="node-kn-badge" type="button" data-resource-action="quick-open" data-key="${escAttr(sourceNotes[0].key)}" title="${escAttr(`打开关联笔记：${sourceNotes[0].title}${sourceNotes.length > 1 ? ` 等 ${sourceNotes.length} 篇` : ""}`)}">${shellIcon("note")}<span>${esc(sourceNotes[0].title)}</span>${sourceNotes.length > 1 ? `<small>+${sourceNotes.length - 1}</small>` : ""}</button>`
+    : "";
   const gutterText = shellFormatNodePath(path);
   const gutterCompact = gutterText !== path;
   const body = `<div class="flow-row ${statusClass} ${hasChildren ? "is-parent" : ""} ${selected ? "selected" : ""} ${shellFlowTransition?.taskId === task.id && shellFlowTransition.nodeId === node.id ? "is-completing" : ""} ${shellExpandedTitles.has(key) ? "expanded-title" : ""}" data-context="node" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" data-flow-drag-source data-flow-drag-target>
@@ -382,7 +386,7 @@ function renderShellFlowNode(task, node, depth = 0, path = "") {
         : '<span class="collapse empty" aria-hidden="true"></span>'}
       <span class="node-status-slot"><button class="node-status ${statusClass}"${statusStyle} type="button" data-action="cycle-node-status" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" title="${escAttr(shellNodeStatusLabel(node.status))} · 点击切换为${escAttr(shellNodeStatusLabel(LoopWorkspaceSession.quickNodeStatus(node.status)))}" aria-label="${escAttr(shellNodeStatusButtonLabel(node))}"><span class="st-dot" aria-hidden="true">${node.status === "done" ? shellIcon("check") : ""}</span></button></span>
       <span class="flow-title-column">${renderShellNodeTitle(task, node, selected)}</span>
-      ${collapsedSummary}${statusTag}${node.linkedTaskId ? workTaskLink(node.linkedTaskId) : ""}
+      ${collapsedSummary}${statusTag}${node.linkedTaskId ? workTaskLink(node.linkedTaskId) : ""}${sourceNoteBadge}
       ${LoopTaskClosure.marked(task, node) ? '<span class="node-next-action">下一步</span>' : ""}
       <div class="flow-row-actions">
         <button class="icon-button" type="button" data-action="edit-node-conclusion" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" aria-label="编辑结论" title="编辑结论">${shellIcon("note")}</button>
@@ -1649,6 +1653,25 @@ function shellBindQuickWorkspace() {
 function renderShellWorkspace(task, visibleTaskCount) {
   if (!task) return renderShellEmptyWorkspace(visibleTaskCount);
   if (shellTaskIsNote(task)) return renderShellQuickWorkspace(task);
+  const unifiedNoteCanvas = typeof isTaskUnifiedNoteCanvas === "function" && isTaskUnifiedNoteCanvas(task);
+  if (unifiedNoteCanvas && typeof taskUnifiedTabState === "function" && typeof renderTaskWorkbenchCanvas === "function") {
+    const tt = taskUnifiedTabState(task);
+    if (tt.splitWithFlow) {
+      const flow = renderShellFlow(task, { unifiedScroll: false });
+      return `<section class="task-unified-split" style="--task-unified-left:${tt.splitRatio}%" aria-label="处理流与知识笔记对照">
+        <div class="task-unified-split-flow">
+          <header class="task-unified-split-head">
+            <h2 title="${escAttr(task.title || "未命名任务")}">${esc(task.title || "未命名任务")}</h2>
+            ${flow?.toolbar || ""}
+          </header>
+          <div class="task-unified-split-flow-body">${flow?.content || ""}</div>
+        </div>
+        <div class="task-unified-split-divider" role="separator" tabindex="0" aria-label="调整处理流与笔记宽度" aria-orientation="vertical" aria-valuemin="26" aria-valuemax="54" aria-valuenow="${tt.splitRatio}"></div>
+        <div class="task-unified-split-kb">${renderTaskWorkbenchCanvas(task, tt)}</div>
+      </section>`;
+    }
+    return renderTaskWorkbenchCanvas(task, tt);
+  }
   const pane = state.taskPane === "notes" ? "notes" : state.taskPane === "history" ? "history" : "flow";
   const materials = resourceTaskItems(task);
   const quick = resourceQuickItem(task, materials);

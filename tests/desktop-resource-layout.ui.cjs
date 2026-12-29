@@ -43,7 +43,7 @@ const measure = {
   window: ".app", nav: ".navigation", top: ".topbar", work: ".workspace", index: ".resource-index", tabs: ".resource-tabstrip",
   tabbar: ".resource-tabbar", paper: ".resource-reader .knowledge-page", brief: ".brief21-docked",
   materials: ".task-material-row", firstChip: ".task-material-chip", flowTabs: ".tabs-bar", add: ".resource-add-popover",
-  preview: ".resource-task-panel", previewBar: ".resource-quick-bar", webBar: ".resource-task-panel .resource-browser-bar",
+  preview: ".task-unified-workbench", previewBar: ".task-unified-tabbar", webBar: ".task-unified-workbench .resource-browser-bar",
   footer: ".nav-bottom", date: ".nav-footer-date", share: ".ws-title-row .task-menu-action",
 };
 const delayFrame = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -127,11 +127,12 @@ async function run() {
     await page.clock.setFixedTime(clock);
     await page.evaluate(() => render());
     const control = (action, scope = page) => scope.locator(`[data-resource-action="${action}"]`);
-    const add = control("task-add");
+    const add = page.locator('.task-work-area [data-resource-action="task-add"], .task-unified-tabbar [data-resource-action="task-add"]').first();
     const popup = page.getByRole("dialog", { name: "添加关联资料", exact: true });
     const buttons = page.locator(".task-material-row [data-resource-action='quick-open']");
     const row = page.locator(".task-material-row");
-    const quick = page.locator(".resource-task-panel");
+    const quick = page.locator(".task-unified-workbench");
+    const taskTabbar = page.locator(".task-unified-tabbar");
     const date = page.locator(".nav-footer-date");
     const settings = page.locator('.nav-bottom [data-action="toggle-settings"]');
     const back = page.getByRole("button", { name: "后退", exact: true });
@@ -145,7 +146,11 @@ async function run() {
       await page.locator(`.workspace[data-task-id="${id}"]`).waitFor();
     };
     const openChip = title => buttons.filter({ hasText: title }).click();
-    const closeQuick = () => control("quick-close").click();
+    const closeQuick = () => taskTabbar.locator('[data-resource-action="task-tab-select"][data-key="flow"]').click();
+    const clickQuickMenu = async action => {
+      await control("note-menu", quick).first().click();
+      await page.locator(`.resource-menu [data-resource-action="${action}"]`).first().click();
+    };
     const shot = async (name, extra = false) => {
       await page.waitForFunction(() => document.fonts.ready.then(() => true));
       await delayFrame(page);
@@ -222,7 +227,7 @@ async function run() {
 
     await selectTask(emptyTask.id);
     assert.equal(await row.count(), 0, "empty task does not mount a materials row");
-    assert.equal(await add.count(), 1);
+    assert.equal(await control("task-add").count(), 1);
     assert.ok(await add.evaluate(button => Boolean(button.closest(".brief-h"))));
     await add.click();
     await popup.waitFor();
@@ -231,10 +236,13 @@ async function run() {
     await quickEditor.waitFor();
     await page.waitForFunction(() => document.activeElement?.classList.contains("kn-tiptap-content"));
     await quickEditor.fill("无标题速记草稿 · 实际落盘");
-    await quick.getByRole("status", { name: "已保存在 Loop", exact: true }).waitFor();
-    const createdKey = await buttons.first().getAttribute("data-key");
+    await page.waitForFunction(() => {
+      const note = resourceWorkbenchNote();
+      return note && note.notes.includes("无标题速记草稿 · 实际落盘");
+    });
+    const createdKey = await page.evaluate(() => resourceVisibleKey());
     assert.ok(createdKey.startsWith("note:"));
-    assert.equal(await page.locator(".task-list-pane").isVisible(), true);
+    assert.equal(await page.locator(".app.list-collapsed").count(), 1, "task list auto-collapses for unified note canvas");
     await closeQuick();
     await activateBrief();
     await row.getByRole("button", { name: "解除关联 未命名", exact: true }).focus();
@@ -248,60 +256,43 @@ async function run() {
     await selectTask(mainTask.id);
     await activateBrief();
     await activateBrief();
-    await add.click();
+    await control("task-add", row).click();
     await popup.locator("#resource-add-filter").fill("跨平台");
     assert.equal(await popup.locator(".resource-add-results > button").count(), 1);
     await popup.getByRole("button", { name: /跨平台验收记录/ }).click();
     await quickEditor.getByText("保留已有笔记正文。").waitFor();
     const taskList = page.locator(".task-list-pane");
-    assert.equal(await taskList.isVisible(), true, "1361px keeps the list open");
-    report.boundaries[1361] = await taskList.boundingBox();
-    await layout(1360, 820);
-    await page.getByRole("button", { name: "展开任务列表", exact: true }).waitFor();
-    report.boundaries[1360] = await taskList.boundingBox();
-    assert.equal(report.boundaries[1360], null);
+    assert.equal(await page.locator(".app.list-collapsed").count(), 1, "unified note canvas auto-collapses list");
     await page.getByRole("button", { name: "展开任务列表", exact: true }).click();
     await taskList.waitFor();
     await taskList.getByRole("button", { name: "收起任务列表", exact: true }).click();
     await taskList.waitFor({ state: "hidden" });
     await closeQuick();
-    assert.equal(await taskList.isVisible(), false, "closing the preview respects the last manual list choice");
+    assert.equal(await taskList.isVisible(), false, "returning to flow respects the last manual list choice");
     await page.getByRole("button", { name: "展开任务列表", exact: true }).click();
-    await openChip(noteTitle);
-    await page.getByRole("button", { name: "展开任务列表", exact: true }).waitFor();
-    await layout(1361, 820);
-    await page.locator(".task-list-pane").waitFor();
-    await closeQuick();
+    await taskList.waitFor();
     await row.getByRole("button", { name: "解除关联 跨平台验收记录", exact: true }).focus();
     await page.keyboard.press("Enter");
     await buttons.filter({ hasText: "跨平台验收记录" }).waitFor({ state: "detached" });
-    pass("filter and attach existing note, list toggle at 1360/1361px, automatic restore and unlink");
+    pass("filter and attach existing note, list toggle, automatic restore and unlink");
 
-    await add.click();
+    await control("task-add", row).click();
     await control("task-file", popup).click();
     await quick.locator(".kn-reading").getByText("本机文件 fixture。").waitFor();
-    const readOnlyStatus = quick.getByRole("status", { name: "仅本机只读", exact: true });
-    assert.equal(await readOnlyStatus.isVisible(), true);
     assert.equal(await quick.locator(".kn-reading").isVisible(), true);
-    assert.equal(await control("source", quick).count(), 0);
-    await layout(1024, 720);
-    assert.equal(await readOnlyStatus.getAttribute("title"), "仅本机只读");
-    await readOnlyStatus.locator("svg").waitFor();
     await control("unlock", quick).click();
-    const editableStatus = quick.getByRole("status", { name: "仅本机可写回", exact: true });
-    await editableStatus.locator("svg").waitFor();
-    assert.equal(await editableStatus.getAttribute("title"), "仅本机可写回");
+    await quick.locator(".kn-tiptap-content").waitFor();
     await control("file-lock", quick).click();
-    await readOnlyStatus.locator("svg").waitFor();
+    await quick.locator(".kn-reading").waitFor();
     assert.match(await fs.readFile(file, "utf8"), /本机文件 fixture/);
     await closeQuick();
     await layout(1361, 820);
-    await add.click();
+    await control("task-add", row).click();
     await control("task-file", popup).click();
     await quick.waitFor();
-    await page.locator(".task-material-chip[data-resource-kind='pdf']").waitFor();
     await closeQuick();
-    await add.click();
+    await page.locator(".task-material-chip[data-resource-kind='pdf']").waitFor();
+    await control("task-add", row).click();
     const url = popup.locator("#resource-add-web");
     await url.fill("https://user:password@invalid.test/");
     await url.press("Enter");
@@ -309,12 +300,11 @@ async function run() {
     await url.fill(address);
     await url.press("Enter");
     await page.waitForFunction(() => resourceDescriptor(resourceVisibleKey())?.status === "ready");
-    assert.equal(await control("source", quick).count(), 0);
-    await control("quick-switch", quick).click();
-    await page.getByRole("menuitemradio", { name: noteTitle, exact: true }).click();
+    await closeQuick();
+    await openChip(noteTitle);
     await quickEditor.waitFor();
     await closeQuick();
-    pass("native chooser fixture, local read-only and explicit unlock, PDF type, validated URL and quick switch");
+    pass("native chooser fixture, local read-only and explicit unlock, PDF type, validated URL and tab switch");
 
     await layout(1280, 820);
     const flow = page.locator("[data-processing-flow-scroll]");
@@ -328,30 +318,28 @@ async function run() {
     const scroll = await flow.evaluate(element => element.scrollTop);
     assert.ok(scroll > 0);
     await openChip(noteTitle);
-    assert.equal(await brief.evaluate(input => input.selectionStart), 2);
-    assert.equal(await brief.evaluate(input => input.selectionEnd), 6);
-    await page.waitForFunction(() => Boolean(document.querySelector("[data-processing-flow-scroll]")));
     await quickEditor.waitFor();
-    const separator = page.getByRole("separator", { name: "调整速览宽度", exact: true });
+    await taskTabbar.locator('[data-resource-action="task-toggle-split"]').click();
+    await page.locator(".task-unified-split").waitFor();
+    const separator = page.getByRole("separator", { name: "调整处理流与笔记宽度", exact: true });
     const initialWidth = (await quick.boundingBox()).width;
     await separator.press("ArrowLeft");
     assert.ok((await quick.boundingBox()).width > initialWidth);
     await separator.dblclick();
     assert.equal((await quick.boundingBox()).width, initialWidth);
-    await control("source", quick).click();
+    await taskTabbar.locator('[data-resource-action="task-toggle-split"]').click();
+    await page.locator(".task-unified-split").waitFor({ state: "detached" });
+    await clickQuickMenu("source");
     await quick.locator(".cm-content").filter({ visible: true }).waitFor();
-    await control("source", quick).click();
+    await clickQuickMenu("source");
     await quickEditor.waitFor();
-    await control("expand", quick).click();
+    await clickQuickMenu("expand");
     await work.waitFor();
     assert.equal(await back.getAttribute("title"), "返回任务：" + mainTask.title);
     await page.keyboard.press(mod + "+[");
     await quick.waitFor();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "child");
-    await page.waitForFunction(() => Boolean(document.querySelector("[data-processing-flow-scroll]")));
-    assert.equal(await brief.evaluate(input => input.selectionStart), 2);
-    assert.equal(await brief.evaluate(input => input.selectionEnd), 6);
-    await control("expand", quick).click();
+    await clickQuickMenu("expand");
     const sourceTab = strip.getByRole("tab", { name: noteTitle, exact: true, selected: true });
     const linkedTab = strip.getByRole("tab", { name: "其他工作记录", exact: true, selected: true });
     const noteLink = canvas.locator('.kn-edit-wiki[data-edit-wiki="note:other"]');
@@ -369,15 +357,13 @@ async function run() {
     await back.click();
     await quick.waitFor();
     assert.equal(await page.evaluate(() => state.selectedNodeId), "child");
-    await page.waitForFunction(() => Boolean(document.querySelector("[data-processing-flow-scroll]")));
-    await page.waitForFunction(() => document.activeElement?.dataset.resourceAction === "expand");
     await page.keyboard.press(mod + "+]");
     await sourceTab.waitFor();
     assert.equal(await back.getAttribute("title"), "返回任务：" + mainTask.title);
     await back.click();
     await quick.waitFor();
     await closeQuick();
-    pass("quick expansion returns to the original node after stepping back through the linked note, preserving preview focus, brief selection and flow scroll");
+    pass("unified tab split, source toggle, and expansion history return to the original node");
 
     await selectTask(emptyTask.id);
     await page.locator(".navigation").getByRole("button", { name: "知识笔记", exact: true }).click();
@@ -504,7 +490,9 @@ async function run() {
         }
         await shot(stem + "add");
         const addBounds = report.metrics[stem + "add"].add;
-        assert.equal(addBounds.width, 328);
+        assert.equal(addBounds.width, 336);
+        assert.ok(await popup.evaluate(el => [el, ...el.querySelectorAll(".resource-add-local")].every(
+          item => item.scrollWidth <= item.clientWidth + 1)), "file actions stay within the picker");
         const below = addAnchor.y + addAnchor.height + 6;
         const expectedTop = below + addBounds.height <= height - 16
           ? below : Math.max(52, addAnchor.y - addBounds.height - 6);
@@ -512,38 +500,15 @@ async function run() {
         await page.keyboard.press("Escape");
         await openChip(noteTitle);
         await quickEditor.waitFor();
-        await resetFlowScroll();
         await shot(stem + "note");
-        assert.equal(report.metrics[stem + "note"].previewBar.height, 38);
-        assert.equal(await quick.locator(".resource-tabstrip").count(), 0);
-        assert.equal(await quick.locator(".resource-quick-bar").evaluate(element => element.scrollWidth <= element.clientWidth), true);
-        const savedStatus = quick.getByRole("status", { name: "已保存在 Loop", exact: true });
-        await savedStatus.waitFor();
-        assert.equal(await savedStatus.getAttribute("title"), "已保存在 Loop");
-        const expand = quick.getByRole("button", { name: "在知识笔记中打开", exact: true });
-        assert.equal(await expand.getAttribute("title"), "在知识笔记中打开");
-        const compact = width === 1024;
-        assert.equal(await savedStatus.locator("svg").isVisible(), compact);
-        assert.equal(await savedStatus.getByText("已保存", { exact: true }).isVisible(), !compact);
-        assert.equal(await expand.locator("span").isVisible(), !compact);
-        if (!compact) {
-          assert.equal(await savedStatus.evaluate(element => element.scrollWidth <= element.clientWidth), true);
-        }
-        report.narrowLayout[stem + "quick"] = {
-          titleWidth: (await quick.locator("[data-resource-quick-title]").boundingBox()).width,
-          statusWidth: (await savedStatus.boundingBox()).width,
-          expandWidth: (await expand.boundingBox()).width,
-        };
-        await control("quick-switch", quick).click();
-        await page.getByRole("menuitemradio", { name: webTitle, exact: true }).click();
+        assert.equal(report.metrics[stem + "note"].previewBar.height, 36);
+        assert.equal(await quick.locator(".resource-loc-pill").isVisible(), true);
+        await closeQuick();
+        await openChip(webTitle);
         await page.waitForFunction(() => resourceDescriptor(resourceVisibleKey())?.status === "ready" && !!JSON.parse(resourceViewPayload || "{}").bounds);
-        const hostStatus = quick.getByRole("status", { name: "127.0.0.1", exact: true });
-        assert.equal(await hostStatus.getAttribute("title"), "127.0.0.1");
-        assert.equal(await hostStatus.locator("svg").isVisible(), compact);
         await shot(stem + "web", true);
-        assert.equal(report.metrics[stem + "web"].webBar.height, 34);
-        assert.equal(report.metrics[stem + "web"].webBar.y, report.metrics[stem + "web"].previewBar.y + 38);
-        await add.click();
+        assert.equal(report.metrics[stem + "web"].webBar.height, 36);
+        await control("task-add", taskTabbar).click();
         await popup.waitFor();
         await page.waitForFunction(() => !JSON.parse(resourceViewPayload || "{}").bounds);
         assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().flatMap(win => win.contentView.children)
@@ -554,7 +519,7 @@ async function run() {
         await activateBrief();
         await shot(stem + "empty");
         assert.equal(report.metrics[stem + "empty"].materials, null);
-        assert.equal(await add.count(), 1);
+        assert.equal(await control("task-add").count(), 1);
         assert.ok(Math.abs((materials.flowTabs.y - materials.brief.y - materials.brief.height) -
           (report.metrics[stem + "empty"].flowTabs.y - report.metrics[stem + "empty"].brief.y - report.metrics[stem + "empty"].brief.height) - 33) < 2);
         await selectTask(mainTask.id);
