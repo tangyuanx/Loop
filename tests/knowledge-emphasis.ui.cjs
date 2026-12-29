@@ -59,8 +59,13 @@ async function run() {
   };
 
   async function glyphs(locator, property, name, text = sample) {
-    const { bounds, selector, ...computed } = await locator.evaluate(async (element, { property, text }) => {
+    await locator.scrollIntoViewIfNeeded();
+    const measure = () => locator.evaluate(async (element, { property, text }) => {
+      // The mode flag and computed CSS can change before the preview viewport
+      // is restored or the new glyphs have painted. Settle both captures.
+      element.getBoundingClientRect();
       await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const style = getComputedStyle(element);
       const { fontFamily, fontSize, fontWeight, fontStyle, fontSynthesis } = style;
       const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
@@ -72,11 +77,16 @@ async function run() {
       range.setStart(node, from);
       range.setEnd(node, from + text.length);
       const { x, y, width, height } = range.getBoundingClientRect();
+      if (!width || !height || !element.contains(document.elementFromPoint(x + width / 2, y + height / 2))) {
+        throw new Error(`Glyph sample is not visible: ${text} at ${x},${y} (${width}x${height})`);
+      }
       const surface = element.closest('.kn-tiptap-content') ? '.kn-tiptap-content' : '.kn-rendered';
       return { fontFamily, fontSize, fontWeight, fontStyle, fontSynthesis, selector: surface + ' ' + element.localName,
         value: style.getPropertyValue(property),
         bounds: { x, y, width, height } };
     }, { property, text });
+    const { bounds, selector, ...computed } = await measure();
+    assert.equal(computed.value, property === 'font-weight' ? '700' : 'italic', name);
     const clip = { x: Math.floor(bounds.x - 3), y: Math.floor(bounds.y - 1), width: Math.ceil(bounds.width + 8), height: Math.ceil(bounds.height + 4) };
     const styled = await page.screenshot({ clip, scale: 'css', path: path.join(evidence, `${name}-styled.png`) });
     // Apply the control style outside the editable DOM so ProseMirror won't
@@ -85,7 +95,11 @@ async function run() {
     const stylesheet = await page.addStyleTag({ content: `${selector} { ${property}: ${value}; }` });
     let plain;
     try {
-      assert.equal(await locator.evaluate((element, property) => getComputedStyle(element).getPropertyValue(property), property), value);
+      const control = await measure();
+      assert.equal(control.value, value, name);
+      const { x, y, width, height } = control.bounds;
+      assert.ok(x + width / 2 >= clip.x && x + width / 2 < clip.x + clip.width &&
+        y + height / 2 >= clip.y && y + height / 2 < clip.y + clip.height, `${name}: control moved outside the glyph clip`);
       plain = await page.screenshot({ clip, scale: 'css', path: path.join(evidence, `${name}-plain.png`) });
     } finally {
       await stylesheet.evaluate(element => element.remove());

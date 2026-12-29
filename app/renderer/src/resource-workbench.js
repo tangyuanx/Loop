@@ -121,15 +121,19 @@ function taskUnifiedTabState(task) {
   return tt;
 }
 
-function isTaskUnifiedNoteCanvas(task = resourceActiveComplexTask()) {
-  if (!task) return false;
-  return taskUnifiedTabState(task).activeKey !== "flow";
+function taskUnifiedCanvasState(task = resourceActiveComplexTask()) {
+  // A remembered tab stays open while the legacy notebook owns the editor.
+  if (!task || state.taskPane === "notes") return null;
+  const tt = taskUnifiedTabState(task);
+  return tt.activeKey === "flow" ? null : tt;
 }
 
-function isTaskUnifiedFlowSplit(task = resourceActiveComplexTask()) {
-  if (!task) return false;
-  const tt = taskUnifiedTabState(task);
-  return tt.activeKey !== "flow" && tt.splitWithFlow === true;
+function isTaskUnifiedNoteCanvas(task) {
+  return Boolean(taskUnifiedCanvasState(task));
+}
+
+function isTaskUnifiedFlowSplit(task) {
+  return taskUnifiedCanvasState(task)?.splitWithFlow === true;
 }
 
 function resourceWorkbenchVisible() {
@@ -138,12 +142,7 @@ function resourceWorkbenchVisible() {
 
 function resourceVisibleKey() {
   if (state.knowledgeOpen) return resourceWorkbench.active;
-  const task = resourceActiveComplexTask();
-  if (task) {
-    const tt = taskUnifiedTabState(task);
-    if (tt.activeKey !== "flow") return tt.activeKey;
-  }
-  return resourceQuickItem(shellActiveTask())?.key || "";
+  return taskUnifiedCanvasState()?.activeKey || resourceQuickItem(shellActiveTask())?.key || "";
 }
 
 function resourceKeepsView(key) {
@@ -160,12 +159,8 @@ function resourceIsDisplayed(key) {
   if (!resourceWorkbenchVisible()) return false;
   if (resourceVisibleKey() === key) return true;
   if (state.knowledgeOpen && resourceWorkbench.companion === key) return true;
-  const task = resourceActiveComplexTask();
-  if (task) {
-    const tt = taskUnifiedTabState(task);
-    if (tt.activeKey !== "flow" && !tt.splitWithFlow && tt.dualKey === key) return true;
-  }
-  return false;
+  const tt = taskUnifiedCanvasState();
+  return Boolean(tt && !tt.splitWithFlow && tt.dualKey === key);
 }
 
 function resourceNoteKey(noteId) { return "note:" + noteId; }
@@ -177,11 +172,8 @@ function resourceNote(key) {
 }
 
 function resourceWorkbenchNote() {
-  if (resourceNote(resourceVisibleKey())) return resourceNote(resourceVisibleKey());
-  if (state.knowledgeOpen) return resourceNote(resourceWorkbench.companion) || null;
-  const task = resourceActiveComplexTask();
-  if (task) return resourceNote(taskUnifiedTabState(task).dualKey) || null;
-  return null;
+  return resourceNote(resourceVisibleKey())
+    || resourceNote(state.knowledgeOpen ? resourceWorkbench.companion : taskUnifiedCanvasState()?.dualKey);
 }
 
 function resourceWebAddress(value) {
@@ -1285,6 +1277,10 @@ function openInTaskUnifiedTab(taskId, key, { splitWithFlow, focus = false } = {}
   const item = task && resourceDescriptor(key);
   if (!task || !item) return;
   workspaceRememberScroll();
+  if (state.taskPane === "notes" && state.activeTaskId === taskId) {
+    workbenchSetFocus(false);
+    state.taskPane = "flow";
+  }
   const tt = taskUnifiedTabState(task);
   if (!tt.openKeys.includes(key)) tt.openKeys.push(key);
   tt.activeKey = key;
@@ -1719,9 +1715,8 @@ function showResourceNoteMenu(button, key) {
   const note = desc?.note;
   const bound = Boolean(note?.knowledgeNote?.filePath);
   const source = note && shellKnowledgeMode(note.id) === "source";
-  const complexTask = resourceActiveComplexTask();
-  const inTaskCanvas = Boolean(complexTask && isTaskUnifiedNoteCanvas(complexTask));
-  const tt = inTaskCanvas ? taskUnifiedTabState(complexTask) : null;
+  const tt = taskUnifiedCanvasState();
+  const inTaskCanvas = Boolean(tt);
   const other = inTaskCanvas
     ? (tt.dualKey && tt.dualKey !== key && resourceDescriptor(tt.dualKey))
     : (key !== resourceWorkbench.companion && resourceDescriptor(resourceWorkbench.companion));
@@ -1871,8 +1866,7 @@ function bindResourceWorkbench() {
   bindWorkbenchFiles();
   paintWorkbenchResults();
   void refreshWorkbenchIndex();
-  const complexTask = resourceActiveComplexTask();
-  const dualKey = complexTask && isTaskUnifiedNoteCanvas(complexTask) ? taskUnifiedTabState(complexTask).dualKey : "";
+  const dualKey = taskUnifiedCanvasState()?.dualKey;
   for (const key of [resourceVisibleKey(), state.knowledgeOpen && resourceWorkbench.companion, dualKey]) {
     if (key && !resourceViews.has(key)) void loadWorkbenchResource(key);
   }
@@ -2532,7 +2526,7 @@ document.addEventListener("keydown", event => {
   const control = event.target;
   const mod = event.metaKey || event.ctrlKey;
   if (mod && !event.shiftKey && !event.altKey && /^[1-9]$/.test(event.key) && !shellOverlayIsOpen()) {
-    const task = resourceActiveComplexTask();
+    const task = !state.taskFocus && state.taskPane !== "notes" && resourceActiveComplexTask();
     if (task) {
       const tt = taskUnifiedTabState(task);
       if (tt.openKeys.length || resourceTaskItems(task).length) {
