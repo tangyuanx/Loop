@@ -191,7 +191,7 @@ async function run() {
 
     await layout(1361, 820);
     await page.locator(".navigation").getByRole("button", { name: "知识笔记", exact: true }).click();
-    const strip = page.getByRole("tablist", { name: "资料页签" });
+    const strip = page.getByRole("tablist", { name: "资料页签", exact: true });
     const scrollTabsTo = async (end, faded) => {
       await strip.evaluate((element, end) => { element.scrollLeft = end ? element.scrollWidth : 0; }, end);
       // The scroll event updates the mask separately from the scroll offset.
@@ -210,6 +210,11 @@ async function run() {
     await control("index", page.locator(".topbar")).click();
     await control("new-tab", page.locator(".topbar")).click();
     const newTab = strip.getByRole("tab", { name: "未命名", exact: true });
+    assert.ok(await newTab.evaluate(button => {
+      const tab = button.closest(".resource-tab").getBoundingClientRect();
+      const bar = button.closest('[role="tablist"]').getBoundingClientRect();
+      return tab.left > bar.left && tab.right < bar.right;
+    }), "a single knowledge tab has room for both edges");
     await newTab.dblclick();
     const heading = work.getByRole("textbox", { name: "笔记标题", exact: true });
     assert.equal(await heading.evaluate(input => input === document.activeElement), true);
@@ -319,8 +324,10 @@ async function run() {
     assert.ok(scroll > 0);
     await openChip(noteTitle);
     await quickEditor.waitFor();
-    await taskTabbar.locator('[data-resource-action="task-toggle-split"]').click();
+    assert.equal(await taskTabbar.locator('[data-resource-action="task-toggle-split"]').count(), 0);
+    await clickQuickMenu("task-toggle-split");
     await page.locator(".task-unified-split").waitFor();
+    assert.equal(await page.locator(".navigation").isVisible(), true);
     const separator = page.getByRole("separator", { name: "调整处理流与笔记宽度", exact: true });
     const initialWidth = (await quick.boundingBox()).width;
     await separator.press("ArrowLeft");
@@ -344,6 +351,20 @@ async function run() {
     const linkedTab = strip.getByRole("tab", { name: "其他工作记录", exact: true, selected: true });
     const noteLink = canvas.locator('.kn-edit-wiki[data-edit-wiki="note:other"]');
     await sourceTab.waitFor();
+    for (const close of ["button", "escape"]) {
+      await settings.click();
+      const returnButton = page.locator('.topbar [data-action="close-settings"]');
+      await returnButton.waitFor();
+      await page.locator('.set-nav [data-page="appearance"]').click();
+      if (close === "button") await returnButton.click();
+      else await page.keyboard.press("Escape");
+      await returnButton.waitFor({ state: "detached" });
+      assert.equal(await page.evaluate(() => state.selectedNodeId), "child");
+      assert.ok(await work.isVisible(), close + " returns to the knowledge workspace");
+      assert.ok(await sourceTab.isVisible(), close + " returns to the expanded knowledge tab");
+      assert.equal(await back.getAttribute("title"), "返回任务：" + mainTask.title);
+    }
+    pass("settings returns to the expanded knowledge tab and preserves its task history");
     await noteLink.click();
     await linkedTab.waitFor();
     assert.equal(await back.getAttribute("title"), "后退");

@@ -78,11 +78,24 @@ async function run() {
   mainTask.knowledgeNoteIds = [nodeLinkedNote.id];
   lightItem.knowledgeNoteIds = [nodeLinkedNote.id];
 
+  const extraNotes = Array.from({ length: 6 }, (_, i) => ({
+    id: "overflow-" + i, title: "项目记录与交付核对第 " + (i + 1) + " 篇",
+    notes: "流程记录和核对结果。\n\n".repeat(70),
+    creatorTaskId: "overflow", sourceNodeId: "step-" + i,
+    knowledgeNote: { noteId: "overflow-" + i, filePath: "", isDeleted: false },
+  }));
+  const overflowTask = task("overflow", {
+    title: "多页签与滚动恢复", tags: { today: true },
+    knowledgeNoteIds: extraNotes.map(note => note.id),
+    nodes: Array.from({ length: 45 }, (_, i) => ({
+      id: "step-" + i, title: "核对本次交付的工作记录 " + i, status: "todo", children: [],
+    })),
+  });
   let h;
   try {
     h = await launchRepository({
-      tasks: [emptyTask, mainTask, lightItem],
-      knowledgeDocuments: [nodeLinkedNote],
+      tasks: [emptyTask, mainTask, lightItem, overflowTask],
+      knowledgeDocuments: [nodeLinkedNote, ...extraNotes],
       knowledgeWorkspace: {
         saveDirectoriesByTask: {
           [mainTask.id]: taskDir,
@@ -123,7 +136,14 @@ async function run() {
     assert.equal(await page.locator('.task-unified-tabbar [role="tab"][aria-selected="true"]').innerText(), "鉴权时序草稿");
     const selectedTab = page.locator('.task-unified-tabbar [role="tab"][aria-selected="true"]');
     await selectedTab.press("Home");
-    assert.equal(await selectedTab.innerText(), "处理流");
+    assert.equal(await selectedTab.innerText(), mainTask.title);
+    await page.locator('.pane-tab[data-pane="history"]').click();
+    await page.locator('.pane-tab[data-pane="history"][aria-pressed="true"]').waitFor();
+    await selectedTab.click();
+    await page.locator('.pane-tab[data-pane="flow"][aria-pressed="true"]').waitFor();
+    await page.locator('.pane-tab[data-pane="history"]').click();
+    await page.keyboard.press("ControlOrMeta+1");
+    await page.locator('.pane-tab[data-pane="flow"][aria-pressed="true"]').waitFor();
     await page.keyboard.press("ControlOrMeta+Shift+F");
     const focusTitle = page.locator('.app.task-focus .topbar [data-action="edit-task-title"]');
     await focusTitle.waitFor();
@@ -131,7 +151,7 @@ async function run() {
     await page.locator(".task-work-main.is-unified-scroll").dispatchEvent("scroll");
     assert.equal(await focusTitle.isVisible(), true, "task focus keeps the editable title at the top of the flow");
     await page.locator(".tb-focus-exit").click();
-    assert.equal(await selectedTab.innerText(), "处理流");
+    assert.equal(await selectedTab.innerText(), mainTask.title);
     await selectedTab.press("ArrowRight");
     assert.equal(await selectedTab.innerText(), "鉴权时序草稿");
     const checkPickerFocus = async () => {
@@ -187,16 +207,41 @@ async function run() {
     assert.equal(await fs.access(renamedPath).then(() => true, () => false), true, "disk filename synced on title rename");
     assert.equal(await fs.access(movedPath).then(() => true, () => false), false, "old filename removed after rename");
 
-    // 6. Spacious 2-column split (对照处理流) hides BOTH nav & list, then exits cleanly
-    await page.locator('[data-resource-action="task-toggle-split"]').click();
-    await page.locator(".task-unified-split").waitFor();
-    assert.equal(await page.locator(".app.sidebar-hidden.list-collapsed").count(), 1, "split hides both nav and task list");
+    // 6. Comparison belongs to the note menu, and must not change the sidebars.
+    const exitCompare = page.locator('.topbar [data-resource-action="task-toggle-split"]');
+    const menuCompare = page.locator('.resource-menu [data-resource-action="task-toggle-split"]');
+    const openMore = () => page.locator('.task-unified-workbench [data-resource-action="note-menu"]').click();
+    const split = page.locator(".task-unified-split");
+    assert.equal(await exitCompare.count(), 0);
+    await openMore();
+    await menuCompare.click();
+    await split.waitFor();
+    assert.equal(await page.locator(".app.sidebar-hidden").count(), 0);
+    assert.equal(await page.locator(".app.list-collapsed").count(), 1);
     assert.equal(await page.locator(".task-unified-split-flow").isVisible(), true);
     assert.equal(await page.locator(".task-unified-split-kb .task-unified-workbench").isVisible(), true);
-    await page.locator('[data-resource-action="task-toggle-split"]').click();
-    await page.locator(".task-unified-split").waitFor({ state: "detached" });
-    assert.equal(await page.locator(".app.sidebar-hidden").count(), 0, "nav restored when exiting split");
-    assert.equal(await page.locator(".app.list-collapsed").count(), 1, "list remains collapsed on full note canvas");
+    await page.locator(".task-unified-split-divider").press("Home");
+    const title = split.locator('.flow-row[data-node-id="node-1"] .flow-title-column');
+    assert.ok((await title.boundingBox()).width >= 100, "a note badge leaves a readable title column at minimum width");
+    await split.locator(".node-kn-badge").first().click();
+    assert.equal(await selectedTab.innerText(), nodeLinkedNote.title);
+    await exitCompare.click();
+    await split.waitFor({ state: "detached" });
+    assert.equal(await selectedTab.innerText(), "联调记录最终版", "exit returns to the document the user started from");
+    assert.equal(await page.locator(".app.sidebar-hidden").count(), 0);
+    assert.equal(await page.locator(".app.list-collapsed").count(), 1);
+
+    // A resize must never force two columns into an unreadable width.
+    await openMore();
+    await menuCompare.click();
+    await split.waitFor();
+    await resizeRepositoryWindow(app, page, 1024, 720);
+    await split.waitFor({ state: "detached" });
+    assert.equal(await selectedTab.innerText(), "联调记录最终版");
+    await openMore();
+    assert.ok(await menuCompare.isDisabled());
+    await page.keyboard.press("Escape");
+    await resizeRepositoryWindow(app, page, 1280, 820);
 
     // 7. Close tab (×) NEVER unlinks note from task
     const closeBtn = page.locator('.task-unified-tabbar [data-resource-action="task-tab-close"][data-key="note:' + noteId + '"]');
@@ -234,6 +279,113 @@ async function run() {
     await nodeBadge.click();
     await checkPickerFocus();
     await assertNeutralInput(docTitle);
+
+    // Overflow, rerendering and navigation back to a scrolled task.
+    await selectedTab.press("Home");
+    await page.locator('.navigation [data-value="today"]').click();
+    await page.locator('[data-task-row="overflow"] .task-select').click();
+    const strip = page.getByRole("tablist", { name: "任务与资料页签" });
+    const settle = () => page.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
+    const checkSelected = async expected => {
+      await settle();
+      assert.equal(await selectedTab.innerText(), expected);
+      assert.ok(await selectedTab.evaluate(tab => {
+        const bar = tab.closest('[role="tablist"]');
+        const clip = bar.getBoundingClientRect();
+        const rect = tab.closest(".resource-tab").getBoundingClientRect();
+        const fade = getComputedStyle(bar).maskImage === "none" ? 0 : 14;
+        return rect.left >= clip.left + 1 && rect.right <= clip.right - fade - 1;
+      }), "selected tab and both raised edges remain clear of the clip and fade");
+    };
+    await resizeRepositoryWindow(app, page, 1024, 720);
+    await checkSelected(overflowTask.title);
+    for (const note of extraNotes) {
+      await page.locator('.node-kn-badge[data-key="note:' + note.id + '"]').click();
+      await checkSelected(note.title);
+      await selectedTab.press("Home");
+    }
+    await checkSelected(overflowTask.title);
+    assert.ok(await strip.evaluate(bar => {
+      if (bar.scrollWidth <= bar.clientWidth) return false;
+      bar.dispatchEvent(new WheelEvent("wheel", { deltaY: 200, cancelable: true }));
+      return bar.scrollLeft > 0;
+    }), "vertical wheel also scrolls the tab strip over the flow");
+    await selectedTab.press("End");
+    await checkSelected(extraNotes.at(-1).title);
+    await selectedTab.press("ArrowLeft");
+    await checkSelected(extraNotes.at(-2).title);
+    await selectedTab.press("Home");
+    await resizeRepositoryWindow(app, page, 1280, 820);
+    await settle();
+    const flowScroll = page.locator("[data-processing-flow-scroll]");
+    const flowTop = await flowScroll.evaluate(el => { el.scrollTop = 210; return el.scrollTop; });
+    assert.ok(flowTop > 0);
+    await page.keyboard.press("ControlOrMeta+2");
+    await checkSelected(extraNotes[0].title);
+    await page.waitForFunction(() => knowledgeCurrentEntry(resourceWorkbenchNote()?.id)?.root?.isConnected);
+    const readNotePosition = () => page.evaluate(() => {
+      const editor = knowledgeCurrentEntry(resourceWorkbenchNote().id);
+      const { selection: { start, end }, top } = editor.captureNavigationState();
+      return [start, end, top];
+    });
+    await page.evaluate(() => {
+      const editor = knowledgeCurrentEntry(resourceWorkbenchNote().id);
+      editor.setSelection({ start: 4, end: 8 });
+      editor.root.closest(".knowledge-body").scrollTop = 314;
+    });
+    await settle();
+    const origin = await readNotePosition();
+    assert.ok(origin[2] > 0);
+    assert.notEqual(origin[0], origin[1]);
+    await openMore();
+    await menuCompare.click();
+    await split.waitFor();
+    await settle();
+    await page.evaluate(() => {
+      const editor = knowledgeCurrentEntry(resourceWorkbenchNote().id);
+      editor.setSelection({ start: 2, end: 2 });
+      editor.root.closest(".knowledge-body").scrollTop = 20;
+      document.querySelector("[data-processing-flow-scroll]").scrollTop = 80;
+    });
+    // A settings round trip must preserve both columns and the earlier exit destination.
+    const visitSettings = async theme => {
+      await page.locator('.navigation [data-action="toggle-settings"]').click();
+      await page.locator('.set-nav [data-page="appearance"]').click();
+      await page.locator('.set [data-setting-button="theme"][data-value="' + theme + '"]').click();
+      await page.waitForFunction(expected => effectiveTheme() === expected, theme);
+      await page.locator('.topbar [data-action="close-settings"]').click();
+      await checkSelected(extraNotes[0].title);
+      await page.waitForFunction(() => knowledgeCurrentEntry(resourceWorkbenchNote()?.id)?.root?.isConnected);
+      assert.equal(await page.locator(".app.sidebar-hidden").count(), 0);
+    };
+    await settle();
+    const comparison = await readNotePosition();
+    const comparisonTop = await flowScroll.evaluate(el => el.scrollTop);
+    assert.ok(comparisonTop > 0 && comparison[2] > 0);
+    await visitSettings("light");
+    assert.ok(await split.isVisible());
+    await page.locator('.topbar [data-action="workspace-forward"]').click();
+    await page.locator('.topbar [data-action="close-settings"]').waitFor();
+    await page.keyboard.press("Escape");
+    await checkSelected(extraNotes[0].title);
+    assert.ok(await split.isVisible(), "visiting settings via history keeps comparison open");
+    assert.equal(await page.evaluate(() => shellRoute()), "today", "settings history retains the Today filter");
+    assert.equal(await page.locator(".app.list-collapsed").count(), 1);
+    assert.equal(await flowScroll.evaluate(el => el.scrollTop), comparisonTop, "flow position survives settings");
+    assert.deepEqual(await readNotePosition(), comparison, "note selection and scroll survive settings");
+    await exitCompare.click();
+    await settle();
+    assert.deepEqual(await readNotePosition(), origin, "exiting a read-only comparison restores selection and viewport");
+    await page.locator(".breadcrumb .shell-list-toggle").click();
+    const taskList = page.locator(".task-list-pane");
+    assert.equal(await taskList.evaluate(el => el.inert), false);
+    await visitSettings("dark");
+    assert.equal(await taskList.evaluate(el => el.inert), false, "settings preserves an explicitly opened task list");
+    assert.deepEqual(await readNotePosition(), origin, "single-note selection and scroll survive settings");
+    await selectedTab.press("Home");
+    await checkSelected(overflowTask.title);
+    assert.equal(await flowScroll.evaluate(el => el.scrollTop), flowTop, "comparison has an independent reading position");
 
     // 10. Settings global default save location row
     await page.locator('.navigation [data-action="toggle-settings"]').click();

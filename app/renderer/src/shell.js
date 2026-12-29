@@ -401,18 +401,6 @@ function renderShellTopbar(task = shellActiveTask()) {
 let shellTaskListViewport = null;
 
 function shellSetNavCollapsed(collapsed) {
-  if (!collapsed && typeof isTaskUnifiedFlowSplit === "function" && isTaskUnifiedFlowSplit()) {
-    const task = resourceActiveComplexTask();
-    if (task) {
-      taskUnifiedTabState(task).splitWithFlow = false;
-      saveResourceWorkbench();
-    }
-    state.navCollapsed = false;
-    try { localStorage.setItem(NAV_COLLAPSED_KEY, "0"); } catch {}
-    render();
-    updateWorkspaceSaveStatus();
-    return;
-  }
   if (collapsed === state.navCollapsed) return;
   state.navCollapsed = collapsed;
   try { localStorage.setItem(NAV_COLLAPSED_KEY, collapsed ? "1" : "0"); } catch {}
@@ -424,19 +412,7 @@ function shellSetTaskListCollapsed(collapsed, { persist = true } = {}) {
   const next = collapsed === true;
   const inNoteCanvas = typeof isTaskUnifiedNoteCanvas === "function" && isTaskUnifiedNoteCanvas();
   if (inNoteCanvas && persist) {
-    if (!next && typeof isTaskUnifiedFlowSplit === "function" && isTaskUnifiedFlowSplit()) {
-      const task = resourceActiveComplexTask();
-      if (task) {
-        taskUnifiedTabState(task).splitWithFlow = false;
-        saveResourceWorkbench();
-      }
-      resourceTaskNoteShowList = true;
-      state.taskListCollapsed = false;
-      try { localStorage.setItem(TASK_LIST_COLLAPSED_KEY, "0"); } catch {}
-      render();
-      return;
-    }
-    resourceTaskNoteShowList = !next;
+    resourceNoteListOwnerId = next ? "" : state.activeTaskId;
     state.taskListCollapsed = next;
     try { localStorage.setItem(TASK_LIST_COLLAPSED_KEY, next ? "1" : "0"); } catch {}
     shellSyncPaneVisibility();
@@ -456,10 +432,9 @@ function shellSetTaskListCollapsed(collapsed, { persist = true } = {}) {
 // The initial grid and subsequent pane toggles must agree before any layout read.
 function shellPaneVisibility() {
   const route = shellRoute();
-  const flowSplit = typeof isTaskUnifiedFlowSplit === "function" && isTaskUnifiedFlowSplit();
   const noteCanvas = typeof isTaskUnifiedNoteCanvas === "function" && isTaskUnifiedNoteCanvas();
-  const autoHideSide = route === "settings" || flowSplit;
-  const autoHideList = !shellIsWide() && (state.taskPane === "history" || flowSplit || (noteCanvas && !resourceTaskNoteShowList));
+  const autoHideSide = route === "settings";
+  const autoHideList = !shellIsWide() && (noteCanvas ? resourceNoteListOwnerId !== state.activeTaskId : state.taskPane === "history");
   const sidebarClosed = state.navCollapsed === true || autoHideSide;
   const listClosed = state.taskListCollapsed === true || autoHideList;
   return { sidebarClosed, listClosed, noteCanvas };
@@ -467,7 +442,8 @@ function shellPaneVisibility() {
 
 function shellSyncPaneVisibility() {
   const { sidebarClosed, listClosed, noteCanvas } = shellPaneVisibility();
-  if (!noteCanvas && typeof resourceTaskNoteShowList !== "undefined") resourceTaskNoteShowList = false;
+  // Settings only covers the note. Keep an explicit list reveal scoped to that task.
+  if (!noteCanvas && !state.settingsOpen && typeof resourceNoteListOwnerId !== "undefined") resourceNoteListOwnerId = "";
   const sidebar = document.querySelector(".navigation");
   const pane = document.querySelector(".task-list-pane");
   const closeNav = document.querySelector(".brand .nav-toggle");

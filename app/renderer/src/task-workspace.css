@@ -1454,6 +1454,20 @@ body .flow-status-history p { color: var(--secondary); font-size: var(--type-11)
   body .flow-outline { --flow-indent: 16px; --flow-deep-indent: 6px; }
 }
 
+/* Reserve the first line for the title before allocating badges or actions.
+ * This is also needed in the full flow when both sidebars are open. */
+@container processing-flow (max-width: 620px) {
+  body .flow-node-main { flex-wrap: wrap; row-gap: 0; }
+  body .flow-title-column { flex-basis: min(134px, 65%); }
+  body .flow-node-main .node-kn-badge { margin-left: 0; padding-inline: 5px; }
+  body .flow-node-main .node-kn-badge > span { width: 0; position: absolute; }
+  body .flow-node-main .flow-row-actions { margin-top: 0; }
+  body .flow-node-main .flow-row-actions .icon-button { width: 20px; }
+}
+@container processing-flow (max-width: 440px) {
+  body .flow-outline { --flow-indent: 12px; --flow-deep-indent: 5px; }
+}
+
 /* ============================================================
  * Node Context Menu, Share Dialogs, History & Floating Record Window
  * ============================================================ */

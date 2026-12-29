@@ -11,11 +11,13 @@
   const rect = el => el?.getClientRects().length ? el.getBoundingClientRect() : null;
   const one = selector => { try { const matches = document.querySelectorAll(selector); return matches.length === 1 ? matches[0] : null; } catch { return null; } };
   function context() {
-    return { task: document.querySelector('.workspace')?.dataset.taskId || '', node: (document.querySelector('.node-record-window') || document.querySelector('.inspector'))?.dataset.nodeId || '', pane: document.querySelector('.pane-tab.active')?.dataset.pane || '', document:document.querySelector('.knowledge-pane')?.dataset.taskId||'', resource:document.querySelector('.kn-resource')?.dataset.resourceId||'' };
+    return { task: document.querySelector('.workspace')?.dataset.taskId || '', comparing: Boolean(document.querySelector('.task-unified-split')), node: (document.querySelector('.node-record-window') || document.querySelector('.inspector'))?.dataset.nodeId || '', pane: document.querySelector('.pane-tab.active')?.dataset.pane || '', document:document.querySelector('.knowledge-pane')?.dataset.taskId||'', resource:document.querySelector('.kn-resource')?.dataset.resourceId||'' };
   }
   function key(c, selector) {
     // The flow belongs to the task, regardless of the selected node. Only
     // the record viewport needs a separate reading position for each node.
+    // The short comparison column and the full flow have different line wraps.
+    if (c.comparing && selector === '[data-processing-flow-scroll]') return JSON.stringify([c.task, selector, 'comparison']);
     const note=selector==='.knowledge-body'||selector==='#knowledge-source'||selector==='.knowledge-pane .cm-scroller';
     return JSON.stringify([c.task, selector, ['.inspector-body', '[data-shell-node-record]'].includes(selector) ? c.node : note ? [c.document,c.resource] : '']);
   }

@@ -267,6 +267,11 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     assert.equal(await p.evaluate(()=>findNode(shellActiveTask().nodes,'done-parent').status),'done');
 
     const exitReveal=p.locator('[data-action="exit-flow-reveal"]');
+    await click(p.locator('.navigation [data-action="toggle-settings"]'));
+    await p.locator('.topbar [data-action="close-settings"]').waitFor();
+    await p.keyboard.press('Escape');
+    assert.ok(await exitReveal.isVisible(), 'Escape closes settings before leaving the revealed ancestor');
+    assert.equal(await p.evaluate(()=>state.selectedNodeId),'done-parent');
     await click(exitReveal);
     await exitReveal.waitFor({state:'detached'});
     await selectFlowView(await openFlowOptions(p),'仅待确认');

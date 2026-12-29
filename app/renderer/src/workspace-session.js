@@ -113,7 +113,9 @@ function workspaceApplyPosition(position) {
       resourceWorkbench.active = "";
       saveResourceWorkbench();
     } else if (resourceDescriptor(position.resourceKey)) resourceRememberTab(position.resourceKey);
-  } else {
+  } else if (!state.settingsOpen) {
+    // A settings entry has no resource key. Going forward to it must not
+    // select the flow tab or tear down an active comparison.
     let quickKey = "";
     const taskKey = position.resourceSplit && task && position.resourceKey && resourceDescriptor(position.resourceKey) ? position.resourceKey : "";
     if (task && !shellTaskIsNote(task) && task.kind !== "light" && typeof taskUnifiedTabState === "function") {
@@ -138,7 +140,7 @@ function workspaceApplyPosition(position) {
     }
   }
   state.globalListReturn = null;
-  state.taskFilter = route === "today" ? "today" : taskFilter === "today" ? "all" : taskFilter;
+  state.taskFilter = route === "today" ? "today" : taskFilter === "today" && !state.settingsOpen ? "all" : taskFilter;
   state.activeGroupId = groupId === UNGROUPED_TASKS_GROUP_ID || state.taskGroups.some(group => group.id === groupId) ? groupId : ALL_TASKS_GROUP_ID;
   if (/^\d{4}-\d{2}$/.test(position.month)) state.calendarMonth = position.month;
   if (/^\d{4}-\d{2}-\d{2}$/.test(position.date)) state.calendarSelectedDate = position.date;
@@ -239,6 +241,24 @@ function workspaceBackLabel() {
   if (!source || workspaceNavigation.peek(-1, workspacePositionAvailable) !== source) return "后退";
   const task = state.tasks.find(item => item.id === source.taskId);
   return task ? `返回任务：${task.title}` : "后退";
+}
+
+function workspaceCloseSettings() {
+  // Reuse only the immediately covered entry. Replaying a whole task position
+  // here would clear its live filters, and recording a copy loses the note's
+  // back-link to the task where it was expanded.
+  const previous = workspaceNavigation.current()?.route === "settings"
+    ? workspaceNavigation.peek(-1, () => true) : null;
+  state.settingsOpen = false;
+  if (previous && workspacePositionAvailable(previous)) {
+    if (previous.route === "knowledge" && previous.resourceKey === resourceWorkbench.active) state.knowledgeOpen = true;
+    const current = workspaceLocation();
+    if (current && LoopWorkspaceSession.positionKey(current) === LoopWorkspaceSession.positionKey(previous)) {
+      workspaceSessionPosition = workspaceNavigation.move(-1, workspacePositionAvailable);
+      workspaceWriteLocal(workspaceSessionKey, workspaceSessionPosition);
+    }
+  }
+  render();
 }
 
 function workspaceCanMove(direction) {
