@@ -81,6 +81,9 @@ function shellFocusTarget(selector, reference) {
 function shellRestoreFocus(selector, reference) {
   const initial = shellFocusTarget(selector, reference);
   initial?.focus({ preventScroll: true });
+  // Settings owns focus across its own updates. A second restore could steal
+  // focus from the next switch while that switch is temporarily disabled.
+  if (initial?.closest?.("[data-settings-document]") && document.activeElement === initial) return;
   window.requestAnimationFrame(() => {
     if (document.activeElement !== document.body && document.activeElement?.isConnected !== false) return;
     const replacement = shellFocusTarget(selector, reference);
@@ -1142,6 +1145,7 @@ function shellBindOverlayDelegation() {
     if (!field || state.feedbackSubmitting) return;
     const key = field.dataset.feedbackField;
     state.feedbackDraft[key] = field.type === "checkbox" ? field.checked : field.value;
+    syncIssueDraft();
     delete state.feedbackErrors[key];
     state.feedbackMessage = "";
     field.setAttribute("aria-invalid", "false");
@@ -1359,7 +1363,14 @@ function shellNodeStatesManager() {
     error.textContent = "";
     form.elements.name.readOnly=true;
     for(const button of document.querySelectorAll('.node-state-form button,.node-states-list button'))button.disabled=true;
-    try{change();save();if(!(await flushSave()))throw new Error('保存失败，请重试');render();if(form.isConnected){done?.();refresh();}}
+    try {
+      change();
+      save();
+      if (!await flushSave()) throw new Error("保存失败，请重试");
+      if (!state.settingsOpen) render();
+      else if (activeSettingsPage === "tasks") shellSettingsSyncControls();
+      if (form.isConnected) { done?.(); refresh(); }
+    }
     catch(failure){rollback?.();if(rollback)save();if(error.isConnected){error.textContent=failure.message;refresh();}}
     finally{busy=false;if(form.isConnected){form.elements.name.readOnly=false;for(const button of document.querySelectorAll('.node-state-form button,.node-states-list button'))button.disabled=false;}}
   };
@@ -2524,9 +2535,18 @@ function shellApplyPreviewClock(value) {
   if (state.calendarSelectedDate === oldDay) state.calendarSelectedDate = loopTodayKey();
   if (state.calendarMonth && state.calendarMonth.slice(0, 4) === oldDay.slice(0, 4)) state.calendarMonth = `${loopTodayKey().slice(0, 7)}-01`;
   syncRecurringTasks?.(loopNow());
-  shellCloseOverlay({ restoreFocus: false });
+  shellCloseOverlay({ restoreFocus: state.settingsOpen });
+  clearFilteredTasksCache();
   if (!filteredTasks().some((item) => item.id === state.activeTaskId)) state.activeTaskId = "";
-  render();
+  if (state.settingsOpen) {
+    reconcileWorkNavigationRuntime();
+    save();
+    globalThis.LoopWork?.syncPill();
+    publishTodayWidgetSnapshot();
+    publishDeadlineReminderSnapshot();
+    shellSettingsSyncControls();
+    document.querySelector('.set [data-action="time18-clock"]')?.focus({ preventScroll: true });
+  } else render();
   shellToast(loopClockIsPreview() ? `预览时间已切换 · ${loopStamp()}` : "已恢复真实时间");
 }
 
@@ -3679,13 +3699,13 @@ async function shellAction(data, event) {
       return true;
     case "desk19-status":
       desktopReminderStatusPanel(trigger);
-      return true;
+      return state.settingsOpen ? "local" : true;
     case "desk19-help":
       desktopReminderHelpPanel(trigger);
-      return true;
+      return state.settingsOpen ? "local" : true;
     case "desk19-check":
       void desktopReminderCheck(trigger);
-      return true;
+      return state.settingsOpen ? "local" : true;
     case "desk19-calendar":
       shellCloseOverlay({ restoreFocus: false });
       ensureCalendarState();
@@ -3699,15 +3719,15 @@ async function shellAction(data, event) {
       return true;
     case "time18-clock":
       shellRenderClockPanel(trigger || shellDeadlineTrigger || document.body);
-      return true;
+      return state.settingsOpen ? "local" : true;
     case "time18-preset": {
       const preset = data.preset || "";
       shellApplyPreviewClock(preset ? shellClockValueFor(preset) : "");
-      return true;
+      return "local";
     }
     case "time18-clear":
       shellApplyPreviewClock("");
-      return true;
+      return "local";
     case "show-today-completed":
       // Phase18: today's completions stay reachable after they leave the list.
       state.todayFilter = "done";
@@ -3775,7 +3795,7 @@ async function shellAction(data, event) {
     }
     case "manage-node-states":
       shellNodeStatesManager();
-      return true;
+      return state.settingsOpen ? "local" : true;
     case "set-node-status": {
       if (!task) return true;
       const node = shellNodeList(task).find((item) => item.id === data.nodeId);
@@ -4024,69 +4044,106 @@ async function shellAction(data, event) {
       return true;
     case "toggle-knowledge-show-filename":
       LoopUiPreferences.update({ knowledgeShowFilename: !state.uiPreferences.knowledgeShowFilename });
-      return true;
+      if (!state.settingsOpen) return true;
+      shellSettingsSyncControls();
+      return "local";
     case "toggle-knowledge-auto-spacing":
       LoopUiPreferences.update({ knowledgeAutoSpacing: !state.uiPreferences.knowledgeAutoSpacing });
-      return true;
+      shellSettingsSyncControls();
+      return "local";
     case "toggle-brief-serif":
       LoopUiPreferences.update({ briefSerif: !state.uiPreferences.briefSerif });
-      return true;
+      applyDocumentAppearance();
+      shellSettingsSyncControls();
+      return "local";
     case "toggle-login-startup":
       if (loginStartupStatus?.supported) await refreshLoginStartup(!loginStartupStatus.enabled);
-      return true;
+      return "local";
     case "toggle-auto-snapshots": {
-      if (!desktopDataBackup?.setAutomatic || !dataBackupOverview?.automatic || trigger?.disabled) return true;
-      if (trigger) trigger.disabled = true;
+      if (automaticSnapshotBusy || !desktopDataBackup?.setAutomatic || !dataBackupOverview?.automatic || trigger?.disabled) return "local";
+      const restore = settingsPendingFocus(trigger);
+      automaticSnapshotBusy = true;
+      syncDataBackupControls();
       try {
-        const result = await desktopDataBackup.setAutomatic(!dataBackupOverview.automatic.enabled);
-        dataBackupOverview.automatic.enabled = result.enabled;
+        // Finish an older overview read before writing the new preference.
+        await dataBackupOverviewPending;
+        const enabled = !dataBackupOverview.automatic.enabled;
+        const result = await desktopDataBackup.setAutomatic(enabled);
+        if (result.enabled !== enabled) throw new Error("Snapshot preference not applied");
+        dataBackupOverview.automatic.enabled = enabled;
       } catch { showWorkspaceError("自动快照设置未保存"); }
-      return true;
+      finally {
+        automaticSnapshotBusy = false;
+        syncDataBackupControls();
+        restore();
+      }
+      return "local";
     }
     case "reveal-workspace":
-      await desktopDataBackup?.reveal?.();
-      return true;
-    case "choose-global-note-dir": {
-      if (!desktopKnowledgeFile?.chooseDirectory) return true;
-      const result = await desktopKnowledgeFile.chooseDirectory({
-        title: "选择知识笔记默认保存文件夹",
-        defaultDirectory: state.uiPreferences?.knowledgeDefaultSaveDir || "",
-      });
-      if (result?.success && result.directory) {
-        LoopUiPreferences.update({ knowledgeDefaultSaveDir: result.directory });
-        render();
-        shellToast("已设置全局默认笔记保存位置");
+    case "open-log-folder": {
+      if (trigger?.disabled) return "local";
+      const restore = settingsPendingFocus(trigger);
+      if (trigger) trigger.disabled = true;
+      try {
+        const opened = data.action === "reveal-workspace" ? await desktopDataBackup?.reveal?.() : await window.personalTaskTrack?.openLogs?.();
+        if (!opened) throw new Error("Open folder failed");
+      } catch { showWorkspaceError(data.action === "reveal-workspace" ? "无法打开数据目录" : "无法打开日志文件夹"); }
+      finally {
+        if (trigger) trigger.disabled = false;
+        restore();
       }
-      return true;
+      return "local";
+    }
+    case "choose-global-note-dir": {
+      if (!desktopKnowledgeFile?.chooseDirectory || noteDirectoryBusy) return "local";
+      noteDirectoryBusy = true;
+      const restore = settingsPendingFocus(trigger);
+      syncNoteDirectory();
+      try {
+        const result = await desktopKnowledgeFile.chooseDirectory({
+          title: "选择知识笔记默认保存文件夹",
+          defaultDirectory: state.uiPreferences?.knowledgeDefaultSaveDir || "",
+        });
+        if (result?.success && result.directory) {
+          LoopUiPreferences.update({ knowledgeDefaultSaveDir: result.directory });
+          shellToast("已设置全局默认笔记保存位置");
+        } else if (!result?.canceled) showWorkspaceError("无法选择笔记保存位置，请重试");
+      } catch { showWorkspaceError("无法选择笔记保存位置，请重试"); }
+      finally {
+        noteDirectoryBusy = false;
+        syncNoteDirectory();
+        restore();
+      }
+      return "local";
     }
     case "reset-global-note-dir":
+      if (noteDirectoryBusy) return "local";
       LoopUiPreferences.update({ knowledgeDefaultSaveDir: "" });
-      render();
+      syncNoteDirectory();
+      document.querySelector('[data-action="choose-global-note-dir"]')?.focus({ preventScroll: true });
       shellToast("已恢复默认保存为 Loop 托管");
-      return true;
-    case "open-log-folder":
-      if (!await window.personalTaskTrack?.openLogs?.()) showWorkspaceError("无法打开日志文件夹");
-      return true;
+      return "local";
     case "open-encrypted-backup":
       shellOpenEncryptedBackup();
-      return true;
+      return "local";
     case "open-backup-restore":
       shellOpenBackupRestore();
-      return true;
+      return "local";
     case "open-settings-choice":
       shellSettingsChoiceMenu(trigger, data.key);
-      return true;
+      return "local";
     case "set-settings-choice": {
       const key = data.key;
       if (key === "recently-deleted-retention") {
         shellCloseOverlay();
         await runRecentlyDeletedRetention("set", Number(data.value));
-        return true;
+        return "local";
       }
-      if (!Object.hasOwn(shellSettingsChoiceOptions(key), data.value)) return true;
+      if (!Object.hasOwn(shellSettingsChoiceOptions(key), data.value)) return "local";
       shellCloseOverlay();
       if (key === "recovery-target") {
         recovery26Targets.set(recovery26Active, data.value);
+        return true;
       } else if (key === "new-task-group") {
         LoopUiPreferences.update({ newTaskGroup: data.value });
       } else if (key === "reminder-lead") {
@@ -4096,23 +4153,29 @@ async function shellAction(data, event) {
         applySetting(key, data.value);
         if (settingsWasOpen) state.settingsOpen = true;
         save();
+        if (key === "zh-font" || key === "en-font") shellSettingsSyncAppearance();
       }
-      return true;
+      shellSettingsSyncControls();
+      return "local";
     }
     case "toggle-deadline-reminders":
       LoopUiPreferences.update({ deadlineReminders: !state.uiPreferences.deadlineReminders });
       publishDeadlineReminderSnapshot();
-      return true;
+      shellSettingsSyncControls();
+      return "local";
     case "restore-auto-snapshot":
     case "restore-latest-snapshot": {
       const snapshotId = data.id || dataBackupOverview?.snapshots?.[0]?.id;
       const selector = `[data-action="${data.action}"]${data.id ? `[data-id="${CSS.escape(data.id)}"]` : ""}`;
       shellOpenSnapshotRestore(snapshotId, selector);
-      return true;
+      return "local";
     }
     case "load-classic-example":
-      if (window.personalTaskTrack?.taskShare?.importDefaultExample) await importDefaultExampleTaskFromApp();
-      else await shellLoadClassicExample();
+      if (window.personalTaskTrack?.taskShare?.importDefaultExample) {
+        await importDefaultExampleTaskFromApp();
+        return "local";
+      }
+      await shellLoadClassicExample();
       return true;
     case "reset-appearance":
       state.theme = "light";
@@ -4124,45 +4187,50 @@ async function shellAction(data, event) {
       state.knowledgeWorkspace.resourceOpenMode = "internal";
       LoopUiPreferences.update({ briefSerif: false, knowledgeAutoSpacing: false, knowledgeShowFilename: false, continuous: true, follow: true });
       window.LoopContinuity28?.restorePreferences(state.uiPreferences);
+      shellSettingsSyncAppearance();
+      shellSettingsSyncControls();
       showWorkspaceFeedback("已恢复默认外观", "", { source: "appearance" });
-      return true;
-    case "toggle-today-widget-always-on-top": {
-      if (!desktopTodayWidget) return true;
-      const next = todayWidgetWindowState.alwaysOnTop !== true;
-      todayWidgetWindowState = { ...todayWidgetWindowState, alwaysOnTop: next };
-      await desktopTodayWidget.setPreferences({ alwaysOnTop: next });
-      todayWidgetWindowState = await desktopTodayWidget.getState();
-      return true;
-    }
+      return "local";
+    case "toggle-today-widget-visibility":
+    case "toggle-today-widget-click-through":
+    case "toggle-today-widget-always-on-top":
+      await toggleTodayWidgetPreference(data, trigger);
+      return "local";
     case "open-help-feedback":
       state.feedbackErrors = {};
       state.feedbackMessage = "";
       state.feedbackResult = null;
       shellHelpFeedbackDialog();
-      return true;
+      return "local";
     case "close-help-feedback":
-      if (state.feedbackSubmitting) return true;
+      if (state.feedbackSubmitting) return "local";
       shellCloseOverlay();
       state.feedbackErrors = {};
       state.feedbackMessage = "";
       state.feedbackResult = null;
-      return true;
+      return "local";
     case "toggle-help-topic": {
       const index = Number(data.topic);
       state.helpTopicOpen = Number(state.helpTopicOpen) === index ? -1 : index;
-      return true;
+      for (const button of document.querySelectorAll(".faq-q")) {
+        const open = Number(button.dataset.topic) === state.helpTopicOpen;
+        button.setAttribute("aria-expanded", String(open));
+        button.closest(".faq-item").classList.toggle("open", open);
+        button.nextElementSibling.hidden = !open;
+      }
+      return "local";
     }
     case "submit-feedback":
       await submitBugReport();
-      // submitBugReport() renders the page; refresh the open dialog as well
-      if (shellOverlay()?.firstElementChild) shellHelpFeedbackDialog();
-      return true;
+      return "local";
     case "reset-feedback":
       state.feedbackResult = null;
       state.feedbackErrors = {};
       state.feedbackMessage = "";
       state.feedbackDraft = createEmptyFeedbackDraft();
-      return true;
+      syncIssueDraft();
+      shellHelpFeedbackDialog();
+      return "local";
     case "open-combined-filter":
       shellCombinedFilter(trigger);
       return true;
@@ -4190,7 +4258,7 @@ async function shellAction(data, event) {
       shellCloseOverlay();
       state.taskMenuOpen = false;
       state.contextMenu = null;
-      return true;
+      return state.settingsOpen ? "local" : true;
     case "close-node":
     case "close-node-detail":
       flushNodeNoteDrafts({ persist: true });

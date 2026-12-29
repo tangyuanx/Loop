@@ -167,10 +167,14 @@
     if (value === 'follow') setPreference('follow', !preferences.follow);
     else if (value === 'motion') setPreference('continuous', !preferences.continuous);
     else setPreference('continuous', value === 'continuous');
-    render();
+    if (control.closest?.('[data-settings-document]')) shellSettingsSyncControls();
+    else render();
   }, true);
   for (const name of ['resize', 'blur']) window.addEventListener(name, () => { viewportEpoch++; intent = null; cancelMotion(); bridge?.cancel(); });
-  reduced.addEventListener('change', () => { cancelMotion(); applyPreferences(); });
+  reduced.addEventListener('change', () => {
+    cancelMotion(); applyPreferences();
+    if (document.querySelector('[data-settings-document] [data-continuity28]')) shellSettingsSyncControls();
+  });
   window.LoopContinuity28 = {
     restorePreferences(value) {
       preferences = { continuous: value.continuous !== false, follow: value.follow !== false };

@@ -18,21 +18,42 @@ let recentlyDeletedRetentionBusy = false;
 let recentlyDeletedRetentionMessage = "";
 let loginStartupStatus = null;
 let loginStartupBusy = false;
+let noteDirectoryBusy = false;
+
+// Native disabled switches lose focus. Restore only the initiating control,
+// never a new page or a different control the user moved to while waiting.
+function settingsPendingFocus(control) {
+  const focused = control && control === document.activeElement;
+  return () => {
+    if (focused && control.isConnected && document.activeElement === document.body && !shellOverlayIsOpen()) {
+      control.focus({ preventScroll: true });
+    }
+  };
+}
+
+function syncSettingsSwitch(control, checked, disabled) {
+  if (!control) return;
+  control.setAttribute("aria-checked", String(checked === true));
+  control.disabled = disabled;
+  control.closest(".srow")?.classList.toggle("is-disabled", disabled);
+}
 
 async function refreshLoginStartup(enabled) {
   if (loginStartupBusy || !window.personalTaskTrack?.loginStartup) return;
+  const selector = '[data-action="toggle-login-startup"]';
+  const restore = settingsPendingFocus(document.querySelector(selector));
   loginStartupBusy = true;
+  syncSettingsSwitch(document.querySelector(selector), loginStartupStatus?.enabled, true);
   try {
     loginStartupStatus = await window.personalTaskTrack.loginStartup(enabled);
-    const control = document.querySelector('[data-action="toggle-login-startup"]');
-    if (control) {
-      control.disabled = !loginStartupStatus.supported;
-      control.setAttribute("aria-checked", String(loginStartupStatus.enabled));
-    }
   } catch {
     showWorkspaceError("无法更新开机启动设置");
   } finally {
     loginStartupBusy = false;
+    const control = document.querySelector(selector);
+    syncSettingsSwitch(control, loginStartupStatus?.enabled, !loginStartupStatus?.supported);
+    if (control && loginStartupStatus?.supported === false) control.closest(".srow").querySelector(".l span").textContent = "当前运行环境不可用";
+    restore();
   }
 }
 
@@ -71,6 +92,7 @@ async function runRecentlyDeletedRetention(action, days) {
       dataTransferInProgress || taskShareCommitBusy || Recovery26Persisting || recovery26Busy) return false;
   if (action === "set" && days === recentlyDeletedRetentionDays) return true;
   if (action === "automatic" && shellOverlayIsOpen()) return false;
+  const restore = settingsPendingFocus(document.querySelector(action === "set" ? '[data-key="recently-deleted-retention"]' : "[data-retention-clean]"));
   recentlyDeletedRetentionBusy = true;
   if (action !== "automatic") recentlyDeletedRetentionMessage = action === "set" ? "正在检查保留期…" : "正在检查过期归档…";
   syncRecentlyDeletedRetentionControls();
@@ -110,6 +132,7 @@ async function runRecentlyDeletedRetention(action, days) {
   } finally {
     recentlyDeletedRetentionBusy = false;
     syncRecentlyDeletedRetentionControls();
+    restore();
   }
 }
 
@@ -228,6 +251,29 @@ function shellSettingsAdvancedSection(key, title, body) {
   return `<details class="set-adv" data-adv="${key}" ${setAdvOpen[key] ? "open" : ""}><summary><span>${esc(title)}</span>${shellIcon("settingsDown", "i xs")}</summary><div class="set-adv-body">${body}</div></details>`;
 }
 
+function shellSettingsSyncAppearance() {
+  const body = document.querySelector(".set-body");
+  const top = body?.scrollTop;
+  applyDocumentAppearance();
+  const selected = {
+    theme: state.theme,
+    "font-scale": state.fontScale === "largest" ? "large" : state.fontScale,
+    "knowledge-width": shellNoteWidth() === "full" ? "wide" : shellNoteWidth(),
+  };
+  const check = body?.querySelector(".tcard-lbl svg");
+  for (const button of document.querySelectorAll("[data-settings-document] [data-setting-button]")) {
+    const pressed = selected[button.dataset.settingButton] === button.dataset.value;
+    button.setAttribute("aria-pressed", String(pressed));
+    if (button.dataset.settingButton === "theme") {
+      button.classList.toggle("on", pressed);
+      if (pressed && check && !button.contains(check)) button.querySelector(".tcard-lbl").append(check);
+    }
+  }
+  if (body) body.scrollTop = top;
+  window.LoopWindow25?.publishChromeColors();
+  publishTodayWidgetSnapshot();
+}
+
 function shellSettingsAppearance() {
   const themes = [
     ["light", "浅色", ["#F7F7F8", "#FBFBFC", "#FFFFFF"]],
@@ -262,8 +308,18 @@ function shellSettingsAppearance() {
   </div>`;
 }
 
+function shellSettingsSyncWidget() {
+  const group = document.querySelector('[aria-labelledby="prefs-today-widget"]');
+  if (!group) return;
+  const { visible, clickThrough, alwaysOnTop } = todayWidgetWindowState;
+  const disabled = !desktopTodayWidget || widgetPreferenceBusy;
+  syncSettingsSwitch(group.querySelector('[data-action="toggle-today-widget-visibility"]'), visible, disabled);
+  syncSettingsSwitch(group.querySelector('[data-action="toggle-today-widget-click-through"]'), clickThrough, disabled || !visible);
+  syncSettingsSwitch(group.querySelector('[data-action="toggle-today-widget-always-on-top"]'), alwaysOnTop, disabled || !visible);
+}
+
 function shellSettingsTasks() {
-  const widgetUnavailable = !desktopTodayWidget;
+  const widgetUnavailable = !desktopTodayWidget || widgetPreferenceBusy;
   const widgetInactive = widgetUnavailable || !todayWidgetWindowState.visible;
   const remindersAvailable = !desktopReminderUnavailable();
   const remindersDisabled = !remindersAvailable || !state.uiPreferences.deadlineReminders;
@@ -271,7 +327,7 @@ function shellSettingsTasks() {
   <div class="set-stack">
     ${shellSettingsGroup("startup", "启动与提醒", `
       ${shellSettingsToggle("开机时启动 Loop", loginStartupStatus?.supported === false ? "当前运行环境不可用" : "登录系统后自动启动，并恢复上次的工作区窗口", loginStartupStatus?.enabled === true,
-        'data-action="toggle-login-startup"', !loginStartupStatus?.supported)}
+        'data-action="toggle-login-startup"', loginStartupBusy || !loginStartupStatus?.supported)}
       ${shellSettingsToggle("桌面截止提醒", remindersAvailable ? "任务接近截止时间时发送系统通知" : desktopReminderCopy().hint,
         state.uiPreferences.deadlineReminders && remindersAvailable, 'data-action="toggle-deadline-reminders"', !remindersAvailable)}
       ${shellSettingsChoice("reminder-lead", "决定截止通知的触发提前量", remindersDisabled)}
@@ -287,6 +343,20 @@ function shellSettingsTasks() {
       ${shellSettingsToggle("始终置顶", "浮窗保持在其他普通应用窗口之上", todayWidgetWindowState.alwaysOnTop, 'data-action="toggle-today-widget-always-on-top"', widgetInactive)}
       ${shellSettingsToggle("鼠标穿透", "点击直接穿过浮窗作用于下方窗口", todayWidgetWindowState.clickThrough, 'data-action="toggle-today-widget-click-through"', widgetInactive)}`)}
   </div>`;
+}
+
+const managedNoteDirectory = "Loop 托管（新建与写作时仍可随时切换为本机目录）";
+
+function syncNoteDirectory() {
+  const path = document.querySelector("[data-global-note-dir]");
+  if (!path) return;
+  const directory = state.uiPreferences.knowledgeDefaultSaveDir;
+  path.textContent = directory || managedNoteDirectory;
+  const row = path.closest(".srow");
+  row.querySelector('[data-action="choose-global-note-dir"]').disabled = noteDirectoryBusy || !desktopKnowledgeFile?.chooseDirectory;
+  const reset = row.querySelector('[data-action="reset-global-note-dir"]');
+  reset.disabled = noteDirectoryBusy;
+  reset.hidden = !directory;
 }
 
 function shellSettingsData() {
@@ -312,7 +382,10 @@ function shellSettingsData() {
         <div class="data-stat"><div class="k">本机占用</div><div class="v" data-backup-usage>—</div><div class="sub" data-backup-count>正在读取快照</div></div>
       </div>
       ${shellSettingsRow("数据目录", data?.directory || "正在读取数据目录…", `<button class="set-btn" type="button" data-action="reveal-workspace" ${desktopDataBackup?.reveal ? "" : "disabled"}>${desktopPlatform === "darwin" ? "在 Finder 中显示" : "在文件夹中显示"}</button>`, false, "data-backup-directory class=mono")}
-      ${shellSettingsRow("知识笔记默认保存位置", state.uiPreferences?.knowledgeDefaultSaveDir || "Loop 托管（新建与写作时仍可随时切换为本机目录）", `<span class="set-row-actions"><button class="set-btn" type="button" data-action="choose-global-note-dir" ${desktopKnowledgeFile?.chooseDirectory ? "" : "disabled"}>选择文件夹…</button>${state.uiPreferences?.knowledgeDefaultSaveDir ? '<button class="set-btn ghost" type="button" data-action="reset-global-note-dir">恢复托管</button>' : ""}</span>`, false, "data-global-note-dir class=mono")}`)}
+      ${shellSettingsRow("知识笔记默认保存位置", state.uiPreferences.knowledgeDefaultSaveDir || managedNoteDirectory, `<span class="set-row-actions">
+        <button class="set-btn" type="button" data-action="choose-global-note-dir" ${desktopKnowledgeFile?.chooseDirectory && !noteDirectoryBusy ? "" : "disabled"}>选择文件夹…</button>
+        <button class="set-btn ghost" type="button" data-action="reset-global-note-dir" ${state.uiPreferences.knowledgeDefaultSaveDir ? "" : "hidden"} ${noteDirectoryBusy ? "disabled" : ""}>恢复托管</button>
+      </span>`, false, "data-global-note-dir class=mono")}`)}
     ${shellSettingsGroup("data-backup", "备份与自动快照", `
       ${shellSettingsAction("加密备份", "导出加密文件，包含任务、处理历史、笔记与附件", "导出备份…", 'data-action="open-encrypted-backup"', { disabled: restoreUnavailable, style: "primary", icon: "download" })}
       ${shellSettingsAction("从备份恢复", "恢复前会自动为当前工作区创建一份保护备份", "选择备份文件…", 'data-action="open-backup-restore"', { disabled: restoreUnavailable, icon: "share" })}
@@ -552,13 +625,29 @@ const SHELL_HELP_TOPICS = [
   ["本地数据和知识笔记如何保证安全？", "任务、处理历史与知识笔记默认保存在本机。启用 Notion 后请检查目标页的共享权限。开启自动快照后，每日备份并按本地容量轮转。导出加密备份可携带任务、笔记与附件，恢复备份前会先保护当前工作区。"],
 ];
 let shellIssueDraftStatus = "";
+let shellIssueCopyPending = false;
+let shellIssueRevision = 0;
+
+// The dialog and the inline Issue form edit the same draft.
+function syncIssueDraft() {
+  shellIssueRevision++;
+  shellIssueDraftStatus = "";
+  const form = document.querySelector("[data-issue-draft]");
+  if (!form) return;
+  for (const name of ["title", "description", "category", "includeEnvironment"]) {
+    const field = form.elements[name];
+    const key = field.type === "checkbox" ? "checked" : "value";
+    if (field[key] !== state.feedbackDraft[name]) field[key] = state.feedbackDraft[name];
+  }
+  form.querySelector("[data-issue-status]").textContent = "";
+}
 
 function shellSettingsHelp() {
   const open = Number(state.helpTopicOpen);
   const draft = state.feedbackDraft;
   const topics = `<ul class="faq-list">${SHELL_HELP_TOPICS.map(([title, body], index) => `<li class="faq-item ${index === open ? "open" : ""}">
     <button class="faq-q" type="button" data-action="toggle-help-topic" data-topic="${index}" aria-expanded="${index === open}"><span>${esc(title)}</span>${shellIcon("settingsDown", "i xs")}</button>
-    ${index === open ? `<p class="faq-a">${esc(body)}</p>` : ""}
+    <p class="faq-a" ${index === open ? "" : "hidden"}>${esc(body)}</p>
   </li>`).join("")}</ul>`;
   return `${shellSettingsHead("帮助与反馈", "查阅内置使用手册与快捷键，载入经典示例任务，或生成 Issue 草稿向开发者反馈。")}
   <div class="set-stack">
@@ -575,7 +664,7 @@ function shellSettingsHelp() {
       <div class="field"><textarea id="fbDesc" name="description" placeholder="发生了什么？复现步骤或你期望的结果是什么？" maxlength="5000" required>${esc(draft.description)}</textarea></div>
       <label class="fb-environment"><input name="includeEnvironment" type="checkbox" ${draft.includeEnvironment ? "checked" : ""}>附带应用版本（v${esc(APP_VERSION)}）与系统环境信息（不含任务内容）</label>
       <div class="fb-foot">
-        <button class="set-btn primary" type="submit">生成并复制 Issue 草稿</button>
+        <button class="set-btn primary" type="submit" ${shellIssueCopyPending ? "disabled" : ""}>生成并复制 Issue 草稿</button>
         <button class="set-btn ghost" type="button" data-action="open-log-folder">打开日志文件夹</button>
         <span class="srow-meta" role="status" data-issue-status>${esc(shellIssueDraftStatus)}</span>
       </div>
@@ -590,14 +679,14 @@ document.addEventListener("input", event => {
   if (!field.closest?.("[data-issue-draft]")) return;
   if (["title", "category", "description", "includeEnvironment"].includes(field.name)) {
     state.feedbackDraft[field.name] = field.type === "checkbox" ? field.checked : field.value;
-    shellIssueDraftStatus = "";
-    field.form.querySelector("[data-issue-status]").textContent = "";
+    syncIssueDraft();
   }
 });
 
 document.addEventListener("submit", async event => {
   if (!event.target.matches?.("[data-issue-draft]")) return;
   event.preventDefault();
+  if (shellIssueCopyPending) return;
   const form = event.target;
   const values = new FormData(form);
   const title = String(values.get("title")).trim();
@@ -612,10 +701,22 @@ document.addEventListener("submit", async event => {
     return;
   }
   const environment = values.has("includeEnvironment") ? `\n\n## 环境\n${feedbackEnvironmentSummary()}` : "";
+  const revision = shellIssueRevision;
+  const submit = '[data-issue-draft] [type="submit"]';
+  const restore = settingsPendingFocus(document.querySelector(submit));
+  shellIssueCopyPending = true;
+  document.querySelector(submit).disabled = true;
   try {
     await navigator.clipboard.writeText(`# ${title}\n\n类型：${bugCategoryLabels[category]}\n\n${description}${environment}`);
-    shellIssueDraftStatus = "Issue 草稿已复制。";
-  } catch { shellIssueDraftStatus = "无法写入剪贴板。"; }
+    if (revision === shellIssueRevision) shellIssueDraftStatus = "Issue 草稿已复制。";
+  } catch {
+    if (revision === shellIssueRevision) shellIssueDraftStatus = "无法写入剪贴板。";
+  } finally {
+    shellIssueCopyPending = false;
+    const button = document.querySelector(submit);
+    if (button) button.disabled = false;
+    restore();
+  }
   const current = document.querySelector("[data-issue-status]");
   if (current) current.textContent = shellIssueDraftStatus;
 });
@@ -817,22 +918,35 @@ function shellSettingsCaptureView() {
   for (const details of settings.querySelectorAll(".set-adv")) setAdvOpen[details.dataset.adv] = details.open;
   const page = settings.dataset.currentSettings;
   setScroll.set(page, settings.querySelector(".set-body")?.scrollTop || 0);
+  // The schedule is edited in the form until explicitly saved. Clock previews
+  // and background refreshes can update this same page during an edit.
+  const schedule = settings.querySelector("#work15-config");
+  const draft = schedule ? new FormData(schedule) : null;
   const active = document.activeElement;
-  if (!settings.contains(active)) return null;
-  const keys = ["id", "data-action", "data-page", "data-topic", "data-key", "data-setting-button", "data-value", "data-continuity28", "data-manual27", "data-adv"];
+  if (!settings.contains(active)) return draft ? { page, draft } : null;
+  const keys = ["id", "name", "data-action", "data-id", "data-page", "data-topic", "data-key", "data-setting-button",
+    "data-value", "data-continuity28", "data-manual27", "data-adv", "data-work15", "data-update-automatic",
+    "data-update-active-prompt", "data-update-action", "data-backup-action", "data-notion-action", "data-notion-preference"];
+  if (active.type === "checkbox") keys.push("value");
   const selector = keys.filter(key => active.hasAttribute(key)).map(key => `[${key}="${CSS.escape(active.getAttribute(key))}"]`).join("");
   const details = active.matches("summary") ? active.parentElement.dataset.adv : "";
   const control = selector || (details && `.set-adv[data-adv="${CSS.escape(details)}"] > summary`);
   const selection = typeof active.selectionStart === "number" ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
-  return control ? { page, control, selection } : null;
+  return control || draft ? { page, control, selection, draft } : null;
 }
 
 function shellSettingsRestoreView(focus) {
   const settings = document.querySelector("[data-current-settings]");
   if (!settings) return;
   const page = settings.dataset.currentSettings;
+  if (focus?.page === page && focus.draft) {
+    for (const field of settings.querySelectorAll("#work15-config [name]")) {
+      if (field.type === "checkbox") field.checked = focus.draft.getAll(field.name).includes(field.value);
+      else if (focus.draft.has(field.name)) field.value = focus.draft.get(field.name);
+    }
+  }
   settings.querySelector(".set-body").scrollTop = setScroll.get(page) || 0;
-  if (!focus || shellOverlayIsOpen()) return;
+  if (!focus?.control || shellOverlayIsOpen()) return;
   const control = settings.querySelector(focus.page === page ? focus.control : `.set-nav [data-page="${CSS.escape(page)}"]`);
   if (control && control !== document.activeElement) control.focus({ preventScroll: true });
   if (focus.selection && focus.page === page) control?.setSelectionRange?.(...focus.selection);
@@ -893,7 +1007,6 @@ function shellSettingsSyncControls(focus = shellSettingsCaptureView()) {
   if (!body || !Object.hasOwn(SHELL_SETTINGS_BODIES, activeSettingsPage)) return;
   body.innerHTML = SHELL_SETTINGS_BODIES[activeSettingsPage]();
   bindSettingButtons(body);
-  bindUpdateSettingsControls(body);
   if (activeSettingsPage === "data" || activeSettingsPage === "tasks") bindDataBackupControls(body);
   shellSettingsRestoreView(focus);
 }

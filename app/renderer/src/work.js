@@ -177,9 +177,9 @@
         </fieldset>
         <footer>
           <button class="button" type="button" data-work15="reset">恢复默认时间</button>
-          <button class="button primary" type="submit">保存导航设置</button>
+          <button class="button primary" type="submit" id="work15-save-config">保存导航设置</button>
         </footer>
-        ${ui.settingsError ? `<p class="work15-error" role="alert">${esc(ui.settingsError)}</p>` : ""}
+        <p class="work15-error" role="alert" ${ui.settingsError ? "" : "hidden"}>${esc(ui.settingsError)}</p>
       </form>`;
   }
 
@@ -368,12 +368,14 @@
     const schedule = { ...data.navigation.config.schedule };
     Object.keys(schedule).forEach((key) => { schedule[key] = String(form_data.get(key) || ""); });
     const validation = model.validateSchedule(schedule);
-    ui.settingsError = validation.valid ? "" : validation.errors[0].message;
-    if (ui.settingsError) {
-      const host = document.querySelector("[data-settings-document]");
-      if (host && typeof shellSettingsSyncControls === "function") shellSettingsSyncControls();
-      return;
-    }
+    const report = message => {
+      ui.settingsError = message;
+      const error = form.querySelector(".work15-error");
+      error.hidden = !message;
+      error.textContent = message;
+    };
+    report(validation.valid ? "" : validation.errors[0].message);
+    if (!validation.valid) return;
     const result = bridge.updateConfig({
       ...data.navigation.config,
       schedule,
@@ -381,8 +383,7 @@
       work: { ...data.navigation.config.work, autoAdvance: true },
       growth: { ...data.navigation.config.growth, sourceGroupId: String(form_data.get("source") || ""), autoAdvance: true },
     });
-    if (result && result.success === false) { ui.settingsError = result.message || "导航设置未保存"; return; }
-    bridge.setRuntime({ manualPhaseId: "", manualPhaseExpiresAt: "" });
+    if (result && result.success === false) return report(result.message || "导航设置未保存");
     toast("导航设置已保存");
   }
 
@@ -478,6 +479,7 @@
     ui.gateError = "";
     localStorage.setItem(ENABLED_KEY, "1");
     if (typeof shellSettingsSyncControls === "function") shellSettingsSyncControls();
+    document.querySelector('.set [data-work15="toggle"]')?.focus({ preventScroll: true });
     syncPill();
     toast("工作与成长导航已开启");
   }
@@ -547,6 +549,7 @@
         document.querySelector("#overlay").innerHTML = "";
         syncPill();
         if (typeof shellSettingsSyncControls === "function") shellSettingsSyncControls();
+        document.querySelector('.set [data-work15="unlock-settings"]')?.focus({ preventScroll: true });
         toast("工作与成长导航已关闭");
       } else {
         ui.gateOpen = !ui.gateOpen;
@@ -589,6 +592,7 @@
       const form = document.querySelector("#work15-config");
       form?.querySelectorAll("input[type=time]").forEach((input) => { input.value = model.DEFAULT_SCHEDULE[input.name] || ""; });
       ui.settingsError = "";
+      if (form) form.querySelector(".work15-error").hidden = true;
     } else if (action === "import") importOpen();
     else if (action === "back-import") { ui.importDraft.preview = null; importOpen(); }
     else if (action === "preview") {

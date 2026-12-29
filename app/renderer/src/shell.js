@@ -363,7 +363,7 @@ function renderShellTopbar(task = shellActiveTask()) {
     && typeof renderTaskTopbarTabs === "function"
     ? renderTaskTopbarTabs(workspaceTask) : "";
   const hasTopbarTabs = Boolean(kbTabsHtml || taskTabsHtml);
-  const settingsBackHtml = route === "settings" ? `<button class="text-button topbar-back-btn" type="button" data-setting-button="task-filter" data-value="active">${shellIcon("arrowBack")}<span>返回工作区</span></button>` : "";
+  const settingsBackHtml = route === "settings" ? `<button class="text-button topbar-back-btn" type="button" data-action="close-settings">${shellIcon("arrowBack")}<span>返回工作区</span></button>` : "";
   const taskFocusExitHtml = state.taskFocus && workspaceTask && !shellTaskIsNote(workspaceTask)
     ? `<button class="tb-focus-exit" type="button" data-action="toggle-task-focus" title="退出专注模式（Esc / ⌘⇧F）">${shellIcon("backChevron")}<span>退出专注</span><span class="kbd">Esc</span></button>`
     : "";
@@ -453,15 +453,21 @@ function shellSetTaskListCollapsed(collapsed, { persist = true } = {}) {
   shellSyncPaneVisibility();
 }
 
-function shellSyncPaneVisibility() {
+// The initial grid and subsequent pane toggles must agree before any layout read.
+function shellPaneVisibility() {
   const route = shellRoute();
   const flowSplit = typeof isTaskUnifiedFlowSplit === "function" && isTaskUnifiedFlowSplit();
   const noteCanvas = typeof isTaskUnifiedNoteCanvas === "function" && isTaskUnifiedNoteCanvas();
-  if (!noteCanvas && typeof resourceTaskNoteShowList !== "undefined") resourceTaskNoteShowList = false;
   const autoHideSide = route === "settings" || flowSplit;
   const autoHideList = !shellIsWide() && (state.taskPane === "history" || flowSplit || (noteCanvas && !resourceTaskNoteShowList));
   const sidebarClosed = state.navCollapsed === true || autoHideSide;
   const listClosed = state.taskListCollapsed === true || autoHideList;
+  return { sidebarClosed, listClosed, noteCanvas };
+}
+
+function shellSyncPaneVisibility() {
+  const { sidebarClosed, listClosed, noteCanvas } = shellPaneVisibility();
+  if (!noteCanvas && typeof resourceTaskNoteShowList !== "undefined") resourceTaskNoteShowList = false;
   const sidebar = document.querySelector(".navigation");
   const pane = document.querySelector(".task-list-pane");
   const closeNav = document.querySelector(".brand .nav-toggle");
