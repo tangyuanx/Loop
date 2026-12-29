@@ -115,6 +115,7 @@ function createServer({ origin, directory, key, clientId, clientSecret, fetch = 
       }
       if (url.pathname !== callbackPath && url.pathname !== "/oauth/notion/result") return json(404);
       const body = req.method === "POST" ? await readBody(req) : null;
+      if (url.pathname === callbackPath && (url.searchParams.getAll("state").length !== 1 || url.searchParams.getAll("code").length > 1)) return json(400);
       const state = body?.state || url.searchParams.get("state") || "";
       if (!encoded.test(state)) return json(400);
       const folder = path.join(directory, state);
@@ -142,12 +143,16 @@ function createServer({ origin, directory, key, clientId, clientSecret, fetch = 
       }
       if (req.method === "POST" && url.pathname === "/oauth/notion/result") {
         if (!encoded.test(body?.verifier || "") || !secureEqual(digest(body.verifier), session.challenge)) return json(403);
-        // The same desktop may retry retrieval until expiry if receipt is lost.
+        // Atomically claim a completed session. Even a concurrent request from
+        // the same client must not redeem the same token pair again.
+        const claimed = path.join(folder, "claimed");
         const encrypted = await fs.readFile(resultPath, "utf8").catch(error => {
           if (error.code !== "ENOENT") throw error;
           return "";
         });
         if (!encrypted) return json(202);
+        try { await fs.writeFile(claimed, "", { flag: "wx", mode: 0o600 }); }
+        catch (error) { if (error.code === "EEXIST") return json(410); throw error; }
         const result = unseal(encrypted, key, state);
         return json(result.status, result.tokens);
       }

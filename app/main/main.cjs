@@ -1059,7 +1059,9 @@ function registerNotionSync(userDataPath) {
     store: taskStore,
     createSnapshot: () => automaticBackupController.createManual(),
     normalize: normalizeTaskData,
-    canWrite: () => !workspaceProtection && !dataMaintenance.isActive(),
+    // Snapshot creation already holds taskStore.serialize. Cloud applies
+    // queue behind it. Import, restore and update locks still stop the run.
+    canWrite: () => !workspaceProtection && (!dataMaintenance.isActive() || dataMaintenance.reason() === "workspace-backup"),
     notify: value => send("notion-sync:status", value),
     onPull: () => send("notion-sync:workspace"),
     apiOptions: { fetch: fetchNotion,

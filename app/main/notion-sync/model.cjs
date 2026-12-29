@@ -1,9 +1,11 @@
 const { createHash } = require("node:crypto");
-const { preserveMissingFields } = require("../../renderer/src/task-closure-model.js");
+const { syncError } = require("./error.cjs");
+const { preserveMissingFields, normalizeDayPlans, continuation } = require("../../renderer/src/task-closure-model.js");
 
 const collections = Object.freeze({
   task: "tasks", group: "taskGroups", state: "nodeStates",
   note: "knowledgeDocuments", archive: "recentlyDeleted", history: "taskActivity",
+  plan: "dayPlans", template: "taskTemplates",
 });
 const kinds = new Set([...Object.keys(collections), "conflict"]);
 const syncKey = (kind, id) => kind + ":" + id;
@@ -22,8 +24,19 @@ function portableNote(note) {
 }
 
 function portableRecord(kind, value, { legacy = false } = {}) {
+  if (kind === "plan") {
+    const [plan] = normalizeDayPlans([value]);
+    if (!plan) throw syncError("NOTION_RECORD_DAMAGED");
+    return { id: plan.id, focus: plan.focus, slots: plan.slots || [] };
+  }
+  if (kind === "template") {
+    const [template] = require("../../renderer/src/task-template-model.js").normalize([value]);
+    if (!template) throw syncError("NOTION_RECORD_DAMAGED");
+    return template;
+  }
   if (kind === "task" || kind === "note") {
     const { activeKnowledgeId, knowledgeNoteIds, ...portable } = value;
+    if (Object.hasOwn(portable, "continuation")) portable.continuation = continuation(portable);
     if (kind === "task" && !legacy && Array.isArray(knowledgeNoteIds)) portable.knowledgeNoteIds = knowledgeNoteIds;
     return { ...portable, knowledgeNote: portableNote(portable.knowledgeNote) };
   }
@@ -47,21 +60,48 @@ function withLocalTaskFields(local, incoming) {
     ? { ...task, knowledgeNoteIds: local.knowledgeNoteIds } : task;
 }
 
-function collect(data) {
+function collect(data, { extended = false } = {}) {
   const records = new Map();
   for (const [kind, field] of Object.entries(collections)) {
+    if (!extended && ["plan", "template"].includes(kind)) continue;
     for (const value of data?.[field] || []) {
       if (typeof value?.id !== "string" || !value.id) continue;
-      records.set(syncKey(kind, value.id), { kind, id: value.id, value: portableRecord(kind, value) });
+      const portable = portableRecord(kind, value);
+      if (!extended && kind === "task") delete portable.continuation;
+      records.set(syncKey(kind, value.id), { kind, id: value.id, value: portable });
     }
   }
   return records;
 }
 
 function validRecord(record) {
-  return kinds.has(record?.kind) && typeof record.id === "string" && record.id.length > 0
-    && (record.value === null || (record.value && typeof record.value === "object"
-      && !Array.isArray(record.value) && record.value.id === record.id));
+  if (!kinds.has(record?.kind) || typeof record.id !== "string" || !record.id) return false;
+  const { id, kind, value } = record;
+  if (value === null) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value) || value.id !== id) return false;
+  if (kind === "conflict") {
+    const { variants, previous } = value;
+    if (!Array.isArray(variants) || variants.length !== 2 || digest({ previous, variants }) !== id) return false;
+    return [...variants, ...(previous ? [previous] : [])].every(item => item?.kind !== "conflict" && validRecord(item)
+      && item.id === variants[0].id && item.kind === variants[0].kind
+      && (!item.value || digest(portableRecord(item.kind, item.value)) === digest(item.value)));
+  }
+  if (kind === "task") {
+    if (value.knowledgeNoteIds != null && (!Array.isArray(value.knowledgeNoteIds) ||
+      value.knowledgeNoteIds.some(key => typeof key !== "string"))) return false;
+    const seen = new Set();
+    const lists = [value.nodes ?? []];
+    while (lists.length) {
+      const nodes = lists.pop();
+      if (!Array.isArray(nodes)) return false;
+      for (const node of nodes) {
+        if (typeof node?.id !== "string" || !node.id || seen.has(node.id)) return false;
+        seen.add(node.id);
+        if (node.children != null) lists.push(node.children);
+      }
+    }
+  }
+  return true;
 }
 
 function tombstone(record) {
@@ -127,9 +167,10 @@ function applyRecords(data, changes, { archive = false, archiveTimes = new Map()
   const restored = new Set();
   const archivedTasks = new Map();
   for (const record of changes) {
-    if (!collections[record.kind]) continue;
+    if (!Object.hasOwn(collections, record.kind)) continue;
     if (!changesByKind.has(record.kind)) changesByKind.set(record.kind, new Map());
-    changesByKind.get(record.kind).set(record.id, record);
+    const incoming = record.value ? { ...record, value: portableRecord(record.kind, record.value) } : record;
+    changesByKind.get(record.kind).set(record.id, incoming);
   }
   if (archive && changesByKind.has("task")) {
     for (const entry of data.recentlyDeleted || []) {
@@ -154,7 +195,10 @@ function applyRecords(data, changes, { archive = false, archiveTimes = new Map()
         if (kind === "task") {
           const prior = local || archivedTasks.get(id);
           values.set(id, preserveLocalNote(prior, withLocalTaskFields(prior, value)));
-        } else if (kind === "note") values.set(id, preserveLocalNote(local, value));
+        } else if (kind === "plan") {
+          values.set(id, { ...portableRecord(kind, value), folded: local?.folded === true });
+        } else if (kind === "template") values.set(id, portableRecord(kind, value));
+        else if (kind === "note") values.set(id, preserveLocalNote(local, value));
         else if (kind === "archive") values.set(id, preserveArchive(local, value));
         else values.set(id, value);
       }
@@ -183,9 +227,9 @@ function applyRecords(data, changes, { archive = false, archiveTimes = new Map()
 }
 
 async function rebaseRenderer(base, submitted, current, preserve) {
-  const original = collect(base);
-  const edited = collect(submitted);
-  const latest = collect(current);
+  const original = collect(base, { extended: true });
+  const edited = collect(submitted, { extended: true });
+  const latest = collect(current, { extended: true });
   const takeFromDisk = [];
   for (const key of new Set([...original.keys(), ...latest.keys()])) {
     const previous = original.get(key);

@@ -1,5 +1,5 @@
 const { createHash, randomBytes } = require("node:crypto");
-const { syncError } = require("./persistence.cjs");
+const { syncError } = require("./error.cjs");
 
 function oauthOrigin(value) {
   try {
@@ -35,9 +35,11 @@ function createOAuth(origin, { fetch = globalThis.fetch, openExternal }) {
       const { state, authorize } = await call("start", { challenge }, signal);
       let url;
       try { url = new URL(authorize); } catch { throw syncError("NOTION_INVALID_RESPONSE"); }
-      if (url.origin !== "https://api.notion.com" || url.pathname !== "/v1/oauth/authorize"
+      if (url.username || url.password || url.hash || url.searchParams.getAll("state").length !== 1
+        || url.searchParams.getAll("redirect_uri").length !== 1 || url.origin !== "https://api.notion.com" || url.pathname !== "/v1/oauth/authorize"
         || !/^[A-Za-z0-9_-]{43}$/.test(state) || url.searchParams.get("state") !== state
         || url.searchParams.get("redirect_uri") !== origin + "/oauth/notion/callback") throw syncError("NOTION_INVALID_RESPONSE");
+      signal?.throwIfAborted();
       await openExternal(url.href);
       return { state, verifier };
     },

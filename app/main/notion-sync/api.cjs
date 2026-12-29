@@ -1,5 +1,5 @@
 const { setTimeout: sleep } = require("node:timers/promises");
-const { syncError } = require("./persistence.cjs");
+const { syncError } = require("./error.cjs");
 
 const VERSION = "2025-09-03";
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -67,8 +67,11 @@ function createNotionApi(token, { fetch = globalThis.fetch, base = "https://api.
           throw syncError("NOTION_INVALID_RESPONSE");
         }
       }
-      await response.body?.cancel().catch(() => {});
-      if (response.status === 429) {
+      if (response.status === 429 || response.status === 529) {
+        // A 5xx on a non-idempotent write does not prove it was rejected.
+        if (response.status === 529 && !retry) throw syncError("NOTION_NETWORK");
+        const problem = await response.json().catch(() => null);
+        if ([problem?.code, problem?.additional_data?.rate_limit_reason].includes("public_api_request_blocked")) throw syncError("NOTION_REQUEST_BLOCKED");
         const header = response.headers.get("Retry-After");
         const seconds = Number(header);
         const delay = (seconds > 0 ? seconds * 1000 : Date.parse(header) - Date.now()) || 0;
@@ -78,6 +81,7 @@ function createNotionApi(token, { fetch = globalThis.fetch, base = "https://api.
         try { await wait(retryAfterMs, undefined, { signal }); } finally { onWait?.(null); }
         continue;
       }
+      await response.body?.cancel().catch(() => {});
       if (response.status >= 500 && retry && attempt < 3) {
         await wait(350 * 2 ** attempt, undefined, { signal });
         continue;
@@ -111,4 +115,14 @@ function createNotionApi(token, { fetch = globalThis.fetch, base = "https://api.
   return { request, list };
 }
 
-module.exports = { VERSION, createNotionApi, pageId, rich, title };
+// Search cannot establish exhaustive access. Reject positively identified
+// extra roots or an accessible ancestor, and pin all subsequent calls to the
+// selected parent. Unknown ancestry is never reported as exclusive access.
+async function checkPageScope(api, target) {
+  const pages = (await api.list("/search", { filter: { value: "page", property: "object" } }))
+    .filter(item => item.object === "page" && !item.archived && !item.in_trash);
+  if (pages.some(item => item.id !== target.id && (item.parent?.type === "workspace" ||
+    item.id === target.parent?.page_id))) throw syncError("NOTION_EXCESS_ACCESS");
+}
+
+module.exports = { VERSION, createNotionApi, checkPageScope, pageId, rich, title };

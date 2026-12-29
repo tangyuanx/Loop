@@ -52,7 +52,7 @@ function session(initial, remote, parent) {
     if (next) data = next;
     if (postApplyError && next) throw postApplyError;
   };
-  const sync = () => synchronize({
+  const sync = (mode, extended = true) => synchronize({ mode, extended,
     read: async () => data, normalize: normalizeTaskData, apply, remote, parent, ledger, persist, preserveConflict,
     listConflicts: async () => [...conflicts.values()],
   });
@@ -113,6 +113,46 @@ test("round trips native rows, legacy histories, nested nodes, states, archives 
   assert.equal(changes.pushed, 0);
   assert.equal(a.data.tasks.find(item => item.id === "notion-" + native.id).priority, "low");
   assert.ok(fixture.calls.some(call => call.cursor), "queries page through Notion data source");
+});
+
+test("handoff carries note IDs while both clients keep their own save directories and file bindings", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const settings = name => ({
+    uiPreferences: { knowledgeDefaultSaveDir: "/synthetic/" + name + "/default" },
+    knowledgeWorkspace: { saveDirectoriesByTask: { a: "/synthetic/" + name + "/project" } },
+  });
+  const place = { at: asIso, target: "tablet", noteId: "n", nodeId: "" };
+  const a = session({ ...settings("alpha"), tasks: [task("a", { knowledgeNoteIds: ["n"], continuation: place })],
+    knowledgeDocuments: [{ id: "n", title: "共享笔记", creatorTaskId: "a", notes: "original", createdAt: asIso,
+      knowledgeNote: { filePath: "/synthetic/alpha/project/bound.md", documentState: "SAVED" } }],
+  }, remote, fixture.parentId);
+  const b = session({ uiPreferences: settings("beta").uiPreferences }, remote, fixture.parentId);
+  const sent = [];
+  fixture.setHook(({ body, handle }) => { sent.push(JSON.stringify(body)); return handle(); });
+  await a.sync();
+  await b.sync("receive");
+  assert.deepEqual(b.data.tasks[0].continuation, place);
+  assert.deepEqual(b.data.knowledgeWorkspace.saveDirectoriesByTask, {});
+  assert.equal(b.data.knowledgeDocuments[0].knowledgeNote.filePath, null);
+  assert.equal(b.data.uiPreferences.knowledgeDefaultSaveDir, "/synthetic/beta/default");
+  b.edit(data => ({ ...data, ...settings("beta") }));
+  assert.equal((await b.sync()).pushed, 0, "a local save directory change does not upload a task");
+  b.edit(data => ({ ...data,
+    tasks: [{ ...data.tasks[0], continuation: { ...place, target: "desktop" } }],
+    knowledgeDocuments: [{ ...data.knowledgeDocuments[0], notes: "edited" }],
+  }));
+  await b.sync();
+  await a.sync("receive");
+  assert.deepEqual(a.data.tasks[0].continuation, { ...place, target: "desktop" });
+  assert.equal(a.data.knowledgeDocuments[0].notes, "edited");
+  assert.equal(a.data.knowledgeDocuments[0].knowledgeNote.filePath, "/synthetic/alpha/project/bound.md");
+  assert.equal(a.data.knowledgeDocuments[0].knowledgeNote.dirty, true);
+  for (const [client, name] of [[a, "alpha"], [b, "beta"]]) {
+    assert.deepEqual(client.data.knowledgeWorkspace.saveDirectoriesByTask, settings(name).knowledgeWorkspace.saveDirectoriesByTask);
+    assert.equal(client.data.uiPreferences.knowledgeDefaultSaveDir, settings(name).uiPreferences.knowledgeDefaultSaveDir);
+    assert.doesNotMatch(JSON.stringify([...collect(client.data, { extended: true }).values()]), /synthetic|saveDirectoriesByTask|knowledgeDefaultSaveDir/);
+  }
+  assert.doesNotMatch(sent.join(""), /synthetic|saveDirectoriesByTask|knowledgeDefaultSaveDir/);
 });
 
 test("archives preserve Markdown without exposing the bound machine path", () => {
@@ -495,7 +535,7 @@ test("manual scheduling preserves toggles and stops every automatic trigger, the
   assert.equal(preview.preview.parent.id, fixture.parentId);
   assert.equal(preview.connection, null);
   assert.equal(preview.due, null);
-  assert.deepEqual(fixture.calls.filter(call => call.method === "POST" || call.method === "PATCH"), []);
+  assert.ok(fixture.calls.every(call => call.method === "GET" || call.method === "POST" && call.route === "/search"));
   await controller.dispatch("confirmBinding", { id: preview.preview.id });
   await controller.run();
   const completed = fixture.calls.length;
@@ -544,8 +584,58 @@ test("first binding rejects old confirmations and refreshes changed upload estim
   await controller.dispatch("cancelAuthorization");
   assert.equal((await controller.dispatch("confirmBinding", { id: changed.preview.id })).actionError, "NOTION_PREVIEW_EXPIRED");
   assert.equal(controller.snapshot().due, null);
-  assert.equal(fixture.calls.some(({ method }) => method !== "GET"), false);
+  assert.ok(fixture.calls.every(call => call.method === "GET" || call.method === "POST" && call.route === "/search"));
   await assert.rejects(fs.access(path.join(directory, "connection.json")), { code: "ENOENT" });
+});
+
+test("pending review counts local changes without returning titles or reading Notion; read-only retry stays read-only", async t => {
+  const directory = await makeDirectory(t);
+  const { fixture, server } = await remoteFixture(t);
+  let data = normalizeTaskData({ tasks: [task("one"), task("removed")] });
+  let time = Date.now();
+  const create = async () => {
+    const controller = createNotionController({ directory, notify() {}, now: () => time,
+      apiOptions: { base: server.base, spacing: 0, wait: async () => {} },
+      safeStorage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "gnome_libsecret",
+        encryptString: value => Buffer.from(value), decryptString: value => value.toString() },
+      store: { read: async () => data },
+    });
+    await controller.init();
+    return controller;
+  };
+  const a = await create();
+  const { preview } = await a.dispatch("token", { token: auth, parent: fixture.parentId });
+  await a.dispatch("confirmBinding", { id: preview.id });
+  assert.equal((await a.run()).status, "synced");
+  const before = fixture.calls.length;
+  const marker = "private-only";
+  data = normalizeTaskData({ tasks: [task("one", { description: marker }),
+    task("two", { title: "file:///Users/" + marker + "/private.md" })] });
+  a.markDirty();
+  const { pending } = await a.dispatch("pending");
+  assert.equal(pending.total, 3);
+  const key = keyFor(record(data, "task:two"));
+  assert.deepEqual(pending.groups, [{ kind: "task", count: 3, added: 1, edited: 1, removed: 1, verify: 0, protected: 1, key }]);
+  assert.equal(pending.protectedCount, 1);
+  assert.doesNotMatch(JSON.stringify(pending), /private-only|Users|fixture-token/);
+  assert.deepEqual(await a.dispatch("locate", { key, pending: true }), { taskId: "two" });
+  data = normalizeTaskData({ tasks: [task("one", { description: marker })] });
+  assert.equal((await a.dispatch("locate", { key, pending: true })).actionError, "NOTION_PREVIEW_CHANGED");
+  assert.equal(fixture.calls.length, before);
+  fixture.setHook(({ route, handle }) => route.endsWith("/query") ? [429, {}, { "Retry-After": "120" }] : handle());
+  assert.equal((await a.dispatch("receive")).problem, "NOTION_RATE_LIMITED");
+  await a.beforeQuit();
+  fixture.setHook(null);
+  time += 121000;
+  const b = await create();
+  const retried = await b.run("retry");
+  assert.equal(retried.latestAttempt.trigger, "receive");
+  assert.equal(retried.status, "pending");
+  assert.equal(retried.pendingCount, 2);
+  assert.ok(fixture.calls.slice(before).every(call => call.method === "GET" || call.route.endsWith("/query")));
+  assert.equal((await b.run()).status, "synced");
+  assert.equal((await b.dispatch("pending")).pending.total, 0);
+  assert.equal(fixture.calls.slice(before).some(call => call.method === "PATCH"), true);
 });
 
 test("persistent failure history retains the prior success and honors long Retry-After without losing the queue", async t => {
@@ -649,7 +739,9 @@ test("OAuth callback consumes state once, requires verifier and returns tokens o
   assert.doesNotMatch(await response.text(), /synthetic-(access|refresh|code)/);
   assert.equal((await fetch(callback)).status, 409);
   assert.equal((await post("result", { state, verifier: randomBytes(32).toString("base64url") })).status, 403);
-  const result = await (await post("result", { state, verifier })).json();
+  const claims = await Promise.all([post("result", { state, verifier }), post("result", { state, verifier })]);
+  assert.deepEqual(claims.map(response => response.status).sort(), [200, 410]);
+  const result = await claims.find(response => response.status === 200).json();
   assert.equal(result.accessToken, produced.access_token);
   assert.equal(result.refreshToken, produced.refresh_token);
   assert.doesNotMatch(await fs.readFile(path.join(directory, state, "result"), "utf8"), /synthetic-(access|refresh)/);
@@ -707,7 +799,7 @@ test("bidirectional planning detects conflicts, links, deletes and restores with
   fixture.trash(second.id, true);
   b.edit(data => ({ ...data, tasks: data.tasks.map(item => item.id === "a" ? { ...item, title: "local" } : item)
     .concat(task("c", { notes: "![图](./local.png) [online](https://example.org)" })) }));
-  const plan = () => previewSync({ data: b.data, remote, parent: fixture.parentId, ledger: b.ledger, conflicts: [] });
+  const plan = () => previewSync({ extended: true, data: b.data, remote, parent: fixture.parentId, ledger: b.ledger, conflicts: [] });
   const before = structuredClone(b.ledger);
   const start = fixture.calls.length;
   const { summary } = await plan();
@@ -765,4 +857,370 @@ test("conflict field choices keep both originals and reject structural overrides
   assert.equal(a.data.tasks[0].title, "local");
   assert.equal(a.data.tasks[0].notes, "remote body");
   assert.deepEqual(a.conflicts.get(conflict.id).value.variants, originals);
+});
+
+test("plans and templates round-trip without sharing folded UI or silently changing the old scope", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const date = "2026-12-28";
+  const a = session({ tasks: [task("x")], dayPlans: [{ id: date, focus: ["x"], folded: true,
+    slots: [{ id: "call", title: "讨论", start: "23:00", end: "00:00" }] }],
+    taskTemplates: [{ id: "template", title: "处理", includeNotes: true,
+      nodes: [{ title: "检查", note: "核对", children: [{ title: "记录" }] }] }] }, remote, fixture.parentId);
+  await a.sync("sync", false);
+  assert.equal([...fixture.pages.values()].some(row => row.properties.Type.select.name === "plan"), false);
+  await a.sync();
+  const b = session({}, remote, fixture.parentId);
+  await assert.rejects(b.sync("sync", false), { code: "NOTION_SCOPE_REQUIRED" });
+  await b.sync();
+  assert.equal(b.data.dayPlans[0].folded, false);
+  assert.deepEqual(b.data.dayPlans[0].slots, a.data.dayPlans[0].slots);
+  assert.deepEqual(b.data.taskTemplates, a.data.taskTemplates);
+  b.edit(data => ({ ...data, dayPlans: [{ ...data.dayPlans[0], focus: [], slots: [] }], taskTemplates: [] }));
+  await b.sync();
+  await a.sync();
+  assert.deepEqual(a.data.dayPlans, [{ id: date, focus: [], folded: true, slots: [] }]);
+  assert.deepEqual(a.data.taskTemplates, []);
+});
+
+test("a split transfer is invisible until the sender verifies and resumes a durable batch", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("left"), task("right")] }, remote, fixture.parentId);
+  const b = session({}, remote, fixture.parentId);
+  let created = 0;
+  fixture.setHook(({ method, route, handle }) => {
+    if (method === "POST" && route === "/pages" && ++created === 2) { handle(); return "drop"; }
+    return handle();
+  });
+  await assert.rejects(a.sync(), { code: "NOTION_NETWORK" });
+  a.restart();
+  fixture.setHook(null);
+  const start = fixture.calls.length;
+  await assert.rejects(b.sync(), { code: "NOTION_BATCH_INCOMPLETE" });
+  assert.equal(b.data.tasks.length, 0);
+  await assert.rejects(a.sync("verify"), { code: "NOTION_RESUME_REQUIRED" });
+  assert.equal(fixture.calls.slice(start).filter(call => call.method === "PATCH" || call.route === "/pages").length, 0);
+  a.edit(data => ({ ...data, tasks: data.tasks.map(item => ({ ...item, title: "edited" })) }));
+  await assert.rejects(a.sync("resume"), { code: "NOTION_BATCH_STALE" });
+  await assert.rejects(a.sync("replan"), { code: "NOTION_RESUME_REQUIRED" });
+  assert.equal(fixture.calls.slice(start).filter(call => call.method === "PATCH" || call.route === "/pages").length, 0);
+  await a.sync("resume");
+  await b.sync();
+  assert.deepEqual(b.data.tasks.map(item => item.id).sort(), ["left", "right"]);
+  assert.equal(b.data.tasks.find(item => item.id === "right").title, "edited");
+  assert.equal(fixture.calls.filter(call => call.method === "POST" && call.route === "/pages").length, 2);
+  a.edit(data => ({ ...data, tasks: data.tasks.map(item => item.id === "left" ? { ...item, title: "new" } : item) }));
+  await a.sync();
+  const c = session({}, remote, fixture.parentId);
+  await c.sync();
+  assert.equal(c.data.tasks.find(item => item.id === "left").title, "new");
+});
+
+test("lost write confirmation never clears later edits, read-only recovery cannot publish local drafts", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("send")] }, remote, fixture.parentId);
+  fixture.setHook(({ method, route, handle }) => {
+    if (method === "PATCH" && route.startsWith("/pages/")) { handle(); return "drop"; }
+    return handle();
+  });
+  await assert.rejects(a.sync(), { code: "NOTION_NETWORK" });
+  a.restart();
+  fixture.setHook(null);
+  a.edit(data => ({ ...data, tasks: [task("send", { title: "newer" }), task("offline")] }));
+  const start = fixture.calls.length;
+  const receipt = await a.sync("verify");
+  assert.equal(receipt.pushed, 1);
+  const received = await a.sync("receive");
+  assert.equal(received.pending, 2);
+  assert.equal(fixture.calls.slice(start).some(call => call.method === "PATCH" || call.route === "/pages"), false);
+  assert.equal(a.data.tasks[0].title, "newer");
+  await a.sync();
+  assert.equal(fixture.pages.size, 2);
+});
+
+test("parent, data source and page moves cannot redirect uploads or delete local data", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("keep")] }, remote, fixture.parentId);
+  await a.sync();
+  for (const field of ["parent", "data_sources"]) {
+    fixture.setHook(({ route, handle }) => {
+      const [code, value] = handle();
+      if (route.startsWith("/databases/")) return [code, { ...value,
+        [field]: field === "parent" ? { page_id: randomUUID() } : [{ id: randomUUID() }] }];
+      return [code, value];
+    });
+    await assert.rejects(a.sync(), { code: "NOTION_BINDING_MISMATCH" });
+  }
+  for (const code of [403, 404]) {
+    fixture.setHook(({ route, handle }) => route.endsWith("/query") ? [code, {}] : handle());
+    await assert.rejects(a.sync(), { code: code === 403 ? "NOTION_FORBIDDEN" : "NOTION_NOT_FOUND" });
+    assert.equal(a.data.tasks[0].id, "keep");
+  }
+});
+
+test("blocked requests stop immediately and local absolute links never reach a page", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("private", { notes: "[a](file:///Users/demo/file.md)" })] }, remote, fixture.parentId);
+  await assert.rejects(a.sync(), { code: "NOTION_LOCAL_LINK" });
+  assert.equal(fixture.pages.size, 0);
+  const start = fixture.calls.length;
+  fixture.setHook(() => [429, { code: "rate_limited", additional_data: { rate_limit_reason: "public_api_request_blocked" } }]);
+  await assert.rejects(a.sync(), { code: "NOTION_REQUEST_BLOCKED" });
+  assert.equal(fixture.calls.length - start, 1);
+});
+
+test("a peer's successor revision proves a lost receipt without resurrecting the original", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("handoff")] }, remote, fixture.parentId);
+  fixture.setHook(({ method, route, handle }) => {
+    if (method === "PATCH" && route.startsWith("/pages/")) { handle(); return "drop"; }
+    return handle();
+  });
+  await assert.rejects(a.sync(), { code: "NOTION_NETWORK" });
+  fixture.setHook(null);
+  const b = session({}, remote, fixture.parentId);
+  await b.sync();
+  b.edit(data => ({ ...data, tasks: [{ ...data.tasks[0], title: "peer edit" }] }));
+  await b.sync();
+  a.restart();
+  const start = fixture.calls.length;
+  assert.equal((await a.sync("verify")).pushed, 1);
+  await a.sync("receive");
+  assert.equal(a.data.tasks[0].title, "peer edit");
+  assert.equal(fixture.calls.slice(start).some(call => call.method === "PATCH" || call.route === "/pages"), false);
+});
+
+test("an unacknowledged create is never repeated solely because a minute elapsed", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("once")] }, remote, fixture.parentId);
+  fixture.setHook(({ method, route, handle }) => method === "POST" && route === "/pages" ? "drop" : handle());
+  await assert.rejects(a.sync(), { code: "NOTION_NETWORK" });
+  fixture.setHook(null);
+  a.restart();
+  Object.values(a.ledger.operations)[0].createAt = Date.now() - 360000;
+  await assert.rejects(a.sync("verify"), { code: "NOTION_CREATE_RETRY" });
+  await assert.rejects(a.sync("resume"), { code: "NOTION_CREATE_RETRY" });
+  assert.equal(fixture.calls.filter(call => call.method === "POST" && call.route === "/pages").length, 1);
+  assert.equal(a.data.tasks[0].id, "once");
+});
+
+test("failed receive keeps local drafts and commits only after the store accepts all records", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("peer")] }, remote, fixture.parentId);
+  await a.sync();
+  const ledger = {};
+  let data = normalizeTaskData({}), full = true;
+  const receive = () => synchronize({ mode: "receive", extended: true, ledger, remote, parent: fixture.parentId,
+    read: async () => data, persist: async () => {}, normalize: normalizeTaskData, preserveConflict: async () => {},
+    listConflicts: async () => [], apply: async fn => {
+      const next = await fn(data);
+      if (full) throw Object.assign(new Error("storage full"), { code: "ENOSPC" });
+      if (next) data = next;
+    } });
+  await assert.rejects(receive(), { code: "ENOSPC" });
+  assert.equal(data.tasks.length, 0);
+  assert.ok(ledger.pendingApply);
+  assert.equal(ledger.receipt, undefined);
+  const pending = structuredClone(ledger.pendingApply);
+  await synchronize({ mode: "verify", extended: true, ledger, remote, parent: fixture.parentId,
+    read: async () => data, persist: async () => {} });
+  assert.deepEqual(ledger.pendingApply, pending);
+  assert.equal(data.tasks.length, 0);
+  data = normalizeTaskData({ tasks: [task("draft")] });
+  full = false;
+  const start = fixture.calls.length;
+  const receipt = await receive();
+  assert.equal(receipt.pending, 1);
+  assert.equal(ledger.pendingApply, undefined);
+  assert.deepEqual(data.tasks.map(item => item.id).sort(), ["draft", "peer"]);
+  assert.equal(fixture.calls.slice(start).some(call => call.method === "PATCH" || call.route === "/pages"), false);
+});
+
+test("no disclosure through OAuth URLs with credentials, duplicate state, or redirection ambiguity", async () => {
+  const { createOAuth } = require("../app/main/notion-sync/oauth.cjs");
+  const state = randomBytes(32).toString("base64url");
+  const origin = "https://notion-fixture.invalid";
+  for (const change of [url => { url.username = "user"; }, url => url.searchParams.append("state", state),
+    url => url.searchParams.append("redirect_uri", "https://invalid.example/"), url => { url.hash = "token"; }]) {
+    let opened = false;
+    const url = new URL("https://api.notion.com/v1/oauth/authorize");
+    url.search = new URLSearchParams({ state, redirect_uri: origin + "/oauth/notion/callback" });
+    change(url);
+    const oauth = createOAuth(origin, { fetch: async () => Response.json({ state, authorize: url.href }), openExternal: () => { opened = true; } });
+    await assert.rejects(oauth.begin(), { code: "NOTION_INVALID_RESPONSE" });
+    assert.equal(opened, false);
+  }
+});
+
+test("inbox filing after receive-only uses the original row; peers never see a half-moved item", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const desktop = session({ tasks: [task("work")] }, remote, fixture.parentId);
+  await desktop.sync();
+  const inbox = fixture.addPage("需求", { Type: { select: { name: "inbox" } }, Markdown: rich("核对交付") });
+  await desktop.sync("receive");
+  const capture = desktop.data.tasks.find(item => item.notionInbox);
+  assert.equal(capture.captureSource, "today-widget");
+  assert.equal(capture.notes, "核对交付");
+  const pad = session({}, remote, fixture.parentId);
+  await pad.sync("receive");
+  desktop.edit(data => ({ ...data, tasks: [{ ...data.tasks.find(item => item.id === "work"),
+    nodes: [{ id: "added", title: capture.title, note: capture.notes, children: [] }] }] }));
+  fixture.setHook(({ method, route, handle }) => {
+    if (method === "PATCH" && route === "/pages/" + inbox.id) return "drop";
+    return handle();
+  });
+  await assert.rejects(desktop.sync(), { code: "NOTION_NETWORK" });
+  await assert.rejects(pad.sync("receive"), { code: "NOTION_BATCH_INCOMPLETE" });
+  assert.equal(pad.data.tasks.length, 2);
+  assert.equal(pad.data.tasks.find(item => item.id === "work").nodes.length, 0);
+  fixture.setHook(null);
+  desktop.restart();
+  await desktop.sync("resume");
+  await pad.sync("receive");
+  assert.equal(pad.data.tasks.length, 1);
+  assert.equal(pad.data.tasks[0].nodes[0].note, "核对交付");
+  assert.equal(fixture.pages.get(inbox.id).properties.Deleted.checkbox, true);
+  await pad.sync("receive");
+  assert.equal(pad.data.tasks[0].nodes.length, 1);
+});
+
+test("fixing private text allows safe records to sync while sensitive activity stays local and intact", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const entry = { taskId: "a", targetId: "a", targetKind: "task", title: "edited", at: asIso, kind: "changed" };
+  const privateValue = "file:///Users/private-marker/work.md";
+  const activity = before => ({ ...entry, id: "old", changes: [{ field: "description", before, after: "clean" }] });
+  const source = session({ tasks: [task("a", { description: "clean" })],
+    taskActivity: [activity(privateValue), { ...entry, id: "public", kind: "created" }] }, remote, fixture.parentId);
+  const plan = await previewSync({ data: source.data, ledger: source.ledger, remote, parent: fixture.parentId, conflicts: [] });
+  assert.equal(plan.summary.localHistoryCount, 1);
+  assert.equal(plan.summary.protectedCount, 0);
+  assert.equal(plan.summary.uploads, 2);
+  assert.equal((await source.sync()).pending, 0);
+  const { pendingSummary } = require("../app/main/notion-sync/engine.cjs");
+  const summary = pendingSummary(source.data, source.ledger);
+  assert.equal(summary.localHistoryCount, 1);
+  assert.equal(summary.total, 0);
+  assert.doesNotMatch(JSON.stringify([summary, source.ledger]), /private-marker/);
+  const other = session({}, remote, fixture.parentId);
+  await other.sync("receive");
+  assert.deepEqual(other.data.taskActivity.map(item => item.id), ["public"]);
+  assert.equal(source.data.taskActivity.find(item => item.id === "old").changes[0].before, privateValue);
+  source.edit(data => ({ ...data, taskActivity: [activity("safe"), data.taskActivity.find(item => item.id === "public")] }));
+  await source.sync();
+  source.edit(data => ({ ...data, taskActivity: [activity(privateValue), data.taskActivity.find(item => item.id === "public")] }));
+  assert.equal((await source.sync()).pushed, 0, "a private edit never deletes or replaces a safe cloud copy");
+  await other.sync("receive");
+  assert.equal(other.data.taskActivity.find(item => item.id === "old").changes[0].before, "safe");
+});
+
+test("a nested local path or encoded device link stops the whole upload before any row is written", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("valid")] }, remote, fixture.parentId);
+  for (const path of ["file%253A%252F%252F%252FUsers%252Fdemo%252Fnotes", "C:\\Users\\demo\\private.txt",
+    "/Users/demo/private.pdf", "/tmp/private.pdf", "/mnt/private/doc.md", "file:///private/photo.png", "见附件：/Users/demo/private.pdf", "请核对（C:\\Users\\demo）",
+    "Authorization: Bearer " + "x".repeat(32), "ntn_" + "x".repeat(30), "https://user:pass@example.org", "access_token=" + "x".repeat(30)]) {
+    a.edit(data => ({ ...data, tasks: [task("valid"), task("second", { nodes: [{ id: "n", title: "path", note: path }] })] }));
+    await assert.rejects(a.sync(), { code: "NOTION_LOCAL_LINK" });
+    assert.equal(fixture.pages.size, 0);
+    assert.ok(!JSON.stringify(a.ledger).includes("private"));
+  }
+});
+
+test("explicit creation denials can be retried, ambiguous overload cannot duplicate a page", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("denied")] }, remote, fixture.parentId);
+  fixture.setHook(({ route, handle }) => route === "/databases" ? [403, {}] : handle());
+  await assert.rejects(a.sync(), { code: "NOTION_FORBIDDEN" });
+  a.restart();
+  assert.equal(a.ledger.databaseCreateAt, undefined);
+  assert.equal((await a.sync("verify")).verified, true);
+  fixture.setHook(({ route, handle }) => route === "/pages" ? [401, {}] : handle());
+  await assert.rejects(a.sync(), { code: "NOTION_UNAUTHORIZED" });
+  a.restart();
+  assert.equal(Object.values(a.ledger.operations)[0].createAt, undefined);
+  await assert.rejects(a.sync("verify"), { code: "NOTION_RESUME_REQUIRED" });
+  fixture.setHook(({ route, handle }) => {
+    if (route === "/pages") { handle(); return [529, {}]; }
+    return handle();
+  });
+  await assert.rejects(a.sync("resume"), { code: "NOTION_NETWORK" });
+  fixture.setHook(null);
+  a.restart();
+  await assert.rejects(a.sync("verify"), { code: "NOTION_RESUME_REQUIRED" });
+  await a.sync("resume");
+  assert.equal(fixture.pages.size, 1);
+  assert.equal(fixture.calls.filter(call => call.route === "/pages").length, 2);
+  assert.equal(Object.keys(a.ledger.operations).length, 0);
+});
+
+test("a lost database response requires the matching creation marker before any upload", async t => {
+  const { fixture, remote } = await remoteFixture(t);
+  const a = session({ tasks: [task("once")] }, remote, fixture.parentId);
+  fixture.setHook(({ route, handle }) => {
+    if (route === "/databases") { handle(); return "drop"; }
+    return handle();
+  });
+  await assert.rejects(a.sync(), { code: "NOTION_NETWORK" });
+  a.restart();
+  fixture.setHook(({ route, handle }) => {
+    const [code, result] = handle();
+    return [code, route.startsWith("/databases/") ? { ...result, description: [] } : result];
+  });
+  await assert.rejects(a.sync("verify"), { code: "NOTION_BINDING_MISMATCH" });
+  fixture.setHook(null);
+  await a.sync("verify");
+  a.restart();
+  assert.equal(a.ledger.sourceId, fixture.sourceId);
+  assert.equal(a.ledger.databaseCreateAt, undefined);
+  assert.equal(fixture.pages.size, 0);
+  await a.sync();
+  assert.equal(fixture.pages.size, 1);
+  assert.equal(fixture.calls.filter(call => call.route === "/databases").length, 1);
+});
+
+test("remote task structures and conflict variants cannot inject a device binding", async () => {
+  const { applyRecords, conflictRecord, validRecord } = require("../app/main/notion-sync/model.cjs");
+  const clean = { kind: "task", id: "x", value: task("x") };
+  const dirty = { ...clean, value: { ...clean.value, knowledgeNote: { filePath: "untrusted.md", dirty: true } } };
+  const conflict = conflictRecord(null, clean, dirty);
+  assert.equal(validRecord(conflict), false);
+  assert.equal(applyRecords({}, [dirty]).tasks[0].knowledgeNote.filePath, undefined);
+  assert.equal(validRecord({ ...clean, value: { ...clean.value, nodes: [{ id: "a" }, { id: "a" }] } }), false);
+  await assert.rejects(resolveConflict({ conflict, version: digest(conflict.value), choice: 0 }), { code: "NOTION_RECORD_DAMAGED" });
+});
+
+test("a new visible workspace root after preview or sensitive draft prevents activation", async t => {
+  const { fixture, server } = await remoteFixture(t);
+  const directory = await makeDirectory(t);
+  let data = normalizeTaskData({ tasks: [task("one")] });
+  const controller = createNotionController({ directory, notify() {}, apiOptions: { base: server.base, spacing: 0 },
+    safeStorage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "gnome_libsecret",
+      encryptString: value => Buffer.from(value), decryptString: value => value.toString() },
+    store: { read: async () => data },
+  });
+  await controller.init();
+  const preview = (await controller.dispatch("token", { token: auth, parent: fixture.parentId })).preview;
+  fixture.setHook(({ route, handle }) => {
+    const [code, result] = handle();
+    if (route === "/search") result.results.push({ object: "page", id: randomUUID(), parent: { type: "workspace", workspace: true } });
+    return [code, result];
+  });
+  assert.equal((await controller.dispatch("confirmBinding", { id: preview.id })).actionError, "NOTION_EXCESS_ACCESS");
+  fixture.setHook(null);
+  await controller.dispatch("changeTarget");
+  const sensitive = "ntn_" + "A".repeat(35);
+  data = normalizeTaskData({ tasks: [task("one", { title: sensitive })] });
+  const protectedPreview = (await controller.dispatch("token", { parent: fixture.parentId })).preview;
+  assert.equal(protectedPreview.protectedCount, 1);
+  const key = keyFor(record(data, "task:one"));
+  assert.deepEqual(protectedPreview.protectedGroups, [{ kind: "task", count: 1, key }]);
+  const locate = () => controller.dispatch("locate", { key, previewId: protectedPreview.id });
+  assert.deepEqual(await locate(), { taskId: "one" });
+  assert.equal((await controller.dispatch("locate", { key, previewId: preview.id })).actionError, "NOTION_PREVIEW_CHANGED");
+  assert.ok(!JSON.stringify(protectedPreview).includes(sensitive));
+  assert.equal((await controller.dispatch("confirmBinding", { id: protectedPreview.id })).actionError, "NOTION_LOCAL_LINK");
+  data = normalizeTaskData({ tasks: [task("one")] });
+  assert.equal((await locate()).actionError, "NOTION_PREVIEW_CHANGED");
+  assert.equal(controller.snapshot().connection, null);
+  assert.equal(fixture.calls.some(call => call.method === "PATCH" || ["/pages", "/databases"].includes(call.route)), false);
+  await assert.rejects(fs.access(path.join(directory, "connection.json")), { code: "ENOENT" });
 });

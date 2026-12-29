@@ -4,7 +4,7 @@ const { randomUUID } = require("node:crypto");
 const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
-const { launchRepository, task } = require("../electron-ui-helpers.cjs");
+const { launchRepository, resizeRepositoryWindow, task } = require("../electron-ui-helpers.cjs");
 const { readKnowledgeDocument } = require("../../app/main/knowledge-file.cjs");
 const { createWorkbenchFiles } = require("../../app/main/workbench-files.cjs");
 const { keyFor } = require("../../app/main/notion-sync/remote.cjs");
@@ -98,6 +98,7 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
   const prefix = randomUUID();
   const anchor = "task-" + prefix;
   const peer = "peer-" + prefix;
+  const step = "step-" + prefix;
   const first = "note-1-" + prefix;
   const second = "note-2-" + prefix;
   const original = "Loop QA " + prefix;
@@ -120,7 +121,8 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     const privateSourceEntry = await createWorkbenchFiles(profileA).approve(privateSource);
     assert.equal(privateSourceEntry.success, true);
     a = await launchRepository({ onboardingSeeded: true,
-      tasks: [task(anchor, { title: original, knowledgeNoteIds: [second, first] }),
+      tasks: [task(anchor, { title: original, knowledgeNoteIds: [second, first],
+        nodes: [{ id: step, title: "核对进度", status: "todo", children: [] }] }),
         task(peer, { title: original + " peer", knowledgeNoteIds: [second] })],
       knowledgeDocuments: [
         { id: first, creatorTaskId: anchor, title: original + " Markdown", notes: raw,
@@ -144,6 +146,63 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     const note = await b.page.evaluate(id => state.knowledgeDocuments.find(item => item.id === id), first);
     assert.equal(note.notes, raw);
     assert.equal(note.knowledgeNote.filePath, null);
+
+    onPhase("handoff from the active task tab through settings and back to the unified note editor");
+    if (!executable) await resizeRepositoryWindow(a.app, a.page, 1024, 680);
+    const handoffDialog = async () => {
+      await a.page.locator('.nav-bottom [data-action="toggle-settings"]').click();
+      await a.page.locator('.set-nav [data-page="data"]').click();
+      await a.page.locator('[data-notion-action="continue"]:visible').click();
+      const dialog = a.page.getByRole("dialog", { name: "跨端接续" });
+      await dialog.waitFor();
+      return dialog;
+    };
+    await a.page.locator(`[data-task-row="${anchor}"] .task-select`).click();
+    await a.page.evaluate(({ anchor, second }) => openInTaskUnifiedTab(anchor, resourceNoteKey(second)), { anchor, second });
+    const selected = a.page.locator('.task-unified-tabbar [role="tab"][aria-selected="true"]');
+    assert.equal(await selected.getAttribute("data-key"), "note:" + second);
+    const outgoing = await handoffDialog();
+    assert.ok((await outgoing.innerText()).includes(original + " reference"));
+    await outgoing.locator('[data-notion-action="to-tablet"]').click();
+    await wait(a, () => document.querySelector("[data-notion-dialog-status]")?.textContent.includes("已写入专页"));
+    await a.page.keyboard.press("Escape");
+    await a.page.locator(".topbar-back-btn").click();
+    await a.page.locator('[data-resource-action="task-tab-select"][data-key="flow"]').click();
+    await sync(b);
+    const received = (await readTask(b, anchor)).continuation;
+    assert.equal(received.target, "tablet");
+    assert.equal(received.noteId, second);
+    await edit(b, anchor, { continuation: { ...received, at: new Date().toISOString(), target: "desktop", nodeId: step } });
+    await sync(b);
+    await edit(a, peer, { description: "本机尚未上传的记录" });
+    const desktop = await handoffDialog();
+    const incoming = desktop.locator(`[data-notion-action="go-to"][data-task="${anchor}"]`);
+    assert.equal(await incoming.count(), 0);
+    await desktop.locator('[data-notion-action="handoff-receive"]').click();
+    await incoming.waitFor({ timeout });
+    assert.match(await desktop.locator("[data-notion-dialog-status]").innerText(), /本机改动未上传/);
+    assert.equal((await readTask(a, peer)).description, "本机尚未上传的记录");
+    assert.ok((await connection(a)).pendingCount > 0);
+    await sync(b);
+    assert.notEqual((await readTask(b, peer)).description, "本机尚未上传的记录");
+    assert.ok((await incoming.innerText()).includes(original + " reference"));
+    assert.ok(await incoming.evaluate(button => {
+      const parent = button.closest("[data-notion-handoff]");
+      return parent.scrollWidth <= parent.clientWidth + 1 && button.scrollWidth <= button.clientWidth + 1
+        && button.scrollHeight <= button.clientHeight + 1;
+    }), "long task and note titles wrap inside the handoff dialog");
+    if (!executable && process.env.LOOP_NOTION_EVIDENCE_DIR) {
+      await a.page.screenshot({ path: path.join(process.env.LOOP_NOTION_EVIDENCE_DIR, "handoff-dialog-" + mode + ".png"), animations: "disabled" });
+    }
+    await incoming.click();
+    await wait(a, id => knowledgeCurrentEntry(id)?.root.isConnected, second);
+    assert.equal(await selected.getAttribute("data-key"), "note:" + second);
+    assert.equal(await selected.count(), 1);
+    if (!executable && process.env.LOOP_NOTION_EVIDENCE_DIR) {
+      await a.page.screenshot({ path: path.join(process.env.LOOP_NOTION_EVIDENCE_DIR, "handoff-" + mode + ".png"), animations: "disabled" });
+    }
+    await a.page.locator('[data-resource-action="task-tab-select"][data-key="flow"]').click();
+    if (!executable) await resizeRepositoryWindow(a.app, a.page, 1280, 820);
 
     onPhase("cached knowledge editor accepts cloud revision and local-only references stay on client A");
     await a.page.evaluate(async id => {
@@ -200,6 +259,10 @@ async function runNotionTwoClient({ mode, token, parent, api, executable = "", o
     await sync(b);
     await sync(a);
     assert.deepEqual((await readTask(a, anchor)).knowledgeNoteIds, []);
+    const fallback = (await handoffDialog()).locator(`[data-notion-action="go-to"][data-task="${anchor}"]`);
+    assert.match(await fallback.innerText(), /原笔记不可用，打开节点「核对进度」/);
+    await fallback.click();
+    assert.deepEqual(await a.page.evaluate(() => [state.activeTaskId, state.selectedNodeId, resourceVisibleKey()]), [anchor, step, ""]);
     assert.equal(await a.page.evaluate(id => state.knowledgeDocuments.find(note => note.id === id).knowledgeNote.filePath, first), localFile);
     await edit(a, anchor, { knowledgeNoteIds: [first, second] });
     await sync(a);

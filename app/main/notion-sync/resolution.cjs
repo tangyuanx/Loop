@@ -1,14 +1,16 @@
 const { applyRecords, collect, digest, syncKey, tombstone, validRecord } = require("./model.cjs");
 const { keyFor } = require("./remote.cjs");
-const { bookkeeping, localHash } = require("./engine.cjs");
-const { syncError } = require("./persistence.cjs");
+const { bookkeeping, localHash, containsDeviceLink } = require("./engine.cjs");
+const { syncError } = require("./error.cjs");
 
-const targetKinds = new Set(["task", "note", "state", "group", "archive", "history"]);
+const targetKinds = new Set(["task", "note", "state", "group", "archive", "history", "plan", "template"]);
 
 // The renderer sends column choices, never replacement data. Keep structural
 // fields (trees, provenance, file bindings) on the selected whole version.
 const mergeFields = {
-  task: ["title", "status", "priority", "groupId", "deadlineAt", "description", "hypothesis", "conclusion", "notes", "knowledgeNoteIds"],
+  task: ["title", "status", "priority", "groupId", "deadlineAt", "description", "hypothesis", "conclusion", "notes", "knowledgeNoteIds",
+    "plannedDate", "blockedReason", "blockedFollowUpAt", "nextActionNodeIds"],
+  plan: ["focus", "slots"],
   note: ["title", "notes"],
 };
 
@@ -23,6 +25,14 @@ function selectFields(variants, choice, fields) {
     const source = variants[index].value;
     if (Object.hasOwn(source, key)) value[key] = source[key];
     else delete value[key];
+    if (key === "blockedFollowUpAt") value.blockedFollowUpTime = source.blockedFollowUpTime || "";
+    if (key === "nextActionNodeIds") {
+      const { nextActions } = require("../../renderer/src/task-closure-model.js");
+      const ids = source.nextActionNodeIds || [source.nextActionNodeId].filter(Boolean);
+      if (nextActions({ ...value, nextActionNodeIds: ids }).length !== ids.length) throw syncError("NOTION_NODE_MISSING");
+      value.nextActionNodeId = ids.at(-1) || "";
+      value.nextActionNodeIds = ids;
+    }
     if (key === "status") value.resolvedAt = source.resolvedAt || "";
   }
   return { ...base, value };
@@ -30,10 +40,12 @@ function selectFields(variants, choice, fields) {
 
 async function resolveConflict({ conflict, choice, fields = {}, version, ledger, remote, source, store, normalize, persist, preserveConflict, onPull, now }) {
   if (!conflict?.value || digest(conflict.value) !== version) throw syncError("NOTION_CONFLICT_STALE");
+  if (conflict.kind !== "conflict" || !validRecord(conflict)) throw syncError("NOTION_RECORD_DAMAGED");
   const variantsToCompare = conflict.value.variants;
   if (!Array.isArray(variantsToCompare) || variantsToCompare.length !== 2 || ![0, 1].includes(choice)
     || !variantsToCompare.every(validRecord)) throw syncError("NOTION_REQUEST_INVALID");
   const selected = selectFields(variantsToCompare, choice, fields);
+  if (containsDeviceLink(conflict)) throw syncError("NOTION_LOCAL_LINK");
   if (!validRecord(selected) || !targetKinds.has(selected.kind)) throw syncError("NOTION_REQUEST_INVALID");
   if (conflict.value.resolution) return conflict.value.resolution;
 
@@ -68,7 +80,7 @@ async function resolveConflict({ conflict, choice, fields = {}, version, ledger,
     throw syncError("NOTION_CONFLICT_STALE");
   }
 
-  const current = data => collect(data).get(localKey);
+  const current = data => collect(data, { extended: true }).get(localKey);
   const localVersion = data => current(data) || tombstone(selected);
   const bookmark = ledger.entries[key];
   let cloud = await remote.lookup(source, key, bookmark);
