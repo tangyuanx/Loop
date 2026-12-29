@@ -97,17 +97,24 @@ async function run() {
       assert.equal(panelColor.coversHeader, true, "the outline covers the document header divider");
     };
     const neutralField = async field => {
-      const appearance = () => field.evaluate(input => [input, input.parentElement].map(element => {
-        const css = getComputedStyle(element);
-        return { background: css.backgroundColor, shadow: css.boxShadow, outline: css.outlineStyle,
-          border: css.borderTopWidth === "0px" ? "" : css.borderTopColor };
-      }));
+      const appearance = (focused = false) => field.evaluate(async (input, focused) => {
+        const surfaces = [input, input.parentElement];
+        if (focused) {
+          await Promise.all(surfaces.flatMap(node => node.getAnimations().map(a => a.finished)));
+          if (document.activeElement !== input) throw new Error("Field lost focus before style inspection");
+        }
+        if (!input.isConnected) throw new Error("Field detached before style inspection");
+        return surfaces.map(element => {
+          const css = getComputedStyle(element);
+          return { background: css.backgroundColor, shadow: css.boxShadow, outline: css.outlineStyle,
+            border: css.borderTopWidth === "0px" ? "" : css.borderTopColor };
+        });
+      }, focused);
       const idle = await appearance();
       await field.hover();
       const hover = await appearance();
       await field.focus();
-      await field.evaluate(el => Promise.all([el, el.parentElement].flatMap(node => node.getAnimations().map(a => a.finished))));
-      const focus = await appearance();
+      const focus = await appearance(true);
       for (const state of [idle, hover, focus]) for (const surface of state) {
         for (const color of [surface.shadow, surface.border].flatMap(value => value.match(/rgba?\([^)]*\)/g) || [])) {
           const [r, g, b] = color.match(/\d+/g).slice(0, 3).map(Number);

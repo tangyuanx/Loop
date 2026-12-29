@@ -194,25 +194,26 @@ async function shot(page, name) {
     const before = await tree();
     const popup = await menu(page, 'parent');
     await popup.getByRole('menuitem', { name: '整理为知识笔记' }).click();
-    const quick = page.getByRole('region', { name: '任务资料速览', exact: true });
-    assert.equal(await quick.getByRole('textbox', { name: '笔记标题', exact: true }).inputValue(), '发布核对');
-    await quick.getByRole('button', { name: '在知识笔记中打开', exact: true }).click();
-    const workbench = page.getByRole('region', { name: '知识笔记工作台' });
-    await page.getByRole('tab', { name: '发布核对', selected: true }).waitFor();
-    assert.equal(await workbench.getByRole('textbox', { name: '笔记标题' }).inputValue(), '发布核对');
+    const tabs = page.getByRole('tablist', { name: '任务与资料页签', exact: true });
+    const workbench = page.getByRole('region', { name: '知识笔记工作台', exact: true })
+      .and(page.locator('.task-unified-workbench'));
+    await tabs.getByRole('tab', { name: '发布核对', exact: true, selected: true }).waitFor();
+    assert.equal(await workbench.getByRole('textbox', { name: '笔记标题', exact: true }).inputValue(), '发布核对');
     const { id: subtreeId, notes: subtree, creatorTaskId, sourceNodeId } = await page.evaluate(() => resourceWorkbenchNote());
     assert.equal(creatorTaskId, 'work');
     assert.equal(sourceNodeId, 'parent');
-    assert.equal(await workbench.getByRole('button', { name: '上线准备', exact: true }).count(), 1);
+    assert.equal(await workbench.getByRole('button', { name: '上线准备', exact: true }).count(), 0,
+      'the task canvas omits a redundant link to its own task');
     assert.match(subtree, /- \[ \] 发布核对（未完成）/);
     assert.match(subtree, /  - \[ \] 核对外部回执与变更窗口.*待确认/);
     assert.match(markdownLines(subtree).join('\n'), /  - \[x\] 完成基础验证（已完成）\n    - 结论：已通过基础检查/);
     assert.deepEqual(await tree(), before);
     await workbench.getByRole('button', { name: '来源 · 发布核对', exact: true }).click();
     await workbench.waitFor({ state: 'detached' });
+    await tabs.getByRole('tab', { name: '处理流', exact: true, selected: true }).waitFor();
     await row(page, 'parent').waitFor();
     await page.waitForFunction(() => state.activeTaskId === 'work' && state.taskPane === 'flow' &&
-      state.selectedNodeId === 'parent');
+      state.selectedNodeId === 'parent' && taskUnifiedTabState(shellActiveTask()).activeKey === 'flow');
     assert.deepEqual(await tree(), before);
     await assertFlush(page);
 

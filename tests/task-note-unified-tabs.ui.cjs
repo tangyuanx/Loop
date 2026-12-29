@@ -124,6 +124,14 @@ async function run() {
     const selectedTab = page.locator('.task-unified-tabbar [role="tab"][aria-selected="true"]');
     await selectedTab.press("Home");
     assert.equal(await selectedTab.innerText(), "处理流");
+    await page.keyboard.press("ControlOrMeta+Shift+F");
+    const focusTitle = page.locator('.app.task-focus .topbar [data-action="edit-task-title"]');
+    await focusTitle.waitFor();
+    assert.equal(await page.locator(".task-unified-tabbar").count(), 0);
+    await page.locator(".task-work-main.is-unified-scroll").dispatchEvent("scroll");
+    assert.equal(await focusTitle.isVisible(), true, "task focus keeps the editable title at the top of the flow");
+    await page.locator(".tb-focus-exit").click();
+    assert.equal(await selectedTab.innerText(), "处理流");
     await selectedTab.press("ArrowRight");
     assert.equal(await selectedTab.innerText(), "鉴权时序草稿");
     const checkPickerFocus = async () => {

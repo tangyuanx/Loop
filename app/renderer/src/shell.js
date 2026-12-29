@@ -356,7 +356,10 @@ function renderShellTopbar(task = shellActiveTask()) {
   const lightReturnHtml = lightReturnTask
     ? `<button class="light-return-chip" type="button" data-resource-action="light-return" title="返回轻事项：${escAttr(lightReturnTask.title || "未命名任务")}">${shellIcon("arrowBack")}<span>返回轻事项</span></button>`
     : "";
-  const taskTabsHtml = !shellIsWide() && !floatingLight && workspaceTask && !shellTaskIsNote(workspaceTask) && workspaceTask.kind !== "light"
+  // Notebook fullscreen toggles in place, so its editable title must already
+  // be mounted before Workbench.focus changes.
+  const taskTabsHtml = state.taskPane !== "notes" && !state.taskFocus
+    && !floatingLight && workspaceTask && !shellTaskIsNote(workspaceTask) && workspaceTask.kind !== "light"
     && typeof renderTaskTopbarTabs === "function"
     ? renderTaskTopbarTabs(workspaceTask) : "";
   const hasTopbarTabs = Boolean(kbTabsHtml || taskTabsHtml);
@@ -495,7 +498,7 @@ function shellSyncPaneVisibility() {
   if (unified && unified.dataset.stickyBound !== "1") {
     unified.dataset.stickyBound = "1";
     const syncSticky = () => {
-      document.querySelector(".topbar-focus-title")?.classList.toggle("is-scrolled", unified.scrollTop > 48);
+      document.querySelector(".topbar-focus-title")?.classList.toggle("is-scrolled", state.taskFocus || unified.scrollTop > 48);
     };
     unified.addEventListener("scroll", syncSticky, { passive: true });
     syncSticky();

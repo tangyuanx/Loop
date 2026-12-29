@@ -5233,7 +5233,9 @@ function shellCompletedToday(at = loopNow()) {
 }
 
 function recurringScheduleSignature(at = loopNow()) {
+  // Ordinary task changes must not remount the active editor on the next tick.
   return state.tasks
+    .filter((task) => normalizeTaskRecurrence(task.recurrence).frequency !== "none")
     .map((task) => `${task.id}:${recurringOccurrenceKey(task, at)}:${isRecurringTaskDue(task, at) ? "due" : "idle"}`)
     .join("|");
 }

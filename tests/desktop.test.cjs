@@ -534,6 +534,40 @@ test("topbar keeps the task path and history while the task heading owns its ope
   assert.doesNotMatch(settings, /data-action="(?:toggle-settings|edit-task-title)"/);
 });
 
+test("task focus and the legacy notebook keep the editable title when resource tabs exist", async () => {
+  const harness = await rendererHarness();
+  harness.evaluate(`
+    state.tasks = normalizeTasks([{ id: "owner", title: "任务", nodes: [] }]);
+    state.activeTaskId = "owner";
+    state.knowledgeDocuments = [{ id: "doc", title: "资料", knowledgeNote: {} }];
+    taskUnifiedTabState(shellActiveTask()).openKeys.push("note:doc");
+  `);
+  const topbar = () => harness.evaluate("renderShellTopbar()");
+  const expectTitle = () => {
+    const header = topbar();
+    assert.match(header, /topbar-focus-title[^>]*>[\s\S]*data-action="edit-task-title"/);
+    assert.doesNotMatch(header, /task-unified-tabbar/);
+  };
+  assert.match(topbar(), /task-unified-tabbar/);
+  harness.evaluate("state.taskFocus = true");
+  expectTitle();
+  harness.evaluate(`
+    state.taskFocus = false;
+    taskUnifiedTabState(shellActiveTask()).activeKey = "note:doc";
+    state.taskPane = "notes";
+  `);
+  expectTitle();
+  assert.equal(harness.evaluate("isTaskUnifiedNoteCanvas(shellActiveTask())"), false);
+  assert.equal(harness.evaluate("resourceWorkbenchVisible()"), false);
+  assert.equal(harness.evaluate("resourceVisibleKey()"), "");
+  assert.equal(harness.evaluate("resourceWorkbenchNote()"), null);
+  harness.evaluate("Workbench.focus = true");
+  expectTitle();
+  harness.evaluate('Workbench.focus = false; state.taskPane = "flow"');
+  assert.equal(harness.evaluate("resourceVisibleKey()"), "note:doc");
+  assert.match(topbar(), /task-unified-tabbar/);
+});
+
 test("command shortcut opens the palette without changing the task-list state", async () => {
   const harness = await rendererHarness();
   harness.evaluate(`
@@ -5719,6 +5753,21 @@ test("new task creation does not make the next recurrence tick remount its activ
 
   assert.equal(result.focusTaskTitleId, result.taskId);
   assert.equal(result.recurrenceTickRequestsRender, false);
+});
+
+test("recurrence ticks ignore ordinary task changes and still report a newly due task", async () => {
+  const harness = await rendererHarness();
+  const ticks = harness.json(`(() => {
+    const before = new Date(2026, 8, 12, 8, 59);
+    const due = new Date(2026, 8, 12, 9, 0);
+    state.tasks = normalizeTasks([{ id: "daily", recurrence: { frequency: "daily", time: "09:00" } }]);
+    syncRecurringTasks(before);
+    state.tasks.push(...normalizeTasks([{ id: "ordinary" }, { id: "finished", status: "done" }]));
+    const afterAdd = syncRecurringTasks(before);
+    state.tasks.pop();
+    return [afterAdd, syncRecurringTasks(before), syncRecurringTasks(due), syncRecurringTasks(due)];
+  })()`);
+  assert.deepEqual(ticks, [false, false, true, false]);
 });
 
 test("the queued new task is scrolled into view after repository restoration", async () => {
