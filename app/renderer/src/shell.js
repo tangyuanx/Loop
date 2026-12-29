@@ -412,7 +412,7 @@ function shellSetTaskListCollapsed(collapsed, { persist = true } = {}) {
   const next = collapsed === true;
   const inNoteCanvas = typeof isTaskUnifiedNoteCanvas === "function" && isTaskUnifiedNoteCanvas();
   if (inNoteCanvas && persist) {
-    resourceTaskNoteShowList = !next;
+    resourceNoteListOwnerId = next ? "" : state.activeTaskId;
     state.taskListCollapsed = next;
     try { localStorage.setItem(TASK_LIST_COLLAPSED_KEY, next ? "1" : "0"); } catch {}
     shellSyncPaneVisibility();
@@ -434,7 +434,7 @@ function shellPaneVisibility() {
   const route = shellRoute();
   const noteCanvas = typeof isTaskUnifiedNoteCanvas === "function" && isTaskUnifiedNoteCanvas();
   const autoHideSide = route === "settings";
-  const autoHideList = !shellIsWide() && (noteCanvas ? !resourceTaskNoteShowList : state.taskPane === "history");
+  const autoHideList = !shellIsWide() && (noteCanvas ? resourceNoteListOwnerId !== state.activeTaskId : state.taskPane === "history");
   const sidebarClosed = state.navCollapsed === true || autoHideSide;
   const listClosed = state.taskListCollapsed === true || autoHideList;
   return { sidebarClosed, listClosed, noteCanvas };
@@ -442,7 +442,8 @@ function shellPaneVisibility() {
 
 function shellSyncPaneVisibility() {
   const { sidebarClosed, listClosed, noteCanvas } = shellPaneVisibility();
-  if (!noteCanvas && typeof resourceTaskNoteShowList !== "undefined") resourceTaskNoteShowList = false;
+  // Settings only covers the note. Keep an explicit list reveal scoped to that task.
+  if (!noteCanvas && !state.settingsOpen && typeof resourceNoteListOwnerId !== "undefined") resourceNoteListOwnerId = "";
   const sidebar = document.querySelector(".navigation");
   const pane = document.querySelector(".task-list-pane");
   const closeNav = document.querySelector(".brand .nav-toggle");

@@ -7185,9 +7185,11 @@ function bindFlowNodeDragAndDrop() {
     // the first click's layout/reflow took longer than 500ms on a large flow.
     const sameGesture = Boolean(samePoint && (event.detail === 2 || stamp - previous.stamp <= 500));
     const resumingDoubleClick = Boolean(sameGesture && event.detail === 2 && !shellOverlayIsOpen() && stamp >= suppressFlowNodeClickUntil);
-    if (!resumingDoubleClick && event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && stamp >= suppressFlowNodeClickUntil
+    if (!resumingDoubleClick && event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && !state.settingsOpen
+        && stamp >= suppressFlowNodeClickUntil
         && !event.target.closest?.(`.flow-pathbar, .flow-search, .flow-navigation-menu, .workspace-navigation, .task-quick-divider,
           .task-unified-split-divider, .task-unified-tabbar, [data-action="exit-flow-reveal"],
+          [data-action="toggle-settings"], [data-notion-action="settings"], [data-notion-action="side"],
           [data-action="next-flow-pending"], [data-resource-action], [data-resource-workbench], .resource-menu`)) {
       const row = event.target.closest?.(".flow-row[data-node-id]");
       // Clear the selection in place so the destination still receives this click.
@@ -9504,7 +9506,7 @@ async function action(data, event = null) {
       return shellSettingsSyncAppearance();
     }
   }
-  if (data.action === "close-settings") state.settingsOpen = false;
+  if (data.action === "close-settings") return workspaceCloseSettings();
   if (data.action === "toggle-task-group-select") {
     const task = state.tasks.find((item) => item.id === data.taskId);
     if (task) {
@@ -12113,7 +12115,7 @@ if (desktopUpdates?.onPrepareInstall) {
 
 window.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-  if (event.key === "Escape" && shellFlowReveal?.returnView && !shellOverlayIsOpen()
+  if (event.key === "Escape" && !state.settingsOpen && shellFlowReveal?.returnView && !shellOverlayIsOpen()
       && !event.target?.closest?.("input, textarea, [contenteditable]")) {
     event.preventDefault();
     shellExitFlowReveal();
@@ -12215,6 +12217,10 @@ window.addEventListener("keydown", (event) => {
       event.preventDefault();
       closeContextMenu(true);
       return;
+    }
+    if (state.settingsOpen && !state.feedbackOpen && !shellOverlayIsOpen()) {
+      event.preventDefault();
+      return workspaceCloseSettings();
     }
     if (state.taskFocus && !shellOverlayIsOpen() && !state.taskMenuOpen) {
       event.preventDefault();

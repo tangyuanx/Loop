@@ -303,6 +303,7 @@ function openNotionPopover(button) {
 
 function openNotionSettings() {
   document.querySelector("#notion-popover")?.hidePopover();
+  state.knowledgeOpen = false;
   state.settingsOpen = true;
   activeSettingsPage = "data";
   settingsMotion = "open";

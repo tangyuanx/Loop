@@ -85,7 +85,7 @@ async function run() {
     knowledgeNote: { noteId: "overflow-" + i, filePath: "", isDeleted: false },
   }));
   const overflowTask = task("overflow", {
-    title: "多页签与滚动恢复",
+    title: "多页签与滚动恢复", tags: { today: true },
     knowledgeNoteIds: extraNotes.map(note => note.id),
     nodes: Array.from({ length: 45 }, (_, i) => ({
       id: "step-" + i, title: "核对本次交付的工作记录 " + i, status: "todo", children: [],
@@ -282,6 +282,7 @@ async function run() {
 
     // Overflow, rerendering and navigation back to a scrolled task.
     await selectedTab.press("Home");
+    await page.locator('.navigation [data-value="today"]').click();
     await page.locator('[data-task-row="overflow"] .task-select').click();
     const strip = page.getByRole("tablist", { name: "任务与资料页签" });
     const settle = () => page.evaluate(() => new Promise(resolve =>
@@ -347,9 +348,41 @@ async function run() {
       editor.root.closest(".knowledge-body").scrollTop = 20;
       document.querySelector("[data-processing-flow-scroll]").scrollTop = 80;
     });
+    // A settings round trip must preserve both columns and the earlier exit destination.
+    const visitSettings = async theme => {
+      await page.locator('.navigation [data-action="toggle-settings"]').click();
+      await page.locator('.set-nav [data-page="appearance"]').click();
+      await page.locator('.set [data-setting-button="theme"][data-value="' + theme + '"]').click();
+      await page.waitForFunction(expected => effectiveTheme() === expected, theme);
+      await page.locator('.topbar [data-action="close-settings"]').click();
+      await checkSelected(extraNotes[0].title);
+      await page.waitForFunction(() => knowledgeCurrentEntry(resourceWorkbenchNote()?.id)?.root?.isConnected);
+      assert.equal(await page.locator(".app.sidebar-hidden").count(), 0);
+    };
+    await settle();
+    const comparison = await readNotePosition();
+    const comparisonTop = await flowScroll.evaluate(el => el.scrollTop);
+    assert.ok(comparisonTop > 0 && comparison[2] > 0);
+    await visitSettings("light");
+    assert.ok(await split.isVisible());
+    await page.locator('.topbar [data-action="workspace-forward"]').click();
+    await page.locator('.topbar [data-action="close-settings"]').waitFor();
+    await page.keyboard.press("Escape");
+    await checkSelected(extraNotes[0].title);
+    assert.ok(await split.isVisible(), "visiting settings via history keeps comparison open");
+    assert.equal(await page.evaluate(() => shellRoute()), "today", "settings history retains the Today filter");
+    assert.equal(await page.locator(".app.list-collapsed").count(), 1);
+    assert.equal(await flowScroll.evaluate(el => el.scrollTop), comparisonTop, "flow position survives settings");
+    assert.deepEqual(await readNotePosition(), comparison, "note selection and scroll survive settings");
     await exitCompare.click();
     await settle();
     assert.deepEqual(await readNotePosition(), origin, "exiting a read-only comparison restores selection and viewport");
+    await page.locator(".breadcrumb .shell-list-toggle").click();
+    const taskList = page.locator(".task-list-pane");
+    assert.equal(await taskList.evaluate(el => el.inert), false);
+    await visitSettings("dark");
+    assert.equal(await taskList.evaluate(el => el.inert), false, "settings preserves an explicitly opened task list");
+    assert.deepEqual(await readNotePosition(), origin, "single-note selection and scroll survive settings");
     await selectedTab.press("Home");
     await checkSelected(overflowTask.title);
     assert.equal(await flowScroll.evaluate(el => el.scrollTop), flowTop, "comparison has an independent reading position");

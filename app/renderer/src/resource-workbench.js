@@ -51,7 +51,7 @@ let resourceSplitTaskId = "";
 let resourceQuickKey = "";
 let resourceQuickRatio = 56;
 let resourceListCollapsedAutomatically = false;
-let resourceTaskNoteShowList = false;
+let resourceNoteListOwnerId = "";
 let resourceStartSaveDir = null; // null = inherit global default; "" = explicit Loop managed; "/path" = explicit dir
 let resourceLightReturnTaskId = "";
 const resourceQuickBreakpoint = matchMedia("(max-width: 1360px)");
