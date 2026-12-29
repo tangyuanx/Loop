@@ -1424,7 +1424,7 @@ function shellNodeClosureActions(task, node) {
   return `${workNodeMenu(task, node)}${node.status === "done" ? "" : `<button class="button" type="button" role="menuitemcheckbox" aria-checked="${selected}" data-action="toggle-next-action" ${attrs}>${shellIcon("arrow")}<span>${selected ? "取消下一步行动" : "设为下一步行动"}</span></button>`}
     <button class="button" type="button" role="menuitem" data-action="collect-node-knowledge" ${attrs}>${shellIcon("note")}<span>整理为知识笔记</span></button>
     ${typeof resourceSourceNotes === "function" ? resourceSourceNotes(task.id, node.id).map(item =>
-      `<button class="button" type="button" role="menuitem" data-resource-action="open" data-key="${escAttr(item.key)}">${shellIcon("note")}<span>${esc(item.title)}</span></button>`).join("") : ""}`;
+      `<button class="button" type="button" role="menuitem" data-resource-action="quick-open" data-key="${escAttr(item.key)}">${shellIcon("note")}<span>${esc(item.title)}</span></button>`).join("") : ""}`;
 }
 
 function shellNodeOperations(trigger, nodeId) {
@@ -3649,13 +3649,17 @@ async function shellAction(data, event) {
     case "toggle-all-nodes":
       if (event?.target?.closest?.('.flow-view-options')) shellCloseOverlay();
       return false;
-    case "toggle-nav":
-      shellSetNavCollapsed(!state.navCollapsed);
+    case "toggle-nav": {
+      const sideHidden = document.querySelector(".navigation")?.inert ?? state.navCollapsed;
+      shellSetNavCollapsed(!sideHidden);
       return true;
-    case "toggle-task-list":
+    }
+    case "toggle-task-list": {
+      const listHidden = document.querySelector(".task-list-pane")?.inert ?? state.taskListCollapsed;
       if (typeof resourceListCollapsedAutomatically !== "undefined") resourceListCollapsedAutomatically = false;
-      shellSetTaskListCollapsed(!state.taskListCollapsed);
+      shellSetTaskListCollapsed(!listHidden);
       return true;
+    }
     case "toggle-task-info":
       shellTaskInfoChoices.add(data.taskId);
       shellSetTaskInfoCollapsed(data.taskId, !shellTaskInfoCollapsed.has(data.taskId));
@@ -4041,6 +4045,24 @@ async function shellAction(data, event) {
     }
     case "reveal-workspace":
       await desktopDataBackup?.reveal?.();
+      return true;
+    case "choose-global-note-dir": {
+      if (!desktopKnowledgeFile?.chooseDirectory) return true;
+      const result = await desktopKnowledgeFile.chooseDirectory({
+        title: "选择知识笔记默认保存文件夹",
+        defaultDirectory: state.uiPreferences?.knowledgeDefaultSaveDir || "",
+      });
+      if (result?.success && result.directory) {
+        LoopUiPreferences.update({ knowledgeDefaultSaveDir: result.directory });
+        render();
+        shellToast("已设置全局默认笔记保存位置");
+      }
+      return true;
+    }
+    case "reset-global-note-dir":
+      LoopUiPreferences.update({ knowledgeDefaultSaveDir: "" });
+      render();
+      shellToast("已恢复默认保存为 Loop 托管");
       return true;
     case "open-log-folder":
       if (!await window.personalTaskTrack?.openLogs?.()) showWorkspaceError("无法打开日志文件夹");

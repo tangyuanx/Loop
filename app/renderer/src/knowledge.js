@@ -847,7 +847,10 @@ function shellBindKnowledge() {
       if (resource) {
         const item = resourceDescriptor(resourceVisibleKey());
         const note = resourceWorkbenchNote();
-        if (item?.local) void saveWorkbenchFile(item.key);
+        if (event.shiftKey && note) {
+          if (note.knowledgeNote.filePath && typeof moveKnowledgeTask === "function") void moveKnowledgeTask(note.id);
+          else void saveKnowledgeTask(note.id, { saveAs: true });
+        } else if (item?.local) void saveWorkbenchFile(item.key);
         else if (note?.knowledgeNote.filePath) void saveKnowledgeTask(note.id);
         else if (note) void knowledgeAutoSave(note.id);
       } else void saveKnowledgeTask(knowledgeActiveDocument()?.id, { saveAs: event.shiftKey });

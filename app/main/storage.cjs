@@ -279,6 +279,8 @@ function normalizeTaskData(data) {
       nodeConclusionHintSeen: safeData.uiPreferences.nodeConclusionHintSeen === true,
       knowledgeAutoSpacing: safeData.uiPreferences.knowledgeAutoSpacing === true,
       knowledgeShowFilename: safeData.uiPreferences.knowledgeShowFilename === true,
+      knowledgeDefaultSaveDir: typeof safeData.uiPreferences.knowledgeDefaultSaveDir === "string"
+        ? safeData.uiPreferences.knowledgeDefaultSaveDir.trim().slice(0, 1024) : "",
       briefSerif: safeData.uiPreferences.briefSerif === true,
       deadlineReminders: safeData.uiPreferences.deadlineReminders !== false,
       deadlineReminderLead: [15, 30, 60].includes(safeData.uiPreferences.deadlineReminderLead) ? safeData.uiPreferences.deadlineReminderLead : DEFAULT_DEADLINE_REMINDER_MINUTES,

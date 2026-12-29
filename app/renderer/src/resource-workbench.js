@@ -14,6 +14,8 @@ const resourceWorkbench = {
   opened: resourceStored.opened || {},
   links: resourceStored.links || {},
   web: resourceStored.web || {},
+  taskTabs: resourceStored.taskTabs && typeof resourceStored.taskTabs === "object" ? resourceStored.taskTabs : {},
+  recentDirs: Array.isArray(resourceStored.recentDirs) ? resourceStored.recentDirs.filter(d => typeof d === "string" && d.trim()) : [],
 };
 const resourceLocal = new Map();
 const resourceViews = new Map();
@@ -24,6 +26,7 @@ const resourceModes = new Map();
 const resourceScrollPositions = new Map();
 let resourcePickerBusy = false;
 let resourceTabDrag = "";
+let resourceTaskTabDrag = "";
 let resourceTabElements = new Map();
 let resourceViewFrame = 0;
 let resourceViewPayload = "";
@@ -47,6 +50,9 @@ let resourceSplitTaskId = "";
 let resourceQuickKey = "";
 let resourceQuickRatio = 56;
 let resourceListCollapsedAutomatically = false;
+let resourceTaskNoteShowList = false;
+let resourceStartSaveDir = null; // null = inherit global default; "" = explicit Loop managed; "/path" = explicit dir
+let resourceLightReturnTaskId = "";
 const resourceQuickBreakpoint = matchMedia("(max-width: 1360px)");
 const startResourceKey = "start";
 
@@ -54,21 +60,112 @@ function saveResourceWorkbench() {
   return workspaceWriteLocal(resourceWorkbenchKey, resourceWorkbench);
 }
 
+function resourceShortDir(directory) {
+  const clean = String(directory || "").trim().replace(/[\\/]+$/, "");
+  if (!clean) return "";
+  const parts = clean.replace(/\\/g, "/").split("/").filter(Boolean);
+  if (parts.length <= 2) return clean;
+  return "…/" + parts.slice(-2).join("/");
+}
+
+function resourceNoteLocationLabel(note) {
+  const filePath = note?.knowledgeNote?.filePath;
+  if (!filePath) return "Loop 托管";
+  const normalized = String(filePath).replace(/\\/g, "/");
+  const slash = normalized.lastIndexOf("/");
+  const dir = slash > 0 ? normalized.slice(0, slash) : "";
+  const name = slash >= 0 ? normalized.slice(slash + 1) : normalized;
+  return dir ? `${resourceShortDir(dir)}/${name}` : name;
+}
+
+function resourceRememberSaveDir(directory) {
+  const clean = String(directory || "").trim().replace(/[\\/]+$/, "");
+  if (!clean) return;
+  resourceWorkbench.recentDirs = [clean, ...(resourceWorkbench.recentDirs || []).filter(d => d !== clean)].slice(0, 8);
+  saveResourceWorkbench();
+}
+
+function resourceDefaultSaveLocation(taskId = "") {
+  const taskDir = taskId ? state.knowledgeWorkspace?.saveDirectoriesByTask?.[taskId] : "";
+  if (taskDir) return { directory: taskDir, sourceLabel: "本任务默认" };
+  const globalDir = state.uiPreferences?.knowledgeDefaultSaveDir || "";
+  if (globalDir) return { directory: globalDir, sourceLabel: "全局默认" };
+  return { directory: "", sourceLabel: "默认" };
+}
+
+function resourceActiveComplexTask() {
+  if (state.knowledgeOpen || shellIsWide()) return null;
+  const task = shellActiveTask();
+  if (!task || shellTaskIsNote(task) || task.kind === "light") return null;
+  if (typeof lightFloatTask === "function" && lightFloatTask()) return null;
+  return task;
+}
+
+function taskUnifiedTabState(task) {
+  if (!task?.id) return { openKeys: [], activeKey: "flow", splitWithFlow: false, splitRatio: 38, dualKey: "" };
+  const map = resourceWorkbench.taskTabs || (resourceWorkbench.taskTabs = {});
+  if (!map[task.id] || typeof map[task.id] !== "object") {
+    map[task.id] = { openKeys: [], activeKey: "flow", splitWithFlow: false, splitRatio: 38, dualKey: "" };
+  }
+  const tt = map[task.id];
+  tt.openKeys = Array.isArray(tt.openKeys) ? [...new Set(tt.openKeys.filter(key => Boolean(resourceDescriptor(key))))] : [];
+  if (tt.activeKey !== "flow" && !tt.openKeys.includes(tt.activeKey)) {
+    tt.activeKey = tt.openKeys[0] || "flow";
+  }
+  if (tt.dualKey && (!resourceDescriptor(tt.dualKey) || tt.dualKey === tt.activeKey)) tt.dualKey = "";
+  if (tt.activeKey === "flow") {
+    tt.splitWithFlow = false;
+    tt.dualKey = "";
+  }
+  if (!Number.isFinite(tt.splitRatio)) tt.splitRatio = 38;
+  return tt;
+}
+
+function isTaskUnifiedNoteCanvas(task = resourceActiveComplexTask()) {
+  if (!task) return false;
+  return taskUnifiedTabState(task).activeKey !== "flow";
+}
+
+function isTaskUnifiedFlowSplit(task = resourceActiveComplexTask()) {
+  if (!task) return false;
+  const tt = taskUnifiedTabState(task);
+  return tt.activeKey !== "flow" && tt.splitWithFlow === true;
+}
+
 function resourceWorkbenchVisible() {
-  return state.knowledgeOpen || Boolean(resourceQuickItem(shellActiveTask()) && !shellIsWide());
+  return state.knowledgeOpen || isTaskUnifiedNoteCanvas() || Boolean(resourceQuickItem(shellActiveTask()) && !shellIsWide());
 }
 
 function resourceVisibleKey() {
-  return state.knowledgeOpen ? resourceWorkbench.active : resourceQuickItem(shellActiveTask())?.key || "";
+  if (state.knowledgeOpen) return resourceWorkbench.active;
+  const task = resourceActiveComplexTask();
+  if (task) {
+    const tt = taskUnifiedTabState(task);
+    if (tt.activeKey !== "flow") return tt.activeKey;
+  }
+  return resourceQuickItem(shellActiveTask())?.key || "";
 }
 
 function resourceKeepsView(key) {
-  return resourceWorkbench.tabs.includes(key) || resourceQuickKey === key;
+  if (resourceWorkbench.tabs.includes(key) || resourceQuickKey === key) return true;
+  const task = resourceActiveComplexTask();
+  if (task) {
+    const tt = taskUnifiedTabState(task);
+    if (tt.openKeys.includes(key) || tt.dualKey === key) return true;
+  }
+  return false;
 }
 
 function resourceIsDisplayed(key) {
-  return resourceWorkbenchVisible() && (resourceVisibleKey() === key ||
-    state.knowledgeOpen && resourceWorkbench.companion === key);
+  if (!resourceWorkbenchVisible()) return false;
+  if (resourceVisibleKey() === key) return true;
+  if (state.knowledgeOpen && resourceWorkbench.companion === key) return true;
+  const task = resourceActiveComplexTask();
+  if (task) {
+    const tt = taskUnifiedTabState(task);
+    if (tt.activeKey !== "flow" && !tt.splitWithFlow && tt.dualKey === key) return true;
+  }
+  return false;
 }
 
 function resourceNoteKey(noteId) { return "note:" + noteId; }
@@ -80,7 +177,11 @@ function resourceNote(key) {
 }
 
 function resourceWorkbenchNote() {
-  return resourceNote(resourceVisibleKey()) || (state.knowledgeOpen && resourceNote(resourceWorkbench.companion)) || null;
+  if (resourceNote(resourceVisibleKey())) return resourceNote(resourceVisibleKey());
+  if (state.knowledgeOpen) return resourceNote(resourceWorkbench.companion) || null;
+  const task = resourceActiveComplexTask();
+  if (task) return resourceNote(taskUnifiedTabState(task).dualKey) || null;
+  return null;
 }
 
 function resourceWebAddress(value) {
@@ -285,7 +386,7 @@ function handleWorkbenchLocal(result, taskId = "") {
       if (!resourceKeepsView(result.id)) releaseWorkbenchView(result.id);
       return false;
     }
-    if (!state.knowledgeOpen && shellActiveTask()?.id === taskId) openResourceQuick(result.id);
+    if (!state.knowledgeOpen && (lightFloatTask() || shellActiveTask())?.id === taskId) openResourceQuick(result.id);
     else render();
   } else openResourceWorkbench(result.id);
   return true;
@@ -403,6 +504,54 @@ function releaseWorkbenchView(key) {
 function resourceIconButton(action, icon, label, key = "", pressed) {
   return `<button type="button" class="icon-button" data-resource-action="${action}" data-key="${escAttr(key)}"
     title="${escAttr(label)}" aria-label="${escAttr(label)}" ${pressed === undefined ? "" : `aria-pressed="${pressed}"`}>${shellIcon(icon)}</button>`;
+}
+
+function renderTaskTopbarTabs(task) {
+  if (!task || shellTaskIsNote(task) || task.kind === "light") return "";
+  const tt = taskUnifiedTabState(task);
+  const items = resourceTaskItems(task);
+  if (!tt.openKeys.length && !items.length) return "";
+  const flowSelected = tt.activeKey === "flow";
+  const flowTab = `<div class="resource-tab task-flow-tab" role="presentation">
+    <button type="button" role="tab" data-resource-action="task-tab-select" data-key="flow" aria-selected="${flowSelected}" tabindex="${flowSelected ? 0 : -1}" title="${escAttr(task.title)} · 处理流 (⌘1)">
+      ${shellIcon("taskList")}<span>处理流</span>
+    </button>
+  </div>`;
+  const docTabs = tt.openKeys.map((key, idx) => {
+    const tab = resourceDescriptor(key);
+    if (!tab) return "";
+    const selected = tt.activeKey === tab.key;
+    return `<div class="resource-tab" role="presentation" draggable="true" data-resource-kind="${resourceKind(tab)}" data-task-tab-drag="${escAttr(tab.key)}">
+      <button type="button" role="tab" data-resource-tab="${escAttr(tab.key)}" data-resource-action="task-tab-select" data-key="${escAttr(tab.key)}" aria-selected="${selected}" tabindex="${selected ? 0 : -1}" title="${escAttr(tab.title)} (⌘${idx + 2})">${resourceKindIcon(tab)}<span>${esc(tab.title)}</span></button>
+      <button type="button" data-resource-action="task-tab-close" data-key="${escAttr(tab.key)}" aria-label="关闭 ${escAttr(tab.title)}" title="关闭页签（不解除任务关联）">${shellIcon("close")}</button></div>`;
+  }).join("");
+  const splitLabel = tt.splitWithFlow ? "退出对照" : "对照处理流";
+  return `<div class="resource-tabbar resource-tabbar-inline task-unified-tabbar">
+    <div class="resource-tabstrip" role="tablist" aria-label="任务与资料页签">${flowTab}${docTabs}</div>
+    <button type="button" class="icon-button" data-resource-action="task-add" data-task-id="${escAttr(task.id)}" aria-haspopup="dialog" title="新建笔记或打开关联资料" aria-label="新建笔记或打开关联资料">${shellIcon("plus")}</button>
+    <button type="button" class="task-split-flow-toggle${tt.splitWithFlow ? " is-active" : ""}" data-resource-action="task-toggle-split" aria-pressed="${tt.splitWithFlow}" title="${tt.splitWithFlow ? "退出宽屏对照，回到大画布" : "宽屏两栏对照：左处理流 + 右完整知识工作台"}">${shellIcon("columns")}<span>${splitLabel}</span></button>
+  </div>`;
+}
+
+function renderTaskWorkbenchCanvas(task, tt) {
+  const item = resourceDescriptor(tt.activeKey);
+  if (!item) return "";
+  const key = item.key;
+  const other = !tt.splitWithFlow && tt.dualKey && tt.dualKey !== key ? resourceDescriptor(tt.dualKey) : null;
+  const note = item.note;
+  return `<section class="resource-workbench task-unified-workbench" data-resource-workbench aria-label="知识笔记工作台">
+    <div class="resource-workbench-main">
+      <div class="resource-canvas${other ? " resource-dual" : ""}">
+        <div class="resource-float-tools" aria-label="笔记工具">
+          ${note ? `<button type="button" class="icon-button" data-resource-action="find" data-key="${escAttr(key)}" title="查找当前笔记 (⌘F)" aria-label="查找当前笔记">${shellIcon("search")}</button>` : ""}
+          ${other ? `<button type="button" class="icon-button" data-resource-action="task-close-dual" title="合并为单栏" aria-label="合并为单栏">${shellIcon("close")}</button>` : ""}
+          <button type="button" class="icon-button" data-resource-action="note-menu" data-key="${escAttr(key)}" title="更多笔记操作" aria-label="更多笔记操作" aria-haspopup="menu" aria-expanded="false">${shellIcon("moreHorizontal")}</button>
+        </div>
+        ${other ? `<div class="resource-reader">${renderWorkbenchItem(other, { primary: false })}</div>` : ""}
+        <div class="resource-reader">${renderWorkbenchItem(item)}</div>
+      </div>
+    </div>
+  </section>`;
 }
 
 function renderResourceTopbarTabs() {
@@ -631,6 +780,10 @@ function bindResourceIndexResize(handle) {
 }
 
 function renderWorkbenchStart() {
+  const effectiveDir = resourceStartSaveDir === null
+    ? (state.uiPreferences?.knowledgeDefaultSaveDir || "")
+    : resourceStartSaveDir;
+  const locText = effectiveDir ? resourceShortDir(effectiveDir) : "Loop 托管";
   return `<div class="resource-start"><div class="resource-start-inner">
     <header><h2>打开一份资料，或直接开始记录</h2>
       <p>Loop 笔记、本地文档与参考网页统一工作台 · 外部文件默认只读</p></header>
@@ -639,6 +792,12 @@ function renderWorkbenchStart() {
       <span class="resource-omni-hint">⌘O 打开文件</span>
       <button type="submit" data-resource-submit hidden></button>
     </form>
+    <div class="resource-start-loc">
+      <span>新建保存位置：</span>
+      <button type="button" class="resource-loc-pill${effectiveDir ? " is-local" : ""}" data-resource-action="start-location" title="${escAttr(effectiveDir || "Loop 本地工作区（支持 Notion 同步）")}">
+        ${shellIcon(effectiveDir ? "folder" : "note")}<span>${esc(locText)}</span>${shellIcon("down")}
+      </button>
+    </div>
     <div class="resource-entry-cards">
       <button type="button" data-resource-action="create" aria-label="新建笔记"><span class="resource-card-icon">${shellIcon("note")}</span><span><b>新建笔记</b><small>无框直写 · 自动保存</small></span></button>
       <button type="button" data-resource-action="file" aria-label="打开本地文件"><span class="resource-card-icon">${shellIcon("folder")}</span><span><b>打开本地文件</b><small>.md / .pdf / 代码只读</small></span></button>
@@ -666,14 +825,22 @@ function renderWorkbenchNoteHead(note, quick = false) {
   const node = task && findNode(task.nodes, note.sourceNodeId);
   const stamp = knowledgeDetail(note).split(" · ").at(-1);
   const status = resourceNoteSavePresentation(note);
+  const bound = Boolean(note.knowledgeNote?.filePath);
+  const locPill = `<button class="resource-loc-pill${bound ? " is-local" : ""}" type="button" data-resource-action="note-location" data-key="${escAttr(key)}" aria-haspopup="menu" title="${escAttr(bound ? `保存位置：${note.knowledgeNote.filePath}（点击更改位置或移动）` : "保存在 Loop 本地工作区（点击保存到本机文件夹…）")}">${shellIcon(bound ? "folder" : "note")}<span>${esc(resourceNoteLocationLabel(note))}</span>${shellIcon("down")}</button>`;
   const origin = node ? `<button class="resource-pill" type="button" data-resource-action="origin" data-key="${escAttr(key)}">来源 · ${esc(node.title)}</button>` : "";
+  const activeTaskId = resourceActiveComplexTask()?.id || "";
+  const taskLinks = resourceLinkedTasks(key)
+    .filter(item => item.id !== activeTaskId)
+    .map(item => `<button type="button" class="resource-pill" data-resource-action="linked-task" data-key="${escAttr(key)}" data-task-id="${escAttr(item.id)}">${esc(item.title)}</button>`)
+    .join("");
   return `<header class="resource-doc-head resource-doc-head-lite">
     <input class="resource-doc-title" data-resource-title="${escAttr(note.id)}" aria-label="笔记标题" value="${escAttr(resourceNoteTitle(note))}">
-    ${quick ? (origin ? `<div class="resource-meta">${origin}</div>` : "") : `
+    ${quick ? `<div class="resource-meta resource-meta-single">${locPill}${origin}</div>` : `
       <div class="resource-meta resource-meta-single">
+        ${locPill}
         <span data-resource-note-status data-state="${escAttr(status.state)}">${esc(status.text)}</span>
         ${origin}
-        ${renderWorkbenchTaskLinks(key)}
+        ${taskLinks}
         <span class="resource-note-stamp">${esc(stamp)}</span>
       </div>`}
   </header>`;
@@ -1021,7 +1188,7 @@ function toggleResourceFavorite(key) {
   (star || viewer || document.querySelector('[data-resource-action="index-task-filter"]'))?.focus({ preventScroll: true });
 }
 
-function createWorkbenchNote(title, { markdown = "", owner, sourceNode } = {}) {
+async function createWorkbenchNote(title, { markdown = "", owner, sourceNode, saveDirectory } = {}) {
   if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) {
     shellToast("工作区暂时无法写入。");
     return null;
@@ -1033,37 +1200,125 @@ function createWorkbenchNote(title, { markdown = "", owner, sourceNode } = {}) {
   resourceModes.set(key, "edit");
   knowledgeDidEdit(note.id);
   save();
-  const quick = owner && !state.knowledgeOpen && shellActiveTask()?.id === owner.id;
-  if (quick) openResourceQuick(key);
-  else openResourceWorkbench(key);
-  if (quick) focusNewResourceNote(note.id);
-  else requestAnimationFrame(() => {
-    const field = document.querySelector(`[data-resource-title="${CSS.escape(note.id)}"]`);
-    field?.focus({ preventScroll: true });
-    if (!title) field?.select();
-  });
+  const targetDir = saveDirectory !== undefined
+    ? String(saveDirectory || "")
+    : (state.knowledgeOpen
+      ? (resourceStartSaveDir === null ? (state.uiPreferences?.knowledgeDefaultSaveDir || "") : resourceStartSaveDir)
+      : resourceDefaultSaveLocation(owner?.id).directory);
+  const inComplexTask = Boolean(owner && !state.knowledgeOpen && resourceActiveComplexTask()?.id === owner.id);
+  if (inComplexTask) openInTaskUnifiedTab(owner.id, key, { focus: true });
+  else if (owner && !state.knowledgeOpen && lightFloatTask()?.id === owner.id && owner.kind === "light") {
+    resourceLightReturnTaskId = owner.id;
+    openResourceWorkbench(key);
+  } else {
+    openResourceWorkbench(key);
+    requestAnimationFrame(() => {
+      const field = document.querySelector(`[data-resource-title="${CSS.escape(note.id)}"]`);
+      field?.focus({ preventScroll: true });
+      if (!title) field?.select();
+    });
+  }
+  if (targetDir && desktopKnowledgeFile?.save) {
+    const saved = await saveKnowledgeTask(note.id, { createInDirectory: targetDir });
+    if (saved?.success) {
+      resourceRememberSaveDir(targetDir);
+      render();
+    }
+  }
   return note;
 }
 
-function saveWorkbenchTitle(field) {
+function saveWorkbenchTitle(field, { commitDisk = false } = {}) {
   if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) return;
   const note = knowledgeFindDocument(field.dataset.resourceTitle);
   if (!note) return;
   const title = field.value.trim() || "未命名";
-  if (resourceNoteTitle(note) === title) return;
-  if (!state.tasks.includes(note)) note.title = title;
-  note.updatedAt = now();
-  note.knowledgeNote = { ...note.knowledgeNote, title, updatedAt: note.updatedAt };
-  const tab = document.querySelector(`[data-resource-tab="${CSS.escape(resourceNoteKey(note.id))}"]`);
-  if (tab) {
-    tab.title = title;
-    tab.querySelector("span").textContent = title;
-    tab.nextElementSibling?.setAttribute("aria-label", "关闭 " + title);
+  const changed = resourceNoteTitle(note) !== title;
+  if (changed) {
+    if (!state.tasks.includes(note)) note.title = title;
+    note.updatedAt = now();
+    note.knowledgeNote = { ...note.knowledgeNote, title, updatedAt: note.updatedAt };
+    for (const tab of document.querySelectorAll(`[data-resource-tab="${CSS.escape(resourceNoteKey(note.id))}"]`)) {
+      tab.title = title;
+      const span = tab.querySelector("span");
+      if (span) span.textContent = title;
+      tab.nextElementSibling?.setAttribute("aria-label", "关闭 " + title);
+    }
+    paintResourceTitle(resourceNoteKey(note.id), title);
+    paintResourceIndex();
+    knowledgeDidEdit(note.id);
+    save();
   }
-  paintResourceTitle(resourceNoteKey(note.id), title);
-  paintResourceIndex();
-  knowledgeDidEdit(note.id);
-  save();
+  if (commitDisk && desktopKnowledgeFile?.rename) {
+    void knowledgeSaveQueue.run(note.id, async () => {
+      if (!knowledgeHasDocument(note) || !note.knowledgeNote?.filePath || resourceNoteTitle(note) !== title) return;
+      const currentFile = note.knowledgeNote.filePath;
+      const result = await desktopKnowledgeFile.rename({
+        noteId: note.knowledgeNote.noteId || note.id,
+        filePath: currentFile,
+        title,
+        boundPaths: boundKnowledgeFilePaths(note.id),
+        lastSavedHash: note.knowledgeNote.lastSavedHash,
+        lastSavedMtime: note.knowledgeNote.lastSavedMtime,
+      });
+      if (!result?.success) return showWorkspaceError(knowledgeRenameFailureText(result));
+      if (result.unchanged || !knowledgeHasDocument(note) || note.knowledgeNote.filePath !== currentFile) return;
+      note.knowledgeNote = {
+        ...note.knowledgeNote,
+        filePath: result.filePath,
+        fileName: result.fileName,
+        lastSavedMtime: result.lastSavedMtime ?? note.knowledgeNote.lastSavedMtime,
+      };
+      save();
+      const locBtn = document.querySelector(`[data-resource-action="note-location"][data-key="${CSS.escape(resourceNoteKey(note.id))}"]`);
+      if (locBtn) {
+        const span = locBtn.querySelector("span");
+        if (span) span.textContent = resourceNoteLocationLabel(note);
+        locBtn.title = `保存位置：${result.filePath}（点击更改位置或移动）`;
+      }
+    }).catch(error => showWorkspaceError(knowledgeRenameFailureText(error)));
+  }
+}
+
+function openInTaskUnifiedTab(taskId, key, { splitWithFlow, focus = false } = {}) {
+  const task = state.tasks.find(item => item.id === taskId);
+  const item = task && resourceDescriptor(key);
+  if (!task || !item) return;
+  workspaceRememberScroll();
+  const tt = taskUnifiedTabState(task);
+  if (!tt.openKeys.includes(key)) tt.openKeys.push(key);
+  tt.activeKey = key;
+  if (splitWithFlow !== undefined) tt.splitWithFlow = Boolean(splitWithFlow);
+  if (tt.splitWithFlow) tt.dualKey = "";
+  rememberWorkbenchRecent(key);
+  saveResourceWorkbench();
+  shellCloseOverlay({ restoreFocus: false });
+  render();
+  if (focus && item.note) focusNewResourceNote(item.note.id);
+  if (item.note?.knowledgeNote.filePath) {
+    knowledgePresentedConflicts.delete(item.note);
+    void knowledgeInspectFileChange(item.note);
+  }
+  void loadWorkbenchResource(key);
+}
+
+function closeTaskUnifiedTab(taskId, key) {
+  const task = state.tasks.find(item => item.id === taskId);
+  if (!task) return;
+  const tt = taskUnifiedTabState(task);
+  const index = tt.openKeys.indexOf(key);
+  if (index < 0) return;
+  const desc = resourceDescriptor(key);
+  tt.openKeys = tt.openKeys.filter(id => id !== key);
+  if (tt.dualKey === key) tt.dualKey = "";
+  if (tt.activeKey === key) {
+    tt.activeKey = tt.openKeys[index] || tt.openKeys[index - 1] || "flow";
+    if (tt.activeKey === "flow") tt.splitWithFlow = false;
+  }
+  if (!resourceKeepsView(key)) releaseWorkbenchView(key);
+  saveResourceWorkbench();
+  render();
+  if (desc) shellToast(`已关闭页签「${desc.title}」（仍保留在本任务关联资料中）`);
 }
 
 function paintResourceTitle(key, title) {
@@ -1097,8 +1352,19 @@ function setResourceQuickPosition(taskId, key) {
   if (previous && !resourceKeepsView(previous)) releaseWorkbenchView(previous);
 }
 
-function openResourceQuick(key, { focus = false } = {}) {
+function openResourceQuick(key, { focus = false, splitWithFlow } = {}) {
+  // A floating light item keeps a different complex task active underneath it.
+  const light = lightFloatTask();
+  if (!state.knowledgeOpen && light && resourceTaskItems(light).some(item => item.key === key)) {
+    resourceLightReturnTaskId = light.id;
+    openResourceWorkbench(key);
+    return;
+  }
   const task = shellActiveTask();
+  if (!state.knowledgeOpen && task && task.kind !== "light" && !shellTaskIsNote(task) && resourceDescriptor(key)) {
+    openInTaskUnifiedTab(task.id, key, { splitWithFlow, focus });
+    return;
+  }
   const item = !state.knowledgeOpen && task && resourceTaskItems(task).find(item => item.key === key);
   if (!item) return;
   workspaceRememberScroll();
@@ -1120,6 +1386,16 @@ function openResourceQuick(key, { focus = false } = {}) {
 }
 
 function closeResourceQuick() {
+  const task = resourceActiveComplexTask();
+  if (task && isTaskUnifiedNoteCanvas(task)) {
+    const tt = taskUnifiedTabState(task);
+    tt.activeKey = "flow";
+    tt.splitWithFlow = false;
+    tt.dualKey = "";
+    saveResourceWorkbench();
+    render();
+    return;
+  }
   const key = resourceQuickKey;
   workspaceRememberScroll();
   setResourceQuickPosition("", "");
@@ -1183,10 +1459,13 @@ function bindResourceQuickDivider() {
 function resourceTaskAddResults(task, query = "") {
   const term = query.trim().toLocaleLowerCase();
   const linked = new Set(resourceTaskItems(task).map(item => item.key));
-  const matches = resourceCatalog().filter(item => !term || [item.title, item.url].some(value => value?.toLocaleLowerCase().includes(term)));
+  const openSet = new Set(taskUnifiedTabState(task).openKeys);
+  const matches = resourceCatalog()
+    .filter(item => !term || [item.title, item.url, item.note?.knowledgeNote?.filePath].some(value => value?.toLocaleLowerCase().includes(term)))
+    .sort((a, b) => (linked.has(b.key) ? 1 : 0) - (linked.has(a.key) ? 1 : 0));
   return matches.slice(0, 24).map(item => {
     const associated = linked.has(item.key);
-    const label = associated ? "已关联" : { note: "笔记", local: "本机", pdf: "PDF", web: "网页" }[resourceKind(item)];
+    const label = associated ? (openSet.has(item.key) ? "已打开" : "本任务 · 打开") : { note: "笔记", local: "本机", pdf: "PDF", web: "网页" }[resourceKind(item)];
     return `<button type="button" data-resource-action="task-attach" data-task-id="${escAttr(task.id)}" data-key="${escAttr(item.key)}"
       data-resource-kind="${resourceKind(item)}" ${associated ? 'class="is-linked"' : ""}>
       ${resourceKindIcon(item)}<span>${esc(item.title)}</span><small>${label}</small></button>`;
@@ -1196,12 +1475,22 @@ function resourceTaskAddResults(task, query = "") {
 function showResourceTaskAdd(task, button) {
   if (!task) return;
   const taskId = escAttr(task.id);
+  let draftLoc = resourceDefaultSaveLocation(task.id);
+  const locMarkup = () => {
+    const hasDir = Boolean(draftLoc.directory);
+    return `<span>保存到：</span>
+      <button type="button" class="resource-loc-pill${hasDir ? " is-local" : ""}" data-resource-add-loc title="${escAttr(hasDir ? draftLoc.directory : "Loop 本地工作区（支持 Notion 同步）")}">
+        ${shellIcon(hasDir ? "folder" : "note")}<span>${esc(hasDir ? resourceShortDir(draftLoc.directory) : "Loop 托管")}</span>${shellIcon("down")}
+      </button>
+      <small class="resource-loc-src">${esc(draftLoc.sourceLabel || "")}</small>`;
+  };
   const popup = shellMountSurface(`<div class="surface-popover resource-add-popover" role="dialog" aria-label="添加关联资料" data-task-id="${taskId}" data-light-dismiss>
     <header><strong>添加关联资料</strong><button class="icon-button" type="button" data-action="close-dialog" aria-label="关闭">${shellIcon("close")}</button></header>
     <form data-resource-add="note">
       <label for="resource-add-note">${shellIcon("note")}新建关联笔记</label>
       <div class="resource-add-line"><div class="resource-add-field"><input autofocus type="text" id="resource-add-note" placeholder="输入标题，或留空直接新建…" autocomplete="off"></div>
         <button type="submit" class="button primary">新建</button></div>
+      <div class="resource-add-loc-row" data-resource-add-loc-row>${locMarkup()}</div>
     </form>
     <section>
       <label for="resource-add-filter">${shellIcon("search")}关联已有笔记 / 资料</label>
@@ -1210,8 +1499,12 @@ function showResourceTaskAdd(task, button) {
     </section>
     <section>
       <span class="resource-add-label">${shellIcon("folder")}打开本地文件并关联</span>
-      <button type="button" class="button resource-add-local" data-resource-action="task-file" data-task-id="${taskId}">
-        ${shellIcon("file")}选择 .md / .pdf / .ts / .log…<small>仅本机只读</small></button>
+      <div class="resource-add-local-pair">
+        <button type="button" class="button resource-add-local" data-resource-action="task-bind-md" data-task-id="${taskId}" title="关联本地 Markdown 笔记">
+          ${shellIcon("note")}<span>.md 笔记…</span><small>可编辑</small></button>
+        <button type="button" class="button resource-add-local" data-resource-action="task-file" data-task-id="${taskId}" title="选择 .md / .pdf / .ts / .log 等文件">
+          ${shellIcon("file")}<span>本地文件…</span><small>只读</small></button>
+      </div>
     </section>
     <form data-resource-add="web">
       <label for="resource-add-web">${shellIcon("globe")}添加参考网页链接</label>
@@ -1219,11 +1512,51 @@ function showResourceTaskAdd(task, button) {
         <button type="submit" class="button">添加</button></div>
     </form>
     <p class="resource-add-error" role="alert" data-kn-membership-status hidden></p>
-  </div>`, button, 328, { flipAbove: true });
-  const filter = popup?.querySelector("#resource-add-filter");
+  </div>`, button, 336, { flipAbove: true });
+  if (!popup) return;
+  popup.dataset.saveDirectory = draftLoc.directory || "";
+  const filter = popup.querySelector("#resource-add-filter");
   const paint = () => { popup.querySelector(".resource-add-results").innerHTML = resourceTaskAddResults(task, filter.value); };
   filter?.addEventListener("input", event => { if (!event.isComposing) paint(); });
   filter?.addEventListener("compositionend", paint);
+  popup.addEventListener("click", async event => {
+    const locBtn = event.target.closest?.("[data-resource-add-loc]");
+    if (!locBtn) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!desktopKnowledgeFile?.chooseDirectory) {
+      shellToast("请在桌面应用中选择本地保存文件夹。");
+      return;
+    }
+    const existing = draftLoc.directory;
+    const savedTitle = popup.querySelector("#resource-add-note")?.value || "";
+    const pick = await desktopKnowledgeFile.chooseDirectory({
+      title: "选择新笔记的保存文件夹",
+      defaultDirectory: existing || state.uiPreferences?.knowledgeDefaultSaveDir || "",
+    });
+    if (pick?.success && pick.directory) {
+      draftLoc = { directory: pick.directory, sourceLabel: "已选目录" };
+      resourceRememberSaveDir(pick.directory);
+      const dirs = (state.knowledgeWorkspace.saveDirectoriesByTask ||= {});
+      dirs[task.id] = pick.directory;
+      save();
+      if (!popup.isConnected) {
+        showResourceTaskAdd(task, button);
+        const reopened = document.querySelector(".resource-add-popover");
+        if (reopened) {
+          reopened.dataset.saveDirectory = pick.directory;
+          const titleField = reopened.querySelector("#resource-add-note");
+          if (titleField) { titleField.value = savedTitle; titleField.focus(); }
+        }
+      } else {
+        popup.dataset.saveDirectory = pick.directory;
+        const row = popup.querySelector("[data-resource-add-loc-row]");
+        if (row) row.innerHTML = locMarkup();
+        popup.querySelector("#resource-add-note")?.focus();
+      }
+      shellToast(`已设为本任务默认保存位置：${resourceShortDir(pick.directory)}`);
+    }
+  });
 }
 
 function showResourceQuickSwitch(task, button) {
@@ -1265,6 +1598,16 @@ async function unlinkTaskResource(key, task, button) {
   if (!task) return;
   const keys = resourceTaskItems(task).map(item => item.key);
   if (!await setTaskResourceMembership(key, task, false, button)) return;
+  const tt = taskUnifiedTabState(task);
+  if (tt.openKeys.includes(key)) {
+    tt.openKeys = tt.openKeys.filter(id => id !== key);
+    if (tt.dualKey === key) tt.dualKey = "";
+    if (tt.activeKey === key) {
+      tt.activeKey = tt.openKeys[0] || "flow";
+      if (tt.activeKey === "flow") tt.splitWithFlow = false;
+    }
+    saveResourceWorkbench();
+  }
   if (shellActiveTask()?.id !== task.id) { render(); return; }
   const remaining = resourceTaskItems(task);
   if (key === resourceQuickKey) {
@@ -1278,11 +1621,27 @@ async function unlinkTaskResource(key, task, button) {
 }
 
 function showResourceTaskPicker(key, button) {
-  const current = resourceLinkedTasks(key);
+  const current = new Set(resourceLinkedTasks(key).map(item => item.id));
   const tasks = state.tasks.filter(task => !shellTaskIsNote(task));
-  const rows = tasks.map(task => `<button type="button" role="menuitemcheckbox" aria-checked="${current.includes(task)}" data-resource-action="membership"
-    data-key="${escAttr(key)}" data-task-id="${escAttr(task.id)}">${current.includes(task) ? shellIcon("check") : ""}<span>${esc(task.title)}</span></button>`).join("");
-  shellMountSurface(`<div class="surface-popover wb-menu resource-menu" role="menu" aria-label="关联任务"><div class="wb-menu-list">${rows || "<p>暂无任务</p>"}</div></div>`, button, 260);
+  const renderRows = (query = "") => {
+    const term = query.trim().toLocaleLowerCase();
+    const filtered = tasks
+      .filter(task => !term || String(task.title || "").toLocaleLowerCase().includes(term))
+      .sort((a, b) => (current.has(b.id) ? 1 : 0) - (current.has(a.id) ? 1 : 0));
+    return filtered.map(task => `<button type="button" role="menuitemcheckbox" aria-checked="${current.has(task.id)}" data-resource-action="membership"
+      data-key="${escAttr(key)}" data-task-id="${escAttr(task.id)}">${current.has(task.id) ? shellIcon("check") : ""}<span>${esc(task.title)}</span></button>`).join("") || "<p>无匹配任务</p>";
+  };
+  const pop = shellMountSurface(`<div class="surface-popover wb-menu resource-menu resource-task-picker" role="menu" aria-label="关联任务">
+    <div class="resource-add-field resource-task-picker-search">${shellIcon("search")}<input type="search" placeholder="搜索任务…" aria-label="搜索任务" autocomplete="off"></div>
+    <div class="wb-menu-list">${renderRows()}</div>
+  </div>`, button, 268);
+  const input = pop?.querySelector("input");
+  const list = pop?.querySelector(".wb-menu-list");
+  if (input && list) {
+    input.addEventListener("input", event => { if (!event.isComposing) list.innerHTML = renderRows(input.value); });
+    input.addEventListener("compositionend", () => { list.innerHTML = renderRows(input.value); });
+    input.focus({ preventScroll: true });
+  }
 }
 
 async function toggleResourceMembership(key, taskId, button) {
@@ -1300,6 +1659,10 @@ function resourceReturnToTask(taskId, nodeId) {
   workspaceRememberScroll();
   state.knowledgeOpen = false;
   state.calendarOpen = state.reviewOpen = state.settingsOpen = state.trashOpen = false;
+  const tt = taskUnifiedTabState(task);
+  tt.activeKey = "flow";
+  tt.splitWithFlow = false;
+  saveResourceWorkbench();
   shellCommandRevealTask(task, { nodeId });
   if (nodeId) {
     shellFlowSelectionOnly = true;
@@ -1309,28 +1672,96 @@ function resourceReturnToTask(taskId, nodeId) {
   if (nodeId) requestAnimationFrame(() => shellFocusFlowNode(nodeId));
 }
 
+function showResourceLocationMenu(button, key) {
+  const note = resourceNote(key);
+  if (!note) return;
+  const bound = Boolean(note.knowledgeNote?.filePath);
+  const ownerTask = resourceActiveComplexTask() || resourceLinkedTasks(key)[0] || null;
+  const item = (action, label) => resourceMenuItem(action, label, key);
+  const currentDir = bound ? String(note.knowledgeNote.filePath).replace(/[\\/][^\\/]+$/, "") : "";
+  const isTaskDefault = Boolean(ownerTask && currentDir && state.knowledgeWorkspace?.saveDirectoriesByTask?.[ownerTask.id] === currentDir);
+  if (bound) {
+    mountResourceMenu(button, "保存位置操作", [
+      [
+        item("loc-move", "更改保存位置（移动文件）…"),
+        item("loc-save-as", "另存为副本…"),
+      ],
+      [
+        ...(desktopKnowledgeFile?.reveal ? [item("loc-reveal", desktopPlatform === "darwin" ? "在 Finder 中显示" : "在文件夹中显示")] : []),
+        item("loc-copy-path", "复制完整路径"),
+        ...(ownerTask ? [item("loc-set-task-default", isTaskDefault ? "✓ 已设为本任务默认目录" : "将当前目录设为本任务默认")] : []),
+      ],
+      [item("loc-unbind", "转为 Loop 托管（保留磁盘原件）")],
+    ], 244);
+  } else {
+    mountResourceMenu(button, "保存位置操作", [
+      [item("loc-bind", "保存到本机文件夹…")],
+      ...(ownerTask ? [[item("loc-pick-task-default", "设置本任务默认保存目录…")]] : []),
+      [item("export-note", "导出一次性副本…")],
+    ], 232);
+  }
+}
+
+function showResourceStartLocationMenu(button) {
+  const globalDir = state.uiPreferences?.knowledgeDefaultSaveDir || "";
+  const activeDir = resourceStartSaveDir === null ? globalDir : resourceStartSaveDir;
+  const recent = (resourceWorkbench.recentDirs || []).slice(0, 5);
+  mountResourceMenu(button, "新建保存位置", [
+    [resourceMenuItem("start-loc-managed", activeDir === "" ? "✓ Loop 托管" : "Loop 托管")],
+    ...(recent.length ? [recent.map(dir => resourceMenuItem("start-loc-dir", `${activeDir === dir ? "✓ " : ""}${resourceShortDir(dir)}`, dir))] : []),
+    [resourceMenuItem("start-loc-choose", "选择本机文件夹…")],
+  ], 240);
+}
 
 function showResourceNoteMenu(button, key) {
   const item = (action, label) => resourceMenuItem(action, label, key);
   const desc = resourceDescriptor(key);
   const note = desc?.note;
+  const bound = Boolean(note?.knowledgeNote?.filePath);
   const source = note && shellKnowledgeMode(note.id) === "source";
-  const other = key !== resourceWorkbench.companion && resourceDescriptor(resourceWorkbench.companion);
+  const complexTask = resourceActiveComplexTask();
+  const inTaskCanvas = Boolean(complexTask && isTaskUnifiedNoteCanvas(complexTask));
+  const tt = inTaskCanvas ? taskUnifiedTabState(complexTask) : null;
+  const other = inTaskCanvas
+    ? (tt.dualKey && tt.dualKey !== key && resourceDescriptor(tt.dualKey))
+    : (key !== resourceWorkbench.companion && resourceDescriptor(resourceWorkbench.companion));
+  const locGroup = note ? (bound ? [
+    item("loc-move", "更改保存位置（移动文件）…"),
+    item("loc-save-as", "另存为副本…"),
+    ...(desktopKnowledgeFile?.reveal ? [item("loc-reveal", desktopPlatform === "darwin" ? "在 Finder 中显示" : "在文件夹中显示")] : []),
+    item("loc-unbind", "转为 Loop 托管（保留原件）"),
+  ] : [
+    item("loc-bind", "保存到本机文件夹…"),
+  ]) : [];
   mountResourceMenu(button, "更多笔记操作", [
-    [item("index", "打开 / 最近打开…"), ...(note ? [item("find", "页面内查找 (⌘F)")] : [])],
+    [
+      inTaskCanvas ? item("task-add", "打开 / 新建本任务资料…") : item("index", "打开 / 最近打开…"),
+      ...(note ? [item("find", "页面内查找 (⌘F)")] : []),
+    ],
     [
       ...(note ? [item("source", source ? "返回正文排版" : "切换 Markdown 源码")] : []),
       ...(desc?.local && desc.kind === "markdown" && resourceDrafts.get(key)?.unlocked && !desc.mixedLineEndings
         ? [item("file-source", resourceModes.get(key) === "source" ? "返回正文排版" : "切换 Markdown 源码")] : []),
-      item(other ? "exit-dual" : "split", other ? "合并为单栏视图" : "开启左右双栏对照"),
-      ...(other ? [item("swap", "左右互换分屏")] : []),
+      ...(inTaskCanvas ? [
+        item("task-toggle-split", tt.splitWithFlow ? "退出对照处理流" : "对照处理流（宽屏两栏）"),
+        item(other ? "task-close-dual" : "task-open-dual", other ? "合并双文档为单栏" : "与另一份资料左右对照"),
+      ] : [
+        item(other ? "exit-dual" : "split", other ? "合并为单栏视图" : "开启左右双栏对照"),
+        ...(other ? [item("swap", "左右互换分屏")] : []),
+      ]),
       ...(note ? [item("outline", knowledgePanels.has(note.id) ? "隐藏目录大纲" : "显示目录大纲")] : []),
     ],
-    [...(key !== startResourceKey ? [item("link-task", "关联任务…")] : []),
-      ...(note ? [item("export-note", "导出笔记…")] : [])],
-    [...(resourceWorkbench.tabs.includes(key) ? [item("close-tab", "关闭当前页签")] : []),
-      ...(note ? [item("delete-resource", "移至最近删除")] : [])],
-  ]);
+    ...(locGroup.length ? [locGroup] : []),
+    [
+      ...(key !== startResourceKey ? [item("link-task", "关联任务…")] : []),
+      ...(inTaskCanvas ? [item("expand", "在独立知识工作台打开")] : []),
+      ...(note ? [item("export-note", "导出笔记…")] : []),
+    ],
+    [
+      ...(inTaskCanvas ? [item("task-tab-close", "关闭当前页签")] : (resourceWorkbench.tabs.includes(key) ? [item("close-tab", "关闭当前页签")] : [])),
+      ...(note ? [item("delete-resource", "移至最近删除")] : []),
+    ],
+  ], 238);
 }
 
 async function resourceWebCommand(key, action, href) {
@@ -1386,7 +1817,8 @@ function updateResourceTabOverflow(tabs) {
 function reuseResourceTabs(strip) {
   const next = new Map();
   for (const tab of [...strip.children]) {
-    const key = tab.dataset.resourceDrag;
+    const key = tab.dataset.resourceDrag || tab.dataset.taskTabDrag || (tab.classList.contains("task-flow-tab") ? "task:flow" : "");
+    if (!key) continue;
     const previous = resourceTabElements.get(key);
     if (previous && previous !== tab) {
       const button = previous.firstElementChild;
@@ -1435,10 +1867,13 @@ function bindResourceWorkbench() {
   }
   bindResourceIndexResize(element.querySelector("[data-index-resizer]"));
   bindResourceQuickDivider();
+  bindTaskUnifiedSplitDivider();
   bindWorkbenchFiles();
   paintWorkbenchResults();
   void refreshWorkbenchIndex();
-  for (const key of [resourceVisibleKey(), state.knowledgeOpen && resourceWorkbench.companion]) {
+  const complexTask = resourceActiveComplexTask();
+  const dualKey = complexTask && isTaskUnifiedNoteCanvas(complexTask) ? taskUnifiedTabState(complexTask).dualKey : "";
+  for (const key of [resourceVisibleKey(), state.knowledgeOpen && resourceWorkbench.companion, dualKey]) {
     if (key && !resourceViews.has(key)) void loadWorkbenchResource(key);
   }
   if (typeof ResizeObserver === "function") {
@@ -1456,19 +1891,256 @@ function bindResourceWorkbench() {
   scheduleWorkbenchView();
 }
 
+function bindTaskUnifiedSplitDivider() {
+  const divider = document.querySelector(".task-unified-split-divider");
+  if (!divider || !bindRenderElement(divider, "task-unified-split-divider")) return;
+  const split = divider.parentElement;
+  const task = resourceActiveComplexTask();
+  if (!task) return;
+  const tt = taskUnifiedTabState(task);
+  const apply = value => {
+    const next = Math.round(Math.max(26, Math.min(54, value)));
+    tt.splitRatio = next;
+    split.style.setProperty("--task-unified-left", next + "%");
+    divider.setAttribute("aria-valuenow", next);
+    saveResourceWorkbench();
+    scheduleWorkbenchView();
+  };
+  divider.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    divider.setPointerCapture(event.pointerId);
+  });
+  divider.addEventListener("pointermove", event => {
+    if (!divider.hasPointerCapture(event.pointerId)) return;
+    const box = split.getBoundingClientRect();
+    if (box.width) apply((event.clientX - box.left) / box.width * 100);
+  });
+  divider.addEventListener("dblclick", () => apply(38));
+  divider.addEventListener("keydown", event => {
+    const value = { ArrowLeft: tt.splitRatio - 4, ArrowRight: tt.splitRatio + 4, Home: 26, End: 54 }[event.key];
+    if (event.isComposing || value === undefined) return;
+    event.preventDefault();
+    apply(value);
+  });
+}
+
+async function bindLocalMarkdownToTask(taskId) {
+  const task = state.tasks.find(item => item.id === taskId);
+  if (!task || !desktopKnowledgeFile?.choose) return false;
+  const result = await desktopKnowledgeFile.choose({ boundPaths: boundKnowledgeFilePaths(), purpose: "open" });
+  if (result?.canceled) return false;
+  if (!result?.success) {
+    shellToast(result?.code === "DUPLICATE_BINDING" ? "该 Markdown 文件已绑定到另一篇笔记。" : (result?.message || "无法打开本地 Markdown 文件。"));
+    return false;
+  }
+  const title = String(result.filePath || "").replace(/\\/g, "/").split("/").at(-1)?.replace(/\.(md|markdown)$/i, "") || "未命名";
+  const doc = knowledgeAddDocument(title, result.content || "", task);
+  doc.knowledgeNote = knowledgeDocument.markDocumentSaved(doc.knowledgeNote, result);
+  if (result.readOnly || result.unsupportedEncoding) doc.knowledgeNote = knowledgeDocument.markDocumentReadOnly(doc.knowledgeNote);
+  rememberKnowledgeAssetFiles(result.assetFiles, doc.knowledgeNote.noteId, { replace: true });
+  if (typeof knowledgeRememberSaveDirectory === "function") knowledgeRememberSaveDirectory(doc, result.filePath, task.id);
+  const dir = String(result.filePath || "").replace(/[\\/][^\\/]+$/, "");
+  if (dir) resourceRememberSaveDir(dir);
+  save();
+  await flushSave();
+  try { await syncKnowledgeFileWatcher(doc); } catch {}
+  const key = resourceNoteKey(doc.id);
+  if (task.kind === "light") {
+    resourceLightReturnTaskId = task.id;
+    openResourceWorkbench(key);
+  } else {
+    openInTaskUnifiedTab(task.id, key);
+  }
+  shellToast(`已将「${knowledgeFileName(result.filePath)}」绑定为${result.readOnly || result.unsupportedEncoding ? "只读" : "可编辑"}任务笔记`);
+  return true;
+}
+
 async function resourceClick(command, button) {
-  if (button?.closest?.(".resource-menu") && !["link-task", "rename-resource", "delete-resource", "forget"].includes(command)) {
+  if (button?.closest?.(".resource-menu") && !["link-task", "rename-resource", "delete-resource", "forget", "note-location", "start-location", "task-add"].includes(command)) {
     shellCloseOverlay({ restoreFocus: false });
   }
   const { key = resourceVisibleKey(), taskId } = button.dataset;
   const note = resourceNote(key);
   switch (command) {
     case "enter":
+      resourceLightReturnTaskId = "";
       enterResourceWorkbench();
       if (!resourceWorkbench.tabs.length) resourceRememberTab(startResourceKey);
       render();
       break;
     case "open": openResourceWorkbench(key); break;
+    case "light-open": {
+      const owner = state.tasks.find(item => item.id === taskId) || shellActiveTask();
+      if (owner) resourceLightReturnTaskId = owner.id;
+      openResourceWorkbench(key);
+      break;
+    }
+    case "light-return": {
+      const targetId = resourceLightReturnTaskId;
+      resourceLightReturnTaskId = "";
+      const target = state.tasks.find(item => item.id === targetId);
+      if (target) resourceReturnToTask(target.id);
+      break;
+    }
+    case "task-tab-select": {
+      const task = resourceActiveComplexTask();
+      if (!task) break;
+      const tt = taskUnifiedTabState(task);
+      if (key === "flow") {
+        tt.activeKey = "flow";
+        tt.splitWithFlow = false;
+        tt.dualKey = "";
+        saveResourceWorkbench();
+        render();
+      } else {
+        openInTaskUnifiedTab(task.id, key);
+      }
+      break;
+    }
+    case "task-tab-close": {
+      const task = resourceActiveComplexTask();
+      if (task) closeTaskUnifiedTab(task.id, key);
+      break;
+    }
+    case "task-toggle-split": {
+      const task = resourceActiveComplexTask();
+      if (!task) break;
+      const tt = taskUnifiedTabState(task);
+      if (tt.splitWithFlow) {
+        tt.splitWithFlow = false;
+      } else {
+        const targetKey = tt.activeKey !== "flow" ? tt.activeKey : (tt.openKeys[0] || resourceTaskItems(task)[0]?.key);
+        if (!targetKey) { showResourceTaskAdd(task, button); break; }
+        if (!tt.openKeys.includes(targetKey)) tt.openKeys.push(targetKey);
+        tt.activeKey = targetKey;
+        tt.splitWithFlow = true;
+        tt.dualKey = "";
+      }
+      saveResourceWorkbench();
+      render();
+      break;
+    }
+    case "task-open-dual": {
+      const task = resourceActiveComplexTask();
+      if (!task) break;
+      const tt = taskUnifiedTabState(task);
+      const other = [...tt.openKeys, ...resourceTaskItems(task).map(i => i.key), ...resourceCatalog().map(i => i.key)]
+        .find(id => id && id !== tt.activeKey && id !== startResourceKey && resourceDescriptor(id));
+      if (!other) { shellToast("再新建或关联一份资料即可左右对照。"); break; }
+      if (!tt.openKeys.includes(other)) tt.openKeys.push(other);
+      tt.splitWithFlow = false;
+      tt.dualKey = other;
+      saveResourceWorkbench();
+      render();
+      break;
+    }
+    case "task-close-dual": {
+      const task = resourceActiveComplexTask();
+      if (!task) break;
+      taskUnifiedTabState(task).dualKey = "";
+      saveResourceWorkbench();
+      render();
+      break;
+    }
+    case "note-location": showResourceLocationMenu(button, key); break;
+    case "start-location": showResourceStartLocationMenu(button); break;
+    case "start-loc-managed":
+      resourceStartSaveDir = "";
+      render();
+      break;
+    case "start-loc-dir":
+      resourceStartSaveDir = key || "";
+      render();
+      break;
+    case "start-loc-choose": {
+      if (!desktopKnowledgeFile?.chooseDirectory) break;
+      const pick = await desktopKnowledgeFile.chooseDirectory({
+        title: "选择新笔记保存文件夹",
+        defaultDirectory: state.uiPreferences?.knowledgeDefaultSaveDir || "",
+      });
+      if (pick?.success && pick.directory) {
+        resourceStartSaveDir = pick.directory;
+        resourceRememberSaveDir(pick.directory);
+        render();
+      }
+      break;
+    }
+    case "loc-bind":
+      if (note) {
+        const res = await saveKnowledgeTask(note.id, { saveAs: true });
+        if (res?.success && res.filePath) {
+          resourceRememberSaveDir(res.filePath.replace(/[\\/][^\\/]+$/, ""));
+          render();
+          shellToast("已保存到本机文件夹并建立自动同步");
+        }
+      }
+      break;
+    case "loc-move":
+      if (note && typeof moveKnowledgeTask === "function") {
+        const res = await moveKnowledgeTask(note.id);
+        if (res?.success && res.filePath) resourceRememberSaveDir(res.filePath.replace(/[\\/][^\\/]+$/, ""));
+      }
+      break;
+    case "loc-save-as":
+      if (note) {
+        const res = await saveKnowledgeTask(note.id, { saveAs: true });
+        if (res?.success && res.filePath) {
+          resourceRememberSaveDir(res.filePath.replace(/[\\/][^\\/]+$/, ""));
+          render();
+          shellToast("已另存为新路径（原文件保留）");
+        }
+      }
+      break;
+    case "loc-reveal":
+      if (note?.knowledgeNote?.filePath && desktopKnowledgeFile?.reveal) {
+        await desktopKnowledgeFile.reveal(note.knowledgeNote.filePath);
+      }
+      break;
+    case "loc-copy-path":
+      if (note?.knowledgeNote?.filePath) {
+        try { await navigator.clipboard.writeText(note.knowledgeNote.filePath); shellToast("已复制文件路径"); }
+        catch { shellToast("未能访问剪贴板"); }
+      }
+      break;
+    case "loc-set-task-default": {
+      const ownerTask = resourceActiveComplexTask() || resourceLinkedTasks(key)[0];
+      const dir = note?.knowledgeNote?.filePath?.replace(/[\\/][^\\/]+$/, "");
+      if (ownerTask && dir) {
+        (state.knowledgeWorkspace.saveDirectoriesByTask ||= {})[ownerTask.id] = dir;
+        resourceRememberSaveDir(dir);
+        save();
+        shellToast(`已将 ${resourceShortDir(dir)} 设为本任务默认保存目录`);
+      }
+      break;
+    }
+    case "loc-pick-task-default": {
+      const ownerTask = resourceActiveComplexTask() || resourceLinkedTasks(key)[0];
+      if (!ownerTask || !desktopKnowledgeFile?.chooseDirectory) break;
+      const pick = await desktopKnowledgeFile.chooseDirectory({
+        title: `设置「${ownerTask.title}」的默认笔记目录`,
+        defaultDirectory: state.knowledgeWorkspace?.saveDirectoriesByTask?.[ownerTask.id] || state.uiPreferences?.knowledgeDefaultSaveDir || "",
+      });
+      if (pick?.success && pick.directory) {
+        (state.knowledgeWorkspace.saveDirectoriesByTask ||= {})[ownerTask.id] = pick.directory;
+        resourceRememberSaveDir(pick.directory);
+        save();
+        shellToast(`已设置本任务默认目录：${resourceShortDir(pick.directory)}`);
+      }
+      break;
+    }
+    case "loc-unbind":
+      if (note) {
+        const res = await removeKnowledgeBinding(note.id);
+        if (res?.success) { render(); shellToast("已转为 Loop 托管（原磁盘文件保留）"); }
+      }
+      break;
+    case "task-bind-md": {
+      if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) break;
+      button.disabled = true;
+      try { await bindLocalMarkdownToTask(taskId || resourceActiveComplexTask()?.id); }
+      finally { if (button.isConnected) button.disabled = false; }
+      break;
+    }
     case "new-tab":
       if (resourceIndexVisible()) createWorkbenchNote();
       else {
@@ -1517,7 +2189,7 @@ async function resourceClick(command, button) {
       break;
     case "create-index-note": showResourceAddMenu(button); break;
     case "create-blank": createWorkbenchNote(); break;
-    case "task-add": showResourceTaskAdd(state.tasks.find(task => task.id === taskId), button); break;
+    case "task-add": showResourceTaskAdd(state.tasks.find(task => task.id === taskId) || resourceActiveComplexTask() || shellActiveTask(), button); break;
     case "task-file": {
       if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) break;
       button.disabled = true;
@@ -1527,7 +2199,7 @@ async function resourceClick(command, button) {
     }
     case "task-attach": {
       const task = state.tasks.find(task => task.id === taskId);
-      if (await setTaskResourceMembership(key, task, true, button) && !state.knowledgeOpen && shellActiveTask()?.id === taskId) {
+      if (await setTaskResourceMembership(key, task, true, button) && !state.knowledgeOpen && (lightFloatTask() || shellActiveTask())?.id === taskId) {
         openResourceQuick(key);
       }
       break;
@@ -1711,10 +2383,12 @@ document.addEventListener("click", event => {
   }
   const button = event.target.closest?.("[data-resource-action], [data-resource-tab]");
   if (!button) return;
-  if (button.dataset.resourceTab) {
+  if (button.dataset.resourceAction) {
+    void resourceClick(button.dataset.resourceAction, button).catch(error => shellToast(error.message));
+  } else if (button.dataset.resourceTab) {
     if (button.dataset.resourceTab !== resourceWorkbench.active) openResourceWorkbench(button.dataset.resourceTab);
     document.querySelector("[data-resource-tab][aria-selected='true']")?.focus({ preventScroll: true });
-  } else void resourceClick(button.dataset.resourceAction, button).catch(error => shellToast(error.message));
+  }
 });
 
 document.addEventListener("input", event => {
@@ -1746,7 +2420,7 @@ document.addEventListener("compositionend", event => {
 });
 
 document.addEventListener("change", event => {
-  if (event.target.matches?.("[data-resource-title]")) saveWorkbenchTitle(event.target);
+  if (event.target.matches?.("[data-resource-title]")) saveWorkbenchTitle(event.target, { commitDisk: true });
 });
 
 function resourceContextAction(event) {
@@ -1773,14 +2447,32 @@ document.addEventListener("dblclick", event => {
 });
 
 document.addEventListener("dragstart", event => {
+  resourceTaskTabDrag = event.target.closest?.("[data-task-tab-drag]")?.dataset.taskTabDrag || "";
+  if (resourceTaskTabDrag) { event.dataTransfer.setData("application/x-loop-task-tab", resourceTaskTabDrag); return; }
   resourceTabDrag = event.target.closest?.("[data-resource-drag]")?.dataset.resourceDrag || "";
   if (resourceTabDrag) event.dataTransfer.setData("application/x-loop-resource-tab", resourceTabDrag);
 });
-document.addEventListener("dragend", () => { resourceTabDrag = ""; });
+document.addEventListener("dragend", () => { resourceTabDrag = ""; resourceTaskTabDrag = ""; });
 document.addEventListener("dragover", event => {
+  if (resourceTaskTabDrag && event.target.closest?.("[data-task-tab-drag]")) event.preventDefault();
   if (resourceTabDrag && event.target.closest?.("[data-resource-drag]")) event.preventDefault();
 });
 document.addEventListener("drop", event => {
+  const taskTarget = event.target.closest?.("[data-task-tab-drag]")?.dataset.taskTabDrag;
+  if (resourceTaskTabDrag && taskTarget && taskTarget !== resourceTaskTabDrag) {
+    event.preventDefault();
+    const task = resourceActiveComplexTask();
+    if (task) {
+      const tt = taskUnifiedTabState(task);
+      const index = tt.openKeys.indexOf(taskTarget);
+      tt.openKeys = tt.openKeys.filter(key => key !== resourceTaskTabDrag);
+      tt.openKeys.splice(index, 0, resourceTaskTabDrag);
+      saveResourceWorkbench();
+      render();
+    }
+    resourceTaskTabDrag = "";
+    return;
+  }
   const target = event.target.closest?.("[data-resource-drag]")?.dataset.resourceDrag;
   if (!resourceTabDrag || !target || target === resourceTabDrag) return;
   event.preventDefault();
@@ -1804,16 +2496,17 @@ document.addEventListener("submit", event => {
     if (resourceAddressMode) { shellToast("请输入有效的网址或域名。"); return; }
     resourceWorkOmni = "";
     if (raw && match) openResourceWorkbench(match.key);
-    else createWorkbenchNote(raw);
+    else void createWorkbenchNote(raw);
   }
   if (form.matches("[data-resource-add]")) {
     event.preventDefault();
-    const task = shellActiveTask();
     const popup = form.closest(".resource-add-popover");
-    if (!task || task.id !== popup.dataset.taskId || state.knowledgeOpen) return;
+    const task = state.tasks.find(item => item.id === popup.dataset.taskId) || shellActiveTask();
+    if (!task || state.knowledgeOpen) return;
     const input = form.querySelector("input");
-    if (form.dataset.resourceAdd === "note") createWorkbenchNote(input.value, { owner: task });
-    else if (!dataProtectionMessage && !dataTransferInProgress && !taskShareCommitBusy) {
+    if (form.dataset.resourceAdd === "note") {
+      void createWorkbenchNote(input.value, { owner: task, saveDirectory: popup.dataset.saveDirectory ?? undefined });
+    } else if (!dataProtectionMessage && !dataTransferInProgress && !taskShareCommitBusy) {
       const url = resourceWebAddress(input.value);
       const error = popup.querySelector("[role='alert']");
       if (url) {
@@ -1837,6 +2530,50 @@ document.addEventListener("submit", event => {
 document.addEventListener("keydown", event => {
   if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
   const control = event.target;
+  const mod = event.metaKey || event.ctrlKey;
+  if (mod && !event.shiftKey && !event.altKey && /^[1-9]$/.test(event.key) && !shellOverlayIsOpen()) {
+    const task = resourceActiveComplexTask();
+    if (task) {
+      const tt = taskUnifiedTabState(task);
+      if (tt.openKeys.length || resourceTaskItems(task).length) {
+        const num = Number(event.key);
+        if (num === 1) {
+          event.preventDefault();
+          tt.activeKey = "flow";
+          tt.splitWithFlow = false;
+          tt.dualKey = "";
+          saveResourceWorkbench();
+          render();
+          return;
+        }
+        const targetKey = tt.openKeys[num - 2];
+        if (targetKey) {
+          event.preventDefault();
+          openInTaskUnifiedTab(task.id, targetKey);
+          return;
+        }
+      }
+    }
+  }
+  if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "w" && !shellOverlayIsOpen()) {
+    const task = resourceActiveComplexTask();
+    if (task && isTaskUnifiedNoteCanvas(task)) {
+      event.preventDefault();
+      closeTaskUnifiedTab(task.id, taskUnifiedTabState(task).activeKey);
+      return;
+    }
+  }
+  if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "f" && !shellOverlayIsOpen()) {
+    const task = resourceActiveComplexTask();
+    if (task && isTaskUnifiedNoteCanvas(task)) {
+      const note = resourceWorkbenchNote();
+      if (note) {
+        event.preventDefault();
+        knowledgeCurrentEntry(note.id)?.openSearch();
+        return;
+      }
+    }
+  }
   if (event.key === "Escape" && !shellOverlayIsOpen() && state.knowledgeOpen && resourceIndexVisible()) {
     if (resourceIndexSearching || resourceIndexDrawer()) {
       event.preventDefault();
@@ -1846,13 +2583,23 @@ document.addEventListener("keydown", event => {
   }
   if (control.matches?.("[data-resource-title]") && event.key === "Enter") {
     event.preventDefault();
-    saveWorkbenchTitle(control);
+    control.blur(); // Commit once through the same change event as a pointer blur.
     knowledgeCurrentEntry(control.dataset.resourceTitle)?.view.focus();
     return;
   }
   if (control.matches?.("[data-resource-omni]") && event.key === "Enter" && event.shiftKey) {
     const url = resourceWebAddress(control.value);
     if (url) { event.preventDefault(); void openWorkbenchWeb(url, { external: true }); }
+  }
+  if (control.matches?.('[data-resource-action="task-tab-select"]') && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+    const tabs = [...control.closest('[role="tablist"]').querySelectorAll('[role="tab"]')];
+    const offset = tabs.indexOf(control);
+    const next = event.key === "Home" ? tabs[0] : event.key === "End" ? tabs.at(-1)
+      : tabs[(offset + (event.key === "ArrowLeft" ? tabs.length - 1 : 1)) % tabs.length];
+    event.preventDefault();
+    next.click();
+    document.querySelector('.task-unified-tabbar [aria-selected="true"]')?.focus({ preventScroll: true });
+    return;
   }
   if (control.matches?.("[data-resource-tab]") && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
     const tabs = resourceWorkbench.tabs;

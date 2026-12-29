@@ -19,6 +19,7 @@ function createFsOperations(overrides = {}) {
     readdir: overrides.readdir || ((...args) => fs.readdir(...args)),
     rename: overrides.rename || ((...args) => fs.rename(...args)),
     rm: overrides.rm || ((...args) => fs.rm(...args)),
+    unlink: overrides.unlink || ((...args) => fs.unlink(...args)),
     stat: overrides.stat || ((...args) => fs.stat(...args)),
     writeFile: overrides.writeFile || ((...args) => fs.writeFile(...args)),
     access: overrides.access || ((...args) => fs.access(...args)),
@@ -580,16 +581,69 @@ async function renameKnowledgeDocument(payload, {
   });
 }
 
+async function chooseKnowledgeDirectory({
+  dialog,
+  parent = null,
+  defaultDirectory = "",
+  title = "选择笔记保存文件夹",
+} = {}) {
+  if (!dialog?.showOpenDialog) throw new Error("Directory chooser is unavailable.");
+  const options = {
+    title,
+    properties: ["openDirectory", "createDirectory"],
+    ...(typeof defaultDirectory === "string" && path.isAbsolute(defaultDirectory)
+      ? { defaultPath: defaultDirectory }
+      : {}),
+  };
+  const result = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options);
+  if (result.canceled || !result.filePaths?.[0]) return { canceled: true };
+  return { canceled: false, success: true, directory: result.filePaths[0] };
+}
+
+async function resolveUniqueMarkdownPath(directory, title, boundPaths, platform, fsOps) {
+  const baseName = defaultMarkdownFileName(title).slice(0, -3);
+  for (let suffix = 0; suffix < 500; suffix += 1) {
+    const fileName = suffix === 0 ? `${baseName}.md` : `${baseName} (${suffix + 1}).md`;
+    const candidate = path.join(directory, fileName);
+    if (hasDuplicateBinding(candidate, boundPaths, platform)) continue;
+    try {
+      await fsOps.lstat(candidate);
+    } catch (error) {
+      if (error?.code === "ENOENT") return candidate;
+      throw error;
+    }
+  }
+  throw Object.assign(new Error("目标目录存在过多同名文件，请手动选择保存位置。"), { code: "EEXIST" });
+}
+
 async function saveKnowledgeDocument(payload, {
   dialog,
   parent = null,
   platform = process.platform,
   fsOps: injectedFsOps,
   managedAssets = [],
+  createOnly = false,
 } = {}) {
   const safePayload = payload && typeof payload === "object" ? payload : {};
+  const fsOps = createFsOperations(injectedFsOps);
   let filePath = safePayload.filePath ? String(safePayload.filePath) : "";
-  if (!filePath || safePayload.saveAs === true) {
+  const createInDir = typeof safePayload.createInDirectory === "string" && path.isAbsolute(safePayload.createInDirectory)
+    ? safePayload.createInDirectory
+    : "";
+  if (!filePath && createInDir && safePayload.saveAs !== true) {
+    // Keep filename selection and publication together across simultaneous creates and moves.
+    return enqueueSave("create:" + canonicalFilePath(createInDir, platform), async () => {
+      try {
+        await fsOps.mkdir(createInDir, { recursive: true });
+        const target = await resolveUniqueMarkdownPath(createInDir, safePayload.title || safePayload.suggestedName, safePayload.boundPaths, platform, fsOps);
+        return await saveKnowledgeDocument({ ...safePayload, filePath: target }, {
+          platform, fsOps, managedAssets, createOnly: true,
+        });
+      } catch (error) {
+        return saveFailure(error, createInDir, "save");
+      }
+    });
+  } else if (!filePath || safePayload.saveAs === true) {
     if (!dialog?.showSaveDialog) throw new Error("Save dialog is unavailable.");
     const options = {
       title: safePayload.saveAs === true ? "另存为知识笔记" : "保存知识笔记",
@@ -609,7 +663,6 @@ async function saveKnowledgeDocument(payload, {
   }
 
   const content = String(safePayload.content ?? "");
-  const fsOps = createFsOperations(injectedFsOps);
   const queueKey = canonicalFilePath(filePath, platform);
   const save = async () => {
     let copiedAssets = [];
@@ -631,8 +684,10 @@ async function saveKnowledgeDocument(payload, {
       let targetPath = filePath;
       try {
         const linkStats = await fsOps.lstat(filePath);
+        if (createOnly) return { success: false, code: "NAME_CONFLICT", filePath, message: "同名文件已存在，请重试。" };
         if (linkStats?.isSymbolicLink()) targetPath = await fsOps.realpath(filePath);
-      } catch {
+      } catch (error) {
+        if (createOnly && error?.code !== "ENOENT") throw error;
         // Missing target: the save creates it.
       }
       // An existing file that is not writable must not be bypassed by replacing
@@ -705,6 +760,11 @@ async function saveKnowledgeDocument(payload, {
           fsOps,
           platform,
           beforeReplace: async () => {
+            if (createOnly) {
+              try { await fsOps.lstat(targetPath); }
+              catch (error) { if (error?.code === "ENOENT") return; throw error; }
+              throw Object.assign(new Error("同名文件已存在，请重试。"), { code: "EEXIST" });
+            }
             if (!safePayload.expectedLastSavedHash || safePayload.allowExternalOverwrite === true) return;
             const current = await readKnowledgeDocument(targetPath, { fsOps });
             if (!current?.success) throw Object.assign(new Error(current?.message || "文件在保存提交前不可用"), { code: "EXTERNAL_CHANGE_BEFORE_COMMIT" });
@@ -760,11 +820,114 @@ async function saveKnowledgeDocument(payload, {
   return enqueueSave(queueKey, () => safePayload.sourceFilePath || managedAssets.length ? enqueueSave("relative-assets", save) : save());
 }
 
+async function moveKnowledgeDocument(payload, {
+  dialog,
+  parent = null,
+  platform = process.platform,
+  fsOps: injectedFsOps,
+  managedAssets = [],
+} = {}) {
+  const safePayload = payload && typeof payload === "object" ? payload : {};
+  const sourcePath = safePayload.sourceFilePath ? ensureMarkdownExtension(safePayload.sourceFilePath) : "";
+  if (!sourcePath) {
+    return { canceled: false, success: false, code: "INVALID_SOURCE", message: "当前笔记尚未绑定本机文件。" };
+  }
+  const fsOps = createFsOperations(injectedFsOps);
+  const targetDirectory = typeof safePayload.targetDirectory === "string" && path.isAbsolute(safePayload.targetDirectory)
+    ? safePayload.targetDirectory : "";
+  let targetPath = "";
+  if (targetDirectory) {
+    targetPath = path.join(targetDirectory, path.basename(sourcePath));
+  } else {
+    if (!dialog?.showSaveDialog) throw new Error("Save dialog is unavailable.");
+    const defaultDir = typeof safePayload.defaultDirectory === "string" && path.isAbsolute(safePayload.defaultDirectory)
+      ? safePayload.defaultDirectory
+      : path.dirname(sourcePath);
+    const result = await (parent
+      ? dialog.showSaveDialog(parent, {
+        title: "更改保存位置（移动文件）",
+        buttonLabel: "移动到此位置",
+        defaultPath: path.join(defaultDir, path.basename(sourcePath) || defaultMarkdownFileName(safePayload.title)),
+        filters: [{ name: "Markdown", extensions: ["md"] }],
+      })
+      : dialog.showSaveDialog({
+        title: "更改保存位置（移动文件）",
+        buttonLabel: "移动到此位置",
+        defaultPath: path.join(defaultDir, path.basename(sourcePath) || defaultMarkdownFileName(safePayload.title)),
+        filters: [{ name: "Markdown", extensions: ["md"] }],
+      }));
+    if (result.canceled || !result.filePath) return { canceled: true };
+    targetPath = result.filePath;
+  }
+
+  targetPath = ensureMarkdownExtension(targetPath);
+  const [sourceStat, targetStat] = await Promise.all([
+    fsOps.stat(sourcePath).catch(() => null),
+    fsOps.stat(targetPath).catch(() => null),
+  ]);
+  const sameFile = Boolean(sourceStat?.ino && sourceStat.ino === targetStat?.ino && sourceStat.dev === targetStat?.dev);
+  if (hasDuplicateBinding(targetPath, [sourcePath], platform) || sameFile) {
+    return { canceled: false, success: false, code: "SAME_LOCATION", filePath: targetPath, message: "目标位置与当前文件相同，无需移动。" };
+  }
+  if (!targetDirectory && hasDuplicateBinding(targetPath, safePayload.boundPaths, platform)) {
+    return { canceled: false, success: false, code: "DUPLICATE_BINDING", filePath: targetPath, message: "目标路径已绑定到另一篇笔记，请选择其他位置。" };
+  }
+
+  // A native picker may stay open while another application edits the source.
+  const currentSource = await readKnowledgeDocument(sourcePath, { fsOps });
+  if (!currentSource.success) return currentSource;
+  if (currentSource.unsupportedEncoding) {
+    return { success: false, code: "UNSUPPORTED_ENCODING", filePath: sourcePath, message: "原文件含非 UTF-8 字节，请先转码或另存为副本。" };
+  }
+  if (safePayload.expectedLastSavedHash && currentSource.lastSavedHash !== safePayload.expectedLastSavedHash) {
+    return {
+      canceled: false, success: false, code: "EXTERNAL_CHANGE_REQUIRES_CONFIRMATION",
+      filePath: sourcePath, lastSavedHash: currentSource.lastSavedHash, lastSavedMtime: currentSource.lastSavedMtime,
+      message: "原文件已被外部修改，请先处理冲突后再移动保存位置。",
+    };
+  }
+
+  const saved = await saveKnowledgeDocument({
+    ...safePayload,
+    filePath: targetDirectory ? "" : targetPath,
+    createInDirectory: targetDirectory,
+    title: path.basename(sourcePath, path.extname(sourcePath)),
+    content: safePayload.content ?? currentSource.content,
+    saveAs: false,
+    sourceFilePath: sourcePath,
+    expectedLastSavedHash: null,
+    allowExternalOverwrite: true,
+  }, { dialog, parent, platform, fsOps: injectedFsOps, managedAssets });
+
+  if (!saved?.success) return saved;
+
+  let oldFileRemoved = false;
+  try {
+    // The destination is committed. Preserve a newer source even if the copy took a long time.
+    const bytes = await fsOps.readFile(sourcePath);
+    if (crypto.createHash("sha256").update(bytes).digest("hex") === currentSource.lastSavedHash) {
+      await fsOps.unlink(sourcePath);
+      oldFileRemoved = true;
+    }
+  } catch (error) {
+    if (error?.code === "ENOENT") oldFileRemoved = true;
+  }
+
+  return {
+    ...saved,
+    operation: "move",
+    previousFilePath: sourcePath,
+    oldFileRemoved,
+  };
+}
+
 module.exports = {
   canonicalFilePath,
+  chooseKnowledgeDirectory,
   defaultMarkdownFileName,
   ensureMarkdownExtension,
   hasDuplicateBinding,
+  moveKnowledgeDocument,
   normalizeMarkdownContent,
   sanitizeFileName,
   readKnowledgeDocument,

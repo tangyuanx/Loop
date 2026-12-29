@@ -71,8 +71,8 @@ async function run() {
     assert.match(await page.locator('.brief-preview').innerText(), /最终结论/);
     await materials.click();
     await menu.getByRole('menuitemradio').click();
-    await page.locator('.resource-task-panel').waitFor();
-    await control('quick-close').click();
+    await page.locator('.task-unified-workbench').waitFor();
+    await page.locator('.task-unified-tabbar [data-resource-action="task-tab-select"][data-key="flow"]').click();
     await page.locator('[data-brief21-toggle]').click();
     assert.equal(await materials.boundingBox(), null);
     assert.equal((await page.locator('.task-material-chip').boundingBox()).height, 24);

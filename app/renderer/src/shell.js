@@ -347,9 +347,19 @@ function renderShellTopbar(task = shellActiveTask()) {
   const routeNames = { today: "今日", tasks: "任务", knowledge: "知识笔记", calendar: "日历", review: "回顾", settings: "设置", trash: "最近删除" };
   const grouped = route === "tasks" && state.activeGroupId !== ALL_TASKS_GROUP_ID;
   const crumb = grouped ? shellGroupTitle(state.activeGroupId) : routeNames[route];
-  const workspaceTask = !shellIsWide() ? (typeof lightFloatTask === "function" && lightFloatTask() || task) : null;
+  const floatingLight = !shellIsWide() && typeof lightFloatTask === "function" ? lightFloatTask() : null;
+  const workspaceTask = !shellIsWide() ? (floatingLight || task) : null;
   const groupTitle = workspaceTask ? shellGroupTitle(workspaceTask.groupId) : crumb;
   const kbTabsHtml = route === "knowledge" && typeof renderResourceTopbarTabs === "function" ? renderResourceTopbarTabs() : "";
+  const lightReturnTask = route === "knowledge" && typeof resourceLightReturnTaskId === "string" && resourceLightReturnTaskId
+    ? state.tasks.find(item => item.id === resourceLightReturnTaskId) : null;
+  const lightReturnHtml = lightReturnTask
+    ? `<button class="light-return-chip" type="button" data-resource-action="light-return" title="返回轻事项：${escAttr(lightReturnTask.title || "未命名任务")}">${shellIcon("arrowBack")}<span>返回轻事项</span></button>`
+    : "";
+  const taskTabsHtml = !shellIsWide() && !floatingLight && workspaceTask && !shellTaskIsNote(workspaceTask) && workspaceTask.kind !== "light"
+    && typeof renderTaskTopbarTabs === "function"
+    ? renderTaskTopbarTabs(workspaceTask) : "";
+  const hasTopbarTabs = Boolean(kbTabsHtml || taskTabsHtml);
   const settingsBackHtml = route === "settings" ? `<button class="text-button topbar-back-btn" type="button" data-setting-button="task-filter" data-value="active">${shellIcon("arrowBack")}<span>返回工作区</span></button>` : "";
   const taskFocusExitHtml = state.taskFocus && workspaceTask && !shellTaskIsNote(workspaceTask)
     ? `<button class="tb-focus-exit" type="button" data-action="toggle-task-focus" title="退出专注模式（Esc / ⌘⇧F）">${shellIcon("backChevron")}<span>退出专注</span><span class="kbd">Esc</span></button>`
@@ -361,7 +371,7 @@ function renderShellTopbar(task = shellActiveTask()) {
     <header class="topbar">
       ${!shellIsWide() ? '<div class="shell-list-header" aria-hidden="true"></div>' : ""}
       ${kbTabsHtml && resourceIndexVisible() ? renderResourceIndexHeader() : ""}
-      <div class="breadcrumb${kbTabsHtml ? " is-kb-tabs" : ""}">
+      <div class="breadcrumb${hasTopbarTabs ? " is-kb-tabs" : ""}">
         ${taskFocusExitHtml}
         ${workspaceTask && !shellTaskIsNote(workspaceTask) ? `<button class="kn-focus-exit" type="button" data-wb-action="focus-exit">${shellIcon("knPrevious")}退出全屏</button><button class="kn-focus-side" type="button" data-kn-action="focus-side" hidden></button>` : ""}
         ${route === "settings" ? settingsBackHtml : renderShellSidebarToggle(false)}
@@ -372,7 +382,8 @@ function renderShellTopbar(task = shellActiveTask()) {
           <button type="button" class="icon-button topbar-util-btn" data-action="workspace-forward" aria-label="前进" title="前进" ${workspaceCanMove(1) ? "" : "disabled"}>${shellIcon("chevron")}</button>
         </div>
         ${route === "tasks" && state.globalListReturn ? `<button class="text-button" type="button" data-action="return-global-page">返回${state.globalListReturn.route === "calendar" ? "日历" : "回顾"}</button>${shellIcon("chevron")}` : ""}
-        ${kbTabsHtml ? kbTabsHtml : workspaceTask ? `<span class="shell-task-path" aria-label="任务分组：${escAttr(groupTitle)}" title="${escAttr(groupTitle)}"><span class="shell-group-context">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span></span><span class="topbar-focus-title${state.taskFocus ? " is-scrolled" : ""}">${shellIcon("chevron")}${renderShellTaskTitle(workspaceTask, "topbar")}</span>` : `<b>${esc(crumb)}</b>`}
+        ${lightReturnHtml}
+        ${kbTabsHtml ? kbTabsHtml : taskTabsHtml ? taskTabsHtml : workspaceTask ? `<span class="shell-task-path" aria-label="任务分组：${escAttr(groupTitle)}" title="${escAttr(groupTitle)}"><span class="shell-group-context">${shellIcon("folder")}<span>${esc(groupTitle)}</span></span></span><span class="topbar-focus-title${state.taskFocus ? " is-scrolled" : ""}">${shellIcon("chevron")}${renderShellTaskTitle(workspaceTask, "topbar")}</span>` : `<b>${esc(crumb)}</b>`}
       </div>
       <div class="shell-actions">
         ${focusActionsHtml}
@@ -387,6 +398,18 @@ function renderShellTopbar(task = shellActiveTask()) {
 let shellTaskListViewport = null;
 
 function shellSetNavCollapsed(collapsed) {
+  if (!collapsed && typeof isTaskUnifiedFlowSplit === "function" && isTaskUnifiedFlowSplit()) {
+    const task = resourceActiveComplexTask();
+    if (task) {
+      taskUnifiedTabState(task).splitWithFlow = false;
+      saveResourceWorkbench();
+    }
+    state.navCollapsed = false;
+    try { localStorage.setItem(NAV_COLLAPSED_KEY, "0"); } catch {}
+    render();
+    updateWorkspaceSaveStatus();
+    return;
+  }
   if (collapsed === state.navCollapsed) return;
   state.navCollapsed = collapsed;
   try { localStorage.setItem(NAV_COLLAPSED_KEY, collapsed ? "1" : "0"); } catch {}
@@ -396,6 +419,26 @@ function shellSetNavCollapsed(collapsed) {
 
 function shellSetTaskListCollapsed(collapsed, { persist = true } = {}) {
   const next = collapsed === true;
+  const inNoteCanvas = typeof isTaskUnifiedNoteCanvas === "function" && isTaskUnifiedNoteCanvas();
+  if (inNoteCanvas && persist) {
+    if (!next && typeof isTaskUnifiedFlowSplit === "function" && isTaskUnifiedFlowSplit()) {
+      const task = resourceActiveComplexTask();
+      if (task) {
+        taskUnifiedTabState(task).splitWithFlow = false;
+        saveResourceWorkbench();
+      }
+      resourceTaskNoteShowList = true;
+      state.taskListCollapsed = false;
+      try { localStorage.setItem(TASK_LIST_COLLAPSED_KEY, "0"); } catch {}
+      render();
+      return;
+    }
+    resourceTaskNoteShowList = !next;
+    state.taskListCollapsed = next;
+    try { localStorage.setItem(TASK_LIST_COLLAPSED_KEY, next ? "1" : "0"); } catch {}
+    shellSyncPaneVisibility();
+    return;
+  }
   if (next === state.taskListCollapsed) return;
   const list = document.querySelector("#task-results");
   if (next && list) shellTaskListViewport = { view: taskRepositoryViewKey(), top: list.scrollTop, left: list.scrollLeft };
@@ -409,8 +452,11 @@ function shellSetTaskListCollapsed(collapsed, { persist = true } = {}) {
 
 function shellSyncPaneVisibility() {
   const route = shellRoute();
-  const autoHideSide = route === "settings";
-  const autoHideList = !shellIsWide() && state.taskPane === "history";
+  const flowSplit = typeof isTaskUnifiedFlowSplit === "function" && isTaskUnifiedFlowSplit();
+  const noteCanvas = typeof isTaskUnifiedNoteCanvas === "function" && isTaskUnifiedNoteCanvas();
+  if (!noteCanvas && typeof resourceTaskNoteShowList !== "undefined") resourceTaskNoteShowList = false;
+  const autoHideSide = route === "settings" || flowSplit;
+  const autoHideList = !shellIsWide() && (state.taskPane === "history" || flowSplit || (noteCanvas && !resourceTaskNoteShowList));
   const sidebarClosed = state.navCollapsed === true || autoHideSide;
   const listClosed = state.taskListCollapsed === true || autoHideList;
   const sidebar = document.querySelector(".navigation");

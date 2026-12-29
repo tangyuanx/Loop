@@ -36,7 +36,9 @@ const { atomicOutput, limits: taskShareLimits } = require("./task-share-archive.
 let taskStore;
 let notionSync;
 const {
+  chooseKnowledgeDirectory,
   chooseKnowledgeDocument,
+  moveKnowledgeDocument,
   readKnowledgeDocument,
   renameKnowledgeDocument,
   saveKnowledgeDocument,
@@ -790,9 +792,15 @@ function registerStorageHandlers() {
   ipcMain.handle("knowledge-document:save", async (event, payload) => {
     const parent = BrowserWindow.fromWebContents(event.sender);
     // A save without a path, or an explicit "save as", is decided by a native
-    // dialog. Every other write must name a path the user already bound.
-    const usesDialog = !payload?.filePath || payload?.saveAs === true;
-    if (!usesDialog && !(await knowledgeGate.isAllowed(payload.filePath))) {
+    // dialog unless creating a brand-new note inside a user-approved directory.
+    const createInDir = !payload?.filePath && payload?.saveAs !== true && typeof payload?.createInDirectory === "string"
+      ? payload.createInDirectory
+      : "";
+    if (createInDir && !(await knowledgeGate.isDirectoryAllowed(createInDir))) {
+      return deniedPathResult(createInDir, "save");
+    }
+    const usesDialog = (!payload?.filePath && !createInDir) || payload?.saveAs === true;
+    if (!usesDialog && !createInDir && !(await knowledgeGate.isAllowed(payload.filePath))) {
       return deniedPathResult(payload?.filePath, "save");
     }
     if (payload?.sourceFilePath && !(await knowledgeGate.isAllowed(payload.sourceFilePath))) {
@@ -816,6 +824,44 @@ function registerStorageHandlers() {
     app.getPath("userData"),
     { ...payload, onStored: retention.rememberStagedImage },
   )));
+  ipcMain.handle("knowledge-document:choose-directory", async (event, payload) => {
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    const result = await chooseKnowledgeDirectory({
+      dialog,
+      parent,
+      defaultDirectory: payload?.defaultDirectory,
+      title: payload?.title,
+    });
+    if (result?.success && result.directory) knowledgeGate.approveDirectory(result.directory);
+    return result;
+  });
+  ipcMain.handle("knowledge-document:move", async (event, payload) => {
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    if (!payload?.sourceFilePath || !(await knowledgeGate.isAllowed(payload.sourceFilePath))) {
+      return deniedPathResult(payload?.sourceFilePath, "move");
+    }
+    if (payload?.targetDirectory && !(await knowledgeGate.isDirectoryAllowed(payload.targetDirectory))) {
+      return deniedPathResult(payload.targetDirectory, "move");
+    }
+    const blockedAsset = assetSourcePaths(payload).find(
+      (sourcePath) => !knowledgeGate.isRecoveryAssetPath(sourcePath),
+    );
+    if (blockedAsset) return deniedPathResult(blockedAsset, "asset");
+    let managedAssets = [];
+    if (String(payload?.content || "").includes("loop-asset:")) {
+      try { managedAssets = await prepareManagedKnowledgeSave(app.getPath("userData"), (await taskStore.read()) || {}, payload.noteId, payload.content); }
+      catch (error) { return { success: false, code: error.code, message: error.message }; }
+    }
+    const result = await dataMaintenance.track(() => moveKnowledgeDocument(payload, { dialog, parent, platform: process.platform, managedAssets }));
+    if (result?.success) {
+      if (result.filePath) knowledgeGate.approve(result.filePath);
+      if (result.previousFilePath) knowledgeGate.approve(result.previousFilePath);
+      if (payload?.noteId) {
+        knowledgeWatcher.updateBaseline(payload.noteId, result, { emitBaseline: false });
+      }
+    }
+    return result;
+  });
   ipcMain.handle('task-share:asset', async (event, { href, ownerId, open = false } = {}) => {
     if (event.sender !== mainWindow?.webContents || event.senderFrame !== mainWindow?.webContents.mainFrame) return { success: false };
     const id = /^loop-asset:(asset_[a-f\d-]{36})(?:#.*)?$/.exec(String(href || ''))?.[1];

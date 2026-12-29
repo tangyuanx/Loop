@@ -36,6 +36,24 @@ function boundFilePaths(taskData) {
     .filter((filePath) => typeof filePath === "string" && filePath.trim().length > 0);
 }
 
+/** Collect user-approved save directories persisted in task-data.json. */
+function boundSaveDirectories(taskData) {
+  const dirs = [];
+  const globalDir = taskData?.uiPreferences?.knowledgeDefaultSaveDir;
+  if (typeof globalDir === "string" && globalDir.trim()) dirs.push(globalDir);
+  const byTask = taskData?.knowledgeWorkspace?.saveDirectoriesByTask;
+  if (byTask && typeof byTask === "object") {
+    for (const value of Object.values(byTask)) {
+      if (typeof value === "string" && value.trim()) dirs.push(value);
+    }
+  }
+  for (const filePath of boundFilePaths(taskData)) {
+    const dir = path.dirname(filePath);
+    if (dir && dir !== filePath) dirs.push(dir);
+  }
+  return dirs;
+}
+
 /** Collect the recovery asset paths referenced by a save payload. */
 function assetSourcePaths(payload) {
   const assets = Array.isArray(payload?.assets) ? payload.assets : [];
@@ -63,11 +81,12 @@ function createKnowledgePathGate({
   fileSystem = fs,
 } = {}) {
   const approvedPaths = new Set();
+  const approvedDirectories = new Set();
   const recoveryRoot = canonicalPath(path.join(String(userDataPath || ""), RECOVERY_ASSETS_DIR), platform);
   const imageRoot = canonicalPath(path.join(String(userDataPath || ""), IMAGE_ASSETS_DIR), platform);
-  let cache = { signature: null, paths: new Set() };
+  let cache = { signature: null, paths: new Set(), directories: new Set() };
 
-  async function persistedPaths() {
+  async function persistedSnapshot() {
     let signature = "unavailable";
     try {
       const stats = await fileSystem.stat(dataFilePath);
@@ -76,21 +95,42 @@ function createKnowledgePathGate({
       // A missing or unreadable database simply yields no persisted bindings.
     }
     if (cache.signature !== signature) {
-      let paths = [];
+      let parsed = null;
       try {
-        paths = boundFilePaths(JSON.parse(await fileSystem.readFile(dataFilePath, "utf8")));
+        parsed = JSON.parse(await fileSystem.readFile(dataFilePath, "utf8"));
       } catch {
-        paths = [];
+        parsed = null;
       }
-      cache = { signature, paths: new Set(paths.map((value) => canonicalPath(value, platform))) };
+      const paths = parsed ? boundFilePaths(parsed) : [];
+      const directories = parsed ? boundSaveDirectories(parsed) : [];
+      cache = {
+        signature,
+        paths: new Set(paths.map((value) => canonicalPath(value, platform))),
+        directories: new Set(directories.map((value) => canonicalPath(value, platform))),
+      };
     }
-    return cache.paths;
+    return cache;
+  }
+
+  async function persistedPaths() {
+    return (await persistedSnapshot()).paths;
   }
 
   /** Remember a path the user just picked through a native dialog. */
   function approve(filePath) {
     const value = canonicalPath(filePath, platform);
-    if (value) approvedPaths.add(value);
+    if (value) {
+      approvedPaths.add(value);
+      const dir = canonicalPath(path.dirname(String(filePath)), platform);
+      if (dir) approvedDirectories.add(dir);
+    }
+    return value;
+  }
+
+  /** Remember a directory the user explicitly picked via a native folder dialog. */
+  function approveDirectory(directory) {
+    const value = canonicalPath(directory, platform);
+    if (value) approvedDirectories.add(value);
     return value;
   }
 
@@ -99,6 +139,13 @@ function createKnowledgePathGate({
     if (!value) return false;
     if (approvedPaths.has(value)) return true;
     return (await persistedPaths()).has(value);
+  }
+
+  async function isDirectoryAllowed(directory) {
+    const value = canonicalPath(directory, platform);
+    if (!value) return false;
+    if (approvedDirectories.has(value)) return true;
+    return (await persistedSnapshot()).directories.has(value);
   }
 
   /** Recovery assets are written by this application, never by the renderer. */
@@ -111,9 +158,11 @@ function createKnowledgePathGate({
 
   return {
     approve,
+    approveDirectory,
     assetSourcePaths,
     canonical: (value) => canonicalPath(value, platform),
     isAllowed,
+    isDirectoryAllowed,
     isRecoveryAssetPath,
     persistedPaths,
   };

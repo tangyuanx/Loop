@@ -1085,7 +1085,9 @@ function normalizeUiPreferences(value) {
   return { ...LoopFeatureGuideModel.normalizePreferences(value),
     continuous: value?.continuous !== false, follow: value?.follow !== false,
     workNavigationEnabled: value?.workNavigationEnabled === true, nodeConclusionHintSeen: value?.nodeConclusionHintSeen === true,
-    knowledgeAutoSpacing: value?.knowledgeAutoSpacing === true, knowledgeShowFilename: value?.knowledgeShowFilename === true, briefSerif: value?.briefSerif === true,
+    knowledgeAutoSpacing: value?.knowledgeAutoSpacing === true, knowledgeShowFilename: value?.knowledgeShowFilename === true,
+    knowledgeDefaultSaveDir: typeof value?.knowledgeDefaultSaveDir === "string" ? value.knowledgeDefaultSaveDir.trim().slice(0, 1024) : "",
+    briefSerif: value?.briefSerif === true,
     deadlineReminders: value?.deadlineReminders !== false,
     deadlineReminderLead: [15, 30, 60].includes(value?.deadlineReminderLead) ? value.deadlineReminderLead : defaultDeadlineReminderMinutes,
     newTaskGroup: typeof value?.newTaskGroup === "string" ? value.newTaskGroup.slice(0, 128) : "",
@@ -1777,10 +1779,14 @@ async function handleKnowledgeFileChange(event, { duringSave = false } = {}) {
   render();
 }
 
-async function saveKnowledgeTask(taskId, { saveAs = false, allowExternalOverwrite = false, confirmedExternalHash = "" } = {}) {
+async function saveKnowledgeTask(taskId, {
+  saveAs = false, createInDirectory = "", move = false, targetDirectory = "",
+  allowExternalOverwrite = false, confirmedExternalHash = "",
+} = {}) {
   const task = knowledgeAllDocuments().find((item) => item.id === taskId);
   if (!task) return { canceled: true };
-  if (!desktopKnowledgeFile?.save) {
+  if (move && !task.knowledgeNote?.filePath) return { canceled: true };
+  if (move ? !desktopKnowledgeFile?.move : !desktopKnowledgeFile?.save) {
     showWorkspaceError("当前环境不支持将知识笔记保存为本地文件，请在桌面应用中使用。");
     return { canceled: true, unsupported: true };
   }
@@ -1828,15 +1834,17 @@ async function saveKnowledgeTask(taskId, { saveAs = false, allowExternalOverwrit
       showWorkspaceError(`知识笔记图片暂存失败：${stagedAssets.message || "未知资源错误"}\n当前内容未清除，请重试。`);
       return stagedAssets;
     }
-    const result = await desktopKnowledgeFile.save({
+    const result = await desktopKnowledgeFile[move ? "move" : "save"]({
       noteId: note.noteId || task.id,
       filePath: saveAs ? "" : note.filePath,
-      defaultDirectory: defaultSaveDirectory,
+      ...(move ? { targetDirectory } : {}),
+      createInDirectory: saveAs || note.filePath ? "" : (createInDirectory || ""),
+      defaultDirectory: defaultSaveDirectory || state.uiPreferences?.knowledgeDefaultSaveDir || "",
       saveAs,
       title: (useFirstSaveName && knowledgeRendererForTask(task).firstHeadingText(contentToSave)) || task.title,
       // "Save as" carries the note's existing relative attachments into the new
       // directory so the copy still resolves its images.
-      sourceFilePath: saveAs ? (note.filePath || "") : "",
+      sourceFilePath: saveAs || move ? (note.filePath || "") : "",
       content: contentToSave,
       assets: stagedAssets.assets,
       expectedLastSavedHash: saveAs ? null : confirmedExternalHash || sessionBeforeSave.lastSavedHash,
@@ -1890,8 +1898,8 @@ async function saveKnowledgeTask(taskId, { saveAs = false, allowExternalOverwrit
     rememberKnowledgeAssetFiles(result.assetFiles, task.knowledgeNote.noteId);
     task.knowledgeNote = knowledgeDocument.markDocumentSaved(task.knowledgeNote, result);
     if(typeof knowledgeRememberSaveDirectory==='function')knowledgeRememberSaveDirectory(task,result.filePath,saveDirectoryOwnerId);
-    if (useFirstSaveName) {
-      const title=result.filePath?.replace(/\\/g,'/').split('/').at(-1)?.replace(/\.md$/i,'');
+    if (useFirstSaveName || (move && !state.tasks.includes(task))) {
+      const title=result.filePath?.replace(/\\/g,'/').split('/').at(-1)?.replace(/\.(md|markdown)$/i,'');
       if(title){task.title=title;task.knowledgeNote=knowledgeDocument.updateDocumentTitle(task.knowledgeNote,title);}
     }
     if (hasNewerDraft) task.knowledgeNote = knowledgeDocument.markDocumentEdited(task.knowledgeNote);
@@ -1917,12 +1925,26 @@ async function saveKnowledgeTask(taskId, { saveAs = false, allowExternalOverwrit
     }
     if (knowledgeExternalSnapshots.get(note.noteId) === conflictBeforeSave) knowledgeExternalSnapshots.delete(note.noteId);
     if (!task.knowledgeNote.dirty && task.knowledgeNote.documentState === "SAVED") await clearKnowledgeRecoveryRecord(task.knowledgeNote.noteId);
+    if (sessionBeforeSave.filePath !== task.knowledgeNote.filePath && typeof resourceIsDisplayed === "function" &&
+        resourceIsDisplayed(resourceNoteKey(task.id))) render();
     return result;
   } catch (error) {
     console.error("Failed to save knowledge note.", error);
     showWorkspaceError(`知识笔记保存失败：${error?.message || "未知文件错误"}\n请重试；如仍失败，可使用“另存为”。`);
     return { success: false, code: "SAVE_FAILED", message: error?.message || "未知文件错误", error };
   }
+}
+
+async function moveKnowledgeTask(taskId, { targetDirectory = "" } = {}) {
+  const task = knowledgeFindDocument(taskId);
+  if (!task) return { canceled: true };
+  if (!task.knowledgeNote?.filePath) return saveKnowledgeTask(taskId, { saveAs: true });
+  // Use the same per-note queue, recovery and newer-draft handling as an ordinary save.
+  const result = await saveKnowledgeTask(taskId, { move: true, targetDirectory });
+  if (result?.success) {
+    shellToast(result.oldFileRemoved ? "已移动笔记到新保存位置（旧目录不留副本）" : "已移动到新保存位置（旧文件未能自动移除，请手动核对）");
+  }
+  return result;
 }
 
 
@@ -7173,7 +7195,7 @@ function bindFlowNodeDragAndDrop() {
     const resumingDoubleClick = Boolean(sameGesture && event.detail === 2 && !shellOverlayIsOpen() && stamp >= suppressFlowNodeClickUntil);
     if (!resumingDoubleClick && event.button === 0 && shellFlowSelectionOnly && state.selectedNodeId && stamp >= suppressFlowNodeClickUntil
         && !event.target.closest?.(`.flow-pathbar, .flow-search, .flow-navigation-menu, .workspace-navigation, .task-quick-divider,
-          [data-action="exit-flow-reveal"],
+          .task-unified-split-divider, .task-unified-tabbar, [data-action="exit-flow-reveal"],
           [data-action="next-flow-pending"], [data-resource-action], [data-resource-workbench], .resource-menu`)) {
       const row = event.target.closest?.(".flow-row[data-node-id]");
       // Clear the selection in place so the destination still receives this click.
