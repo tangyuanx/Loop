@@ -2,9 +2,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 
-function syncError(code) {
-  return Object.assign(new Error(code), { code });
-}
+const { syncError } = require("./error.cjs");
 
 async function readJson(file, missing) {
   let text;

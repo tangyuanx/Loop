@@ -7,6 +7,7 @@ const managedGroup = "Loop Group Name";
 const projectionMarker = "Loop sync group display name (managed)";
 const definitions = {
   tasks: { name: "任务看板", type: "board", kind: "task", columns: ["Name", "Status", "Priority", "Deadline", managedGroup] },
+  inbox: { name: "Loop 收件箱", type: "table", kind: "inbox", columns: ["Name", "Markdown", "Type"] },
   notes: { name: "知识笔记", type: "table", kind: "note", columns: ["Name", "Markdown"] },
 };
 const viewOptions = { version: viewVersion };

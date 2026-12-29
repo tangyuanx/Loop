@@ -1706,6 +1706,28 @@ body .workspace-feedback-dismiss { display: inline-grid; place-items: center; wi
 .notion-preview dd { margin: 0; overflow-wrap: anywhere; }
 .notion-preview dd small { color: var(--muted); }
 .notion-dialog-content { padding: 0 16px; max-height: 55vh; overflow: auto; }
+[data-notion-handoff] {
+  display: grid; gap: 10px; overflow-wrap: anywhere;
+  --muted: var(--workspace-secondary); --ink: var(--workspace-text); --line-2: var(--workspace-line);
+}
+[data-notion-handoff] .set-btn { border: 1px solid var(--line-2); box-shadow: none; }
+[data-notion-handoff] .set-btn:focus-visible { outline: 2px solid var(--workspace-secondary); outline-offset: 2px; }
+[data-notion-handoff] :is(h3, p) { margin: 0; }
+[data-notion-handoff] p { color: var(--muted); line-height: 1.6; }
+[data-notion-handoff] [role="status"]:empty { display: none; }
+.notion-handoff-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.notion-handoff-send { display: grid; gap: 8px; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 12px; }
+[data-notion-handoff] [data-notion-action="go-to"] {
+  width: 100%; min-width: 0; min-height: 32px; height: auto; padding-block: 6px;
+  justify-content: flex-start; text-align: left; white-space: normal; line-height: 1.5;
+}
+.notion-pending { overflow-wrap: anywhere; --ink: var(--workspace-text); --line-2: var(--workspace-line); }
+.notion-pending p { margin: 6px 0; line-height: 1.6; }
+.notion-pending ul { list-style: none; padding: 0; margin: 10px 0; }
+.notion-pending li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 0; border-block-start: 1px solid var(--line); }
+.notion-pending li span { display: block; margin-top: 4px; color: var(--workspace-secondary); }
+.notion-pending .set-btn { border: 1px solid var(--line); box-shadow: none; }
+.notion-pending [role="alert"] { color: var(--status-danger); }
 .notion-attempts { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .notion-attempts li, .notion-conflict { padding: 8px 0; overflow-wrap: anywhere; border-bottom: 1px solid var(--line); }
 .notion-attempts li > :is(time, span) { display: block; margin-top: 3px; color: var(--muted); }

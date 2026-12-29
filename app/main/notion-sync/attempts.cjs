@@ -2,9 +2,9 @@ const path = require("node:path");
 const { readJson, writeJson } = require("./persistence.cjs");
 
 const limit = 40;
-const triggers = new Set(["manual", "startup", "quit", "timer", "retry", "binding", "reconnect", "resolution"]);
+const triggers = new Set(["manual", "startup", "quit", "timer", "retry", "binding", "reconnect", "resolution", "verify", "receive", "resume", "replan"]);
 const outcomes = new Set(["synced", "pending", "error", "expired", "interrupted"]);
-const trackedKinds = new Set(["task", "note", "group", "history", "archive", "state", "conflict"]);
+const trackedKinds = new Set(["task", "note", "group", "history", "archive", "state", "conflict", "plan", "template"]);
 const counts = ["pushed", "pulled", "pending"];
 const validTime = value => typeof value === "string" && Number.isFinite(Date.parse(value));
 const validKey = key => typeof key === "string" && /^[a-f0-9]{64}$/.test(key);

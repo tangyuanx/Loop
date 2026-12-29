@@ -131,6 +131,15 @@
     return { ...task, ...normalizeFields(task) };
   }
 
+  // Only the stable business IDs cross devices. Never send view history,
+  // file paths, selections or the device's scroll / keyboard state.
+  function continuation(task) {
+    const place = task?.continuation;
+    if (!place || !["desktop", "phone", "tablet"].includes(place.target) ||
+        typeof place.at !== "string" || !Number.isFinite(Date.parse(place.at))) return null;
+    return { target: place.target, at: place.at, nodeId: text(place.nodeId), noteId: text(place.noteId) };
+  }
+
   function nextActionSummary(task) {
     const nodes = nextActions(task);
     if (nodes.length > 1) return `${nodes.length} 项 · ${text(nodes[0].title).trim()}`;
@@ -222,6 +231,6 @@
       .replace(/^(?:(?:[-*+]\s+)?\[[ xX]\]\s+|(?:[-*+•]|\d+[.、)])\s+)/, "").trim()).filter(Boolean);
   }
 
-  return { timeOfDay, normalizeSlots, agendaColumns, followDue, normalizeDayPlans, splitLines, nextActions, setNextActions, marked, followUpDate, nextActionNode, normalizeFields, toggleNextAction, preserveMissingFields,
+  return { continuation, timeOfDay, normalizeSlots, agendaColumns, followDue, normalizeDayPlans, splitLines, nextActions, setNextActions, marked, followUpDate, nextActionNode, normalizeFields, toggleNextAction, preserveMissingFields,
     nextActionSummary, blockedContext, buildSubtreeMarkdown, reviewOpenItem, buildReviewMarkdown };
 });

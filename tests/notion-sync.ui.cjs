@@ -20,7 +20,8 @@ const { createNotionApi } = require("../app/main/notion-sync/api.cjs");
   process.env.LOOP_NOTION_FIXTURE_KEY = randomBytes(32).toString("base64");
   let run;
   try {
-    run = await launchRepository({ tasks: [task("seed", { title: "同步夹具", notes: "# 合成 Markdown\n" })] },
+    run = await launchRepository({ tasks: [task("seed", { title: "同步夹具", notes: "# 合成 Markdown\n",
+      continuation: { at: new Date().toISOString(), target: "desktop", nodeId: "missing", noteId: "missing-note" } })] },
       "notion-sync", "", [], { profile });
     const { page } = run;
     const capture = name => evidence ? page.screenshot({ path: path.join(evidence, name + ".png"), animations: "disabled" }) : Promise.resolve();
@@ -156,6 +157,61 @@ const { createNotionApi } = require("../app/main/notion-sync/api.cjs");
       assert.equal(await page.locator("[data-notion-state]").innerText(), "已同步");
     }
     await capture("settings-light");
+    assert.equal((await receipt()).connection.extended, true);
+    await locator("continue").click();
+    await page.getByRole("dialog", { name: "跨端接续" }).waitFor();
+    await capture("continuity");
+    assert.match(await locator("go-to").innerText(), /原笔记不可用，打开事项/);
+    await locator("go-to").click();
+    await page.waitForFunction(() => !state.settingsOpen && state.activeTaskId === "seed");
+    assert.deepEqual(await page.evaluate(() => [state.selectedNodeId, resourceVisibleKey()]), ["", ""]);
+    await openSettings(page);
+    await locator("continue").click();
+    const beforeStaleHandoff = writes().length;
+    await page.evaluate(() => { notionWorkspacePending = true; refreshNotionSurfaces(); });
+    await locator("to-phone").click();
+    assert.match(await page.locator("[data-notion-dialog-status]").innerText(), /载入更新/);
+    assert.equal(writes().length, beforeStaleHandoff);
+    assert.equal(await page.evaluate(() => shellActiveTask().continuation.target), "desktop");
+    const beforeLocalLoad = fixture.calls.length;
+    await page.evaluate(() => { dataTransferInProgress = true; });
+    await locator("handoff-receive").click();
+    assert.match(await page.locator("[data-notion-dialog-status]").innerText(), /完成当前操作/);
+    await page.evaluate(() => {
+      dataTransferInProgress = false;
+      const load = applyNotionWorkspace;
+      applyNotionWorkspace = async () => {
+        applyNotionWorkspace = load;
+        throw new Error("fixture-private-read-error");
+      };
+    });
+    await locator("handoff-receive").click();
+    assert.equal(await locator("handoff-receive").innerText(), "重新载入");
+    assert.equal(await page.locator("[data-notion-dialog-status]").innerText(), "本机载入失败，请重试。");
+    assert.equal(await page.evaluate(() => notionWorkspacePending), true);
+    await locator("handoff-receive").click();
+    await page.waitForFunction(() => !notionWorkspacePending && !notionWorkspaceApplying);
+    assert.equal(fixture.calls.length, beforeLocalLoad, "loading already received data needs no remote call");
+    assert.match(await page.locator("[data-notion-dialog-status]").innerText(), /已载入/);
+    await locator("handoff-receive").click();
+    await page.waitForFunction(() => document.querySelector("[data-notion-dialog-status]")?.textContent.includes("没有可载入"));
+    assert.equal(writes().length, beforeStaleHandoff);
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.notionAction), "handoff-receive");
+    await locator("to-tablet").evaluate(button => {
+      button.click();
+      document.querySelector('[data-notion-action="to-phone"]').click();
+    });
+    assert.equal(await page.evaluate(() => shellActiveTask().continuation.target), "tablet");
+    await page.waitForFunction(() => document.querySelector("[data-notion-dialog-status]")?.textContent.includes("已写入专页"),
+      undefined, { timeout: 12000 });
+    assert.equal(await locator("go-to").count(), 0, "an outgoing handoff leaves the incoming list");
+    await page.keyboard.press("Escape");
+    const beforeReceive = writes().length;
+    const lastAttempt = (await receipt()).latestAttempt.finishedAt;
+    await locator("receive").click();
+    await page.waitForFunction(last => notionStatus.latestAttempt?.trigger === "receive"
+      && notionStatus.latestAttempt.finishedAt !== last && !notionStatus.busy, lastAttempt);
+    assert.equal(writes().length, beforeReceive);
     const credentials = await fs.readFile(path.join(run.profile, "notion-sync", "connection.json"), "utf8");
     assert.doesNotMatch(credentials, /fixture-token/);
     const cloud = [...fixture.pages.values()].find(item => item.properties.Name.title[0].text.content === "同步夹具");
@@ -228,7 +284,46 @@ const { createNotionApi } = require("../app/main/notion-sync/api.cjs");
     await reopened.waitForFunction(() => notionStatus.connection?.workspace === "Sandbox");
     assert.equal(await reopened.evaluate(() => notionStatus.preferences.hours), 0);
     assert.equal(fixture.calls.length, networkBeforeRestart);
+    await reopened.evaluate(async () => {
+      const task = state.tasks.find(item => item.id === "seed");
+      task.description = "file:///Users/private-local-marker/example";
+      task.updatedAt = now();
+      save();
+      if (!await flushSave()) throw new Error("Fixture save failed");
+    });
+    await reopened.waitForFunction(() => notionStatus.pendingCount > 0 && document.querySelector("#notion-side"));
+    if (await reopened.locator(".set-nav").isVisible()) {
+      await openSettings(reopened);
+      await reopened.locator('[data-notion-followup] [data-notion-action="pending"]').click();
+      await reopened.getByRole("dialog", { name: "核对待同步内容" }).getByRole("button", { name: "定位任务" }).waitFor();
+      await reopened.keyboard.press("Escape");
+      await reopened.locator(".topbar-back-btn").click();
+    }
+    await reopened.locator("#notion-side").click();
+    await reopened.locator('#notion-popover [data-notion-action="pending"]').click();
+    const pending = reopened.getByRole("dialog", { name: "核对待同步内容" });
+    await pending.getByRole("button", { name: "定位任务" }).waitFor();
+    assert.match(await pending.innerText(), /修改 1.*需检查 1/s);
+    assert.doesNotMatch(await pending.innerHTML(), /private-local-marker|Users/);
+    assert.match(await pending.innerText(), /处理历史.*仅保留在这台设备/);
+    await pending.getByRole("button", { name: "重新核对" }).click();
+    await pending.getByRole("button", { name: "定位任务" }).waitFor();
+    if (evidence) await reopened.screenshot({ path: path.join(evidence, "pending-review.png"), animations: "disabled" });
+    await pending.getByRole("button", { name: "定位任务" }).click();
+    await pending.waitFor({ state: "detached" });
+    assert.equal(await reopened.evaluate(() => state.activeTaskId), "seed");
+    assert.equal(fixture.calls.length, networkBeforeRestart, "pending review, refresh and locate all stay offline");
+    await reopened.evaluate(async () => {
+      const task = state.tasks.find(item => item.id === "seed");
+      task.description = "已经修正";
+      task.updatedAt = now();
+      save();
+      if (!await flushSave()) throw new Error("Fixture correction failed");
+    });
     await openSettings(reopened);
+    await reopened.locator('[data-notion-account] [data-notion-action="sync"]').click();
+    await reopened.waitForFunction(() => notionStatus.status === "synced" && !notionStatus.busy);
+    assert.equal(await reopened.locator('[data-notion-state]').innerText(), "已同步");
     await reopened.locator('[data-notion-action="disconnect"]').click();
     await reopened.locator('[data-notion-action="confirm-disconnect"]').click();
     await reopened.waitForFunction(() => !notionStatus.connection);
@@ -237,6 +332,48 @@ const { createNotionApi } = require("../app/main/notion-sync/api.cjs");
     await run.close();
     run = null;
     console.log("Notion preview and binding passed in hidden Electron with both authorization methods and themes.");
+
+    const privateProfile = path.join(profile, "blocked");
+    await fs.mkdir(privateProfile);
+    const blockedWrites = writes().length;
+    const marker = "private-fixture-only";
+    run = await launchRepository({ tasks: [task("first"), task("blocked", { title: marker,
+      description: "file:///Users/" + marker + "/fixture.txt" })],
+      knowledgeDocuments: [{ id: "sensitive-note", title: marker, creatorTaskId: "blocked", notes: "file:///Users/" + marker }] },
+      "notion-private-locate", "", [], { profile: privateProfile });
+    const local = run.page;
+    await resizeRepositoryWindow(run.app, local, 1024, 680);
+    for (const type of ["任务", "笔记"]) {
+      await openSettings(local);
+      await local.locator('[data-notion-action="connect"]').click();
+      await local.locator('[data-notion-action="mode-token"]').click();
+      await local.locator("#notion-token").fill("fixture-token");
+      await local.locator("#notion-parent").fill(fixture.otherParentId);
+      await local.locator("[data-notion-submit]").click();
+      const preview = local.locator(".notion-preview");
+      await preview.waitFor();
+      assert.equal(await local.locator("[data-notion-submit]").isDisabled(), true);
+      assert.ok(!(await preview.innerHTML()).includes(marker));
+      assert.ok(!(await local.evaluate(() => JSON.stringify(notionStatus.preview))).includes(marker));
+      assert.ok(await preview.evaluate(node => {
+        const frame = node.getBoundingClientRect();
+        return node.scrollWidth <= node.clientWidth + 1 && [...node.querySelectorAll("[data-notion-action=locate]")].every(button => {
+          const bounds = button.getBoundingClientRect();
+          return bounds.top >= frame.top && bounds.bottom <= frame.bottom;
+        });
+      }), "blocked items can be opened directly on a compact window");
+      if (evidence && type === "任务") await local.screenshot({ path: path.join(evidence, "protected-preview.png"), animations: "disabled" });
+      await preview.getByRole("button", { name: "定位" + type }).click();
+      await local.waitForFunction(() => !notionStatus.preview && !notionStatus.authorization && !state.settingsOpen);
+      if (type === "任务") assert.equal(await local.evaluate(() => state.activeTaskId), "blocked");
+      else await local.waitForFunction(() => state.knowledgeOpen && resourceWorkbench.active === resourceNoteKey("sensitive-note"));
+      assert.equal(writes().length, blockedWrites);
+      assert.equal(await local.evaluate(() => notionStatus.connection), null);
+    }
+    assert.deepEqual(run.errors, []);
+    await run.close();
+    run = null;
+    console.log("Protected previews locate local tasks and notes without binding, disclosing content or writing to Notion.");
   } finally {
     await run?.close();
     await fs.rm(profile, { recursive: true, force: true });
