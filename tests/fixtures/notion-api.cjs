@@ -11,6 +11,10 @@ function notionFixture({ pageSize = 2 } = {}) {
   const views = new Map();
   const calls = [];
   const authorizations = new Map();
+  const codes = new Map();
+  const refreshTokens = new Set();
+  const clientId = "fixture-client";
+  const clientSecret = "fixture-secret";
   const timestamp = new Date(Date.UTC(2026, 0, 1));
   let database;
   let hook;
@@ -29,7 +33,7 @@ function notionFixture({ pageSize = 2 } = {}) {
       next_cursor: next < results.length ? String(next) : null };
   }
   const fixtures = {
-    parentId, otherParentId, pages, blocks, views, calls, sourceId, databaseId,
+    parentId, otherParentId, pages, blocks, views, calls, sourceId, databaseId, clientId, clientSecret,
     setHook(value) { hook = value; },
     update(id, properties) {
       const row = pages.get(id);
@@ -61,6 +65,37 @@ function notionFixture({ pageSize = 2 } = {}) {
         calls.push({ method, route, ...(cursor ? { cursor } : {}), version });
         const send = (status, value, headers = {}) => res.writeHead(status, { "Content-Type": "application/json", ...headers }).end(JSON.stringify(value));
         const handle = () => {
+          if (route === "/oauth/authorize") {
+            const params = url.searchParams;
+            const state = params.get("state");
+            const redirect = params.get("redirect_uri");
+            if (method !== "GET" || !/^http:\/\/127\.0\.0\.1:\d+\//.test(redirect) || !state
+              || params.get("owner") !== "user" || params.get("response_type") !== "code") return [400, {}];
+            const location = new URL(redirect);
+            location.searchParams.set("state", state);
+            if (params.get("client_id") !== clientId) location.searchParams.set("error", "invalid_client");
+            else {
+              const code = randomBytes(24).toString("base64url");
+              codes.set(code, redirect);
+              location.searchParams.set("code", code);
+            }
+            return [302, {}, { Location: location.href, "Cache-Control": "no-store" }];
+          }
+          if (route === "/oauth/token") {
+            if (method !== "POST" || version !== "2025-09-03") return [400, {}];
+            if (req.headers.authorization !== "Basic " + Buffer.from(clientId + ":" + clientSecret).toString("base64")) {
+              return [401, { error: "invalid_client" }];
+            }
+            const refreshing = body.grant_type === "refresh_token";
+            if (refreshing) {
+              if (!refreshTokens.delete(body.refresh_token)) return [400, { error: "invalid_grant" }];
+            } else if (body.grant_type !== "authorization_code" || !codes.has(body.code)
+              || codes.get(body.code) !== body.redirect_uri || !codes.delete(body.code)) return [403, { error: "access_denied" }];
+            const refresh = randomBytes(24).toString("base64url");
+            refreshTokens.add(refresh);
+            return [200, { access_token: refreshing ? "fixture-refresh" : "fixture-token", refresh_token: refresh,
+              workspace_id: "fixture-workspace", workspace_name: "Sandbox", bot_id: "fixture-bot", owner: { user: { name: "Fixture" } } }];
+          }
           if (route === "/oauth/notion/start") {
             const state = randomBytes(32).toString("base64url");
             authorizations.set(state, body.challenge);
@@ -144,7 +179,7 @@ function notionFixture({ pageSize = 2 } = {}) {
           }
           return [404, {}];
         };
-        const result = await (hook?.({ route, method, body, handle }) ?? handle());
+        const result = await (hook?.({ route, method, body, handle, url, authorization: req.headers.authorization }) ?? handle());
         if (result === "drop") return res.destroy();
         send(...result);
       } catch {

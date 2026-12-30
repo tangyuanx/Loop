@@ -41,7 +41,6 @@ async function writeJson(file, value) {
 }
 
 function createVault(directory, safeStorage, { platform = process.platform } = {}) {
-  const file = path.join(directory, "connection.json");
   const useAsync = platform !== "linux" && typeof safeStorage.isAsyncEncryptionAvailable === "function";
   let available = true;
   async function requireEncryption() {
@@ -56,36 +55,43 @@ function createVault(directory, safeStorage, { platform = process.platform } = {
     }
     if (!available) throw syncError("NOTION_ENCRYPTION_UNAVAILABLE");
   }
+  function encryptedRecord(name, valid) {
+    const file = path.join(directory, name);
+    return {
+      async read() {
+        const record = await readJson(file, null);
+        if (record === null) return null;
+        await requireEncryption();
+        try {
+          if (record.version !== 1 || typeof record.ciphertext !== "string") throw new Error();
+          const bytes = Buffer.from(record.ciphertext, "base64");
+          const decrypted = useAsync ? await safeStorage.decryptStringAsync(bytes) : { result: safeStorage.decryptString(bytes) };
+          const result = JSON.parse(decrypted.result);
+          if (!valid(result)) throw new Error();
+          if (decrypted.shouldReEncrypt) {
+            const ciphertext = (await safeStorage.encryptStringAsync(decrypted.result)).toString("base64");
+            await writeJson(file, { version: 1, ciphertext });
+          }
+          return result;
+        } catch {
+          throw syncError("NOTION_CREDENTIAL_UNREADABLE");
+        }
+      },
+      async write(value) {
+        await requireEncryption();
+        const text = JSON.stringify(value);
+        const encrypted = useAsync ? await safeStorage.encryptStringAsync(text) : safeStorage.encryptString(text);
+        const ciphertext = encrypted.toString("base64");
+        await writeJson(file, { version: 1, ciphertext });
+      },
+      clear: () => fs.rm(file, { force: true }),
+    };
+  }
   return {
     available: () => available,
     requireEncryption,
-    async read() {
-      const record = await readJson(file, null);
-      if (record === null) return null;
-      await requireEncryption();
-      try {
-        if (record.version !== 1 || typeof record.ciphertext !== "string") throw new Error();
-        const bytes = Buffer.from(record.ciphertext, "base64");
-        const decrypted = useAsync ? await safeStorage.decryptStringAsync(bytes) : { result: safeStorage.decryptString(bytes) };
-        const result = JSON.parse(decrypted.result);
-        if (!result?.accessToken || !result?.method) throw new Error();
-        if (decrypted.shouldReEncrypt) {
-          const ciphertext = (await safeStorage.encryptStringAsync(decrypted.result)).toString("base64");
-          await writeJson(file, { version: 1, ciphertext });
-        }
-        return result;
-      } catch {
-        throw syncError("NOTION_CREDENTIAL_UNREADABLE");
-      }
-    },
-    async write(connection) {
-      await requireEncryption();
-      const text = JSON.stringify(connection);
-      const encrypted = useAsync ? await safeStorage.encryptStringAsync(text) : safeStorage.encryptString(text);
-      const ciphertext = encrypted.toString("base64");
-      await writeJson(file, { version: 1, ciphertext });
-    },
-    clear: () => fs.rm(file, { force: true }),
+    ...encryptedRecord("connection.json", value => value?.accessToken && value.method),
+    oauthApp: encryptedRecord("oauth-app.json", value => value?.clientId && value.clientSecret && value.redirectUri),
   };
 }
 
