@@ -179,11 +179,13 @@ async function verifyDesktop(dpr) {
         return [style.fontSize, style.lineHeight];
       };
       return {
-        offsets: ['.ws-title-row .task-title', '.brief', '.pane-tabs'].map(q => box(q).left - box('.workspace').left),
+        // The completion button starts the heading on the same axis as the brief and tabs.
+        offsets: ['.ws-title-row .ws-title-complete', '.brief', '.pane-tabs'].map(q => box(q).left - box('.workspace').left),
+        titleGap: box('.ws-title-row .task-title').left - box('.ws-title-row .ws-title-complete').right,
         title: type('.ws-title-row .title-edit'), list: type('.task-item-title'), flow: type('.node-title'),
       };
     });
-    assert.deepEqual(metrics, { offsets: [32, 32, 32], title: ['20px', '28px'], list: ['13px', '20px'], flow: ['14px', '22px'] });
+    assert.deepEqual(metrics, { offsets: [32, 32, 32], titleGap: 9, title: ['20px', '28px'], list: ['13px', '20px'], flow: ['14px', '22px'] });
     await renderAt(page, 'light', 'noto', 'arial');
     const customFont = () => page.locator('body').evaluate(element => getComputedStyle(element).fontFamily);
     assert.match(await customFont(), /TaskTrack English Arial.*TaskTrack Chinese Noto/);
