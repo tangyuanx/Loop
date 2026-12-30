@@ -53,18 +53,21 @@ const wb = require('./workbench-helpers.cjs');
     await page.evaluate(() => document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
     await page.waitForFunction(() => state.tasks.some(task => task.id === 'a') && !state.taskListCollapsed);
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    const panes = ['flow', 'history'];
-    const button = name => page.locator(`.pane-tab[data-pane="${name}"]`);
-    // History intentionally hides the list. Collapse it explicitly so the
-    // stationary-switch regression uses a common viewport for both panes.
+    const flow = page.locator('.pane-tab[data-pane="flow"]');
+    const menu = page.locator('.ws-task-head [data-action="open-task-menu"]');
     await page.locator('.task-list-pane [data-action="toggle-task-list"]').click();
     await page.locator('.task-list-pane').waitFor({ state: 'hidden' });
-    const before = Object.fromEntries(await Promise.all(panes.map(async name => [name, await button(name).boundingBox()])));
-    for (const name of ['history', 'flow', 'history', 'flow', 'history', 'flow']) {
-      const rect = before[name];
-      await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2);
-      assert.equal(await button(name).getAttribute('aria-pressed'), 'true', 'the old hit target still activates its pane');
-      assert.deepEqual(await button(name).boundingBox(), rect);
+    const before = await flow.boundingBox(), trigger = await menu.boundingBox();
+    for (let i = 0; i < 3; i++) {
+      await page.mouse.click(trigger.x + trigger.width / 2, trigger.y + trigger.height / 2);
+      await page.locator('[data-task-menu] [data-action="show-task-history"]').click();
+      await page.locator('.task-history-popover').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.task-history-popover').waitFor({ state: 'detached' });
+      await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+      assert.equal(await flow.getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(await flow.boundingBox(), before);
+      assert.deepEqual(await menu.boundingBox(), trigger);
     }
     await page.waitForFunction(() => !window.loopPointerContinuity.currentClick());
     const followed = await app.evaluate(() => global.__pointerRegression);

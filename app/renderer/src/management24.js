@@ -46,7 +46,7 @@
   const manage24PropertyDrafts = new Map();
   let manage24TitleSession = null;      // workspace title editor
   let manage24RowTitleSession = null;   // task-list row editor
-  let manage24RetainedTaskId = "";      // task that left the source list after a move
+  let manage24MoveUndo = null;
   let manage24MoveDraft = null;
   let manage24PropertyDraft = null;
   let manage24OrganizerQuery = "";
@@ -162,8 +162,10 @@
   function manage24Receipt(text, action = "", label = "") {
     const undo = manage24Undo;
     const orderUndo = manage24OrderUndo;
+    const moveUndo = manage24MoveUndo;
     const actions = action ? `<button type="button" data-manage24="${manage24Attr(action)}">${manage24Esc(label)}</button>` : "";
     showWorkspaceFeedback(text, actions, { source: "management", onDismiss: () => {
+      if (action === "undo-move" && manage24MoveUndo === moveUndo) manage24MoveUndo = null;
       if (action === "undo-group" && manage24Undo === undo) manage24Undo = null;
       if (action === "undo-group-order" && manage24OrderUndo === orderUndo) manage24OrderUndo = null;
     } });
@@ -829,10 +831,10 @@
       ${isLight
         ? `<button type="button" role="menuitem" data-action="upgrade-light-task">${shellIcon("arrow")}<span>升级为复杂事项</span></button>`
         : `<button type="button" role="menuitem" data-action="downgrade-complex-task">${shellIcon("note")}<span>转为轻事项</span></button>`}
-      ${isLight ? "" : `<button type="button" role="menuitem" data-action="show-task-history">${shellIcon("history")}<span>查看处理历史</span></button>`}
+      ${isLight ? "" : `<button type="button" role="menuitem" data-action="show-task-history">${shellIcon("history")}<span>处理历史…</span></button>`}
       <div class="menu-divider"></div>
       <button type="button" role="menuitem" data-action="show-task-metadata">${shellIcon("info")}<span>任务信息与属性…</span><span class="menu-shortcut">⌘I</span></button>
-      <button type="button" role="menuitem" data-manage24="task-move-menu" data-task-id="${manage24Attr(task.id)}">${manage24Icon("folder")}<span>移动到分组…</span></button>
+      <button type="button" role="menuitem" aria-haspopup="menu" data-manage24="task-move-menu" data-task-id="${manage24Attr(task.id)}">${manage24Icon("folder")}<span>移动到分组…</span></button>
       ${!isLight && !shellTaskIsNote(task) ? renderSaveTaskTemplateAction(task) : ""}
       <div class="menu-divider"></div>
       <button type="button" role="menuitem" data-action="share-task" data-task-id="${manage24Attr(task.id)}">${shellIcon("share")}<span>分享／导出任务…</span></button>
@@ -992,7 +994,7 @@
     manage24CloseSurface();
     manage24PropertyDrafts.delete(task.id);
     manage24PropertyDraft = null;
-    if (previousGroupId !== (task.groupId || UNGROUPED_TASKS_GROUP_ID)) manage24AfterMove(task);
+    if (previousGroupId !== (task.groupId || UNGROUPED_TASKS_GROUP_ID)) manage24AfterMove(task, previousGroupId);
     else {
       render();
       manage24Receipt("属性已修改");
@@ -1000,7 +1002,7 @@
   }
 
   // ============================================================
-  // 7. Move panel (330px) — keeps the source list and its context
+  // 7. Move panel and task menus
   // ============================================================
 
   function manage24DestinationMarkup() {
@@ -1038,6 +1040,20 @@
     manage24Node("#manage24-move-search")?.focus({ preventScroll: true });
   }
 
+  async function manage24PersistMove(task, groupId) {
+    const before = { groupId: task.groupId, updatedAt: task.updatedAt };
+    const target = groupId === UNGROUPED_TASKS_GROUP_ID ? "" : groupId;
+    const stamp = now();
+    task.groupId = target;
+    task.updatedAt = stamp;
+    if (await manage24Persist()) return true;
+    if (task.groupId === target && task.updatedAt === stamp) {
+      Object.assign(task, before);
+      save();
+    }
+    return false;
+  }
+
   async function manage24SubmitMove() {
     const draft = manage24MoveDraft;
     if (!draft) return;
@@ -1048,56 +1064,74 @@
       if (error) error.textContent = "目标分组已不存在，请重新选择";
       return;
     }
-    const targetGroupId = draft.groupId === UNGROUPED_TASKS_GROUP_ID ? "" : draft.groupId;
-    const changed = (task.groupId || "") !== targetGroupId;
-    if (changed) {
-      const before = { groupId: task.groupId, updatedAt: task.updatedAt };
-      const stamp = now();
-      task.groupId = targetGroupId;
-      task.updatedAt = stamp;
-      if (!(await manage24Persist())) {
-        if (task.groupId === targetGroupId && task.updatedAt === stamp) {
-          Object.assign(task, before);
-          save();
-        }
-        const error = manage24Node("#manage24-move-error");
-        if (error) error.textContent = "移动未保存，请重试";
-        return;
-      }
+    const previousGroupId = task.groupId || UNGROUPED_TASKS_GROUP_ID;
+    const changed = previousGroupId !== draft.groupId;
+    const error = manage24Node("#manage24-move-error");
+    if (changed && !(await manage24PersistMove(task, draft.groupId))) {
+      if (error) error.textContent = "移动未保存，请重试";
+      return;
     }
-    manage24CloseSurface();
+    // A slow write may outlive its menu. Never dismiss a newer surface.
+    if (draft !== manage24MoveDraft) return;
+    if (error?.isConnected) shellCloseOverlay();
     manage24MoveDraft = null;
-    if (changed) manage24AfterMove(task);
+    if (changed) manage24AfterMove(task, previousGroupId);
     else manage24Receipt("任务已在此分组");
   }
 
-  function manage24ShowMoveMenu(task) {
+  function manage24ShowMoveMenu(task, trigger = null) {
     if (!task) return;
     const choices = manage24GroupChoices();
     const current = task.groupId || UNGROUPED_TASKS_GROUP_ID;
-    state.taskMenuOpen = false;
-    render();
-    const trigger = shellTaskMenuTrigger();
-    manage24Mount(`<div class="surface-popover flow-view-options" role="menu" aria-label="移动到分组" data-light-dismiss>
+    const fromRow = trigger?.closest(".task-context-menu, .task-item");
+    const anchor = fromRow ? taskContextMenuReturnFocus || fromRow.querySelector(".task-select") : shellTaskMenuTrigger();
+    if (state.contextMenu) closeContextMenu();
+    shellCloseTaskMenu();
+    const menu = manage24Mount(`<div class="surface-popover flow-view-options" role="menu" aria-label="移动到分组" data-light-dismiss>
       <p class="compact-menu-label">移动到分组</p>
       ${choices.map(choice => `<button type="button" role="menuitemradio" aria-checked="${choice.id === current}" data-manage24="move-to-group" data-task-id="${manage24Attr(task.id)}" data-group-id="${manage24Attr(choice.id)}"><span>${manage24Esc(choice.title)}</span>${choice.id === current ? shellIcon("check") : ""}</button>`).join("")}
       <p class="manage24-error" id="manage24-move-error" role="status"></p>
-    </div>`, { trigger, width: 210, returnFocus: shellFocusReference(trigger)?.selector });
+    </div>`, { trigger: anchor, width: 210, returnFocus: fromRow ? `[data-task-row="${CSS.escape(task.id)}"] .task-select` : "" });
+    menu?.querySelector('[aria-checked="true"]')?.focus();
   }
 
-  /** Keep the source list and filter; offer the target and the return entry. */
-  function manage24AfterMove(task) {
-    manage24RetainedTaskId = task.id;
-    state.taskMenuOpen = false;
-    if (state.lightFloatId === task.id) {
-      clearFilteredTasksCache();
-      if (!filteredTasks().includes(task)) {
-        state.lightFloatId = "";
-        state.activeTaskId = findVisibleComplexFallback()?.id || null;
-      }
-    }
+  function manage24RevealMove(task, groupId) {
+    state.activeGroupId = normalizeActiveGroupId(groupId, state.taskGroups);
+    if (activateRepositoryTask(task.id)) state.taskPane = "flow";
+    // Light tasks use the same selection path as a click on their list row.
+    state.activeTaskId = task.id;
     render();
-    manage24Receipt(`已移至「${manage24GroupTitle(task.groupId)}」，今日安排保留`, "view-moved", "查看");
+    save();
+    const row = manage24Node(`[data-task-row="${CSS.escape(task.id)}"]`);
+    row?.querySelector(".task-select")?.focus({ preventScroll: true });
+    row?.scrollIntoView({ block: "nearest" });
+  }
+
+  function manage24AfterMove(task, previousGroupId) {
+    const activeGroupId = state.activeGroupId;
+    const follow = shellRoute() === "tasks" && activeGroupId !== ALL_TASKS_GROUP_ID;
+    manage24MoveUndo = { task, previousGroupId, activeGroupId, follow, groupId: task.groupId };
+    if (follow) manage24RevealMove(task, task.groupId || UNGROUPED_TASKS_GROUP_ID);
+    else render();
+    const hint = shellRoute() === "today" ? "，今日安排保留"
+      : task.status === "done" && state.taskFilter === "active" ? "，当前筛选仅显示进行中任务" : "";
+    manage24Receipt(`已移至「${manage24GroupTitle(task.groupId)}」${hint}`, "undo-move", "撤销");
+  }
+
+  async function manage24UndoMove() {
+    const undo = manage24MoveUndo;
+    if (!undo) return;
+    manage24MoveUndo = null;
+    const { task, previousGroupId, groupId, activeGroupId, follow } = undo;
+    if (task !== manage24Task(task.id) || task.groupId !== groupId ||
+        (previousGroupId !== UNGROUPED_TASKS_GROUP_ID && !manage24Group(previousGroupId))) {
+      manage24Receipt("任务或分组已变更，无法撤销移动");
+      return;
+    }
+    if (!(await manage24PersistMove(task, previousGroupId))) return;
+    if (follow) manage24RevealMove(task, activeGroupId);
+    else render();
+    manage24Receipt("已撤销移动");
   }
 
   // ============================================================
@@ -1192,7 +1226,6 @@
       manage24DeleteBusy = false;
       if (surface) surface.inert = false;
       if (!outcome.ok) { fail(outcome.message || "分组未删除"); return; }
-      manage24RetainedTaskId = "";
       manage24Undo = null;
       manage24CloseSurface();
       manage24DeleteDraft = null;
@@ -1221,7 +1254,6 @@
     if (state.activeGroupId === draft.groupId) {
       state.activeGroupId = draft.remove ? ALL_TASKS_GROUP_ID : (targetGroupId || UNGROUPED_TASKS_GROUP_ID);
     }
-    manage24RetainedTaskId = "";
     manage24Undo = undo;
     manage24CloseSurface();
     manage24DeleteDraft = null;
@@ -1427,6 +1459,22 @@
     const form = event.target.closest?.("#manage24-property-form, #manage24-move-form, #manage24-delete-group");
     if (form && event.key === "Enter" && event.target.matches("input, textarea, select")) shellIgnoreImplicitSubmit(form);
 
+    if (event.key === "ArrowRight" && event.target.matches?.('[data-manage24="task-move-menu"]')) {
+      event.preventDefault();
+      event.target.click();
+      return;
+    }
+    if (event.target.matches?.('[data-manage24="move-to-group"]') && ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const items = [...event.target.closest('[role="menu"]').querySelectorAll('[role="menuitemradio"]')];
+      const index = items.indexOf(event.target);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+        : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      items[next].focus();
+      return;
+    }
+
     if (event.target.id === "manage24-move-search" && ["Enter", "ArrowDown"].includes(event.key) && !event.shiftKey) {
       event.preventDefault();
       form?.querySelector(".manage24-destination")?.focus({ preventScroll: true });
@@ -1565,7 +1613,7 @@
     if (action === "task-move-menu") {
       event.preventDefault();
       event.stopImmediatePropagation();
-      manage24ShowMoveMenu(manage24Task(button.dataset.taskId));
+      manage24ShowMoveMenu(manage24Task(button.dataset.taskId), button);
       return;
     }
     if (action === "move-to-group") {
@@ -1590,7 +1638,7 @@
       manage24Organize(button, button.dataset.groupId || "");
       return;
     }
-    const OUTSIDE_OVERLAY = ["undo-group", "undo-group-order", "view-moved", "return-list"];
+    const OUTSIDE_OVERLAY = ["undo-group", "undo-group-order", "undo-move"];
     if (!button.closest("#overlay") && !OUTSIDE_OVERLAY.includes(action)) return;
 
     event.preventDefault();
@@ -1645,27 +1693,7 @@
       manage24ShowDeleteGroup(button.dataset.groupId, button);
       return;
     }
-    if (action === "view-moved") {
-      const task = manage24Task(manage24RetainedTaskId);
-      if (!task) return;
-      manage24RetainedTaskId = "";
-      state.activeGroupId = normalizeActiveGroupId(task.groupId || UNGROUPED_TASKS_GROUP_ID, state.taskGroups);
-      state.activeTaskId = task.id;
-      state.taskFilter = "all";
-      state.query = "";
-      state.priorityFilter = "all";
-      state.captureSourceFilter = "all";
-      state.taskDateFilter = "";
-      state.taskDeadlineFilter = "all";
-      render();
-      manage24Focus(".title-edit");
-      return;
-    }
-    if (action === "return-list") {
-      manage24RetainedTaskId = "";
-      render();
-      return;
-    }
+    if (action === "undo-move") void manage24UndoMove();
     if (action === "undo-group") manage24UndoDelete();
     if (action === "undo-group-order") void manage24UndoGroupOrder();
   }, true);
@@ -1698,24 +1726,6 @@
     }
   }, true);
 
-  // ---- the move context strip ----
-  function manage24SyncContextReceipt() {
-    const existing = document.querySelector(".manage24-context-receipt");
-    const task = manage24Task(manage24RetainedTaskId);
-    const needed = task
-      && !filteredTasks().some((item) => item.id === task.id)
-      && ["tasks", "today"].includes(shellRoute());
-    if (!needed) {
-      if (existing) existing.remove();
-      return;
-    }
-    if (existing) return;
-    document.querySelector(".workspace")?.insertAdjacentHTML(
-      "afterbegin",
-      `<div class="manage24-context-receipt"><span>此任务已不在当前列表中</span><button type="button" data-manage24="view-moved">前往${manage24Esc(manage24GroupTitle(task.groupId))}</button><button type="button" data-manage24="return-list">返回列表</button></div>`,
-    );
-  }
-
   const manage24BaseRender = render;
   render = function manage24Render() {
     if (manage24TitleSession && manage24Task(manage24TitleSession.id) !== manage24TitleSession.model) {
@@ -1742,7 +1752,6 @@
       input.focus({preventScroll:true});
       input.setSelectionRange(cursor.start, cursor.end, cursor.direction);
     }
-    manage24SyncContextReceipt();
   };
 
   // ---- boot ---------------------------------------------------------------

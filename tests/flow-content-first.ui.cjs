@@ -1,3 +1,4 @@
+const { assertNoWorkbenchCompletion } = require('./workbench-helpers.cjs');
 // The production Electron window stays hidden from creation through exit.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -17,10 +18,12 @@ const data = {
   onboardingSeeded: true,
   uiPreferences: { lastSeenAppVersion: require('../package.json').version },
   activeTaskId: 'flow',
+  knowledgeDocuments: [{ id: 'checklist', title: '验收清单', notes: '核对交付材料',
+    knowledgeNote: { noteId: 'checklist', title: '验收清单', filePath: '', isDeleted: false } }],
   nodeStates: [{ id: 'custom_waiting', name: '外部等待', color: '#6857b7' }],
   tasks: [
     task('flow', {
-      title: '接口迁移交付',
+      title: '接口迁移交付', knowledgeNoteIds: ['checklist'],
       description: '迁移步骤和回滚窗口',
       hypothesis: '校验已完成',
       conclusion: '准备好提交验收',
@@ -110,7 +113,31 @@ const data = {
   };
 
   try {
-    for (const [width, height] of [[1280, 820], [1024, 720]]) {
+    await resizeRepositoryWindow(app, page, 1440, 900);
+    await page.evaluate(() => {
+      openInTaskUnifiedTab('flow', resourceNoteKey('checklist'));
+      toggleTaskComparison(shellActiveTask());
+    });
+    await page.locator('.task-unified-split-divider').press('Home');
+    await settle();
+    const split = await page.locator('.task-unified-split-flow .flow-scroll').evaluate(el => {
+      const start = el.getBoundingClientRect().left;
+      const left = selector => el.querySelector(selector).getBoundingClientRect().left - start;
+      return {
+        width: el.clientWidth, overflow: el.scrollWidth - el.clientWidth,
+        minLeft: Math.min(...Array.from(el.querySelectorAll('.node-gutter-zone, button.collapse'),
+          item => item.getBoundingClientRect().left - start)),
+        indent: left('[data-node-id="child"] .node-status') - left('[data-node-id="parent"] .node-status'),
+      };
+    });
+    console.log('Split flow geometry', split);
+    assert.ok(split.width > 0 && split.width <= 440);
+    assert.ok(split.minLeft >= 0);
+    assert.equal(split.overflow, 0);
+    assert.equal(split.indent, 12);
+    await page.evaluate(() => returnToTaskFlow(shellActiveTask()));
+
+    for (const [width, height] of [[1280, 820], [1024, 680]]) {
       const size = await resizeRepositoryWindow(app, page, width, height);
       assert.deepEqual(size.nativeSize, [width, height]);
       assert.deepEqual(size.viewport, [width, height]);
@@ -127,6 +154,18 @@ const data = {
         await page.mouse.move(5, 5);
         await settle();
         const suffix = `${width}x${height}-${theme}`;
+        const alignment = await page.locator('.flow-scroll').evaluate(el => ({
+          overflow: el.scrollWidth - el.clientWidth,
+          maxDelta: Math.max(...Array.from(el.querySelectorAll('.flow-row'), row => {
+            const dot = row.querySelector('.st-dot').getBoundingClientRect();
+            const title = row.querySelector('.node-title');
+            const style = getComputedStyle(title);
+            const line = title.getBoundingClientRect().top + parseFloat(style.paddingTop) + parseFloat(style.lineHeight) / 2;
+            return Math.abs(dot.top + dot.height / 2 - line);
+          })),
+        }));
+        assert.equal(alignment.overflow, 0, suffix);
+        assert.ok(alignment.maxDelta <= .6, `${suffix} status alignment: ${alignment.maxDelta}`);
         assert.equal(await row('table').locator('table').count(), 1);
         const table = await row('table').locator('table').evaluate(el => ({
           sides: getComputedStyle(el).borderLeftWidth,
@@ -267,10 +306,21 @@ const data = {
     await waitStatus('table', 'review');
 
     await row('child').locator('.node-status').click();
+    await waitStatus('child', 'review');
+    await row('child').locator('.node-status').click();
     await waitStatus('child', 'done');
     await page.getByRole('button', { name: '完成父节点' }).waitFor();
     assert.equal((await model('parent')).status, 'todo');
     await action('dismiss-flow-parent').click();
+    assert.equal((await model('parent')).status, 'todo');
+    await action('undo-flow-status').click();
+    await waitStatus('child', 'review');
+    await row('child').locator('.node-status').click();
+    await waitStatus('child', 'done');
+    await page.getByRole('button', { name: '完成父节点' }).click();
+    await waitStatus('parent', 'done');
+    await action('undo-flow-status').click();
+    await waitStatus('parent', 'todo');
 
     await setMode('待处理');
     await scroll.evaluate(el => { el.scrollTop = 160; });
@@ -297,7 +347,7 @@ const data = {
 
     await setMode('全部');
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    assert.equal(await page.locator('.ws-task-head .ws-title-complete[data-action="toggle-task-done"]').count(), 1);
+    await assertNoWorkbenchCompletion(page);
     const complete = page.locator('.task-item.selected [data-complete-source="list"]');
     await complete.click();
     await page.locator('.journey17-ready [data-journey17="node"]').first().click();
@@ -319,6 +369,8 @@ const data = {
     }
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await row('last').locator('.node-status').click();
+    await waitStatus('last', 'review');
+    await row('last').locator('.node-status').click();
     await page.locator('.flow-row.is-completing[data-node-id="last"]').waitFor();
     await row('last').waitFor({ state: 'detached' });
     await dismissStatusUndo();
@@ -332,6 +384,8 @@ const data = {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await complete.click();
     await page.getByRole('button', { name: '查看未完成节点' }).click();
+    await row('other').locator('.node-status').click();
+    await waitStatus('other', 'review');
     await row('other').locator('.node-status').click();
     await row('other').waitFor({ state: 'detached' });
     assert.equal(await page.locator('.flow-row.is-completing').count(), 0);

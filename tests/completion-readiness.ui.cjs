@@ -261,7 +261,12 @@ const nodes = [
           await assertPendingScope([id]);
           assert.equal(await row(id).locator('.node-title').getAttribute('aria-pressed'), 'true', 'the sole remaining node stays selected');
         }
-        await row(id).locator('.node-status').click();
+        if (id !== 'second') {
+          await row(id).locator('.node-status.todo').click();
+          await row(id).locator('.node-status.review').waitFor();
+          await assertPendingScope(pendingIds.slice(index));
+        }
+        await row(id).locator('.node-status.review').click();
         await p.waitForFunction(id => !shellStatusSaving && findNode(shellActiveTask().nodes, id).status === 'done', id);
         await row(id).waitFor({state:'detached'});
         if (index + 1 < pendingIds.length) await assertPendingScope(pendingIds.slice(index + 1));

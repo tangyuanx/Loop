@@ -41,6 +41,51 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
     };
     const tree = () => page.evaluate(() => state.tasks.find(t => t.id === 'task').nodes);
 
+    for (const theme of ['dark', 'light']) {
+      await page.evaluate(theme => { state.theme = theme; render(); }, theme);
+      await open('n1');
+      await page.mouse.move(5, 5);
+      await settle();
+      const buttons = page.locator('.node-context-menu button');
+      const styles = await buttons.evaluateAll(items => items.map(button => {
+        const css = getComputedStyle(button);
+        const icon = button.querySelector('svg').getBoundingClientRect();
+        return {
+          border: css.borderTopWidth, style: css.borderStyle, outline: css.outlineStyle,
+          background: css.backgroundColor, shadow: css.boxShadow, padding: css.padding,
+          minHeight: css.minHeight, height: button.getBoundingClientRect().height,
+          icon: [icon.width, icon.height], gap: css.gap,
+          label: button.querySelector('span').getBoundingClientRect().left - button.getBoundingClientRect().left,
+        };
+      }));
+      for (const style of styles) assert.deepEqual(style, {
+        border: '0px', style: 'none', outline: 'none', background: 'rgba(0, 0, 0, 0)', shadow: 'none',
+        padding: '5px 10px', minHeight: '30px', height: 30, icon: [14, 14], gap: '9px', label: 33,
+      }, theme);
+      await buttons.first().focus();
+      await page.keyboard.press('ArrowDown');
+      const focus = await buttons.nth(1).evaluate(button => {
+        const css = getComputedStyle(button);
+        return { visible: button.matches(':focus-visible'), outline: css.outlineStyle, shadow: css.boxShadow };
+      });
+      assert.deepEqual(focus, { visible: true, outline: 'none', shadow:
+        (theme === 'light' ? 'rgb(142, 143, 149)' : 'rgb(140, 141, 148)') + ' 0px 0px 0px 1px inset' });
+      await page.keyboard.press('Escape');
+
+      const operations = page.locator('.flow-row[data-node-id="n1"] [data-action="open-node-operations"]');
+      await page.locator('.node-title[data-node-id="n1"]').hover();
+      await operations.click();
+      const menu = page.getByRole('menu', { name: '节点操作' });
+      await menu.waitFor();
+      const metrics = await menu.locator('button').evaluateAll(items => items.map(item => {
+        const style = getComputedStyle(item);
+        return [style.borderTopWidth, style.padding, style.justifyContent, style.minHeight, style.fontSize, style.fontWeight];
+      }));
+      assert.ok(metrics.length > 10);
+      for (const metric of metrics) assert.deepEqual(metric, metrics[0]);
+      await page.keyboard.press('Escape');
+    }
+
     // Opening/dismissing on a scrolled flow keeps the exact DOM and inspector.
     await page.locator('.node-title[data-node-id="n35"]').evaluate(el => el.scrollIntoView({ block: 'nearest' }));
     await page.locator('.node-title[data-node-id="n35"]').click();
@@ -178,7 +223,7 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
     await expectCancelled();
 
     await page.locator('.add-node').click();
-    await page.evaluate(() => { state.taskPane = 'history'; render(); });
+    await page.evaluate(() => { state.activeTaskId = null; render(); state.activeTaskId = "task"; render(); });
     assert.equal(await page.evaluate(() => state.focusNodeTitleId), '');
     assert.deepEqual(await tree(), nodes, 'keyboard/programmatic navigation cannot leave an empty node');
     await page.evaluate(() => { state.taskPane = 'flow'; render(); });

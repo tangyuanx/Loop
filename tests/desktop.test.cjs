@@ -520,7 +520,21 @@ test("topbar keeps the task path and history while the task heading owns its ope
   assert.doesNotMatch(topbar, /data-action="(?:share-task|open-task-menu|toggle-theme|toggle-task-done|toggle-settings)"|preview-date|resource-capsule/);
   assert.match(topbar, /class="breadcrumb"[\s\S]*data-action="workspace-back"[\s\S]*data-action="workspace-forward"/);
   const heading = harness.evaluate("renderShellWorkspaceHead(shellActiveTask(), [])");
-  assert.match(heading, /class="task-complete ws-title-complete"[^>]*data-complete-source="heading"[\s\S]*<h1 class="task-title"/);
+  const forbidden = /ws-title-complete|ws-complete-check|data-action=["']toggle-task-done["']|data-complete-source/;
+  for (const status of ["active", "done"]) {
+    harness.evaluate(`state.tasks[0].status = "${status}"`);
+    const head = harness.evaluate("renderShellWorkspaceHead(shellActiveTask(), [])");
+    assert.match(head, /class="ws-task-head [^"]*"[\s\S]*class="ws-title-row">\s*<h1 class="task-title"/);
+    assert.doesNotMatch(head, forbidden);
+    const light = harness.evaluate('lightFloatMarkup({ ...shellActiveTask(), kind: "light" })');
+    assert.match(light, /class="lt-float-title-row"/);
+    assert.doesNotMatch(light, forbidden);
+    const quick = harness.evaluate('renderShellQuickWorkspace({ ...shellActiveTask(), captureSource: "today-widget" })');
+    assert.match(quick, /class="note-ws"/);
+    assert.doesNotMatch(quick, forbidden);
+    assert.match(harness.evaluate("renderShellTaskRow(shellActiveTask(), 1)"), /data-complete-source="list"/);
+  }
+  harness.evaluate('state.tasks[0].status = "active"');
   assert.match(heading, /data-action="open-task-menu"[^>]*><svg[^>]*><use href="[^"]+#more-horizontal"/);
   assert.match(harness.evaluate("renderShellTaskMenu(shellActiveTask())"), /data-action="share-task" data-task-id="header-task"/);
   const navigation = harness.evaluate("renderShellNavigation()");
@@ -4525,7 +4539,7 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
   assert.match(shellSource2, /function refreshShellBrandUpdate\(\)/);
   assert.match(actionsSource2, /function shellUpdatePanelBody\(\)/);
   assert.match(actionsSource2, /function shellRefreshUpdatePanel\(\)/);
-  assert.match(actionsSource2, /class="surface-popover utility-popover" aria-label="软件更新"/);
+  assert.match(actionsSource2, /class="surface-popover utility-popover upd-surface" aria-label="软件更新"/);
   assert.match(bridgeSource, /\.brand-update-slot \{\s*display: contents;/);
   // ---- Phase18 · 时间与任务状态 (frozen Demo loop-time-phase18.js) ----
   // one shared clock drives every time-based decision
@@ -4773,7 +4787,7 @@ test("processing flow matches the compact reference tree and opens details only 
   assert.match(result.tree, /flow-status-badge status-todo"[^>]*data-action="cycle-node-status"[^>]*>todo</);
   assert.doesNotMatch(result.tree, /flow-status-badge status-(?:later|blocked)/);
   assert.match(result.tree, /flow-status-badge status-done"[^>]*data-action="cycle-node-status"[^>]*>done</);
-  assert.deepEqual(result.cycleStatuses, ["done", "todo", "done", "todo"]);
+  assert.deepEqual(result.cycleStatuses, ["review", "done", "todo", "review"]);
   assert.match(result.tree, /class="flow-tree-rail/);
   assert.match(result.tree, /class="flow-tree-elbow"/);
   assert.match(result.tree, /data-flow-select data-task-id="flow_reference" data-node-id="root_todo"/);
@@ -5926,7 +5940,8 @@ test("task context menu preserves the working task and record draft without rebu
   assert.match(result.markup, /取消手动加入今日/);
   assert.match(result.markup, /aria-checked="true"[^>]*data-tag="later"/);
   assert.match(result.markup, /aria-checked="false"[^>]*data-tag="blocked"/);
-  assert.equal((result.markup.match(/<button /g) || []).length, 7);
+  assert.equal((result.markup.match(/<button /g) || []).length, 8);
+  assert.match(result.markup, /aria-haspopup="menu" data-manage24="task-move-menu" data-task-id="other"[^>]*>.*移动到分组…/);
   assert.match(result.markup, /data-action="share-task" data-task-id="other"/);
   assert.match(result.markup, /data-action="save-task-template" data-task-id="other"/);
   assert.match(result.markup, /data-action="delete-task"/);
@@ -7939,6 +7954,28 @@ test('a failed import rollback cannot resume autosave into a partially restored 
   assert.match(h.evaluate('transferStatus.textContent'), /暂停写入.*safe\/backup/);
   h.evaluate('save()'); await h.evaluate('flushSave()');
   assert.equal(writes, 0);
+});
+
+test('desktop and browser startup migrate legacy review aliases before filtering their definitions', async () => {
+  const legacy = {
+    nodeStates: [{ id: 'custom_red', name: ' 待确认 ', color: '#b6402e' }],
+    tasks: [{ id: 'task', nodes: [{ id: 'node', status: 'custom_red' }] }],
+    recentlyDeleted: [{ kind: 'node', id: 'archived', record: { id: 'deleted', status: 'custom_red' } }],
+  };
+  const desktop = await rendererHarness({ storage: { read: async () => legacy } });
+  const browser = await rendererHarness();
+  browser.evaluate(`
+    const legacy = ${JSON.stringify(legacy)};
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(legacy.tasks));
+    localStorage.setItem('loop-node-states-v1', JSON.stringify(legacy.nodeStates));
+    localStorage.setItem(RECENTLY_DELETED_KEY, JSON.stringify(legacy.recentlyDeleted));
+  `);
+  for (const harness of [desktop, browser]) {
+    const data = await harness.evaluate('loadAppData()');
+    assert.equal(data.nodeStates.length, 0);
+    assert.equal(data.tasks[0].nodes[0].status, 'review');
+    assert.equal(data.recentlyDeleted[0].record.status, 'review');
+  }
 });
 
 test("browser saves and reloads versioned guide preferences using the existing workspace cache", async () => {

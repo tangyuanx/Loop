@@ -40,6 +40,33 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
     assert.deepEqual(await filterButton.boundingBox(), filterBox, 'active filtering leaves the button in place');
     await clear(); assert.equal(await page.evaluate(() => shellRoute()), 'today');
     assert.deepEqual(new Set(await ids()), new Set(['today', 'foreign', 'done']));
+    const todayRow = page.locator('[data-task-row="today"]');
+    const undoMove = async (group, expectedGroup = 'work') => {
+      await page.locator('[data-manage24="undo-move"]').click();
+      await page.locator('[data-manage24="undo-move"]').waitFor({ state: 'detached' });
+      assert.equal(await page.evaluate(() => state.activeGroupId), group);
+      assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'today').groupId), expectedGroup);
+      assert.equal(await page.evaluate(async () => (await personalTaskTrack.storage.read()).tasks.find(t => t.id === 'today').groupId), expectedGroup);
+    };
+    const moveToday = async (target, title) => {
+      await todayRow.locator('.task-select').click({ button: 'right' });
+      const item = page.locator('.task-context-menu [data-manage24="task-move-menu"]');
+      assert.equal(await item.innerText(), '移动到分组…');
+      await item.click();
+      await page.locator('.task-context-menu').waitFor({ state: 'detached' });
+      await page.locator(`[data-manage24="move-to-group"][data-group-id="${target}"]`).click();
+      await page.locator('[data-manage24="undo-move"]').waitFor();
+      assert.ok((await page.locator('.workspace-feedback-message').innerText()).includes(`已移至「${title}」`));
+      assert.equal(await page.locator('.manage24-context-receipt').count(), 0);
+      assert.equal(await page.evaluate(() => state.tasks.find(t => t.id === 'today').groupId), target === 'group_ungrouped' ? '' : target);
+      assert.equal(await todayRow.isVisible(), true);
+    };
+    const todayGroup = await page.evaluate(() => state.activeGroupId);
+    await moveToday('other', '另一分组');
+    assert.equal(await page.evaluate(() => shellRoute()), 'today');
+    assert.equal(await page.evaluate(() => state.activeGroupId), todayGroup);
+    assert.match(await page.locator('.workspace-feedback-message').innerText(), /今日安排保留/);
+    await undoMove(todayGroup);
     await filter('status', 'active');
     assert.deepEqual(new Set(await ids()), new Set(['today', 'foreign']));
     await filter('status', 'done');
@@ -50,6 +77,19 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
     await page.locator('.filter-tab[data-value="done"]').click();
     await filter('priority', 'low'); await clear(); assert.deepEqual(await ids(), ['done']);
     await page.locator('.filter-tab[data-value="active"]').click();
+    for (const [group, title] of [['other', '另一分组'], ['group_ungrouped', '未分组']]) {
+      await page.locator('[data-task-row="later"] .task-select').click();
+      await moveToday(group, title);
+      assert.deepEqual(await page.evaluate(() => [state.activeGroupId, state.activeTaskId]), [group, 'today']);
+      assert.equal(await todayRow.locator('.task-select').getAttribute('aria-pressed'), 'true');
+      assert.equal(await page.locator('.workspace').getAttribute('data-task-id'), 'today');
+      assert.equal(await todayRow.evaluate(row => {
+        const box = row.getBoundingClientRect(), list = row.closest('#task-results').getBoundingClientRect();
+        return row.classList.contains('selected') && box.top >= list.top && box.bottom <= list.bottom;
+      }), true);
+      await undoMove('work');
+      assert.equal(await todayRow.locator('.task-select').getAttribute('aria-pressed'), 'true');
+    }
     await filter('deadline', 'overdue');
     assert.equal(await page.evaluate(() => state.activeGroupId), 'work');
     assert.deepEqual(await ids(), ['today'], 'deadline filter stays inside the selected group');
@@ -221,6 +261,24 @@ const { launchRepository, resizeRepositoryWindow, task } = require('./electron-u
       else assert.equal(chrome.height, 48);
       if (process.env.LOOP_TEST_SCREENSHOT_DIR) { await fs.mkdir(process.env.LOOP_TEST_SCREENSHOT_DIR, { recursive: true }); await page.screenshot({ path: path.join(process.env.LOOP_TEST_SCREENSHOT_DIR, `product-${theme}-${width}.png`) }); }
     }
+    // Put the moved task below the fold in the destination group.
+    await page.evaluate(() => {
+      state.taskListSort = 'manual';
+      Object.assign(state.tasks.find(t => t.id === 'today'), { groupId: '', order: 1000 });
+      state.tasks.push(...normalizeTasks(Array.from({ length: 40 }, (_, i) => ({
+        id: 'scroll-' + i, title: '检查第 ' + i + ' 项', groupId: 'work', order: 100 + i,
+      }))));
+      render();
+    });
+    await page.locator('.navigation [data-action="select-nav-group"][data-group-id="group_ungrouped"]').click();
+    await moveToday('work', '开发工作');
+    assert.equal(await page.evaluate(() => state.activeGroupId), 'work');
+    await page.waitForFunction(() => {
+      const row = document.querySelector('[data-task-row="today"].selected');
+      const list = row?.closest('#task-results');
+      return list?.scrollTop > 0 && row.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom;
+    });
+    await undoMove('group_ungrouped', '');
     assert.deepEqual(run.errors, []);
     console.log('PASS: real Electron scope/status, quick notes, search/IME/keyboard, batch single binding/mixed completion/undo, rename errors, dates/recurrence, move, long-press reorder, calendar/review return and light/dark geometry.');
   } finally { await run.close(); }

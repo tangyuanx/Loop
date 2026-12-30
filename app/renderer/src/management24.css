@@ -77,8 +77,5 @@ body[data-management24-enabled] .surface-popover.manage24-group-menu[role=menu]>
 .manage24-receipt{display:flex;align-items:center;gap:14px;font-size:calc(12px * var(--font-scale,1));line-height:1.6;max-width:min(540px,calc(100vw - 40px));padding:11px 15px}
 .manage24-receipt>span{min-width:0;overflow-wrap:anywhere}
 .manage24-receipt button{white-space:nowrap;color:color-mix(in srgb,var(--green) 20%,#fff);font-size:inherit}
-.manage24-context-receipt{display:flex;align-items:center;gap:10px;padding:7px 28px;background:var(--list);font-size:calc(11px * var(--font-scale,1));color:var(--secondary);border-bottom:1px solid var(--line)}
-.manage24-context-receipt button{margin-left:auto;color:var(--green);white-space:nowrap}
-.manage24-context-receipt button+button{margin-left:0}
 body[data-management24-enabled] .group-error{color:var(--orange)}
 @media(prefers-reduced-motion:no-preference){.manage24-destination,.manage24-choice{transition:background-color 160ms ease-out,color 160ms ease-out}}

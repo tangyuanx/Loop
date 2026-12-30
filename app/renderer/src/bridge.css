@@ -124,6 +124,12 @@ body .inspector.inspector-record-only .record-editor { background:transparent; }
   font-weight: 400;
   background: transparent;
 }
+.node-context-menu button,
+.node-context-menu button.button {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
 .context-menu button > span { min-width: 0; overflow-wrap: anywhere; }
 .context-menu button > svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--secondary); }
 .context-menu button:hover { background: var(--hover); color: var(--text); }

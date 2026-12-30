@@ -691,22 +691,45 @@ body .nav-bottom .sb-btn:is(:hover, [aria-expanded="true"]) { background: var(--
 body .nav-bottom-actions .brand-update-slot { display: flex; flex: 0 0 auto; margin-left: auto; }
 body .nav-bottom-actions .brand-update-slot:empty { display: none; }
 body .nav-bottom-actions .brand-update {
+  position: relative;
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: var(--footer-button-height);
   height: var(--footer-button-height);
-  padding: 6px;
-  color: var(--accent-position);
-  border-radius: 5px;
+  min-height: var(--footer-button-height);
+  padding: 0;
+  border: 0;
+  color: var(--workspace-muted);
+  border-radius: 6px;
   background: transparent;
   box-shadow: none;
 }
-body .nav-bottom-actions .brand-update:hover { background: var(--surface-navigation-hover); color: var(--workspace-text); }
-body .nav-bottom-actions .brand-update:not([data-update-available]) { color: var(--workspace-muted); }
-body .nav-bottom-actions .brand-update[data-update-available] { position: relative; }
-body .nav-bottom-actions .brand-update[data-update-available]::after {
-  content: ""; position: absolute; inset: 4px 3px auto auto; width: 5px; height: 5px;
-  border-radius: 50%; background: var(--accent-position);
+body .nav-bottom-actions .brand-update svg { width: 14px; height: 14px; stroke-width: 1.65; }
+body .nav-bottom-actions .brand-update:not([data-update-available]) { opacity: .78; }
+body .nav-bottom-actions .brand-update[data-update-available] { color: var(--workspace-text); }
+body .nav-bottom-actions .brand-update:hover:not(:disabled) {
+  background: var(--surface-navigation-hover);
+  color: var(--workspace-text);
+  opacity: 1;
 }
+body .nav-bottom-actions .brand-update:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--focus-line);
+  opacity: 1;
+}
+body .nav-bottom-actions .brand-update::after { content: none; }
+body .nav-bottom-actions .brand-update[data-update-available]::after {
+  content: ""; display: block; position: absolute; inset: 4px 4px auto auto; width: 5px; height: 5px;
+  border-radius: 50%; background: var(--accent-position);
+  box-shadow: 0 0 0 1.5px var(--surface-navigation);
+}
+body .nav-bottom-actions .brand-update[data-update-state="downloaded"]::after { background: var(--status-done); }
+body .nav-bottom-actions .brand-update[data-update-state="error"]::after { background: var(--status-danger); }
+@media (prefers-reduced-motion: no-preference) {
+  body .nav-bottom-actions .brand-update { transition: background-color 140ms, color 140ms, opacity 140ms; }
+  body .nav-bottom-actions .brand-update[data-update-state="downloading"]::after { animation: upd-dot-pulse 1.6s ease-in-out infinite; }
+}
+@keyframes upd-dot-pulse { 50% { opacity: .35; } }
 
 /* ============================================================
  * Plane 2 · Task Queue Pane (Quiet Controls & Dense Queue Rows)

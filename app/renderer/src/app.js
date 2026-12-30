@@ -287,7 +287,6 @@ let state = {
   focusLightMemoId: "",
   selectedNodeId: "",
   flowFocusBranchNodeId: "",
-  taskActivityCompareMode: "prev",
   recordDraft: "",
   query: "",
   taskFilter: "active",
@@ -1960,7 +1959,7 @@ async function moveKnowledgeTask(taskId, { targetDirectory = "" } = {}) {
 async function loadAppData() {
   if (desktopStorage?.read) {
     try {
-      const stored = await desktopStorage.read();
+      const stored = LoopNodeStates.migrateDuplicateBuiltInStates(await desktopStorage.read());
       if (stored?.workspaceProtection) return protectWorkspaceAtStartup(stored.workspaceProtection);
       taskShareRevision = stored?.shareRevision ?? 0;
       localSavedAt = stored ? Date.parse(stored.updatedAt) || 0 : 0;
@@ -2014,7 +2013,11 @@ async function loadAppData() {
     }
   }
 
-  const tasks = loadBrowserTasks();
+  const { tasks, nodeStates, recentlyDeleted } = LoopNodeStates.migrateDuplicateBuiltInStates({
+    tasks: loadBrowserTasks(),
+    nodeStates: workspaceReadLocal("loop-node-states-v1"),
+    recentlyDeleted: loadBrowserRecentlyDeleted(),
+  });
   const taskGroups = loadBrowserTaskGroups(tasks);
   const typography = loadBrowserTypography();
   const preferences = loadBrowserPreferences();
@@ -2033,13 +2036,13 @@ async function loadAppData() {
       ? normalizeActiveGroupId(localStorage.getItem(ACTIVE_GROUP_KEY), taskGroups)
       : ALL_TASKS_GROUP_ID,
     flowWidths: loadBrowserFlowWidths(),
-    nodeStates: (()=>{try{return LoopNodeStates.normalizeDefinitions(JSON.parse(localStorage.getItem('loop-node-states-v1')||'[]'));}catch{return [];}})(),
+    nodeStates: LoopNodeStates.normalizeDefinitions(nodeStates),
     sidebarWidth: loadBrowserSidebarWidth(),
     detailHeight: loadBrowserDetailHeight(),
     attachments: loadBrowserAttachments(),
     installationId: loadBrowserInstallationId(),
     workNavigation: loadBrowserWorkNavigation(taskGroups),
-    recentlyDeleted: loadBrowserRecentlyDeleted(),
+    recentlyDeleted,
     uiPreferences: loadBrowserUiPreferences(),
     theme: loadBrowserTheme(),
     ...typography,
@@ -2749,11 +2752,11 @@ function render() {
   const locatingFlowNode = shellLocatingFlowNode;
   clearFilteredTasksCache();
   if (typeof shellBulkPrune === "function") shellBulkPrune();
+  if (state.taskPane === "history") state.taskPane = "flow";
   resolveLightFloatSelection();
   if (typeof shellBeforeRender === "function") shellBeforeRender();
   reconcileWorkNavigationRuntime();
   const task = activeTask();
-  const retainedActivity = state.taskPane === "history" ? document.querySelector("[data-task-activity]") : null;
   const committingNodeDraft = document.querySelector("[data-shell-node-draft][data-committing]");
   const lightEditor = document.activeElement?.matches?.(".lt-float-title, .lt-memo-textarea")
     ? document.activeElement : null;
@@ -2866,9 +2869,6 @@ function render() {
     }
   }
   if (state.trashOpen && typeof recovery26RestoreView === "function") recovery26RestoreView(trashFocus);
-  if (retainedActivity && !retainedActivity.isConnected && retainedActivity.taskActivityRecord === task) {
-    document.querySelector("[data-task-activity]")?.replaceWith(retainedActivity);
-  }
   // Preserve the shared pane controls across content-only redraws.
   if (regionReuse.get("workspace") !== "reused") {
     const tabs = document.querySelector(".workspace .pane-tabs");
@@ -3635,7 +3635,7 @@ function renderTaskPage(task) {
           }
           </section>
           ${selectedNode ? renderNodeDetailPage(task.id, selectedNode) : ""}
-        </section>` : state.taskPane === "notes" ? renderTaskKnowledge(task) : renderTaskHistory(task)}
+        </section>` : renderTaskKnowledge(task)}
       </section>
     </div>
   `;
@@ -3645,7 +3645,6 @@ function renderTaskPaneTabs(task) {
   const tabs = [
     ["flow", "处理流"],
     ["notes", "知识笔记"],
-    ["history", "历史处理"],
   ];
   return `
     <nav class="task-pane-tabs" aria-label="任务内容">
@@ -3715,27 +3714,6 @@ function renderTaskKnowledge(task) {
           <span>支持 Markdown、表格、代码块与图片</span>
         </div>
       </section>
-    </section>
-  `;
-}
-
-function renderTaskHistory(task) {
-  const events = flatten(task.nodes)
-    .filter((node) => node.updatedAt)
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  return `
-    <section class="task-history-pane">
-      <div class="task-history-list">
-        ${
-          events.length
-            ? events
-                .map(
-                  (node) => `<article class="task-history-item"><time>${formatShort(node.updatedAt)}</time><span>${esc(node.title || "未命名节点")}</span><b>${esc(nodeStatusText(node.status))}</b></article>`,
-                )
-                .join("")
-            : `<div class="task-history-empty">暂无记录</div>`
-        }
-      </div>
     </section>
   `;
 }
@@ -4323,6 +4301,7 @@ function renderContextMenu() {
         <button type="button" role="menuitemcheckbox" aria-checked="${tags.later}" data-action="toggle-task-tag" data-task-id="${escAttr(menu.taskId)}" data-tag="later">${shellIcon("later")}<span>${tags.later ? "取消稍后" : "标记稍后"}</span>${tags.later ? shellIcon("check", "context-menu-check") : ""}</button>
         <button type="button" role="menuitemcheckbox" aria-checked="${tags.blocked}" data-action="toggle-task-tag" data-task-id="${escAttr(menu.taskId)}" data-tag="blocked">${shellIcon("blocked")}<span>${tags.blocked ? "取消卡住" : "标记卡住"}</span>${tags.blocked ? shellIcon("check", "context-menu-check") : ""}</button>
         <hr role="separator" />
+        <button type="button" role="menuitem" aria-haspopup="menu" data-manage24="task-move-menu" data-task-id="${escAttr(task.id)}">${shellIcon("folder")}<span>移动到分组…</span>${shellIcon("chevron", "context-menu-check")}</button>
         ${!shellTaskIsNote(task) ? `<button type="button" role="menuitem" data-action="share-task" data-task-id="${escAttr(menu.taskId)}">${shellIcon("share")}<span>分享／导出任务…</span></button>${renderSaveTaskTemplateAction(task, true)}` : ""}
         <button type="button" role="menuitem" class="danger" data-action="delete-task" data-task-id="${escAttr(menu.taskId)}">${shellIcon("close")}<span>删除任务…</span></button>
       </div>
@@ -4352,7 +4331,9 @@ function renderContextMenu() {
       <button type="button" role="menuitem" data-action="edit-node-conclusion" data-task-id="${escAttr(menu.taskId)}" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("edit")}<span>${shellNodeConclusionValue(node).trim() ? "编辑结论" : "添加结论"}</span></button>
       <button type="button" role="menuitem" aria-haspopup="dialog" data-action="share-node" data-task-id="${escAttr(menu.taskId)}" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("share")}<span>分享此节点…</span></button>
       <button type="button" role="menuitem" data-action="copy-node-markdown" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("note")}<span>复制为 Markdown</span></button>
+      <hr role="separator" />
       ${shellNodeMoveActions(task, node.id)}
+      <hr role="separator" />
       ${shellNodeClosureActions(task, node)}
       <hr role="separator" />
       <button type="button" role="menuitem" aria-haspopup="dialog" class="danger" data-action="delete-node" data-task-id="${escAttr(menu.taskId)}" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("trash")}<span>删除节点…</span></button>
@@ -5519,6 +5500,10 @@ function renderUpdateCheckButton(update, { primary = false, settings = false } =
   return `<button class="${settings ? "set-btn" : "button"}${primary ? " primary" : ""}" type="button" data-update-action="check" ${disabled ? "disabled" : ""}>${settings ? shellIcon("settingsRefresh", "i sm") : ""}${label}</button>`;
 }
 
+function renderUpdateReleaseLink() {
+  return '<button type="button" class="upd-surface-link" data-update-prompt-action="open-github">GitHub Releases</button>';
+}
+
 function renderUpdateReleaseNotes(update = appUpdateState) {
   if (!update.version || !["available", "downloading", "downloaded", "preparing", "installing", "error"].includes(update.status)) return "";
   if (update.status === "error" && update.retryAction === "check") return "";
@@ -5836,11 +5821,51 @@ function updatePromptSummaryText(update) {
   for (const entry of entries) {
     const line = String(entry?.notes || "")
       .split(/\r?\n/)
-      .map((item) => item.replace(/^\s*(?:[-*+•]|\d+\.|#+)\s*/, "").trim())
+      .filter((item) => !/^\s*#+\s/.test(item))
+      .map((item) => item.replace(/^\s*(?:[-*+•]|\d+\.)\s*/, "").trim())
       .find(Boolean);
     if (line) return line.slice(0, 120);
   }
-  return "远程 GitHub Releases 检测到新版本，可直接在应用内下载。";
+  return "";
+}
+
+function updateProgressText(update) {
+  const percent = Math.round(update.percent || 0);
+  const done = formatUpdateBytes(update.transferred);
+  const total = formatUpdateBytes(update.total || update.size);
+  const meta = done && total ? `${percent}% · ${done} / ${total}` : `${percent}%`;
+  const speed = update.bytesPerSecond > 0 ? `${formatUpdateBytes(update.bytesPerSecond)}/s` : "";
+  return { percent, meta, speed };
+}
+
+function renderUpdateProgress(update) {
+  if (!["downloading", "preparing", "installing"].includes(update.status)) return "";
+  const downloading = update.status === "downloading";
+  const { percent, meta, speed } = updateProgressText(update);
+  return `<div class="upd-surface-progress">
+    <div class="update-progress" role="progressbar" aria-label="${downloading ? "更新下载进度" : "更新安装进度"}"
+      ${downloading ? `aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"` : ""}>
+      <span style="width:${downloading ? percent : 100}%"></span>
+    </div>
+    ${downloading ? `<div class="upd-surface-progress-meta"><span data-upd-meta>${meta}</span><span data-upd-speed>${speed}</span></div>` : ""}
+  </div>`;
+}
+
+// Progress can arrive while release notes are loading. Rebuild for new notes
+// or a different version, but leave the focused controls alone on every tick.
+function refreshUpdateProgress(card, update) {
+  const inPlace = update.status === "downloading" && card.dataset.updateStatus === "downloading"
+    && card.dataset.updateVersion === update.version && card.dataset.notesStatus === update.releaseNotesStatus;
+  card.dataset.updateStatus = update.status;
+  card.dataset.updateVersion = update.version;
+  card.dataset.notesStatus = update.releaseNotesStatus;
+  if (!inPlace) return false;
+  const { percent, meta, speed } = updateProgressText(update);
+  card.querySelector(".update-progress").setAttribute("aria-valuenow", String(percent));
+  card.querySelector(".update-progress span").style.width = `${percent}%`;
+  card.querySelector("[data-upd-meta]").textContent = meta;
+  card.querySelector("[data-upd-speed]").textContent = speed;
+  return true;
 }
 
 function positionUpdatePrompt() {
@@ -5848,12 +5873,12 @@ function positionUpdatePrompt() {
   const card = host?.querySelector(".upd-prompt");
   if (!card) return;
   const bounds = todayWidgetWindowState.visible && todayWidgetWindowState.bounds;
-  const right = window.screenX + innerWidth - 18;
+  const right = window.screenX + innerWidth - 16;
   const bottom = window.screenY + innerHeight - parseFloat(getComputedStyle(host).bottom);
   const overlap = bounds && bounds.x < right && bounds.x + bounds.width > right - host.offsetWidth
     && bounds.y < bottom && bounds.y + bounds.height > bottom - host.offsetHeight;
   host.style.right = overlap
-    ? Math.min(innerWidth - host.offsetWidth - 18, window.screenX + innerWidth - bounds.x + 12) + "px"
+    ? Math.min(innerWidth - host.offsetWidth - 13, window.screenX + innerWidth - bounds.x + 12) + "px"
     : "";
 }
 
@@ -5868,6 +5893,8 @@ function renderUpdatePromptCard() {
   const inUpdateSettings = Boolean(state.settingsOpen && updatesPageIsOpen());
   const skipped = Boolean(u.skippedVersion && u.version && u.skippedVersion === u.version);
   const showableError = u.status === "error" && u.retryAction === "download" && Boolean(u.version);
+  // Reading the full panel also acknowledges this version's prompt.
+  if (u.version && document.querySelector("#overlay .upd-surface")) updatePromptDismissed = true;
   const visible = Boolean(
     u.supported &&
     !inUpdateSettings &&
@@ -5881,89 +5908,17 @@ function renderUpdatePromptCard() {
     return;
   }
 
-  const percent = Math.max(0, Math.min(100, Math.round(Number(u.percent) || 0)));
-  const totalBytes = u.total || u.size || 0;
-  const doneText = u.transferred > 0 ? formatUpdateBytes(u.transferred) : "";
-  const totalText = totalBytes > 0 ? formatUpdateBytes(totalBytes) : "";
-  const sizeProgress = doneText && totalText ? `${percent}% · ${doneText} / ${totalText}` : `${percent}%`;
-  const speedText = u.bytesPerSecond > 0 ? `${formatUpdateBytes(u.bytesPerSecond)}/s` : "";
-
   let card = host.querySelector(".upd-prompt");
-  const isNew = !card;
-  if (isNew) {
+  if (!card) {
     card = document.createElement("section");
-    card.className = "upd-prompt is-enter";
+    card.className = "upd-prompt upd-surface";
     card.setAttribute("role", "region");
+    card.setAttribute("aria-label", "应用更新");
     host.appendChild(card);
-  } else {
-    card.classList.remove("is-enter");
   }
 
-  // 下载中仅原地更新进度条与文字，不重建卡片节点、不抖动
-  if (u.status === "downloading" && card.dataset.status === "downloading") {
-    const bar = card.querySelector(".upd-prog");
-    const fill = card.querySelector(".upd-prog i");
-    const metaEl = card.querySelector("[data-upd-meta]");
-    const speedEl = card.querySelector("[data-upd-speed]");
-    if (bar) bar.setAttribute("aria-valuenow", String(percent));
-    if (fill) fill.style.width = `${percent}%`;
-    if (metaEl) metaEl.textContent = sizeProgress;
-    if (speedEl) speedEl.textContent = speedText;
-    return;
-  }
-
-  card.dataset.status = u.status;
-  const verChip = u.version ? `<span class="upd-prompt-ver">v${esc(u.version)}</span>` : "";
-  const closeIcon = typeof shellIcon === "function" ? shellIcon("close", "i xs") : "✕";
-
-  if (u.status === "downloading") {
-    card.setAttribute("aria-label", "正在下载更新");
-    card.innerHTML = `<div class="upd-prompt-h">
-        <div class="upd-prompt-t"><span class="upd-prompt-dot"></span><span>正在下载更新</span>${verChip}</div>
-        <button class="upd-prompt-close" type="button" data-update-prompt-action="snooze" title="收起浮层" aria-label="收起浮层">${closeIcon}</button>
-      </div>
-      <div class="upd-prog" style="margin-top:4px" role="progressbar" aria-label="更新下载进度" aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"><i style="width:${percent}%"></i></div>
-      <div class="upd-prompt-meta"><span data-upd-meta>${esc(sizeProgress)}</span><span data-upd-speed>${esc(speedText)}</span></div>
-      <div class="upd-prompt-f">
-        <span class="upd-prompt-fl"><button class="set-btn ghost" type="button" data-update-prompt-action="cancel">取消</button></span>
-        <button class="set-btn primary" type="button" disabled>下载中…</button>
-      </div>`;
-  } else if (u.status === "downloaded") {
-    card.setAttribute("aria-label", "更新已下载就绪");
-    card.innerHTML = `<div class="upd-prompt-h">
-        <div class="upd-prompt-t"><span class="upd-prompt-dot ok"></span><span>新版本已就绪</span>${verChip}</div>
-        <button class="upd-prompt-close" type="button" data-update-prompt-action="snooze" title="稍后重启" aria-label="稍后重启">${closeIcon}</button>
-      </div>
-      <p class="upd-prompt-summary">${u.macInstaller ? "安装包已校验通过。重启前会自动备份工作区，退出后打开 DMG 安装包。" : "安装包已校验通过。重启前会自动备份当前工作区，随后覆盖升级。"}</p>
-      <div class="upd-prompt-f">
-        <span class="upd-prompt-fl"><button class="set-btn ghost" type="button" data-update-prompt-action="snooze">稍后</button></span>
-        <button class="set-btn primary" type="button" data-update-action="install">重启</button>
-      </div>`;
-  } else if (u.status === "error") {
-    card.setAttribute("aria-label", "更新下载失败");
-    card.innerHTML = `<div class="upd-prompt-h">
-        <div class="upd-prompt-t"><span class="upd-prompt-dot err"></span><span>下载未完成</span>${verChip}</div>
-        <button class="upd-prompt-close" type="button" data-update-prompt-action="snooze" title="关闭提示" aria-label="关闭提示">${closeIcon}</button>
-      </div>
-      <p class="upd-prompt-summary">访问 GitHub Release 超时，本机数据未受影响，可重试或前往 GitHub 手动下载。</p>
-      <div class="upd-prompt-f">
-        <span class="upd-prompt-fl"><button class="set-btn ghost" type="button" data-update-prompt-action="open-github">GitHub 下载 ↗</button></span>
-        <button class="set-btn primary" type="button" data-update-action="download">重试下载</button>
-      </div>`;
-  } else {
-    card.setAttribute("aria-label", "发现新版本");
-    card.innerHTML = `<div class="upd-prompt-h">
-        <div class="upd-prompt-t"><span class="upd-prompt-dot"></span><span>Loop 有新版本可用</span>${verChip}</div>
-        <button class="upd-prompt-close" type="button" data-update-prompt-action="snooze" title="稍后提醒" aria-label="稍后提醒">${closeIcon}</button>
-      </div>
-      <p class="upd-prompt-summary">${esc(updatePromptSummaryText(u))}</p>
-      <div class="upd-prompt-f">
-        <span class="upd-prompt-fl">
-          <button class="set-btn ghost" type="button" data-update-prompt-action="snooze">稍后</button>
-          <button class="set-btn ghost" type="button" data-update-prompt-action="skip">跳过此版本</button>
-        </span>
-        <button class="set-btn primary" type="button" data-update-action="download">下载</button>
-      </div>`;
+  if (!refreshUpdateProgress(card, u)) {
+    card.innerHTML = renderUpdateSurface(u, { prompt: true });
   }
   positionUpdatePrompt();
 }
@@ -5976,7 +5931,7 @@ function refreshUpdateSurfaces() {
   if (typeof globalThis.shellSettingsSyncUpdateCard === "function") {
     globalThis.shellSettingsSyncUpdateCard();
   }
-  // The top-left chip and an open update popover show progress too.
+  // The footer trigger and an open update popover show progress too.
   if (typeof globalThis.refreshShellBrandUpdate === "function") globalThis.refreshShellBrandUpdate();
   if (typeof globalThis.shellRefreshUpdatePanel === "function") globalThis.shellRefreshUpdatePanel();
   renderUpdatePromptCard();
@@ -8258,7 +8213,6 @@ function unicodeLength(value) {
 
 function currentPageName() {
   if (state.taskPane === "notes") return "Knowledge Notes";
-  if (state.taskPane === "history") return "Task History";
   return "Task Flow";
 }
 
@@ -9495,7 +9449,7 @@ async function action(data, event = null) {
   }
   if (data.action === "set-markdown-mode") state.markdownMode = data.mode === "preview" ? "preview" : "edit";
   if (data.action === "switch-task-pane") {
-    state.taskPane = ["flow", "notes", "history"].includes(data.pane) ? data.pane : "flow";
+    state.taskPane = data.pane === "notes" ? "notes" : "flow";
     if (state.taskPane !== "flow") {
       state.selectedNodeId = "";
       state.recordDraft = "";
@@ -10965,7 +10919,7 @@ function markNodeStatus(taskId, nodeId, status) {
 }
 
 function nodeStatusSequence() {
-  return ["todo", "done", "review"];
+  return ["todo", "review", "done"];
 }
 
 function nextNodeStatus(status) {

@@ -127,3 +127,19 @@ module.exports.openTrash = async page => {
   await page.locator('.set-nav [data-page="data"]').click();
   await page.locator('.set [data-recovery26="open"]').press('Enter');
 };
+
+module.exports.openTaskHistory = async page => {
+  await page.locator('.ws-task-head [data-action="open-task-menu"]').click();
+  await page.getByRole('menuitem', { name: '处理历史…', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '处理历史', exact: true });
+  await dialog.waitFor();
+  return dialog;
+};
+
+module.exports.assertNoWorkbenchCompletion = async (page, scope = '.ws-task-head') => {
+  const assert = require('node:assert/strict');
+  await page.locator(scope).waitFor();
+  const forbidden = ':is(.ws-task-head, .lt-float-sheet, .note-ws, .task-unified-split-head) '
+    + ':is([data-action="toggle-task-done"], [data-complete-source], .ws-title-complete, .ws-complete-check)';
+  assert.equal(await page.locator(forbidden).count(), 0, 'Task completion controls must stay out of right-hand task workspaces');
+};

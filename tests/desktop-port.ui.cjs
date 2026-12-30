@@ -1,3 +1,4 @@
+const { openTaskHistory } = require('./workbench-helpers.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -193,8 +194,9 @@ async function main() {
     await row.waitFor();
     await toggle.click();
     await row.waitFor({ state: 'hidden' });
-    await tab('history').click();
+    await openTaskHistory(page);
     assert.equal(await row.isVisible(), false);
+    await page.keyboard.press('Escape');
     await tab('flow').click();
     await row.waitFor();
     await toggle.click();
@@ -211,9 +213,9 @@ async function main() {
         '.pdock', '.brief-rows .brief21-input', '.flow-toolbar-add', '.task-menu-action',
       ].map(selector => [selector, document.querySelector(selector).getBoundingClientRect().right]));
       const edges = await geometry();
-      // The two icon groups optically overhang the title/brief text by 5px.
+      // The add-node icon optically overhangs the aligned dock, title and brief by 5px.
       const rights = edges.map(([selector, right]) =>
-        right - (['.pdock', '.flow-toolbar-add'].includes(selector) ? 5 : 0));
+        right - (selector === '.flow-toolbar-add' ? 5 : 0));
       assert.ok(Math.max(...rights) - Math.min(...rights) <= 2, JSON.stringify(edges));
       await page.mouse.move(100, 100);
       for (const [mode, width] of [['priority', 244], ['marks', 280]]) {
@@ -303,8 +305,9 @@ async function main() {
       await page.locator('.kn-float.raised').waitFor();
       await body.evaluate(el => { el.scrollTop = 0; });
       await page.waitForFunction(() => !document.querySelector('.kn-float').classList.contains('raised'));
-      await tab('history').click();
+      await openTaskHistory(page);
       await screen(theme, 'history');
+      await page.keyboard.press('Escape');
       await tab('flow').click();
       console.log(`PASS ${theme}: aligned right edges, clear semantic states, neutral inputs, compact document bar and floating tools`);
     }

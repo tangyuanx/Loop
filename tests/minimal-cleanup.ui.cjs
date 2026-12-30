@@ -105,7 +105,6 @@ async function withinViewport(locator) {
   const palette = page.locator('.command-palette');
   const search = palette.getByRole('combobox');
   const group = page.getByRole('button', { name: '分组：离屏验收分组', exact: true });
-  const pane = key => page.locator(`[data-action="switch-task-pane"][data-pane="${key}"]`);
   let widget, surface;
   const secondaryErrors = [];
 
@@ -114,9 +113,9 @@ async function withinViewport(locator) {
     await page.locator('[data-brief21-toggle]').click();
     assert.equal(await page.locator('.brief-preview, .brief-missing-conclusion').count(), 0);
     assert.equal(await page.locator('.brief21-meter').count(), 0);
-    await pane('history').click();
+    await wb.openTaskHistory(page);
     await page.getByText('暂无记录', { exact: true }).waitFor();
-    await pane('flow').click();
+    await page.keyboard.press('Escape');
 
     for (const theme of ['light', 'dark']) {
       if (theme === 'dark') await wb.setTheme(page, 'dark');
@@ -224,7 +223,8 @@ async function withinViewport(locator) {
     assert.equal(saved.knowledgeDocuments.find(note => note.id === noteId)?.title, '未命名');
     await workbench.getByRole('button', { name: '更多笔记操作', exact: true }).click();
     const noteMenu = page.getByRole('menu', { name: '更多笔记操作', exact: true });
-    assert.equal(await noteMenu.getByRole('menuitem').count(), 9);
+    assert.equal(await noteMenu.getByRole('menuitem').count(), 10);
+    assert.equal(await noteMenu.getByRole('menuitem', { name: '保存到本机文件夹…' }).count(), 1);
     await cleanCopy(noteMenu);
     await noteMenu.getByRole('menuitem', { name: '最近打开…' }).click();
     await workbench.locator('.resource-index').waitFor();
@@ -252,9 +252,9 @@ async function withinViewport(locator) {
     await workbench.waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => state.activeTaskId), emptyTaskId);
 
-    await pane('history').click();
+    await wb.openTaskHistory(page);
     await page.locator('[data-task-activity-events]').getByText('任务已创建', { exact: true }).waitFor();
-    await pane('flow').click();
+    await page.keyboard.press('Escape');
     await page.locator('.flow-start [data-action="add-root-node"]').click();
     const draft = page.locator('[data-shell-node-draft]');
     await draft.fill('第一个节点');

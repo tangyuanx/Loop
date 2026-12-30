@@ -192,14 +192,13 @@ function renderShellEditActions(key) {
 // ------------------------------------------------------------
 
 function renderShellTabs(task, flowToolbar = "") {
-  const panes = [
-    ["flow", "处理流"],
-    ["history", "处理历史"],
-  ];
+  const nodes = shellNodeList(task);
+  const done = nodes.filter(node => node.status === "done").length;
   return `<div class="tabs-bar ${typeof brief21Open === "function" && !brief21Open(task.id) ? "compact-top" : ""}">
-    <nav class="pane-tabs" aria-label="任务内容">
-      ${panes.map(([pane, label]) => `<button class="pane-tab ${state.taskPane === pane ? "active" : ""}" type="button" data-action="switch-task-pane" data-pane="${pane}" aria-pressed="${state.taskPane === pane}">${label}</button>`).join("")}
-    </nav>
+    <div class="pane-tabs">
+      <button class="pane-tab ${state.taskPane === "flow" ? "active" : ""}" type="button" data-action="switch-task-pane" data-pane="flow" aria-pressed="${state.taskPane === "flow"}">处理流</button>
+      <span class="pane-count" title="已完成节点 / 全部节点">${done}/${nodes.length}</span>
+    </div>
     ${flowToolbar}
   </div>`;
 }
@@ -210,7 +209,7 @@ function shellNodeStatusLabel(status) {
 
 function shellNodeStatusStyle(status) {
   const custom = state.nodeStates.find(item => item.id === status);
-  const color = custom?.color || (status === "done" ? "#378252" : "#747d88");
+  const color = custom?.color || (status === "done" ? "#378252" : status === "review" ? "#c0a23a" : "#747d88");
   return `style="--node-status-color:${escAttr(color)}"`;
 }
 
@@ -373,12 +372,12 @@ function renderShellFlowNode(task, node, depth = 0, path = "") {
   const sourceNoteBadge = sourceNotes.length
     ? `<button class="node-kn-badge" type="button" data-resource-action="quick-open" data-key="${escAttr(sourceNotes[0].key)}" title="${escAttr(`打开关联笔记：${sourceNotes[0].title}${sourceNotes.length > 1 ? ` 等 ${sourceNotes.length} 篇` : ""}`)}">${shellIcon("note")}<span>${esc(sourceNotes[0].title)}</span>${sourceNotes.length > 1 ? `<small>+${sourceNotes.length - 1}</small>` : ""}</button>`
     : "";
-  const gutterText = shellFormatNodePath(path);
-  const gutterCompact = gutterText !== path;
+  // Show only numbers that fit the 12px parent or 16px leaf gutter.
+  const gutterCompact = path.length > (hasChildren ? 1 : 2);
   const body = `<div class="flow-row ${statusClass} ${hasChildren ? "is-parent" : ""} ${selected ? "selected" : ""} ${shellFlowTransition?.taskId === task.id && shellFlowTransition.nodeId === node.id ? "is-completing" : ""} ${shellExpandedTitles.has(key) ? "expanded-title" : ""}" data-context="node" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" data-flow-drag-source data-flow-drag-target>
     <div class="flow-node-main">
       <span class="node-gutter-zone" title="拖动调整节点位置（层级 ${escAttr(path)}）" aria-hidden="true">
-        <span class="node-gutter${gutterCompact ? " is-compact" : ""}">${esc(gutterText)}</span>
+        <span class="node-gutter${gutterCompact ? " is-compact" : ""}">${esc(path)}</span>
         <span class="flow-grip">${shellIcon("grip")}</span>
       </span>
       ${hasChildren && !shellReviewOnly && !shellPendingFlow
@@ -481,7 +480,7 @@ function renderShellFlow(task, { unifiedScroll = false } = {}) {
       ? `<span role="status">完成检查 · 剩 ${pendingCount} 项</span><button type="button" data-action="next-flow-pending">下一项</button><button type="button" data-action="return-flow-completion">返回完成检查</button>`
       : `<span role="status">待处理已清零</span>${task.conclusion.trim() ? '<button type="button" data-action="finish-flow-task">完成任务</button>' : ""}<button type="button" data-action="return-flow-completion">查看完成检查</button>`) : "",
     parent && parent.status !== "done" && !pendingCount && !revealTarget
-      ? `<span role="status">「${esc(parent.title)}」的子项已完成</span><button type="button" data-action="cycle-node-status" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(parent.id)}">完成父节点</button><button type="button" data-action="dismiss-flow-parent" aria-label="忽略提示">${shellIcon("close")}</button>` : "",
+      ? `<span role="status">「${esc(parent.title)}」的子项已完成</span><button type="button" data-action="set-node-status" data-status="done" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(parent.id)}">完成父节点</button><button type="button" data-action="dismiss-flow-parent" aria-label="忽略提示">${shellIcon("close")}</button>` : "",
   ].filter(Boolean).join("");
   const searchOpen = shellFlowSearchTaskId === task.id;
   const canFold = branches.length && !scopeLocked && mode !== "review";
@@ -660,7 +659,7 @@ function shellAnimateBranches(previous, animate) {
   }
 }
 
-const SHELL_FOCUS_KEYS = ["data-node-id", "data-action", "data-complete-source", "data-bulk-action", "data-field", "data-flow-nav-id", "data-flow-nav-overflow", "data-flow-path-action", "data-activity-compare", "data-activity-event"];
+const SHELL_FOCUS_KEYS = ["data-node-id", "data-action", "data-complete-source", "data-bulk-action", "data-field", "data-flow-nav-id", "data-flow-nav-overflow", "data-flow-path-action"];
 const SHELL_REPOSITORY_FOCUS_KEYS = [...SHELL_FOCUS_KEYS, "data-group-id", "data-task-id", "data-bulk-id", "data-value", "data-tag", "data-setting-button"];
 
 function shellBeforeRender() {
@@ -995,24 +994,6 @@ function shellBindFlowKeyboard() {
 // Workspace assembly
 // ------------------------------------------------------------
 
-function renderShellHistory(task) {
-  const filters = [["all", "全部"], ["task", "任务"], ["node", "节点"], ["brief", "简报与结论"]];
-  return `<section class="task-activity-pane" data-task-activity="${escAttr(task.id)}" aria-label="处理历史">
-    <div class="task-activity-sidebar">
-      <div class="segmented" aria-label="事件类型">${filters.map(([kind, label]) => `<button type="button" data-activity-filter="${kind}" class="${kind === "all" ? "active" : ""}" aria-pressed="${kind === "all"}">${label}</button>`).join("")}</div>
-      <div data-task-activity-events></div>
-      <p data-task-activity-status role="status"></p>
-      <button class="button" type="button" data-task-activity-more hidden>加载更早记录</button>
-    </div>
-    <div class="task-activity-detail" data-activity-detail></div>
-  </section>`;
-}
-
-function taskActivityCategory(event) {
-  return event.legacy || event.changes?.some(item => ["description", "hypothesis", "conclusion"].includes(item.field))
-    ? "brief" : event.targetKind;
-}
-
 const taskActivityFields = {
   title: "标题", status: "状态", group: "分组", priority: "优先级", deadlineAt: "截止时间",
   placement: "位置", description: "背景", hypothesis: "进展", conclusion: "结论", notes: "笔记",
@@ -1050,433 +1031,41 @@ function taskActivityHeading(event) {
       const before = status.before?.id || status.before;
       const after = status.after?.id || status.after;
       action = after === "done" ? "完成" : before === "done" ? "重新打开" : "变更状态";
-    } else if (fields.includes("placement") || fields.includes("group")) action = "移动";
+    } else if (fields.includes("group")) action = "移动分组";
+    else if (fields.includes("placement")) action = "移动";
     else action = fields.length === 1 ? `更新${taskActivityFields[fields[0]] || "内容"}` : "更新";
   }
+  if (targetKind === "task") return action;
   return `${action} · ${targetLabel}「${event.title || "未命名"}」`;
 }
 
-function taskActivityTarget(event, task) {
-  if (event.targetKind === "task") return task;
-  if (event.targetKind === "node") return findNode(task.nodes, event.targetId);
-  if (event.targetKind === "note") return knowledgeFindDocument(event.targetId);
-  return null;
-}
-
-function taskActivityCurrentValue(event, task, target, field) {
-  if (field === "tags") {
-    const tags = normalizeTaskTags(target.tags);
-    return ["today", "later", "blocked"].filter(tag => tags[tag]);
+function taskActivitySummary(event) {
+  const changes = event.changes || [];
+  const status = changes.find(change => change.field === "status");
+  if (status) {
+    const label = value => taskActivityValue("status", value, event.targetKind);
+    return `${label(status.before)} → ${label(status.after)}`;
   }
-  if (field === "group") return { id: task.groupId || "", title: shellGroupTitle(task.groupId) };
-  if (field === "status" && event.targetKind === "node") return { id: target.status, title: shellNodeStatusLabel(target.status) };
-  if (field === "placement") {
-    const trail = shellNumberedNodePath(task, target.id);
-    const parent = trail.at(-2)?.node;
-    return { parentId: parent?.id || "", parentTitle: parent?.title || "", order: Number(trail.at(-1)?.number.split(".").at(-1)) || 1 };
-  }
-  if (field === "body") return target.notes || "";
-  if (field === "knowledgeNoteIds") return (task.knowledgeNoteIds || []).filter(id => id !== task.id && knowledgeFindDocument(id));
-  if (field === "downstreamNodeIds") return target.downstreamNodeIds || [];
-  return target[field] ?? "";
+  return changes.length > 1 ? changes.map(change => taskActivityFields[change.field]).join("、") : "";
 }
 
-function sameTaskActivityValue(field, current, historical) {
-  if (field === "status" || field === "group") return (current?.id ?? current) === (historical?.id ?? historical);
-  if (field === "placement") return current?.parentId === historical?.parentId && current?.order === historical?.order;
-  if (field === "deadlineAt" && current && historical) return Date.parse(current) === Date.parse(historical);
-  return JSON.stringify(current) === JSON.stringify(historical);
+function renderTaskActivityRow(event, time) {
+  const heading = taskActivityHeading(event);
+  const summary = taskActivitySummary(event);
+  const content = `<span class="history-heading">${esc(heading)}</span><time>${esc(time)}</time>
+    ${summary ? `<span class="history-summary">${esc(summary)}</span>` : ""}`;
+  return `<li data-activity-event="${escAttr(event.id)}">${event.changes?.length
+    ? `<button type="button" class="history-entry" aria-expanded="false" title="${escAttr(heading)}">${content}</button><div class="history-values" hidden></div>`
+    : `<div class="history-entry" title="${escAttr(heading)}">${content}</div>`}</li>`;
 }
 
-function taskActivityRestorable(event, field, value) {
-  if (event.targetKind === "task") {
-    if (["description", "hypothesis", "conclusion"].includes(field)) return typeof value === "string";
-    if (field === "deadlineAt") return typeof value === "string" && (!value || Number.isFinite(Date.parse(value)));
-    if (field === "tags") return Array.isArray(value) && value.every(tag => ["today", "later", "blocked"].includes(tag));
-  }
-  if (event.targetKind !== "node") return false;
-  if (["note", "conclusion"].includes(field)) return typeof value === "string";
-  const status = value?.id || value;
-  return field === "status" && (nodeStatusValues.has(status) || state.nodeStates.some(item => item.id === status));
-}
-
-function taskActivityChunkLabel(event, task, field) {
-  const label = taskActivityFields[field] || "内容";
-  if (event.targetKind === "node") {
-    const number = shellNumberedNodePath(task, event.targetId).at(-1)?.number;
-    return number ? `节点 ${number} · ${label}` : `节点 · ${label}`;
-  }
-  if (["description", "hypothesis", "conclusion"].includes(field)) return `简报 · ${label}`;
-  return field === "tags" ? "任务标记" : label;
-}
-
-function renderTaskActivityDetail(event, task, isCurrent) {
-  if (!event) return '<p class="task-activity-empty">暂无记录</p>';
-  const compareCurrent = state.taskActivityCompareMode === "current";
-  const target = taskActivityTarget(event, task);
-  const canRestore = Boolean(target && window.personalTaskTrack?.taskHistory?.restore);
-  const changes = (event.changes || []).map(change => {
-    const { field, before, after } = change;
-    const current = target ? taskActivityCurrentValue(event, task, target, field) : undefined;
-    const same = current !== undefined && sameTaskActivityValue(field, current, before);
-    const restorable = canRestore && taskActivityRestorable(event, field, before);
-    return { field, before, after, current, same, restorable };
-  });
-  const changedCount = changes.filter(change => !change.same).length;
-  const restorableCount = changes.filter(change => change.restorable && !change.same).length;
-  const time = event.legacy ? event.at : taskActivityDate.format(new Date(event.at));
-  const count = changes.length;
-  const impact = !changedCount ? "此历史记录涉及的字段与当前版本完全一致。"
-    : restorableCount ? `有 ${restorableCount} 项可以恢复。局部恢复只更新所选字段。` : "此记录有历史差异，当前没有可恢复的字段。";
-  const restoreButton = (field, side, label, className) => `<button class="${className}" type="button" data-task-activity-restore="${escAttr(event.id)}"
-    ${field ? `data-field="${escAttr(field)}"` : ""} data-side="${side}">${label}</button>`;
-  const cards = changes.map(({ field, before, after, current, same, restorable }) => {
-    const label = taskActivityChunkLabel(event, task, field);
-    const version = (name, value, tone) => `<div class="task-activity-version ${tone}">
-      <span>${name}</span><pre>${(value === undefined ? "当前对象不存在" : taskActivityValue(field, value, event.targetKind)).split("\n")
-        .map(line => `<span data-diff-mark="${tone === "version-before" ? "−" : tone === "version-after" ? "+" : ""}">${esc(line) || " "}</span>`).join("")}</pre>
-      ${!compareCurrent && tone === "version-after" && canRestore && event.kind !== "deleted" && taskActivityRestorable(event, field, after)
-        && !sameTaskActivityValue(field, current, after) ? restoreButton(field, "after", "恢复变更后版本", "text-button activity-restore-after") : ""}</div>`;
-    return `<section class="task-activity-change diff">
-      <header class="diff-h"><strong class="chunk-title" title="${escAttr(label)}">${esc(label)}</strong>
-        <span class="chunk-direction">${compareCurrent ? "当前内容 → 目标历史版本" : "上一版本 → 此版本"}</span>
-        ${same && (compareCurrent || !isCurrent && restorable) ? '<span class="chunk-same">与当前一致</span>'
-          : !isCurrent && !same && restorable ? restoreButton(field, "before", "仅恢复此项", "chunk-restore") : ""}
-      </header>
-      ${compareCurrent && same ? version("目标历史版本", before, "version-same")
-        : compareCurrent ? version("当前版本", current, "version-before") + version("变更前的历史版本", before, "version-after")
-        : version(event.kind === "deleted" ? "删除前" : "上一版本", before, "version-before")
-          + (event.kind === "deleted" ? "" : version("变更后", after, "version-after"))}
-    </section>`;
+function renderTaskActivityValues(event) {
+  return event.changes.map(({ field, before, after }) => {
+    const label = value => esc(taskActivityValue(field, value, event.targetKind));
+    return `<section><h4>${esc(taskActivityFields[field] || "内容")}</h4>
+      <dl><dt>变更前</dt><dd>${label(before)}</dd><dt>变更后</dt><dd>${label(after)}</dd></dl></section>`;
   }).join("");
-  return `<header class="hist-head">
-      <div><h3>${esc(taskActivityHeading(event))}</h3><time>${esc(time)}</time>${count ? `<small> · ${count} 项变更</small>` : ""}</div>
-      ${count ? `<div class="segmented hist-compare" role="group" aria-label="版本对比">
-        ${[["prev", "对比上一版"], ["current", "对比当前版"]].map(([key, label]) => `<button type="button" class="${state.taskActivityCompareMode === key ? "active" : ""}" data-activity-compare="${key}" aria-pressed="${state.taskActivityCompareMode === key}">${label}</button>`).join("")}
-      </div>` : ""}
-    </header>
-    ${count && compareCurrent && !isCurrent ? `<p class="hist-impact" role="status">${esc(impact)}</p>` : ""}
-    ${count ? `<div class="diff-stack">${cards}</div>` : `<p class="task-activity-empty">${event.legacy ? "此记录只有编辑摘要" : "此事件没有字段变更"}</p>`}
-    ${!isCurrent && restorableCount ? `<footer class="hist-acts">
-      ${restoreButton("", "before", "恢复此记录全部变更", "button primary")}
-      <small>恢复前自动保留当前快照，可随时撤销</small>
-    </footer>` : isCurrent ? '<footer class="hist-acts"><small>当前最新版本</small></footer>' : ""}`;
 }
-
-let shellTaskActivityUndo = null;
-let shellActivityRestoring = false;
-
-async function shellRestoreTaskActivity(request) {
-  const bridge = window.personalTaskTrack?.taskHistory;
-  if (!bridge?.restore || shellActivityRestoring || taskShareCommitBusy || dataTransferInProgress || dataProtectionMessage) return null;
-  shellActivityRestoring = true;
-  try {
-    captureMountedMilkdownDrafts();
-    flushNodeNoteDrafts({ persist: false });
-    save();
-    if (!(await flushSave()) || taskShareCommitBusy || dataTransferInProgress || dataProtectionMessage) {
-      showWorkspaceError("请先成功保存当前修改，再恢复历史版本。");
-      return null;
-    }
-    taskShareCommitBusy = true;
-    try {
-      const receipt = await bridge.restore({ ...request, revision: taskShareRevision });
-      taskShareRevision = receipt.revision;
-      const task = state.tasks.find(item => item.id === request.taskId);
-      const target = receipt.targetKind === "node" ? findNode(task?.nodes || [], receipt.targetId) : task;
-      if (target && receipt.fields?.length) {
-        Object.assign(target, receipt.patch);
-        task.updatedAt = receipt.updatedAt;
-      }
-      return receipt;
-    } finally {
-      taskShareCommitBusy = false;
-    }
-  } catch (error) {
-    console.error("恢复任务历史版本失败", error);
-    showWorkspaceError(request.undo ? "无法撤销恢复。请检查这些字段是否已有新修改。" : "未能恢复历史版本，请检查存储后重试。");
-    return null;
-  } finally {
-    shellActivityRestoring = false;
-  }
-}
-
-async function shellUndoTaskActivity() {
-  const request = shellTaskActivityUndo;
-  if (!request) return;
-  const receipt = await shellRestoreTaskActivity({ ...request, side: "before", undo: true });
-  if (!receipt) return;
-  showWorkspaceFeedback("已撤销历史恢复");
-  render();
-  document.querySelector(`[data-task-activity="${CSS.escape(request.taskId)}"]`)?.reloadTaskActivity?.(receipt.restoredEventId);
-}
-
-function bindTaskActivityPane() {
-  const pane = document.querySelector("[data-task-activity]");
-  const bridge = window.personalTaskTrack?.taskHistory;
-  if (!pane) return;
-  if (pane.dataset.historyBound) {
-    pane.refreshTaskActivity?.();
-    return;
-  }
-  const taskId = pane.dataset.taskActivity;
-  const events = pane.querySelector("[data-task-activity-events]");
-  const status = pane.querySelector("[data-task-activity-status]");
-  const more = pane.querySelector("[data-task-activity-more]");
-  if (!events || !status || !more) return;
-  pane.dataset.historyBound = "true";
-  pane.taskActivityRecord = state.tasks.find(item => item.id === taskId);
-  let cursor = null;
-  let loading = false;
-  let restoring = false;
-  let filter = "all";
-  let selectedId = "";
-  let selected;
-  let detailRequest = 0;
-  let detailState = "";
-  let detailMarkup = "";
-  let loaded = [];
-  let rows = new Map();
-  let days = new Map();
-  const labels = new WeakMap();
-  const detail = pane.querySelector("[data-activity-detail]");
-  const task = () => state.tasks.find(item => item.id === taskId);
-  const legacy = () => (task()?.history || []).map(([at, title], i) => ({ id: `summary-${i}`, at, title, legacy: true }));
-
-  function drawDetail(record = task()) {
-    if (!record || restoring) return;
-    const markup = detailState === "loading" ? '<p role="status">正在读取变更…</p>'
-      : detailState === "failed" ? '<p role="status">未能读取变更</p><button class="button" type="button" data-activity-retry>重试</button>'
-      : renderTaskActivityDetail(selected, record, loaded[0]?.id === selected?.id);
-    if (markup === detailMarkup) return;
-    detailMarkup = markup;
-    const compare = detail.contains(document.activeElement) && document.activeElement.dataset.activityCompare;
-    detail.innerHTML = markup;
-    if (compare) detail.querySelector(`[data-activity-compare="${compare}"]`)?.focus({ preventScroll: true });
-  }
-
-  async function select(summary, refresh = false) {
-    const id = summary?.id || "";
-    if (id === selectedId && !refresh) return;
-    rows.get(selectedId)?.setAttribute("aria-pressed", "false");
-    selectedId = id;
-    rows.get(id)?.setAttribute("aria-pressed", "true");
-    const request = ++detailRequest;
-    selected = summary?.legacy ? summary : undefined;
-    detailState = id && !summary.legacy ? "loading" : "";
-    drawDetail();
-    if (!detailState) return;
-    try {
-      const record = await bridge.event(taskId, id);
-      if (!pane.isConnected || request !== detailRequest) return;
-      if (!record || record.id !== id) throw new Error("历史记录已无法读取");
-      selected = record;
-      detailState = "";
-    } catch (error) {
-      if (!pane.isConnected || request !== detailRequest) return;
-      console.error("读取任务历史详情失败", error);
-      detailState = "failed";
-    }
-    drawDetail();
-  }
-
-  function buildRow(event, label, current) {
-    const row = document.createElement("button");
-    row.className = "task-activity-event";
-    row.type = "button";
-    row.dataset.activityEvent = event.id;
-    row.dataset.kind = taskActivityCategory(event);
-    row.setAttribute("aria-pressed", String(event.id === selectedId));
-    row.innerHTML = `<span>${esc(taskActivityHeading(event))}</span><span class="task-activity-event-meta"><time>${esc(label)}</time></span>`;
-    updateCurrentRow(row, current);
-    return row;
-  }
-
-  function updateCurrentRow(row, current) {
-    if (row.classList.contains("is-current") === current) return;
-    row.classList.toggle("is-current", current);
-    const meta = row.lastElementChild;
-    if (current) {
-      const badge = document.createElement("small");
-      badge.className = "cur-badge";
-      badge.textContent = "当前";
-      meta.prepend(badge);
-    } else meta.querySelector(".cur-badge")?.remove();
-  }
-
-  function drawList({ refresh = false, preferredId = selectedId } = {}) {
-    const nextRows = new Map();
-    const nextDays = new Map();
-    const ordered = [];
-    let previousDay;
-    let first;
-    let requested;
-    for (const event of [...loaded, ...legacy()]) {
-      if (filter !== "all" && taskActivityCategory(event) !== filter) continue;
-      first ??= event;
-      if (event.id === preferredId) requested = event;
-      let label = labels.get(event);
-      if (!label) {
-        const date = event.legacy ? null : safeDate(event.at);
-        label = { day: date ? shellDisplayDate(date).replaceAll(" ", "") : "简报编辑摘要",
-          time: date ? shellTimeLabel(date) : event.at };
-        labels.set(event, label);
-      }
-      const { day, time } = label;
-      if (day !== previousDay) {
-        const key = event.id;
-        const heading = days.get(key) || document.createElement("h4");
-        heading.className = "task-activity-day";
-        if (heading.textContent !== day) heading.textContent = day;
-        nextDays.set(key, heading);
-        ordered.push(heading);
-        previousDay = day;
-      }
-      const current = event === loaded[0];
-      const row = rows.get(event.id) || buildRow(event, time, current);
-      if (refresh && rows.has(event.id)) {
-        row.dataset.kind = taskActivityCategory(event);
-        row.firstElementChild.textContent = taskActivityHeading(event);
-        row.querySelector("time").textContent = time;
-      }
-      updateCurrentRow(row, current);
-      nextRows.set(event.id, row);
-      ordered.push(row);
-    }
-    for (const [id, row] of rows) if (!nextRows.has(id)) row.remove();
-    for (const [id, heading] of days) if (!nextDays.has(id)) heading.remove();
-    const focused = events.contains(document.activeElement) ? document.activeElement : null;
-    let previous = null;
-    for (const node of ordered) {
-      const next = previous ? previous.nextSibling : events.firstChild;
-      if (node !== next) events.insertBefore(node, next);
-      previous = node;
-    }
-    rows = nextRows;
-    days = nextDays;
-    if (focused?.isConnected && focused !== document.activeElement) focused.focus({ preventScroll: true });
-    void select(requested ?? first, refresh);
-    if (!detailMarkup) drawDetail();
-  }
-
-  let resetAfterLoad;
-  let failedLoad;
-  async function load(reset = false, preferredId) {
-    if (loading || restoring || !bridge?.read) {
-      if (loading && reset) resetAfterLoad = { preferredId };
-      return;
-    }
-    loading = true;
-    more.disabled = true;
-    status.textContent = "正在读取历史…";
-    try {
-      const saved = !reset || await flushSave();
-      if (!pane.isConnected) return;
-      const result = await bridge.read(taskId, reset ? null : cursor);
-      if (!pane.isConnected) return;
-      const list = Array.isArray(result?.events) ? result.events : [];
-      loaded = reset ? list : [...loaded, ...list];
-      drawList({ refresh: reset, preferredId });
-      cursor = result?.beforeId || null;
-      status.textContent = !saved && !dataProtectionMessage ? "显示已保存的记录，当前修改尚未写入" : "";
-      more.hidden = !cursor;
-      more.textContent = "加载更早记录";
-      failedLoad = null;
-    } catch (error) {
-      if (!pane.isConnected) return;
-      console.error("读取任务历史失败", error);
-      failedLoad = { reset, preferredId };
-      status.textContent = "未能读取历史记录";
-      more.textContent = "重试";
-      more.hidden = false;
-    } finally {
-      loading = false;
-      more.disabled = false;
-      if (resetAfterLoad && pane.isConnected) {
-        const { preferredId } = resetAfterLoad;
-        resetAfterLoad = null;
-        void load(true, preferredId);
-      }
-    }
-  }
-
-  const pickRow = row => {
-    const id = row.dataset.activityEvent;
-    if (id !== selectedId) void select(loaded.find(event => event.id === id) ?? legacy().find(event => event.id === id));
-    row.focus({ preventScroll: true });
-  };
-  events.addEventListener("keydown", event => {
-    const row = event.target.closest("[data-activity-event]");
-    if (!row || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const buttons = [...rows.values()];
-    const index = buttons.indexOf(row);
-    const next = event.key === "ArrowDown" ? buttons[index + 1] : event.key === "ArrowUp" ? buttons[index - 1]
-      : event.key === "Home" ? buttons[0] : event.key === "End" ? buttons.at(-1) : null;
-    if (!next) return;
-    event.preventDefault();
-    pickRow(next);
-    next.scrollIntoView({ block: "nearest" });
-  });
-  more.addEventListener("click", () => void load(failedLoad?.reset ?? !cursor, failedLoad?.preferredId));
-  pane.addEventListener("click", async (event) => {
-    const filterButton = event.target.closest("[data-activity-filter]");
-    if (filterButton) {
-      filter = filterButton.dataset.activityFilter;
-      pane.querySelectorAll("[data-activity-filter]").forEach(button => {
-        const active = button === filterButton;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-pressed", String(active));
-      });
-      drawList();
-      return;
-    }
-    const row = event.target.closest("[data-activity-event]");
-    if (row) {
-      pickRow(row);
-      return;
-    }
-    if (event.target.closest("[data-activity-retry]")) {
-      void select(loaded.find(item => item.id === selectedId), true);
-      return;
-    }
-    const compare = event.target.closest("[data-activity-compare]");
-    if (compare) {
-      state.taskActivityCompareMode = compare.dataset.activityCompare;
-      drawDetail();
-      return;
-    }
-    const button = event.target.closest("[data-task-activity-restore]");
-    if (!button || loading || restoring || shellActivityRestoring || taskShareCommitBusy || dataTransferInProgress || dataProtectionMessage) return;
-    const { taskActivityRestore: eventId, field, side } = button.dataset;
-    const record = task();
-    const label = field ? taskActivityChunkLabel(selected, record, field) : "";
-    restoring = true;
-    button.disabled = true;
-    let receipt;
-    try {
-      if (!field && !(await confirmDestructiveAction("恢复此记录中可恢复的全部变更？当前内容会作为新记录保留。", "restore-task-history"))) return;
-      if (pane.isConnected) receipt = await shellRestoreTaskActivity({ taskId, eventId, field, side });
-    } finally {
-      restoring = false;
-      button.disabled = false;
-      drawDetail();
-    }
-    if (!receipt?.restoredEventId) return;
-    const message = field ? `已局部恢复「${label}」（其余内容保持不变）` : `已恢复 ${receipt.fields.length} 项变更`;
-    const undo = { taskId, eventId: receipt.restoredEventId };
-    shellTaskActivityUndo = undo;
-    showWorkspaceFeedback(message, '<button type="button" data-action="undo-task-activity">撤销</button>',
-      { source: "task-activity-restore", onDismiss: () => { if (shellTaskActivityUndo === undo) shellTaskActivityUndo = null; } });
-    render();
-    document.querySelector(`[data-task-activity="${CSS.escape(taskId)}"]`)?.reloadTaskActivity?.(receipt.restoredEventId);
-  });
-  pane.refreshTaskActivity = () => drawDetail();
-  pane.reloadTaskActivity = eventId => void load(true, eventId);
-  drawList();
-  void load(true);
-}
-
-document.addEventListener?.("loop-work-navigation:rendered", bindTaskActivityPane);
 
 function renderShellTaskActions(task) {
   return `<div class="task-heading-actions" role="group" aria-label="任务操作区" data-task-id="${escAttr(task.id)}">
@@ -1595,7 +1184,6 @@ function renderShellWorkspaceHead(task, materials) {
   return `<header class="ws-task-head work-head">
     ${exampleBanner}
     <div class="ws-title-row">
-      ${taskCompletionButton(task, "heading")}
       ${renderShellTaskTitle(task)}
       ${task.promotedFrom ? workTaskLink(task.promotedFrom.taskId, task.promotedFrom.nodeId) : ""}
       ${renderShellTaskActions(task)}
@@ -1672,14 +1260,14 @@ function renderShellWorkspace(task, visibleTaskCount) {
     }
     return renderTaskWorkbenchCanvas(task, tt);
   }
-  const pane = state.taskPane === "notes" ? "notes" : state.taskPane === "history" ? "history" : "flow";
+  const pane = state.taskPane === "notes" ? "notes" : "flow";
   const materials = resourceTaskItems(task);
   const quick = resourceQuickItem(task, materials);
   const unifiedScroll = pane === "flow" && !quick;
   const flow = pane === "flow" ? renderShellFlow(task, { unifiedScroll }) : null;
   const record = flow && shellRecordKey && shellRecordKey === shellConclusionKey(task.id, state.selectedNodeId)
     ? findNode(task.nodes, state.selectedNodeId) : null;
-  const content = flow ? flow.content : pane === "notes" ? renderShellNotes(task) : renderShellHistory(task);
+  const content = flow ? flow.content : renderShellNotes(task);
   return `<section class="task-work-area ${shellTaskInfoCollapsed.has(task.id) ? "task-info-collapsed" : ""}${quick ? " task-resource-split" : ""}">
       <div class="task-work-main${unifiedScroll ? " is-unified-scroll" : ""}"${unifiedScroll ? ` data-processing-flow-scroll data-processing-flow-view="${escAttr(processingFlowViewKey(task))}"` : ""}>
         ${renderShellWorkspaceHead(task, materials)}

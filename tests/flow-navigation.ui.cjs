@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {launchRepository, resizeRepositoryWindow, task} = require('./electron-ui-helpers.cjs');
-const {clickWorkspaceControl,minimizeTaskInfo,openFlowOptions} = require('./workbench-helpers.cjs');
+const {clickWorkspaceControl,minimizeTaskInfo,openFlowOptions,openTaskHistory} = require('./workbench-helpers.cjs');
 const {observeFlowElement} = require('./flow-draft-helpers.cjs');
 
 const stamp = new Date().toISOString();
@@ -65,10 +65,10 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await minimizeTaskInfo(p); await nav.waitFor({state:'attached'}); await settle();
     const scroll=p.locator('[data-processing-flow-scroll]');
     const optionsButton=p.locator('[data-action="open-flow-options"]');
-    const progress=p.locator('.pane-tab[data-pane="flow"] .pane-count');
+    const progress=p.locator('.pane-tabs .pane-count');
     const tools=p.locator('.flow-toolbar .flow-tools');
     assert.equal(await nav.isVisible(),false);
-    assert.equal(await progress.count(),0);
+    assert.equal(await progress.innerText(),await p.evaluate(()=>`${shellCountDoneNodes(shellActiveTask())}/${shellNodeList(shellActiveTask()).length}`));
     assert.deepEqual(await tools.locator(':scope > button').evaluateAll(buttons=>buttons.map(button=>button.dataset.action)),['open-flow-options','set-all-nodes-collapsed','add-root-node']);
     assert.equal(await p.locator('.flow-line-number').count(),0);
     const checkPinned=async()=>{
@@ -214,6 +214,8 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await pressFocused(draft,'Backspace'); await draft.waitFor({ state: 'detached' });
     assert.equal(await p.evaluate(() => document.activeElement.dataset.nodeId), created);
     await p.keyboard.press('Space');
+    await p.waitForFunction(id => findNode(shellActiveTask().nodes, id).status === 'review' && !shellStatusSaving, created);
+    await title(created).press('Space');
     await p.waitForFunction(id => findNode(shellActiveTask().nodes, id).status === 'done' && !shellStatusSaving, created);
     await p.keyboard.press('ArrowLeft');
     assert.equal(await p.evaluate(() => state.selectedNodeId), 'branch-b');
@@ -291,26 +293,27 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     assert.equal(await reviewFilter.getAttribute('aria-pressed'),'true','showing a completed ancestor preserves an unrelated review filter');
     await selectFlowView(flowOptions,'全部');
     assert.equal(await p.getByRole('button',{name:'处理流视图 · 全部',exact:true}).isVisible(),true);
-    const statusAction=(await openFlowOptions(p)).getByRole('button',{name:'节点状态记录'});
-    await statusAction.focus();
-    await pressFocused(statusAction,'Enter');
-    const statusDialog=p.getByRole('dialog',{name:'节点状态记录'});
-    await statusDialog.waitFor();
-    assert.equal(await p.getByRole('dialog',{name:'处理流视图'}).count(),0);
-    assert.ok(await p.locator('.flow-status-history .task-history-item').count()>1000);
-    assert.match(await p.locator('.flow-status-history').innerText(),/已完成/);
+    const options = await openFlowOptions(p);
+    assert.equal(await options.locator('[data-action="open-flow-status-history"]').count(),0);
     await p.keyboard.press('Escape');
-    await statusDialog.waitFor({state:'detached'});
-    assert.equal(await p.evaluate(()=>shellOverlayIsOpen()),false);
     assert.equal(await optionsButton.evaluate(el=>el===document.activeElement),true);
-    console.log('Flow filters preserved the ancestor path and status history restored focus.');
-    await click(p.locator('[data-action="switch-task-pane"][data-pane="history"]'));
-    const history=p.locator('.task-activity-pane');
+    const history=await openTaskHistory(p);
+    await history.locator('[data-activity-event]').first().waitFor();
+    assert.match(await history.locator('.history-entry').first().innerText(), /变更状态 · 节点/);
+    const more=history.locator('[data-task-activity-more]');
+    for(let i=0;i<3 && await more.isVisible();i++){
+      const count=await history.locator('[data-activity-event]').count();
+      await more.click();
+      await p.waitForFunction(n=>document.querySelectorAll('[data-activity-event]').length>n,count);
+    }
+    assert.equal(await more.isVisible(),false);
     await history.getByText('已有任务记录',{exact:true}).first().waitFor();
-    assert.match(await history.innerText(),/已有任务记录/);
-    assert.equal(await p.evaluate(()=>shellFlowNavigationRuntime),null);
-    await click(p.locator('[data-action="switch-task-pane"][data-pane="flow"]'));
-    await p.locator('.pane-tab[data-pane="flow"][aria-pressed="true"]').waitFor();
+    assert.equal(await p.evaluate(()=>Boolean(shellFlowNavigationRuntime)),true);
+    await p.keyboard.press('Escape');
+    await history.waitFor({state:'detached'});
+    assert.equal(await p.evaluate(()=>shellOverlayIsOpen()),false);
+    assert.equal(await p.evaluate(()=>document.activeElement.dataset.action),'open-task-menu');
+    console.log('Flow filters preserved the ancestor path and task history restored focus.');
     await nav.waitFor({state:'attached'});
 
     for(const theme of ['light','dark'])for(const width of [1280,1024]){
@@ -326,9 +329,7 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
       assert.ok(geometry.content<=Math.max(geometry.viewport,460),JSON.stringify(geometry));
       assert.equal(await nav.locator('button[aria-current] .fp-txt').evaluate(el=>getComputedStyle(el).textOverflow),'ellipsis');
       await checkPinned();
-      for(const pane of ['flow','history']){
-        await p.locator(`.pane-tab[data-pane="${pane}"]`).click({trial:true,noWaitAfter:true});
-      }
+      await p.locator('.pane-tab[data-pane="flow"]').click({trial:true,noWaitAfter:true});
       await p.locator('[data-resource-action="task-add"]').click({trial:true,noWaitAfter:true});
       await p.locator('[data-flow-nav-overflow]').focus();
       await p.keyboard.press('Tab');await p.keyboard.press('Shift+Tab');

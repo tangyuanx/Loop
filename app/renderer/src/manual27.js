@@ -53,7 +53,7 @@
     {id:'calendar',group:'任务与处理',title:'日历与回顾',keys:'月份 完成 历史 时间线 日期',lead:'日历看安排，回顾看结果。它们仍然使用任务中的时间与记录，无需维护另一套数据。',sections:[
       section('按日期检查任务',paragraph('进入日历，切换月份并选择日期。在当天的任务列表中点击记录，回到任务详情查看背景和处理流。月份标题与分隔用于明确当前时间范围。'),'calendar'),
       section('复盘一段时间',paragraph('进入回顾，选择时间范围与日期口径，查看相关任务。创建时间、更新时间、完成时间回答的是不同问题，使用前先检查当前口径。')+paragraph('复盘时重点查看结论、关键节点和仍然卡住的步骤。需要补充记录时，直接打开相关任务。'),'review'),
-      section('查看历史处理',paragraph('任务右栏的<strong>历史处理</strong>用于查看该任务保留的处理记录。循环任务和工作过程中留下的记录，可以帮助比较本次与此前的情况。'),'history')
+      section('查看处理历史',paragraph('在复杂事项右上角的「⋯」菜单中选择<strong>处理历史…</strong>，可按日期查看记录。点击有变更的记录展开前后内容，按 Esc 返回任务。'),'flow')
     ]},
     {id:'notebook',group:'知识与资料',title:'编辑知识笔记',keys:'Markdown 预览 工具栏 页宽 表格 代码 图片 数学 目录 页签 对照处理流',lead:'把可复用的经验整理成正文。编辑、Markdown 和预览共享同一份内容。',sections:[
       section('在任务中对照笔记',paragraph('点击节点旁的笔记图标，在任务顶栏打开关联笔记。点击任务名页签可回到处理流。关闭笔记页签会保留关联。')+paragraph('需要边看节点边写笔记时，在笔记右上角选择<strong>「⋯ → 对照处理流」</strong>。拖动分隔线调整两栏宽度，双击可恢复默认比例。点击<strong>退出对照</strong>返回原笔记。空间不足时，可先加宽窗口或收起侧栏。'),'flow'),
@@ -108,7 +108,7 @@
   const scrolls=new Map();
   const article=()=>articles.find(a=>a.id===active)||articles[0];
   const command=(key,text,extra='')=>`<button type="button" data-manual27="${key}" ${extra}>${text}</button>`;
-  const destinations={tasks:'前往任务仓库',today:'查看今日任务',quick:'查看速记',flow:'打开处理流',notes:'打开知识笔记',groups:'前往任务分组',calendar:'打开日历',review:'打开回顾',history:'查看历史处理',widget:'打开今日浮窗','widget-settings':'前往浮窗设置',recovery:'打开最近删除',data:'前往数据设置',appearance:'前往外观设置',advanced:'前往高级功能',update:'查看软件更新',feedback:'返回帮助与反馈'};
+  const destinations={tasks:'前往任务仓库',today:'查看今日任务',quick:'查看速记',flow:'打开处理流',notes:'打开知识笔记',groups:'前往任务分组',calendar:'打开日历',review:'打开回顾',widget:'打开今日浮窗','widget-settings':'前往浮窗设置',recovery:'打开最近删除',data:'前往数据设置',appearance:'前往外观设置',advanced:'前往高级功能',update:'查看软件更新',feedback:'返回帮助与反馈'};
   const groups=[...new Set(articles.map(a=>a.group))];
   const plain=value=>value.replace(/<[^>]*>/g,' ').replace(/&[^;]+;/g,' ').replace(/\s+/g,' ').trim();
   function match(a){const text=[a.title,a.keys,a.lead,...a.sections.map(s=>s.title+' '+plain(s.body))].join(' ').toLowerCase();return query.trim().toLowerCase().split(/\s+/).every(term=>text.includes(term));}
@@ -191,8 +191,8 @@
     returnAvailable = true;
     shellCloseOverlay({ restoreFocus: false });
     Object.assign(state, { taskMenuOpen: false, contextMenu: null, globalListReturn: null, selectedNodeId: '' });
-    if (['tasks', 'today', 'quick', 'groups', 'flow', 'notes', 'history'].includes(target)) {
-      Object.assign(state, { activeGroupId: ALL_TASKS_GROUP_ID, captureSourceFilter: target === 'quick' ? 'quick' : ['tasks', 'groups'].includes(target) ? 'all' : 'task', priorityFilter: 'all', query: '', taskDateFilter: '', taskDeadlineFilter: 'all', taskPane: target === 'notes' ? 'notes' : target === 'history' ? 'history' : 'flow' });
+    if (['tasks', 'today', 'quick', 'groups', 'flow', 'notes'].includes(target)) {
+      Object.assign(state, { activeGroupId: ALL_TASKS_GROUP_ID, captureSourceFilter: target === 'quick' ? 'quick' : ['tasks', 'groups'].includes(target) ? 'all' : 'task', priorityFilter: 'all', query: '', taskDateFilter: '', taskDeadlineFilter: 'all', taskPane: target === 'notes' ? 'notes' : 'flow' });
       applySetting('task-filter', target === 'today' ? 'today' : 'all');
       if (restoreContext?.activeTaskId && filteredTasks().some(t => t.id === restoreContext.activeTaskId)) state.activeTaskId = restoreContext.activeTaskId;
       if (!filteredTasks().some(t => t.id === state.activeTaskId)) state.activeTaskId = filteredTasks()[0]?.id || '';

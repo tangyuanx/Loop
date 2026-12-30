@@ -13,6 +13,7 @@
 
 const SHELL_STATUS_HINTS = {
   todo: "等待继续推进",
+  review: "等待确认或外部反馈",
   done: "本步骤已完成",
 };
 
@@ -1432,10 +1433,10 @@ function shellNodeSiblings(task, nodeId) {
 function shellNodeClosureActions(task, node) {
   const attrs = `data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}"`;
   const selected = LoopTaskClosure.marked(task, node);
-  return `${workNodeMenu(task, node)}${node.status === "done" ? "" : `<button class="button" type="button" role="menuitemcheckbox" aria-checked="${selected}" data-action="toggle-next-action" ${attrs}>${shellIcon("arrow")}<span>${selected ? "取消下一步行动" : "设为下一步行动"}</span></button>`}
-    <button class="button" type="button" role="menuitem" data-action="collect-node-knowledge" ${attrs}>${shellIcon("note")}<span>整理为知识笔记</span></button>
+  return `${workNodeMenu(task, node)}${node.status === "done" ? "" : `<button type="button" role="menuitemcheckbox" aria-checked="${selected}" data-action="toggle-next-action" ${attrs}>${shellIcon("arrow")}<span>${selected ? "取消下一步行动" : "设为下一步行动"}</span></button>`}
+    <button type="button" role="menuitem" data-action="collect-node-knowledge" ${attrs}>${shellIcon("note")}<span>整理为知识笔记</span></button>
     ${typeof resourceSourceNotes === "function" ? resourceSourceNotes(task.id, node.id).map(item =>
-      `<button class="button" type="button" role="menuitem" data-resource-action="quick-open" data-key="${escAttr(item.key)}">${shellIcon("note")}<span>${esc(item.title)}</span></button>`).join("") : ""}`;
+      `<button type="button" role="menuitem" data-resource-action="quick-open" data-key="${escAttr(item.key)}">${shellIcon("note")}<span>${esc(item.title)}</span></button>`).join("") : ""}`;
 }
 
 function shellNodeMoveActions(task, nodeId, includeHierarchy = false) {
@@ -1444,7 +1445,7 @@ function shellNodeMoveActions(task, nodeId, includeHierarchy = false) {
   const moves = [["up", "上移", index === 0], ["down", "下移", index === siblings.length - 1]];
   if (includeHierarchy) moves.push(["in", "缩进为子节点", index === 0], ["out", "提升为同级节点", !parent]);
   return moves.map(([direction, label, disabled]) =>
-    `<button class="button" type="button" role="menuitem" data-action="move-node" data-node-id="${escAttr(nodeId)}" data-direction="${direction}" ${disabled ? "disabled" : ""}><span>${label}</span></button>`).join("");
+    `<button type="button" role="menuitem" data-action="move-node" data-node-id="${escAttr(nodeId)}" data-direction="${direction}" ${disabled ? "disabled" : ""}>${shellIcon("arrow", "node-move-icon")}<span>${label}</span></button>`).join("");
 }
 
 function shellNodeOperations(trigger, nodeId) {
@@ -1971,7 +1972,6 @@ function shellOpenFlowOptions(trigger, task) {
   const options = [["all", "全部"], ["pending", "待处理"], ["review", "仅待确认"]];
   const surface = shellMountSurface(`<section class="surface-popover flow-view-options" role="dialog" aria-label="处理流视图" data-light-dismiss>
     ${options.map(([value, label]) => `<button type="button" data-action="set-flow-mode" data-value="${value}" aria-pressed="${mode === value}">${label}${mode === value ? shellIcon("check", "flow-option-check") : ""}</button>`).join("")}
-    <button type="button" data-action="open-flow-status-history">节点状态记录</button>
     <button type="button" data-action="save-flow-template" data-task-id="${escAttr(task.id)}">保存整树为模板</button>
     <button type="button" data-action="use-flow-template">使用模板…</button>
   </section>`, trigger, 148);
@@ -2328,56 +2328,109 @@ function shellOpenQuickMerge(task, trigger) {
 }
 
 function shellUpdatePanelBody() {
-  const update = appUpdateState;
-  const titles = {
-    available: "新版本可用",
-    downloading: "正在下载更新",
-    downloaded: "下载完成，等待安装",
-    preparing: "正在准备更新",
-    installing: "正在安装更新",
-    error: update.retryAction === "check" ? "检查更新失败" : "更新未完成",
-    checking: "正在检查更新",
-    latest: "当前已是最新版本",
-    idle: "尚未检查更新",
-    unsupported: "软件更新",
-  };
-  const bodies = {
-    available: "点击下载获取更新包，完成后由你选择安装。",
-    downloading: `${Math.round(update.percent || 0)}% · 下载期间可继续处理任务。`,
-    downloaded: update.errorCode ? "升级前保存未完成，应用没有退出。请检查磁盘空间或目录权限后重试。" : "你可以继续使用 Loop，准备好后点击“安装并重启”。",
-    preparing: "正在安全写入任务与知识笔记草稿。",
-    installing: "应用即将自动重启，请稍候。",
-    error: updateErrorPresentation(update.errorCode).detail,
-    checking: "正在连接 GitHub Release。",
-    unsupported: "当前运行环境暂不支持应用内更新，可在设置中查看详情。",
-  };
-  const retryCheck = update.status === "error" && update.retryAction === "check";
-  const version = update.version && update.status !== "checking" && !retryCheck ? ` · 新版本 v${update.version}` : "";
-  const progress = ["downloading", "preparing", "installing"].includes(update.status)
-    ? `<div class="update-progress" role="progressbar" aria-label="更新下载进度" aria-valuenow="${Math.round(update.percent || 0)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${Math.max(4, Math.round(update.percent || 0))}%"></span></div>`
-    : "";
-  return `${shellSurfaceHeader("")}
-      <h2>${esc(titles[update.status] || "软件更新")}</h2>
-      <p>当前 v${esc(update.currentVersion || APP_VERSION || "")}${esc(version)}</p>
-      <p>${esc(bodies[update.status] || "暂无可用更新。")}</p>
-      <div role="status">${update.status === "available" && update.sameVersionOnRecheck ? `<p>${UPDATE_SAME_VERSION_MESSAGE}</p>` : ""}</div>
-      ${progress}
-      ${renderUpdateReleaseNotes(update)}
-      <footer>
-        <button type="button" class="text-button" data-action="close-dialog">稍后</button>
-        ${renderUpdateCheckButton(update, { primary: ["idle", "latest"].includes(update.status) || retryCheck })}
-        ${update.status === "available" ? '<button type="button" class="button primary" data-update-action="download">下载更新</button>' : ""}
-        ${update.status === "error" && !retryCheck ? `<button type="button" class="button primary" data-update-action="${update.retryAction}">${update.retryAction === "install" ? "重试安装" : "重试下载"}</button>` : ""}
-        ${update.status === "downloaded" ? '<button type="button" class="button primary" data-update-action="install">安装并重启</button>' : ""}
-      </footer>`;
+  return renderUpdateSurface(appUpdateState);
+}
+
+function renderUpdateSurface(update, { prompt = false } = {}) {
+  const { status, macInstaller, retryAction } = update;
+  const current = `v${update.currentVersion || APP_VERSION}`;
+  const target = update.version ? `Loop v${update.version}` : "Loop";
+  const dismiss = prompt ? 'data-update-prompt-action="snooze"' : 'data-action="close-dialog"';
+  const button = (attributes, label, primary = false) =>
+    `<button type="button" class="upd-surface-${primary ? "primary" : "link"}" ${attributes}>${esc(label)}</button>`;
+  let title = "应用更新";
+  let message = `Loop ${current}`;
+  let help = "尚未检查更新。";
+  let primary = button('data-update-action="check"', "检查更新", true);
+  let secondary = "";
+  switch (status) {
+    case "latest":
+      help = "已是最新版本。";
+      break;
+    case "unsupported":
+      help = "开发版或当前运行环境暂不支持应用内更新。";
+      primary = button('data-update-action="check" disabled', "检查更新", true);
+      break;
+    case "checking":
+      message = "正在检查更新…";
+      help = "检查期间可继续使用 Loop。";
+      primary = button('data-update-action="check" disabled', "检查中…", true);
+      break;
+    case "available":
+      title = "可用更新";
+      message = `${target} 可下载`;
+      help = `当前 ${current}。` + (macInstaller
+        ? "下载后将备份并退出。打开安装包后，把 Loop 拖入「应用程序」。"
+        : "下载后可选择何时退出并安装。");
+      primary = button('data-update-action="download"', macInstaller ? "下载并更新" : "下载更新", true);
+      secondary = prompt
+        ? button(dismiss, "稍后") + button('data-update-prompt-action="skip"', "跳过此版本")
+        : button('data-update-action="check"', "检查更新") + button(dismiss, "稍后");
+      break;
+    case "downloading":
+      message = `正在下载 ${target}…`;
+      help = "可收起卡片并继续使用 Loop，下载会在后台继续。";
+      primary = button(dismiss, "在后台继续下载", true);
+      secondary = button('data-update-prompt-action="cancel"', "取消下载");
+      break;
+    case "downloaded":
+      title = "更新已就绪";
+      message = `${target} 已就绪`;
+      help = update.errorCode
+        ? "升级前保存未完成，应用没有退出。请检查磁盘空间或权限后重试。"
+        : "安装前会自动保存并备份当前工作区。";
+      primary = button('data-update-action="install"', macInstaller ? "备份并退出" : "安装并重启", true);
+      secondary = button(dismiss, "稍后安装");
+      break;
+    case "preparing":
+      message = "正在保存并准备升级…";
+      help = "正在安全写入任务与知识笔记草稿。";
+      primary = button("disabled", "正在准备更新…", true);
+      break;
+    case "installing":
+      message = "正在安装更新…";
+      help = macInstaller ? "Loop 退出后会打开安装包。" : "应用即将自动重启，请稍候。";
+      primary = button("disabled", message, true);
+      break;
+    case "error": {
+      const operation = { check: "检查", download: "下载", install: "安装" }[retryAction];
+      message = retryAction === "check" ? "检查更新失败" : `${operation}失败`;
+      help = updateErrorPresentation(update.errorCode).detail;
+      primary = button(`data-update-action="${escAttr(retryAction)}"`, `重试${operation}`, true);
+      if (retryAction !== "check") secondary = button('data-update-action="check"', "重新检查");
+      break;
+    }
+  }
+  const sameVersion = status === "available" && update.sameVersionOnRecheck;
+  const summary = prompt && status === "available" ? updatePromptSummaryText(update) : "";
+  return `<header class="upd-surface-top">
+      <h2>${title}</h2>
+      <button type="button" class="upd-surface-close" ${dismiss} aria-label="${status === "downloading" ? "收起下载" : "关闭更新"}">${shellIcon("close")}</button>
+    </header>
+    <div class="upd-surface-body">
+      <p class="upd-surface-status${status === "error" ? " is-error" : ""}" role="status">${esc(message)}</p>
+      <p class="upd-surface-help">${esc(help)}</p>
+      ${sameVersion ? `<p class="upd-surface-note" role="status">${UPDATE_SAME_VERSION_MESSAGE}</p>` : ""}
+      ${summary ? `<p class="upd-surface-note">${esc(summary)}</p>` : ""}
+      ${renderUpdateProgress(update)}
+      ${prompt ? "" : renderUpdateReleaseNotes(update)}
+    </div>
+    ${primary}
+    <footer class="upd-surface-foot">
+      ${renderUpdateReleaseLink()}
+      ${secondary ? `<div class="upd-surface-foot-right">${secondary}</div>` : ""}
+    </footer>`;
 }
 
 function shellUpdatePanel(trigger) {
-  // shellMountSurface only mounts when the markup contains .surface-popover;
-  // without it the click silently did nothing at all.
   const anchor = document.querySelector('.nav-bottom [data-action="open-update-panel"]') || trigger;
-  const panel = shellMountSurface(`<section class="surface-popover utility-popover" aria-label="软件更新">${shellUpdatePanelBody()}</section>`, anchor, 310);
+  const panel = shellMountSurface(`<section class="surface-popover utility-popover upd-surface" aria-label="软件更新"
+    role="dialog">${shellUpdatePanelBody()}</section>`, anchor, 332);
+  if (!panel) return;
+  refreshUpdateProgress(panel, appUpdateState);
+  panel.addEventListener("toggle", () => shellPositionUpdatePanel(panel), true);
   shellPositionUpdatePanel(panel, anchor);
+  renderUpdatePromptCard();
 }
 
 function shellPositionUpdatePanel(panel, anchor = document.querySelector('.nav-bottom [data-action="open-update-panel"]')) {
@@ -2392,7 +2445,9 @@ function shellPositionUpdatePanel(panel, anchor = document.querySelector('.nav-b
 function shellRefreshUpdatePanel() {
   const panel = document.querySelector('.utility-popover[aria-label="软件更新"]');
   if (!panel) return false;
-  replaceUpdateSurfaceContent(panel, shellUpdatePanelBody());
+  if (!refreshUpdateProgress(panel, appUpdateState)) {
+    replaceUpdateSurfaceContent(panel, shellUpdatePanelBody());
+  }
   shellPositionUpdatePanel(panel);
   return true;
 }
@@ -3060,6 +3115,109 @@ function shellCloseTaskMenu({ restoreFocus = false } = {}) {
   if (restoreFocus) trigger?.focus({ preventScroll: true });
 }
 
+function shellOpenTaskHistoryPopover(task, trigger) {
+  if (!task) return;
+  const pane = shellMountSurface(`<section class="surface-popover task-history-popover" role="dialog" aria-modal="true"
+      aria-label="处理历史" data-task-activity="${escAttr(task.id)}">
+    ${shellSurfaceHeader("处理历史")}
+    <div class="history-scroll">
+      <div data-task-activity-events></div>
+      <p data-task-activity-status role="status"></p>
+      <button type="button" data-task-activity-more hidden>加载更早记录</button>
+    </div>
+  </section>`, trigger, Math.min(440, innerWidth - 32), { alignRight: true });
+  if (!pane) return;
+  pane.style.removeProperty("width");
+  const bridge = window.personalTaskTrack?.taskHistory;
+  const events = pane.querySelector("[data-task-activity-events]");
+  const status = pane.querySelector("[data-task-activity-status]");
+  const more = pane.querySelector("[data-task-activity-more]");
+  const today = loopTodayKey();
+  const previousDay = loopNow();
+  previousDay.setDate(previousDay.getDate() - 1);
+  const yesterday = localDateKey(previousDay);
+  let cursor = null;
+  let saved = true;
+
+  function append(event) {
+    const date = event.legacy ? null : safeDate(event.at);
+    const day = date ? localDateKey(date) : "简报编辑摘要";
+    let list = events.lastElementChild;
+    if (list?.dataset.day !== day) {
+      const title = day === today ? "今天" : day === yesterday ? "昨天" : day;
+      events.insertAdjacentHTML("beforeend", `<h3>${esc(title)}</h3><ol data-day="${escAttr(day)}"></ol>`);
+      list = events.lastElementChild;
+    }
+    list.insertAdjacentHTML("beforeend", renderTaskActivityRow(event, date ? shellTimeLabel(date) : event.at));
+  }
+
+  async function load() {
+    if (more.hasAttribute("aria-busy")) return;
+    more.setAttribute("aria-busy", "true");
+    status.textContent = "正在读取历史…";
+    try {
+      if (!cursor) saved = await flushSave();
+      if (!pane.isConnected) return;
+      const result = await bridge.read(task.id, cursor);
+      if (!pane.isConnected) return;
+      const previous = events.lastElementChild?.lastElementChild;
+      const focusNext = document.activeElement === more;
+      result.events.forEach(append);
+      cursor = result.beforeId;
+      // Legacy summaries have relative timestamps and no event IDs or detail.
+      if (!cursor) (task.history || []).forEach(([at, title], index) =>
+        append({ id: `summary-${index}`, legacy: true, at, title }));
+      status.textContent = !saved ? "显示已保存的记录，当前修改尚未写入" : events.childElementCount ? "" : "暂无记录";
+      more.hidden = !cursor;
+      more.textContent = "加载更早记录";
+      if (focusNext) {
+        const next = previous ? previous.nextElementSibling || previous.parentElement.nextElementSibling : events.firstElementChild;
+        const target = next?.querySelector("button") || next || pane.querySelector('[data-action="close-dialog"]');
+        if (!target.matches("button")) target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: "nearest" });
+      }
+    } catch {
+      if (!pane.isConnected) return;
+      status.textContent = "未能读取历史记录";
+      more.textContent = "重试";
+      more.hidden = false;
+    } finally {
+      more.removeAttribute("aria-busy");
+    }
+  }
+
+  // Page summaries contain field names and status IDs only. Fetch full text
+  // on demand, retaining expanded rows and their scroll position across pages.
+  events.addEventListener("click", async event => {
+    const button = event.target.closest("button.history-entry, [data-activity-retry]");
+    if (!button) return;
+    const row = button.closest("[data-activity-event]");
+    const toggle = row.querySelector(".history-entry");
+    const detail = row.querySelector(".history-values");
+    const expand = button !== toggle || detail.hidden;
+    toggle.setAttribute("aria-expanded", String(expand));
+    detail.hidden = !expand;
+    if (!expand || detail.dataset.loaded || detail.hasAttribute("aria-busy")) return;
+    if (button !== toggle) toggle.focus({ preventScroll: true });
+    detail.setAttribute("aria-busy", "true");
+    detail.textContent = "正在读取变更…";
+    try {
+      const record = await bridge.event(task.id, row.dataset.activityEvent);
+      if (!row.isConnected) return;
+      if (!record?.changes?.length || record.id !== row.dataset.activityEvent) throw new Error("历史记录已无法读取");
+      detail.innerHTML = renderTaskActivityValues(record);
+      detail.dataset.loaded = "true";
+    } catch {
+      if (row.isConnected) detail.innerHTML = '<span role="status">未能读取变更</span><button type="button" data-activity-retry>重试</button>';
+    } finally {
+      detail.removeAttribute("aria-busy");
+    }
+  });
+  more.addEventListener("click", load);
+  void load();
+}
+
 // ------------------------------------------------------------
 // Dispatcher
 // ------------------------------------------------------------
@@ -3440,14 +3598,11 @@ async function shellAction(data, event) {
       } catch { shellToast("无法写入剪贴板"); }
       return true;
     }
-    case "undo-task-activity":
-      await shellUndoTaskActivity();
-      return true;
     case "show-task-history":
+    case "open-flow-status-history":
       shellCloseTaskMenu();
-      state.taskPane = "history";
-      exitNodeDetail();
-      return true;
+      shellOpenTaskHistoryPopover(task, shellTaskMenuTrigger());
+      return "local";
     case "toggle-task-focus":
       toggleTaskFocusMode();
       return true;
@@ -3834,17 +3989,8 @@ async function shellAction(data, event) {
       return true;
     }
     case "open-flow-options":
-      if (shellOverlay()?.querySelector('.flow-status-history')) {
-        shellCloseOverlay();
-        return true;
-      }
       shellOpenFlowOptions(trigger, task);
       return true;
-    case "open-flow-status-history": {
-      const options = document.querySelector('.flow-tools [data-action="open-flow-options"]');
-      if (options && task) shellMountSurface(`<section class="surface-popover flow-status-history" role="dialog" aria-label="节点状态记录">${shellSurfaceHeader('节点状态记录')}<p>按最近更新显示节点当前状态。</p>${renderTaskHistory(task)}</section>`, options, 420);
-      return true;
-    }
     case "open-flow-locator":
       shellFlowLocator(trigger);
       return true;
@@ -4796,8 +4942,8 @@ function shellCancelNodeDraft({ renderView = true, restoreFocus = false, previou
         if (collapse) collapse.outerHTML = '<span class="collapse empty" aria-hidden="true"></span>';
       }
       const nodes = shellNodeList(task);
-      const count = document.querySelector('[data-pane="flow"] .pane-count');
-      if (count) count.textContent = nodes.length ? `${shellCountDoneNodes(task)}/${nodes.length}` : "0";
+      const count = document.querySelector(".pane-tabs .pane-count");
+      if (count) count.textContent = `${shellCountDoneNodes(task)}/${nodes.length}`;
       const progress = document.querySelector(".flow-progress");
       if (progress) progress.textContent = `${shellCountDoneNodes(task)} / ${nodes.length} 已完成`;
       document.querySelector(".flow-outline")?.style.setProperty("--flow-depth", shellFlowDepth(task.nodes || []));
@@ -4982,7 +5128,11 @@ function shellBindOverlayDismissal() {
   window.addEventListener("resize", () => {
     shellLayoutTaskMenu();
     document.querySelectorAll("#overlay .surface-popover, #overlay .priority-popover, #overlay .status-menu")
-      .forEach((surface) => surface.matches?.(".prop-pop") ? shellLayoutDockPanel(surface) : shellClampFloatingSurface(surface));
+      .forEach((surface) => {
+        if (surface.matches?.(".prop-pop")) shellLayoutDockPanel(surface);
+        else if (surface.matches?.(".upd-surface")) shellPositionUpdatePanel(surface);
+        else shellClampFloatingSurface(surface);
+      });
   });
   document.addEventListener("click", event => {
     if (shellOverlayIsOpen()) return;

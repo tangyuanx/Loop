@@ -67,9 +67,11 @@ for (const theme of ['light', 'dark']) {
       const title = row(page, 'first').locator('.node-title');
       await title.click();
       await title.press('Space');
-      await page.waitForFunction(() => !shellStatusSaving && findNode(shellActiveTask().nodes, 'first').status === 'done');
+      await page.waitForFunction(() => !shellStatusSaving && findNode(shellActiveTask().nodes, 'first').status === 'review');
       await action(page, 'undo-flow-status').click();
       await page.waitForFunction(() => !shellStatusSaving && findNode(shellActiveTask().nodes, 'first').status === 'todo');
+      await status(page, 'first').click();
+      await page.waitForFunction(() => !shellStatusSaving && findNode(shellActiveTask().nodes, 'first').status === 'review');
       await status(page, 'first').click();
       await page.waitForFunction(() => !shellStatusSaving && findNode(shellActiveTask().nodes, 'first').status === 'done');
       await status(page, 'first').click({ modifiers: ['Shift'] });
