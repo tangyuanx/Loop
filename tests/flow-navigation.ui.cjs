@@ -202,9 +202,12 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     assert.equal(await p.evaluate(id => findNode(shellActiveTask().nodes, id).parentId, created), 'branch-b');
     assert.equal(await title(created).getAttribute('aria-pressed'), 'true');
     assert.equal(await title(created).evaluate(button => button === document.activeElement), true);
-    const savedFlow = JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8')).tasks.find(task=>task.id==='flow');
-    const savedChild = savedFlow.nodes.find(node=>node.id==='branch-b').children.find(node=>node.id===created);
-    assert.equal(savedChild?.title,'键盘新建的下级');
+    const readSavedChild = async () => {
+      const data = JSON.parse(await fs.readFile(path.join(profile,'task-data.json'),'utf8'));
+      const flow = data.tasks.find(task => task.id === 'flow');
+      return flow.nodes.find(node => node.id === 'branch-b').children.find(node => node.id === created);
+    };
+    assert.equal((await readSavedChild())?.title, '键盘新建的下级');
     console.log('Flow draft saved, detached and focused at the new node.');
     await p.keyboard.press('e');
     const name = p.locator('[data-shell-node-rename]');
@@ -213,10 +216,19 @@ const long = Array.from({length:12},(_,i)=>`第${i+1}行：完整保留中英文
     await p.keyboard.press('Enter'); await draft.waitFor();
     await pressFocused(draft,'Backspace'); await draft.waitFor({ state: 'detached' });
     assert.equal(await p.evaluate(() => document.activeElement.dataset.nodeId), created);
-    await p.keyboard.press('Space');
-    await p.waitForFunction(id => findNode(shellActiveTask().nodes, id).status === 'review' && !shellStatusSaving, created);
-    await title(created).press('Space');
-    await p.waitForFunction(id => findNode(shellActiveTask().nodes, id).status === 'done' && !shellStatusSaving, created);
+    for (const status of ['review', 'done']) {
+      // Saving replaces the focused title. Observe the new row before sending
+      // Space so the thousand-node redraw is separate from key delivery.
+      const change = await observeFlowElement(p, `.flow-row[data-node-id="${created}"].${status} .node-status.${status}`);
+      try {
+        await pressFocused(title(created), 'Space');
+        assert.equal(await change.evaluate(({ matched }) => matched), true, `expected ${status} in the selected row`);
+      } finally { await change.dispose(); }
+      await p.waitForFunction(({ id, status }) => findNode(shellActiveTask().nodes, id).status === status && !shellStatusSaving, { id:created, status });
+      assert.deepEqual(await title(created).evaluate(button => [button === document.activeElement, state.selectedNodeId]), [true, created]);
+      assert.equal((await readSavedChild())?.status, status);
+      console.log(`Flow Space: ${status} rendered, focused and persisted.`);
+    }
     await p.keyboard.press('ArrowLeft');
     assert.equal(await p.evaluate(() => state.selectedNodeId), 'branch-b');
     await p.keyboard.press('ArrowRight');
