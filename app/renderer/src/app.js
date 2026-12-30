@@ -5519,6 +5519,10 @@ function renderUpdateCheckButton(update, { primary = false, settings = false } =
   return `<button class="${settings ? "set-btn" : "button"}${primary ? " primary" : ""}" type="button" data-update-action="check" ${disabled ? "disabled" : ""}>${settings ? shellIcon("settingsRefresh", "i sm") : ""}${label}</button>`;
 }
 
+function renderUpdateReleaseLink() {
+  return '<button type="button" class="upd-surface-link" data-update-prompt-action="open-github">GitHub Releases</button>';
+}
+
 function renderUpdateReleaseNotes(update = appUpdateState) {
   if (!update.version || !["available", "downloading", "downloaded", "preparing", "installing", "error"].includes(update.status)) return "";
   if (update.status === "error" && update.retryAction === "check") return "";
@@ -5836,11 +5840,51 @@ function updatePromptSummaryText(update) {
   for (const entry of entries) {
     const line = String(entry?.notes || "")
       .split(/\r?\n/)
-      .map((item) => item.replace(/^\s*(?:[-*+•]|\d+\.|#+)\s*/, "").trim())
+      .filter((item) => !/^\s*#+\s/.test(item))
+      .map((item) => item.replace(/^\s*(?:[-*+•]|\d+\.)\s*/, "").trim())
       .find(Boolean);
     if (line) return line.slice(0, 120);
   }
-  return "远程 GitHub Releases 检测到新版本，可直接在应用内下载。";
+  return "";
+}
+
+function updateProgressText(update) {
+  const percent = Math.round(update.percent || 0);
+  const done = formatUpdateBytes(update.transferred);
+  const total = formatUpdateBytes(update.total || update.size);
+  const meta = done && total ? `${percent}% · ${done} / ${total}` : `${percent}%`;
+  const speed = update.bytesPerSecond > 0 ? `${formatUpdateBytes(update.bytesPerSecond)}/s` : "";
+  return { percent, meta, speed };
+}
+
+function renderUpdateProgress(update) {
+  if (!["downloading", "preparing", "installing"].includes(update.status)) return "";
+  const downloading = update.status === "downloading";
+  const { percent, meta, speed } = updateProgressText(update);
+  return `<div class="upd-surface-progress">
+    <div class="update-progress" role="progressbar" aria-label="${downloading ? "更新下载进度" : "更新安装进度"}"
+      ${downloading ? `aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"` : ""}>
+      <span style="width:${downloading ? percent : 100}%"></span>
+    </div>
+    ${downloading ? `<div class="upd-surface-progress-meta"><span data-upd-meta>${meta}</span><span data-upd-speed>${speed}</span></div>` : ""}
+  </div>`;
+}
+
+// Progress can arrive while release notes are loading. Rebuild for new notes
+// or a different version, but leave the focused controls alone on every tick.
+function refreshUpdateProgress(card, update) {
+  const inPlace = update.status === "downloading" && card.dataset.updateStatus === "downloading"
+    && card.dataset.updateVersion === update.version && card.dataset.notesStatus === update.releaseNotesStatus;
+  card.dataset.updateStatus = update.status;
+  card.dataset.updateVersion = update.version;
+  card.dataset.notesStatus = update.releaseNotesStatus;
+  if (!inPlace) return false;
+  const { percent, meta, speed } = updateProgressText(update);
+  card.querySelector(".update-progress").setAttribute("aria-valuenow", String(percent));
+  card.querySelector(".update-progress span").style.width = `${percent}%`;
+  card.querySelector("[data-upd-meta]").textContent = meta;
+  card.querySelector("[data-upd-speed]").textContent = speed;
+  return true;
 }
 
 function positionUpdatePrompt() {
@@ -5848,12 +5892,12 @@ function positionUpdatePrompt() {
   const card = host?.querySelector(".upd-prompt");
   if (!card) return;
   const bounds = todayWidgetWindowState.visible && todayWidgetWindowState.bounds;
-  const right = window.screenX + innerWidth - 18;
+  const right = window.screenX + innerWidth - 16;
   const bottom = window.screenY + innerHeight - parseFloat(getComputedStyle(host).bottom);
   const overlap = bounds && bounds.x < right && bounds.x + bounds.width > right - host.offsetWidth
     && bounds.y < bottom && bounds.y + bounds.height > bottom - host.offsetHeight;
   host.style.right = overlap
-    ? Math.min(innerWidth - host.offsetWidth - 18, window.screenX + innerWidth - bounds.x + 12) + "px"
+    ? Math.min(innerWidth - host.offsetWidth - 13, window.screenX + innerWidth - bounds.x + 12) + "px"
     : "";
 }
 
@@ -5868,6 +5912,8 @@ function renderUpdatePromptCard() {
   const inUpdateSettings = Boolean(state.settingsOpen && updatesPageIsOpen());
   const skipped = Boolean(u.skippedVersion && u.version && u.skippedVersion === u.version);
   const showableError = u.status === "error" && u.retryAction === "download" && Boolean(u.version);
+  // Reading the full panel also acknowledges this version's prompt.
+  if (u.version && document.querySelector("#overlay .upd-surface")) updatePromptDismissed = true;
   const visible = Boolean(
     u.supported &&
     !inUpdateSettings &&
@@ -5881,89 +5927,17 @@ function renderUpdatePromptCard() {
     return;
   }
 
-  const percent = Math.max(0, Math.min(100, Math.round(Number(u.percent) || 0)));
-  const totalBytes = u.total || u.size || 0;
-  const doneText = u.transferred > 0 ? formatUpdateBytes(u.transferred) : "";
-  const totalText = totalBytes > 0 ? formatUpdateBytes(totalBytes) : "";
-  const sizeProgress = doneText && totalText ? `${percent}% · ${doneText} / ${totalText}` : `${percent}%`;
-  const speedText = u.bytesPerSecond > 0 ? `${formatUpdateBytes(u.bytesPerSecond)}/s` : "";
-
   let card = host.querySelector(".upd-prompt");
-  const isNew = !card;
-  if (isNew) {
+  if (!card) {
     card = document.createElement("section");
-    card.className = "upd-prompt is-enter";
+    card.className = "upd-prompt upd-surface";
     card.setAttribute("role", "region");
+    card.setAttribute("aria-label", "应用更新");
     host.appendChild(card);
-  } else {
-    card.classList.remove("is-enter");
   }
 
-  // 下载中仅原地更新进度条与文字，不重建卡片节点、不抖动
-  if (u.status === "downloading" && card.dataset.status === "downloading") {
-    const bar = card.querySelector(".upd-prog");
-    const fill = card.querySelector(".upd-prog i");
-    const metaEl = card.querySelector("[data-upd-meta]");
-    const speedEl = card.querySelector("[data-upd-speed]");
-    if (bar) bar.setAttribute("aria-valuenow", String(percent));
-    if (fill) fill.style.width = `${percent}%`;
-    if (metaEl) metaEl.textContent = sizeProgress;
-    if (speedEl) speedEl.textContent = speedText;
-    return;
-  }
-
-  card.dataset.status = u.status;
-  const verChip = u.version ? `<span class="upd-prompt-ver">v${esc(u.version)}</span>` : "";
-  const closeIcon = typeof shellIcon === "function" ? shellIcon("close", "i xs") : "✕";
-
-  if (u.status === "downloading") {
-    card.setAttribute("aria-label", "正在下载更新");
-    card.innerHTML = `<div class="upd-prompt-h">
-        <div class="upd-prompt-t"><span class="upd-prompt-dot"></span><span>正在下载更新</span>${verChip}</div>
-        <button class="upd-prompt-close" type="button" data-update-prompt-action="snooze" title="收起浮层" aria-label="收起浮层">${closeIcon}</button>
-      </div>
-      <div class="upd-prog" style="margin-top:4px" role="progressbar" aria-label="更新下载进度" aria-valuenow="${percent}" aria-valuemin="0" aria-valuemax="100"><i style="width:${percent}%"></i></div>
-      <div class="upd-prompt-meta"><span data-upd-meta>${esc(sizeProgress)}</span><span data-upd-speed>${esc(speedText)}</span></div>
-      <div class="upd-prompt-f">
-        <span class="upd-prompt-fl"><button class="set-btn ghost" type="button" data-update-prompt-action="cancel">取消</button></span>
-        <button class="set-btn primary" type="button" disabled>下载中…</button>
-      </div>`;
-  } else if (u.status === "downloaded") {
-    card.setAttribute("aria-label", "更新已下载就绪");
-    card.innerHTML = `<div class="upd-prompt-h">
-        <div class="upd-prompt-t"><span class="upd-prompt-dot ok"></span><span>新版本已就绪</span>${verChip}</div>
-        <button class="upd-prompt-close" type="button" data-update-prompt-action="snooze" title="稍后重启" aria-label="稍后重启">${closeIcon}</button>
-      </div>
-      <p class="upd-prompt-summary">${u.macInstaller ? "安装包已校验通过。重启前会自动备份工作区，退出后打开 DMG 安装包。" : "安装包已校验通过。重启前会自动备份当前工作区，随后覆盖升级。"}</p>
-      <div class="upd-prompt-f">
-        <span class="upd-prompt-fl"><button class="set-btn ghost" type="button" data-update-prompt-action="snooze">稍后</button></span>
-        <button class="set-btn primary" type="button" data-update-action="install">重启</button>
-      </div>`;
-  } else if (u.status === "error") {
-    card.setAttribute("aria-label", "更新下载失败");
-    card.innerHTML = `<div class="upd-prompt-h">
-        <div class="upd-prompt-t"><span class="upd-prompt-dot err"></span><span>下载未完成</span>${verChip}</div>
-        <button class="upd-prompt-close" type="button" data-update-prompt-action="snooze" title="关闭提示" aria-label="关闭提示">${closeIcon}</button>
-      </div>
-      <p class="upd-prompt-summary">访问 GitHub Release 超时，本机数据未受影响，可重试或前往 GitHub 手动下载。</p>
-      <div class="upd-prompt-f">
-        <span class="upd-prompt-fl"><button class="set-btn ghost" type="button" data-update-prompt-action="open-github">GitHub 下载 ↗</button></span>
-        <button class="set-btn primary" type="button" data-update-action="download">重试下载</button>
-      </div>`;
-  } else {
-    card.setAttribute("aria-label", "发现新版本");
-    card.innerHTML = `<div class="upd-prompt-h">
-        <div class="upd-prompt-t"><span class="upd-prompt-dot"></span><span>Loop 有新版本可用</span>${verChip}</div>
-        <button class="upd-prompt-close" type="button" data-update-prompt-action="snooze" title="稍后提醒" aria-label="稍后提醒">${closeIcon}</button>
-      </div>
-      <p class="upd-prompt-summary">${esc(updatePromptSummaryText(u))}</p>
-      <div class="upd-prompt-f">
-        <span class="upd-prompt-fl">
-          <button class="set-btn ghost" type="button" data-update-prompt-action="snooze">稍后</button>
-          <button class="set-btn ghost" type="button" data-update-prompt-action="skip">跳过此版本</button>
-        </span>
-        <button class="set-btn primary" type="button" data-update-action="download">下载</button>
-      </div>`;
+  if (!refreshUpdateProgress(card, u)) {
+    card.innerHTML = renderUpdateSurface(u, { prompt: true });
   }
   positionUpdatePrompt();
 }
@@ -5976,7 +5950,7 @@ function refreshUpdateSurfaces() {
   if (typeof globalThis.shellSettingsSyncUpdateCard === "function") {
     globalThis.shellSettingsSyncUpdateCard();
   }
-  // The top-left chip and an open update popover show progress too.
+  // The footer trigger and an open update popover show progress too.
   if (typeof globalThis.refreshShellBrandUpdate === "function") globalThis.refreshShellBrandUpdate();
   if (typeof globalThis.shellRefreshUpdatePanel === "function") globalThis.shellRefreshUpdatePanel();
   renderUpdatePromptCard();

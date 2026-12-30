@@ -608,7 +608,10 @@ function shellSettingsUpdates() {
   const previewActive = loopClockIsPreview();
   return `${shellSettingsHead("软件更新", "应用内自动检查并校验发布包。升级前会自动保存并保护本机数据。")}
   <div class="set-stack">
-    ${shellSettingsGroup("version", "版本与更新", `<div class="upd-card" data-shell-update-detail aria-live="polite">${shellSettingsUpdateCardBody()}</div>`)}
+    ${shellSettingsGroup("version", "版本与更新", `<div class="upd-card">
+      <div data-shell-update-detail aria-live="polite">${shellSettingsUpdateCardBody()}</div>
+      ${renderUpdateReleaseLink()}
+    </div>`)}
     ${shellSettingsGroup("update-preferences", "更新偏好", `${options}${promptOption}
       <div data-update-skipped-slot>${skippedRow}</div>
       <p class="set-inline-status err" data-update-preference-status role="status">${esc(shellSettingsUpdatePreferenceMessage())}</p>`)}

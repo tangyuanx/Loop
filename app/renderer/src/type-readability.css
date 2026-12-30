@@ -37,7 +37,7 @@ body { font-size: var(--type-13); line-height: 1.5; font-weight: 400; font-synth
 /* Dense list, tree and input controls use the clean regular (400) face so
    multi-DPI CJK glyphs never synthesize blurry strokes. Structural headings
    (task-title, list-heading h2, page-heading h1, dialog titles) retain weight. */
-body :is(button:where(:not(.title-edit, .pane-tab.active, .filter-tab.active, .kn-document-tab [role="tab"], .resource-tab [aria-selected="true"], .resource-omni [data-resource-submit], .entry16-submit, .entry16-dialog .segmented [aria-pressed="true"], .lt-upgrade-pill, .wg-fade-segment [aria-pressed="true"])),
+body :is(button:where(:not(.title-edit, .pane-tab.active, .filter-tab.active, .kn-document-tab [role="tab"], .resource-tab [aria-selected="true"], .resource-omni [data-resource-submit], .entry16-submit, .entry16-dialog .segmented [aria-pressed="true"], .lt-upgrade-pill, .wg-fade-segment [aria-pressed="true"], .upd-surface-primary, .upd-card .set-btn.primary)),
   input:where(:not(.kn-table-cell-editor, .manage24-title-input, .resource-doc-title, #create-title)),
   select,
   textarea:where(:not(.manage24-title-input, .kn-table-cell-editor, .flow-row .node-title-input, .lt-float-title)),

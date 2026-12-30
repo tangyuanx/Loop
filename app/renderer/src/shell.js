@@ -196,30 +196,49 @@ function shellUpdateNeedsFooterAttention() {
   return ["checking", "downloading", "preparing", "installing", "error"].includes(appUpdateState.status) || Boolean(appUpdateState.preferenceError);
 }
 
-function renderShellBrandUpdate() {
+function shellBrandUpdateAttributes() {
   const update = appUpdateState;
   const skipped = Boolean(update.skippedVersion && update.version && update.skippedVersion === update.version);
-  const detected = !skipped && ["available", "downloading", "downloaded", "preparing", "installing"].includes(update.status);
-  if (!detected) return "";
-  const busy = ["checking", "downloading", "preparing", "installing"].includes(update.status);
+  const detected = !skipped && ["available", "downloading", "downloaded", "preparing", "installing", "error"].includes(update.status);
+  const busy = ["preparing", "installing"].includes(update.status);
   const labels = {
+    checking: "正在检查更新",
+    latest: "已是最新版本",
+    error: "更新失败",
     available: "更新可用",
     downloading: `下载 ${Math.round(update.percent || 0)}%`,
     downloaded: "待安装",
     preparing: "准备更新",
     installing: "正在安装",
   };
-  const label = labels[update.status] || "软件更新";
-  return `<button class="icon-button shell-update brand-update" type="button" data-action="open-update-panel" aria-label="软件更新 · ${escAttr(label)}" title="${escAttr(label)}" data-update-available ${busy ? 'aria-busy="true" disabled' : ""}>${shellIcon("download")}</button>`;
+  const label = !skipped && labels[update.status] ? `软件更新 · ${labels[update.status]}` : "软件更新";
+  return {
+    "aria-label": label,
+    title: label,
+    "data-update-state": update.status,
+    "data-update-available": detected ? "" : null,
+    "aria-busy": busy ? "true" : null,
+    disabled: busy ? "" : null,
+  };
 }
 
-/** Refresh the update control next to settings without replacing navigation. */
+function renderShellBrandUpdate() {
+  const attrs = Object.entries(shellBrandUpdateAttributes())
+    .filter(([, value]) => value !== null)
+    .map(([key, value]) => `${key}="${escAttr(value)}"`).join(" ");
+  return `<button class="icon-button shell-update brand-update" type="button" data-action="open-update-panel" aria-haspopup="dialog" ${attrs}>${shellIcon("download")}</button>`;
+}
+
+/** Keep the same button across progress ticks so focus and the pulse survive. */
 function refreshShellBrandUpdate() {
   const slot = document.querySelector("[data-brand-update-slot]");
-  if (!slot) return;
-  slot.innerHTML = renderShellBrandUpdate();
-  slot.toggleAttribute("data-update-attention",
-    shellUpdateNeedsFooterAttention());
+  const trigger = slot?.querySelector(".brand-update");
+  if (!trigger) return;
+  for (const [key, value] of Object.entries(shellBrandUpdateAttributes())) {
+    if (value === null) trigger.removeAttribute(key);
+    else trigger.setAttribute(key, value);
+  }
+  slot.toggleAttribute("data-update-attention", shellUpdateNeedsFooterAttention());
 }
 
 function shellNavDateLabel() {
