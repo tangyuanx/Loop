@@ -25,6 +25,15 @@ const mainTask = task("materials", {
   }, ...Array.from({ length: 30 }, (_, i) => ({ id: "other-" + i, title: "复核路径 " + (i + 1), status: "todo" }))],
 });
 const emptyTask = task("empty", { title: "零资料对照任务", description: mainTask.description, hypothesis: mainTask.hypothesis, conclusion: mainTask.conclusion });
+const linkedNotes = Array.from({ length: 9 }, (_, i) => ({
+  id: "linked-" + i, title: "第 " + (i + 1) + " 轮多平台窗口层级与鼠标穿透验收记录", notes: "独立验证记录。",
+}));
+const blockedTask = task("blocked", {
+  title: "核对多平台窗口层级与鼠标穿透方案，复查重新启动和切换全屏前后的任务状态与交付清单",
+  tags: { blocked: true }, blockedReason: "等待窗口层级与穿透方案的完整复查结果",
+  blockedFollowUpAt: "2026-12-31", blockedFollowUpTime: "16:30", conclusion: mainTask.conclusion,
+  knowledgeNoteIds: linkedNotes.map(note => note.id),
+});
 const documents = [
   { id: noteId, title: noteTitle, creatorTaskId: mainTask.id,
     notes: [
@@ -38,11 +47,13 @@ const documents = [
     ].join("\n\n") },
   { id: "existing", title: "跨平台验收记录", notes: "保留已有笔记正文。" },
   { id: "other", title: "其他工作记录", notes: "第二份可分屏笔记。" },
+  ...linkedNotes,
 ];
 const measure = {
   window: ".app", nav: ".navigation", top: ".topbar", work: ".workspace", index: ".resource-index", tabs: ".resource-tabstrip",
   tabbar: ".resource-tabbar", paper: ".resource-reader .knowledge-page", brief: ".brief21-docked",
-  materials: ".task-material-row", firstChip: ".task-material-chip", flowTabs: ".tabs-bar", add: ".resource-add-popover",
+  briefRows: ".brief21-docked > .brief-rows", materials: ".brief21-docked > .task-material-row",
+  firstChip: ".task-material-chip", flowTabs: ".tabs-bar", add: ".resource-add-popover",
   preview: ".task-unified-workbench", previewBar: ".task-unified-tabbar", webBar: ".task-unified-workbench .resource-browser-bar",
   footer: ".nav-bottom", date: ".nav-footer-date", share: ".ws-title-row .task-menu-action",
 };
@@ -57,11 +68,46 @@ async function geometry(page) {
   })), measure);
 }
 
+async function checkTaskHeader(page) {
+  const header = await page.locator(".ws-task-head").evaluate(head => {
+    const button = head.querySelector(".ws-title-complete");
+    const box = button.getBoundingClientRect();
+    const title = head.querySelector(".task-title");
+    const text = title.querySelector(".title-edit > span").getBoundingClientRect();
+    const line = parseFloat(getComputedStyle(title).lineHeight);
+    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+    const row = head.querySelector(".task-material-row");
+    const chips = [...row.querySelectorAll(".task-material-chip")];
+    const ellipsis = el => el.scrollWidth > el.clientWidth && el.clientWidth > 0 &&
+      getComputedStyle(el).textOverflow === "ellipsis" && getComputedStyle(el).overflowX === "hidden";
+    return {
+      wrappedTitle: text.height > line, gap: title.getBoundingClientRect().left - box.right,
+      firstLineOffset: y - (text.top + line / 2), width: box.width, height: box.height,
+      hits: [[0, 0], [-8, 0], [8, 0], [0, -8], [0, 8]].every(([dx, dy]) =>
+        document.elementFromPoint(x + dx, y + dy)?.closest("button") === button),
+      overflow: [head, head.querySelector(".brief-h"), row].map(el => el.scrollWidth - el.clientWidth),
+      contextEllipsis: ellipsis(row.querySelector(":scope > .pd-context")),
+      chips: chips.length, namesEllipsized: chips.every(chip => ellipsis(chip.querySelector("button > span"))),
+      lines: new Set(chips.map(chip => chip.offsetTop)).size,
+    };
+  });
+  const details = JSON.stringify(header);
+  assert.ok(header.wrappedTitle && Math.abs(header.firstLineOffset) <= 1, details);
+  assert.ok(header.gap >= 8 && header.gap <= 10, details);
+  assert.ok(header.width >= 20 && header.height >= 20 && header.hits, details);
+  assert.ok(header.overflow.every(delta => delta <= 0), details);
+  assert.equal(header.chips, linkedNotes.length);
+  assert.ok(header.contextEllipsis && header.namesEllipsized && header.lines > 1, details);
+  return header;
+}
+
 async function verifyNeutral(field) {
   const appearance = () => field.evaluate(input => [input, input.parentElement].map(element => {
     const css = getComputedStyle(element);
-    return { background: css.backgroundColor, shadow: css.boxShadow, outline: css.outlineStyle,
-      border: css.borderTopWidth === "0px" ? "" : css.borderTopColor };
+    const borders = ["Top", "Right", "Bottom", "Left"].filter(side => parseFloat(css["border" + side + "Width"]) > 0);
+    return { background: css.backgroundColor, shadow: css.boxShadow,
+      outline: css.outlineStyle === "none" ? "" : css.outlineColor,
+      border: borders.map(side => css["border" + side + "Color"]).join(" ") };
   }));
   await field.blur();
   const idle = await appearance();
@@ -75,8 +121,8 @@ async function verifyNeutral(field) {
   assert.equal(focus[0].shadow, "none");
   assert.match(focus[1].shadow, /0px 0px 0px 1px inset/);
   for (const state of [idle, hover, focus]) {
-    for (const { border, shadow } of state) {
-      for (const color of (border + " " + shadow).matchAll(/rgba?\((\d+), (\d+), (\d+)/g)) {
+    for (const { border, outline, shadow } of state) {
+      for (const color of [border, outline, shadow].join(" ").matchAll(/rgba?\((\d+), (\d+), (\d+)/g)) {
         const [, r, g, b] = color.map(Number);
         assert.ok(g <= Math.max(r, b) + 6, "inputs and their containers have neutral edges");
       }
@@ -98,7 +144,7 @@ async function run() {
   const address = `http://127.0.0.1:${server.address().port}/reference`;
   const data = { activeTaskId: mainTask.id, knownEmpty: true, theme: "light", sidebarWidth: 318,
     uiPreferences: { lastSeenAppVersion: require("../package.json").version },
-    tasks: [mainTask, emptyTask], knowledgeDocuments: documents };
+    tasks: [mainTask, emptyTask, blockedTask], knowledgeDocuments: documents };
   const profile = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "loop-desktop-resource-layout-")));
   let run;
   let closed = false;
@@ -155,6 +201,8 @@ async function run() {
       await page.waitForFunction(() => document.fonts.ready.then(() => true));
       await delayFrame(page);
       report.metrics[name] = await geometry(page);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        name + " fits the viewport without horizontal scrolling");
       await captureHiddenPage(app, path.join(evidence, name + ".png"));
       if (extra) {
         const native = await app.evaluate(async ({ BrowserWindow }, address) => {
@@ -500,7 +548,8 @@ async function run() {
         const materials = report.metrics[stem + "materials"];
         assert.equal(materials.materials.height, 28);
         assert.equal(materials.firstChip.height, 24);
-        assert.ok(materials.materials.y >= materials.brief.y + materials.brief.height);
+        assert.ok(materials.materials.y >= materials.briefRows.y + materials.briefRows.height);
+        assert.equal(materials.materials.y + materials.materials.height, materials.brief.y + materials.brief.height);
         assert.ok(materials.flowTabs.y >= materials.materials.y + materials.materials.height - 2);
         const rowAdd = control("task-add", row);
         await rowAdd.click();
@@ -541,10 +590,21 @@ async function run() {
         await shot(stem + "empty");
         assert.equal(report.metrics[stem + "empty"].materials, null);
         assert.equal(await control("task-add").count(), 1);
-        assert.ok(Math.abs((materials.flowTabs.y - materials.brief.y - materials.brief.height) -
-          (report.metrics[stem + "empty"].flowTabs.y - report.metrics[stem + "empty"].brief.y - report.metrics[stem + "empty"].brief.height) - 33) < 2);
+        const afterFields = layout => layout.flowTabs.y - layout.briefRows.y - layout.briefRows.height;
+        assert.ok(Math.abs(afterFields(materials) - afterFields(report.metrics[stem + "empty"]) - 33) < 2);
+        await selectTask(blockedTask.id);
+        await activateBrief();
+        for (const mode of ["expanded", "folded"]) {
+          if (mode === "folded") await page.locator("[data-brief21-toggle]").click();
+          await shot(stem + mode);
+          assert.equal(await page.locator(".brief-rows").isVisible(), mode === "expanded");
+          report.narrowLayout[stem + mode] = await checkTaskHeader(page);
+          await row.locator(".pd-context").click({ trial: true });
+          await row.locator(".task-material-chip").last().locator('[data-resource-action="task-unlink"]').click({ trial: true });
+          await control("task-add", row).click({ trial: true });
+        }
         await selectTask(mainTask.id);
-    await activateBrief();
+        await activateBrief();
         await update("downloading");
         await shot(stem + "date-alert");
         assert.equal(report.metrics[stem + "date-alert"].date, null);
@@ -553,7 +613,7 @@ async function run() {
         await page.getByRole("menuitem", { name: "分享／导出任务…", exact: true }).waitFor();
         await shot(stem + "share");
         await page.keyboard.press("Escape");
-        pass(theme + " " + width + "×" + height + " eight scenes, index and tab bounds, quick bars and native occlusion");
+        pass(theme + " " + width + "×" + height + " task heading, folded and expanded materials, index and tab bounds, quick bars and native occlusion");
       }
     }
     const listDivider = page.getByRole("separator", { name: "调整任务列表宽度", exact: true });

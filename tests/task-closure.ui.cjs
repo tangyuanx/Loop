@@ -150,7 +150,10 @@ async function shot(page, name) {
     await row(page, 'parent').locator('.collapse').click();
     await setNext(page, 'child');
     assert.equal(await page.locator('.node-next-action').count(), 2);
+    assert.equal(await page.evaluate(() => state.selectedNodeId), 'child');
     await taskSummary(page).click();
+    assert.deepEqual(await page.evaluate(() => [state.selectedNodeId, document.activeElement.dataset.nextId,
+      document.querySelector('.work-choice[aria-current=true]')?.dataset.nextId]), ['child', 'child', 'child']);
     await page.getByRole('dialog', { name: '选择下一步' }).getByText(/回执归档/).click();
     await page.waitForFunction(() => state.selectedNodeId === 'later');
     await setNext(page, 'later', true);

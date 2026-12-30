@@ -60,7 +60,7 @@ async function refreshLoginStartup(enabled) {
 function syncRecentlyDeletedRetentionControls() {
   const choice = document.querySelector('.set-choice[data-key="recently-deleted-retention"]');
   if (!choice) return;
-  const label = SHELL_RETENTION_CHOICES[recentlyDeletedRetentionDays ?? 0];
+  const label = SHELL_RETENTION_CHOICES[recentlyDeletedRetentionDays] ?? "—";
   choice.querySelector("span").textContent = label;
   choice.setAttribute("aria-label", `最近删除保留期：${label}`);
   choice.disabled = recentlyDeletedRetentionDays === null || recentlyDeletedRetentionBusy;
@@ -172,7 +172,7 @@ function shellSettingsChoice(key, description, disabled = false) {
   const choices = shellSettingsChoiceOptions(key);
   const label = SHELL_SETTINGS_CHOICE_LABELS[key];
   const value = shellSettingsChoiceValue(key);
-  const text = choices[value] ?? (key === "task-filter" ? taskFilterLabels[value] : undefined) ?? Object.values(choices)[0] ?? "";
+  const text = value === null ? "—" : choices[value] ?? (key === "task-filter" ? taskFilterLabels[value] : undefined) ?? Object.values(choices)[0] ?? "";
   return shellSettingsRow(label, description, shellSettingsChoiceControl(key, label, text, disabled), disabled);
 }
 
@@ -213,10 +213,10 @@ function shellSettingsChoiceValue(key) {
   if (key === "priority-filter") return state.priorityFilter;
   if (key === "new-task-group") return state.uiPreferences.newTaskGroup;
   if (key === "new-task-priority") return state.newTaskPriority;
-  if (key === "reminder-lead") return state.uiPreferences.deadlineReminderLead;
+  if (key === "reminder-lead") return state.uiPreferences.deadlineReminderLead ?? defaultDeadlineReminderMinutes;
   if (key === "knowledge-mode") return shellKnowledgeMode();
   if (key === "resource-open-mode") return state.knowledgeWorkspace.resourceOpenMode;
-  if (key === "recently-deleted-retention") return recentlyDeletedRetentionDays ?? 0;
+  if (key === "recently-deleted-retention") return recentlyDeletedRetentionDays;
   if (key === "recovery-target") return recovery26TargetValue();
   return "";
 }

@@ -18,6 +18,10 @@ const { normalizeTaskData } = require("../app/main/storage.cjs");
 const { taskShareStore } = require("../app/main/task-share-store.cjs");
 const { createServer } = require("../services/notion-oauth/server.cjs");
 
+const { createDirectOAuth, createOAuthCallback, validateOAuthApp, DEFAULT_REDIRECT_URI } = require("../app/main/notion-sync/oauth.cjs");
+const { authorizeInBrowser } = require("../app/main/notion-sync/oauth-loopback.cjs");
+const net = require("node:net");
+
 const asIso = "2026-01-01T00:00:00.000Z";
 const auth = "fixture-token";
 const task = (id, values = {}) => ({ id, title: id, groupId: "", createdAt: asIso, updatedAt: asIso, ...values });
@@ -1223,4 +1227,269 @@ test("a new visible workspace root after preview or sensitive draft prevents act
   assert.equal(controller.snapshot().connection, null);
   assert.equal(fixture.calls.some(call => call.method === "PATCH" || ["/pages", "/databases"].includes(call.route)), false);
   await assert.rejects(fs.access(path.join(directory, "connection.json")), { code: "ENOENT" });
+});
+
+async function authorizeFixture({ url, callback }) {
+  const response = await fetch(url, { redirect: "manual" });
+  assert.equal(response.status, 302);
+  return callback.consume(response.headers.get("location"));
+}
+
+test("direct OAuth pins the token endpoint, uses Basic auth, rotates refresh tokens and handles invalid apps", async t => {
+  const { server, fixture } = await remoteFixture(t);
+  const { clientId, clientSecret } = fixture;
+  const states = new Set();
+  const config = { clientId, clientSecret, base: server.base, authorizeInWindow: async request => {
+    const url = new URL(request.url);
+    assert.equal(url.searchParams.get("redirect_uri"), DEFAULT_REDIRECT_URI);
+    assert.equal(url.searchParams.get("client_id"), clientId);
+    assert.ok(!request.url.includes(clientSecret));
+    const state = url.searchParams.get("state");
+    assert.match(state, /^[\w-]{43}$/);
+    assert.equal(states.has(state), false);
+    states.add(state);
+    return authorizeFixture(request);
+  } };
+  const provider = createDirectOAuth(config);
+  const result = await provider.begin();
+  assert.equal(result.accessToken, auth);
+  assert.equal(result.workspace, "Sandbox");
+  assert.equal(result.oauthMode, "direct");
+  const next = await provider.refresh(result.refreshToken);
+  assert.equal(next.accessToken, "fixture-refresh");
+  assert.notEqual(next.refreshToken, result.refreshToken);
+  await assert.rejects(provider.refresh(result.refreshToken), { code: "NOTION_UNAUTHORIZED" });
+  await assert.rejects(createDirectOAuth({ ...config, clientSecret: "wrong" }).begin(), { code: "NOTION_OAUTH_APP_INVALID" });
+  await assert.rejects(createDirectOAuth({ ...config, authorizeInWindow: () => "unknown-code" }).begin(), { code: "NOTION_OAUTH_DENIED" });
+  assert.equal(states.size, 2);
+  let request;
+  const production = createDirectOAuth({ clientId, clientSecret, fetch: async (url, options) => {
+    request = { url, options };
+    return Response.json({ error: "invalid_client" }, { status: 401 });
+  } });
+  await assert.rejects(production.refresh("secret-refresh"), { code: "NOTION_OAUTH_APP_INVALID" });
+  assert.equal(request.url, "https://api.notion.com/v1/oauth/token");
+  assert.equal(request.options.redirect, "error");
+  assert.equal(request.options.headers["Notion-Version"], "2025-09-03");
+  assert.equal(request.options.headers.Authorization, "Basic " + Buffer.from(clientId + ":" + clientSecret).toString("base64"));
+  assert.deepEqual(JSON.parse(request.options.body), { grant_type: "refresh_token", refresh_token: "secret-refresh" });
+  await assert.rejects(createDirectOAuth({ ...config, fetch: async () => { throw new Error(clientSecret); } }).begin(),
+    { code: "NOTION_NETWORK", message: "NOTION_NETWORK" });
+});
+
+test("direct callback validates the exact loopback URI and consumes a single unambiguous state on success or denial", () => {
+  const state = "fixture-state";
+  const uri = DEFAULT_REDIRECT_URI;
+  const good = uri + "?code=one&state=" + state;
+  const callback = createOAuthCallback(uri, state);
+  for (const url of [good + "#fragment", good + "&code=two", good + "&error=access_denied", good + "&state=" + state,
+    good + "x", good.replace("callback", "callback/"), good.replace("127.0.0.1", "localhost"),
+    good.replace("43821", "43822"), uri + "?code=one", uri + "?state=" + state]) {
+    assert.throws(() => callback.consume(url), { code: "NOTION_INVALID_RESPONSE" });
+  }
+  assert.equal(callback.consume(good), "one");
+  assert.throws(() => callback.consume(good), { code: "NOTION_OAUTH_REPLAY" });
+  const denied = createOAuthCallback(uri, state);
+  assert.throws(() => denied.consume(uri + "?state=" + state + "&error=access_denied"), { code: "NOTION_OAUTH_DENIED" });
+  assert.throws(() => denied.consume(good), { code: "NOTION_OAUTH_REPLAY" });
+  for (const redirectUri of ["https://example.com/callback", "http://localhost:43821/oauth", uri + "?a=b", uri + "#x",
+    uri.replace("127.0.0.1", "0.0.0.0"), uri.replace("127.0.0.1", "user@127.0.0.1"), uri.replace("43821", "0")]) {
+    assert.throws(() => validateOAuthApp({ clientId: "app", clientSecret: "secret", redirectUri }), { code: "NOTION_OAUTH_APP_INVALID" });
+  }
+});
+
+async function reservePort() {
+  const server = net.createServer();
+  await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+  return { uri: "http://127.0.0.1:" + server.address().port + "/oauth/notion/callback",
+    release: () => new Promise(resolve => server.close(resolve)) };
+}
+
+test("loopback rejects invalid state and host, consumes once, replies 409 to a pipelined replay and closes immediately", async t => {
+  const { uri, release } = await reservePort();
+  await release();
+  const target = new URL(uri);
+  let focused = 0;
+  const abort = new AbortController();
+  t.after(() => abort.abort());
+  let opened;
+  const ready = new Promise(resolve => { opened = resolve; });
+  const result = authorizeInBrowser({ url: "fixture-url", callback: createOAuthCallback(uri, "one-time"), signal: abort.signal,
+    openExternal: opened, focus: () => { focused++; }, timeout: 5000 });
+  assert.equal(await ready, "fixture-url");
+  for (const url of [uri + "?state=wrong&code=private", uri + "/wrong?state=one-time&code=private"]) {
+    const response = await fetch(url);
+    assert.equal(response.status, 400);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    assert.doesNotMatch(await response.text(), /private|one-time/);
+  }
+  const request = "GET " + target.pathname + "?state=one-time&code=private HTTP/1.1\r\nHost: ";
+  const exchange = host => new Promise((resolve, reject) => {
+    const socket = net.connect(Number(target.port), "127.0.0.1", () => {
+      socket.write(request + host + "\r\n\r\n" + request + host + "\r\nConnection: close\r\n\r\n");
+    });
+    let data = "";
+    socket.setEncoding("utf8");
+    socket.on("data", chunk => { data += chunk; });
+    socket.on("end", () => resolve(data));
+    socket.on("error", reject);
+  });
+  assert.match(await exchange("example.com"), /HTTP\/1.1 400/);
+  const response = await exchange(target.host);
+  assert.match(response, /HTTP\/1.1 200.*已授权.*HTTP\/1.1 409/s);
+  assert.doesNotMatch(response, /private|one-time/);
+  assert.equal(await result, "private");
+  assert.equal(focused, 1);
+  await assert.rejects(fetch(uri), /fetch failed/);
+});
+
+test("browser fallback releases its port on cancellation, timeout, denial and failure to open the browser", async t => {
+  const { uri, release } = await reservePort();
+  const start = options => authorizeInBrowser({ callback: createOAuthCallback(uri, "state"),
+    url: "fixture", openExternal() {}, timeout: 1000, ...options });
+  try { await assert.rejects(start(), { code: "NOTION_OAUTH_PORT_BUSY" }); }
+  finally { await release(); }
+  const abort = new AbortController();
+  await assert.rejects(start({ signal: abort.signal, openExternal: () => abort.abort() }), { code: "NOTION_OAUTH_CANCELLED" });
+  await assert.rejects(start({ timeout: 20 }), { code: "NOTION_OAUTH_EXPIRED" });
+  await assert.rejects(start({ openExternal: () => { throw new Error("fixture"); } }), { code: "NOTION_NETWORK" });
+  let denial;
+  await assert.rejects(start({ openExternal: () => { denial = fetch(uri + "?state=state&error=access_denied"); } }),
+    { code: "NOTION_OAUTH_DENIED" });
+  assert.equal((await denial).status, 403);
+  const { fixture, server } = await remoteFixture(t);
+  const provider = createDirectOAuth({ clientId: fixture.clientId, clientSecret: fixture.clientSecret, redirectUri: uri,
+    base: server.base, authorizeInBrowser: options => authorizeInBrowser({ ...options, timeout: 3000, openExternal: url => fetch(url) }) });
+  const result = await provider.begin(undefined, "browser");
+  assert.equal(result.accessToken, auth);
+  await assert.rejects(fetch(uri), /fetch failed/);
+});
+
+function isolatedStorage() {
+  const encrypted = new Map();
+  return {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => "gnome_libsecret",
+    encryptString(text) {
+      const ciphertext = randomBytes(32);
+      encrypted.set(ciphertext.toString("base64"), text);
+      return ciphertext;
+    },
+    decryptString: ciphertext => encrypted.get(ciphertext.toString("base64")),
+  };
+}
+
+test("OAuth app vault keeps secrets out of files and IPC, prioritizes injected settings and rejects plaintext backends", async t => {
+  const directory = await makeDirectory(t);
+  const safeStorage = isolatedStorage();
+  const vault = createVault(directory, safeStorage);
+  const app = { clientId: "personal", clientSecret: "personal-private", redirectUri: DEFAULT_REDIRECT_URI };
+  const configured = [];
+  const create = oauthApp => createNotionController({ directory, safeStorage, oauthOrigin: "https://relay.example.org",
+    oauthApp, notify: status => configured.push(status) });
+  const first = create();
+  assert.equal((await first.init()).oauthMode, "relay");
+  assert.equal((await first.dispatch("saveOAuthApp", { ...app, clientSecret: "" })).actionError, "NOTION_OAUTH_APP_INVALID");
+  assert.equal(await vault.oauthApp.read(), null);
+  assert.equal((await first.dispatch("saveOAuthApp", app)).oauthMode, "direct");
+  assert.deepEqual(await vault.oauthApp.read(), app);
+  const restarted = await create().init();
+  assert.equal(restarted.oauthConfigured, true);
+  assert.equal(restarted.oauthApp.clientId, app.clientId);
+  assert.equal(restarted.oauthMode, "direct");
+  const managed = create({ clientId: "admin", clientSecret: "admin-private" });
+  const loaded = await managed.init();
+  assert.equal(loaded.oauthApp.clientId, "admin");
+  assert.equal(loaded.oauthApp.managed, true);
+  assert.equal((await managed.dispatch("saveOAuthApp", app)).actionError, "NOTION_REQUEST_INVALID");
+  assert.deepEqual(await vault.oauthApp.read(), app);
+  assert.doesNotMatch(JSON.stringify([loaded, restarted, configured]), /clientSecret|personal-private|admin-private/);
+  assert.deepEqual(await fs.readdir(directory), ["oauth-app.json"]);
+  const file = path.join(directory, "oauth-app.json");
+  const ciphertext = await fs.readFile(file, "utf8");
+  assert.doesNotMatch(ciphertext, /personal|clientSecret|127\.0\.0\.1/);
+  const insecure = createVault(directory, { ...safeStorage, getSelectedStorageBackend: () => "basic_text" }, { platform: "linux" });
+  await assert.rejects(insecure.oauthApp.write(app), { code: "NOTION_ENCRYPTION_UNAVAILABLE" });
+  assert.equal(await fs.readFile(file, "utf8"), ciphertext);
+  await writeJson(file, { version: 1, ciphertext: "broken" });
+  const broken = await create().init();
+  assert.equal(broken.oauthApp.error, "NOTION_CREDENTIAL_UNREADABLE");
+  assert.equal(broken.status, "disconnected");
+  assert.equal(broken.oauthConfigured, false);
+});
+
+test("cancelling or switching transport ignores late results and never lets a cancelled grant reach the token endpoint", async t => {
+  const directory = await makeDirectory(t);
+  const { fixture, server } = await remoteFixture(t);
+  let release, opened;
+  const ready = new Promise(resolve => { opened = resolve; });
+  const controller = createNotionController({
+    directory, safeStorage: isolatedStorage(), notify() {}, apiOptions: { base: server.base, spacing: 0 },
+    oauthApp: { clientId: fixture.clientId, clientSecret: fixture.clientSecret },
+    authorizeInWindow: ({ signal }) => new Promise(resolve => { release = resolve; opened(signal); }),
+    authorizeInBrowser: ({ signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error()))),
+  });
+  await controller.init();
+  assert.equal((await controller.dispatch("beginOAuth")).authorizationTransport, "window");
+  const signal = await ready;
+  await controller.dispatch("beginOAuth");
+  assert.equal(signal.aborted, false, "double submit reuses the current request");
+  const switched = await controller.dispatch("beginOAuth", { transport: "browser" });
+  assert.equal(switched.authorizationTransport, "browser");
+  assert.equal(signal.aborted, true);
+  release("stale-code");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(controller.snapshot().authorizing, true);
+  const cancelled = await controller.dispatch("cancelAuthorization");
+  assert.equal(cancelled.authorizing, false);
+  assert.equal(cancelled.authorization, null);
+  assert.equal(cancelled.authorizationError, "");
+  assert.equal(fixture.calls.length, 0);
+  assert.deepEqual(await fs.readdir(directory), []);
+});
+
+test("bound direct sync refreshes once after 401, encrypts rotated credentials, and verifies bot and workspace before replacing them", async t => {
+  const directory = await makeDirectory(t);
+  const { fixture, server } = await remoteFixture(t);
+  const safeStorage = isolatedStorage();
+  const vault = createVault(directory, safeStorage);
+  const app = { clientId: fixture.clientId, clientSecret: fixture.clientSecret, redirectUri: DEFAULT_REDIRECT_URI };
+  await vault.oauthApp.write(app);
+  const token = await createDirectOAuth({ ...app, base: server.base, authorizeInWindow: authorizeFixture }).begin();
+  await vault.write({ ...token, method: "oauth", parent: { id: fixture.parentId, title: "Sandbox" } });
+  const data = normalizeTaskData({ tasks: [] });
+  const create = () => createNotionController({ directory, safeStorage, notify() {}, store: { read: async () => data },
+    apiOptions: { base: server.base, spacing: 0 }, oauthOrigin: "https://relay.example.org" });
+  const controller = create();
+  await controller.init();
+  fixture.setHook(({ route, authorization, handle }) =>
+    route.startsWith("/pages/") && authorization === "Bearer fixture-token" ? [401, {}] : handle());
+  const status = await controller.run();
+  assert.equal(status.status, "synced");
+  assert.equal(fixture.calls.filter(call => call.route === "/oauth/token").length, 2);
+  const rotated = await vault.read();
+  assert.notEqual(rotated.refreshToken, token.refreshToken);
+  assert.equal(rotated.accessToken, "fixture-refresh");
+  assert.doesNotMatch(JSON.stringify(status), /fixture-refresh|fixture-token|fixture-secret|refreshToken/);
+  const file = await fs.readFile(path.join(directory, "connection.json"), "utf8");
+  assert.ok(!file.includes(rotated.refreshToken) && !file.includes(rotated.accessToken));
+  for (const field of ["workspace_id", "bot_id"]) {
+    const restarted = create();
+    await restarted.init();
+    fixture.setHook(({ route, handle }) => {
+      if (route === "/oauth/token") return [200, { access_token: "wrong-token", refresh_token: "wrong-refresh",
+        workspace_id: rotated.workspaceId, bot_id: rotated.botId, [field]: "different" }];
+      if (route.startsWith("/pages/")) return [401, {}];
+      return handle();
+    });
+    const result = await restarted.run();
+    assert.equal(result.problem, "NOTION_UNAUTHORIZED");
+    assert.equal(result.status, "expired");
+    assert.deepEqual(await vault.read(), rotated);
+    const history = await restarted.dispatch("history");
+    assert.doesNotMatch(JSON.stringify(history), /fixture-refresh|fixture-secret|wrong-token|wrong-refresh/);
+    assert.ok(!JSON.stringify(history).includes(rotated.refreshToken));
+    await fs.rm(path.join(directory, fixture.parentId, "attempts.json"));
+  }
 });

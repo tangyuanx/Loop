@@ -21,6 +21,21 @@
     return Boolean(task.tags?.blocked && task.blockedFollowUpAt && task.blockedFollowUpAt <= day && task.status !== "done");
   }
 
+  // Used by both the wrap-up preview and the saved transaction.
+  function wrapFields(task, mode, date, day) {
+    const fields = { tags: { ...task.tags, today: false }, plannedDate: "" };
+    if (mode === "wait") {
+      fields.tags.blocked = true;
+      fields.blockedFollowUpAt = date;
+      fields.blockedFollowUpTime = "";
+    } else if (mode === "tomorrow" || mode === "date") {
+      fields.plannedDate = date;
+      // An independently scheduled future follow-up must not be brought forward.
+      if (date > day && followDue(task, day)) fields.blockedFollowUpAt = date;
+    }
+    return fields;
+  }
+
   function normalizeSlots(entries) {
     const ids = new Set();
     return (Array.isArray(entries) ? entries : []).flatMap(entry => {
@@ -231,6 +246,6 @@
       .replace(/^(?:(?:[-*+]\s+)?\[[ xX]\]\s+|(?:[-*+•]|\d+[.、)])\s+)/, "").trim()).filter(Boolean);
   }
 
-  return { continuation, timeOfDay, normalizeSlots, agendaColumns, followDue, normalizeDayPlans, splitLines, nextActions, setNextActions, marked, followUpDate, nextActionNode, normalizeFields, toggleNextAction, preserveMissingFields,
+  return { continuation, timeOfDay, normalizeSlots, agendaColumns, followDue, wrapFields, normalizeDayPlans, splitLines, nextActions, setNextActions, marked, followUpDate, nextActionNode, normalizeFields, toggleNextAction, preserveMissingFields,
     nextActionSummary, blockedContext, buildSubtreeMarkdown, reviewOpenItem, buildReviewMarkdown };
 });

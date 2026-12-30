@@ -110,13 +110,13 @@ async function toolbarGeometry(pane) {
       const left = document.querySelector('.workspace').getBoundingClientRect().left;
       const offset = selector => Math.round(document.querySelector(selector).getBoundingClientRect().left - left);
       const title = document.querySelector('.ws-title-row .task-title');
-      return { offsets: ['.ws-title-row .task-title', '.brief', '.pane-tabs', '.flow-pathbar .fp-crumbs > :first-child', '.add-node'].map(offset),
+      return { offsets: ['.ws-title-row .ws-title-complete', '.brief', '.pane-tabs', '.flow-pathbar .fp-crumbs > :first-child', '.add-node'].map(offset),
         titleHeight: title.getBoundingClientRect().height, line: parseFloat(getComputedStyle(title).lineHeight),
         completionButtons: document.querySelectorAll('.ws-task-head [data-action="toggle-task-done"]').length };
     });
     console.log('minimum width and axes', { minimal, axes });
     assert.ok(axes.titleHeight > axes.line);
-    assert.equal(axes.completionButtons, 0);
+    assert.equal(axes.completionButtons, 1);
     // At 1024px the workspace uses a 16px inset, with 4px and 8px for the path and add controls.
     assert.deepEqual(axes.offsets, [16, 16, 16, 20, 24]);
     await shot('1024-flow-axis');
@@ -464,7 +464,8 @@ async function toolbarGeometry(pane) {
     assert.equal(archived.notes, '# 恢复笔记原文');
     assert.equal(archived.nodes[0].children[0].note, '原节点笔记');
     await page.locator('[data-recovery26="undo"]').click();
-    await page.waitForFunction(() => state.tasks.some(task => task.id === 'restore-member') && !recovery26Busy);
+    await page.waitForFunction(() => state.activeTaskId === 'restore-member' && !Recovery26Persisting);
+    assert.ok(await page.evaluate(() => state.tasks.some(task => task.id === 'restore-member')));
 
     const deleteGroup = async () => {
       await page.getByRole('button',{name:'分组：归档验证分组',exact:true}).click({button:'right'});
@@ -472,11 +473,14 @@ async function toolbarGeometry(pane) {
       const dialog = page.getByRole('dialog',{name:'删除分组'});
       await dialog.locator('[name=groupPolicy][value=delete]').check();
       await dialog.locator('button[type=submit]').click();
+      await dialog.waitFor({ state: 'detached' });
+      await page.locator('[data-recovery26="undo"]').waitFor();
       await page.waitForFunction(() => !state.tasks.some(task => task.id === 'restore-member') && !recovery26Busy);
     };
     await deleteGroup();
     await page.locator('[data-recovery26="undo"]').click();
-    await page.waitForFunction(() => state.tasks.some(task => task.id === 'restore-member') && !recovery26Busy);
+    await page.waitForFunction(() => state.activeTaskId === 'restore-member' && !Recovery26Persisting);
+    assert.ok(await page.evaluate(() => state.tasks.some(task => task.id === 'restore-member')));
     await deleteGroup();
     await require('./workbench-helpers.cjs').openTrash(page);
     await page.locator('.tr-wrap').waitFor();

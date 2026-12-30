@@ -16,7 +16,7 @@ const { createNotionApi } = require("../app/main/notion-sync/api.cjs");
   const evidence = process.env.LOOP_NOTION_EVIDENCE_DIR;
   if (evidence) await fs.mkdir(evidence, { recursive: true });
   process.env.LOOP_NOTION_TEST_API = api.base;
-  process.env.LOOP_NOTION_TEST_OAUTH = "1";
+  process.env.LOOP_NOTION_TEST_OAUTH = "0";
   process.env.LOOP_NOTION_FIXTURE_KEY = randomBytes(32).toString("base64");
   let run;
   try {
@@ -58,9 +58,13 @@ const { createNotionApi } = require("../app/main/notion-sync/api.cjs");
       const input = page.locator(selector);
       const read = () => input.evaluate(element => {
         const style = getComputedStyle(element);
-        const parent = getComputedStyle(element.parentElement);
-        return { outline: style.outlineColor, outlineStyle: style.outlineStyle, border: style.borderColor,
-          shadow: style.boxShadow, parentBorder: parent.borderColor, parentShadow: parent.boxShadow };
+        const ancestors = [];
+        for (let node = element.parentElement; node && !node.matches("[role=dialog], .srow"); node = node.parentElement) {
+          const css = getComputedStyle(node);
+          ancestors.push(css.borderColor, css.boxShadow, css.outlineStyle === "none" ? "" : css.outlineColor);
+        }
+        return { outline: style.outlineStyle === "none" ? "" : style.outlineColor, outlineStyle: style.outlineStyle,
+          border: style.borderColor, shadow: style.boxShadow, ancestors: ancestors.join(" ") };
       });
       const channels = color => color.match(/\d+/g)?.slice(0, 3).map(Number);
       const noGreen = styles => {
@@ -71,8 +75,11 @@ const { createNotionApi } = require("../app/main/notion-sync/api.cjs");
           }
         }
       };
+      await input.blur();
       const normal = await read();
       noGreen(normal);
+      await input.hover();
+      noGreen(await read());
       await input.focus();
       assert.equal(await input.evaluate(element => document.activeElement === element), true);
       await input.evaluate(element => Promise.allSettled(element.getAnimations().map(animation => animation.finished)));
@@ -94,13 +101,111 @@ const { createNotionApi } = require("../app/main/notion-sync/api.cjs");
     await assertNeutral("#notion-token");
     await assertNeutral("#notion-parent");
     await locator("mode-oauth").click();
-    await page.locator("[data-notion-submit]").click();
+    const login = page.getByRole("button", { name: "登录 Notion", exact: true });
+    assert.equal((await receipt()).oauthConfigured, false);
+    assert.equal(await login.isEnabled(), true, "no relay required");
+    const redirect = page.locator("#notion-redirect-uri");
+    assert.equal(await redirect.inputValue(), "http://127.0.0.1:43821/oauth/notion/callback");
+    await resizeRepositoryWindow(run.app, page, 1024, 680);
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate(theme => { state.theme = theme; render(); }, theme);
+      for (const selector of ["#notion-client-id", "#notion-client-secret", "#notion-redirect-uri"]) await assertNeutral(selector);
+      await page.locator(".notion-oauth-app summary").focus();
+      await page.keyboard.press("Tab");
+      assert.equal(await page.evaluate(() => document.activeElement.id), "notion-client-id");
+      assert.ok(await page.locator("[data-notion-dialog]").evaluate(form =>
+        form.scrollWidth <= form.clientWidth && form.getBoundingClientRect().bottom <= innerHeight));
+      await capture("oauth-setup-" + theme);
+    }
+    await page.evaluate(() => {
+      // Keep the host clipboard untouched in background tests.
+      Object.defineProperty(navigator.clipboard, "writeText", { configurable: true, value: async value => { window.testCopied = value; } });
+    });
+    await locator("copy-redirect").click();
+    assert.equal(await page.evaluate(() => window.testCopied), await redirect.inputValue());
+    await page.evaluate(() => { delete navigator.clipboard.writeText; });
+    await page.locator("#notion-client-id").fill(fixture.clientId);
+    await page.locator("#notion-client-secret").fill(fixture.clientSecret);
+    await redirect.fill("https://invalid.example/callback");
+    await locator("save-app").click();
+    await page.waitForFunction(() => document.querySelector("[data-notion-auth-issue]").textContent.includes("回调地址"));
+    assert.equal(await page.locator("#notion-client-secret").inputValue(), fixture.clientSecret);
+    // The mock's already occupied port proves the in-app path needs no listener.
+    await redirect.fill(new URL(api.base).origin + "/oauth/notion/callback");
+    await locator("save-app").click();
+    await page.waitForFunction(() => notionStatus.oauthConfigured && !notionStatus.busy);
+    assert.equal((await receipt()).oauthMode, "direct");
+    assert.equal(await page.locator("#notion-client-secret").inputValue(), "");
+    assert.doesNotMatch(JSON.stringify(await receipt()), /fixture-secret/);
+    const appConfig = await fs.readFile(path.join(profile, "notion-sync", "oauth-app.json"), "utf8");
+    assert.doesNotMatch(appConfig, /fixture-secret|fixture-client|127\.0\.0\.1/);
+    const windows = () => run.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(win => win.id).sort());
+    const before = await windows();
+    fixture.setHook(({ route, handle }) => route === "/oauth/authorize" ? [200, {}] : handle());
+    const held = run.app.waitForEvent("window");
+    await login.click();
+    const child = await held;
+    await child.waitForURL("**/oauth/authorize?**");
+    assert.match(await page.locator("[data-notion-fields]").innerText(), /正在 Loop 内完成 Notion 授权/);
+    assert.deepEqual(await run.app.evaluate(({ BrowserWindow, session }) => {
+      const win = BrowserWindow.getAllWindows().find(item => item.webContents.getURL().includes("/oauth/authorize"));
+      const prefs = win.webContents.getLastWebPreferences();
+      const result = [win.isVisible(), win.isFocused(), win.getParentWindow()?.webContents.getURL().endsWith("/app/renderer/index.html"),
+        win.webContents.session === session.fromPartition("persist:notion-oauth"), prefs.sandbox, prefs.contextIsolation,
+        prefs.nodeIntegration, Boolean(prefs.preload)];
+      win.close();
+      return result;
+    }), [false, false, true, true, true, true, false, false]);
+    await page.waitForFunction(() => !notionStatus.authorizing,
+      undefined, { timeout: 2000 });
+    assert.equal((await receipt()).authorizationError, "NOTION_OAUTH_CANCELLED");
+    assert.match(await page.locator("[data-notion-auth-issue]").innerText(), /已取消/);
+    assert.equal(await login.isEnabled(), true);
+    assert.deepEqual(await windows(), before);
+    // Simulate a user-driven navigation as well as the server's HTTP redirect.
+    const denied = run.app.waitForEvent("window");
+    await login.click();
+    const denialPage = await denied;
+    await denialPage.waitForURL("**/oauth/authorize?**");
+    await denialPage.evaluate(() => {
+      const query = new URL(location.href).searchParams;
+      const callback = new URL(query.get("redirect_uri"));
+      callback.search = new URLSearchParams({ state: query.get("state"), error: "access_denied" });
+      setTimeout(() => location.assign(callback.href), 10);
+    });
+    await page.waitForFunction(() => notionStatus.authorizationError === "NOTION_OAUTH_DENIED");
+    assert.deepEqual(await windows(), before);
+    await login.click();
+    await page.waitForFunction(() => notionStatus.authorizing);
+    await locator("browser-login").click();
+    await page.waitForFunction(() => notionStatus.authorizationError === "NOTION_OAUTH_PORT_BUSY");
+    assert.match(await page.locator("[data-notion-auth-issue]").innerText(), /端口已被占用/);
+    assert.deepEqual(await windows(), before);
+    assert.equal(fixture.calls.some(call => call.route === "/oauth/token"), false);
+    fixture.setHook(null);
+    await login.click();
+    await page.locator("#notion-parent-picker").waitFor();
+    assert.deepEqual(await windows(), before);
+    assert.match(await page.locator("[data-notion-fields]").innerText(), /已授权.*尚未绑定/);
+    assert.equal(fixture.calls.some(call => call.route === "/oauth/notion/callback"), false);
+    assert.equal(fixture.calls.filter(call => call.route === "/oauth/token").length, 1);
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate(theme => { state.theme = theme; render(); }, theme);
+      await assertNeutral("#notion-parent-picker");
+      await assertNeutral("#notion-parent");
+    }
     await page.locator("#notion-parent-picker").selectOption(fixture.otherParentId);
     await page.locator("[data-notion-submit]").click();
     await applyTitle().waitFor();
     await page.waitForFunction(() => document.activeElement?.id === "notion-preview-title");
+    assert.match(await page.locator(".notion-preview").innerText(), /只读预览.*确认并开始同步.*双向写入/);
     assert.match(await page.locator(".notion-preview").innerText(), /Sandbox alternate/);
     await proveNoBinding();
+    assert.ok(await page.locator(".notion-backup").evaluate(label => {
+      const box = label.getBoundingClientRect();
+      const area = label.closest(".notion-preview").getBoundingClientRect();
+      return box.top >= area.top && box.bottom <= area.bottom;
+    }), "the snapshot option is visible on compact windows without scrolling");
     await capture("preview-oauth-light");
     await page.keyboard.press("Escape");
     await page.locator("[data-notion-dialog]").waitFor({ state: "detached" });
@@ -340,6 +445,41 @@ const { createNotionApi } = require("../app/main/notion-sync/api.cjs");
     await reopened.locator('[data-notion-action="confirm-disconnect"]').click();
     await reopened.waitForFunction(() => !notionStatus.connection);
     await assert.rejects(fs.stat(path.join(profile, "notion-sync", "connection.json")), { code: "ENOENT" });
+    // Reuse the encrypted application after restart and disconnect, from a fresh OAuth authorization.
+    assert.equal(await reopened.evaluate(() => notionStatus.oauthConfigured), true);
+    const priorWindows = await windows();
+    await reopened.locator('[data-notion-action="connect"]').click();
+    await reopened.getByRole("button", { name: "登录 Notion", exact: true }).click();
+    await reopened.locator("#notion-parent-picker").selectOption(fixture.parentId);
+    const writeCount = writes().length;
+    await reopened.locator("[data-notion-submit]").click();
+    await reopened.locator(".notion-preview").waitFor();
+    assert.equal(writes().length, writeCount);
+    assert.equal(await reopened.evaluate(() => notionStatus.connection), null);
+    let refreshes = 0;
+    fixture.setHook(({ route, body, authorization, handle }) => {
+      if (route === "/oauth/token" && body.grant_type === "refresh_token") refreshes++;
+      if (authorization === "Bearer fixture-token" && route.endsWith("/query")) return [401, {}];
+      return handle();
+    });
+    await reopened.locator("[data-notion-submit]").click();
+    await reopened.waitForFunction(() => notionStatus.connection?.method === "oauth" && notionStatus.status === "synced" && !notionStatus.busy);
+    assert.equal(refreshes, 1, "the read-only confirmation can refresh its in-memory credential");
+    let expired = true;
+    fixture.setHook(({ route, body, handle }) => {
+      if (route === "/oauth/token" && body.grant_type === "refresh_token") refreshes++;
+      if (expired && route === "/pages/" + fixture.parentId) {
+        expired = false;
+        return [401, {}];
+      }
+      return handle();
+    });
+    const rotated = await reopened.evaluate(() => window.personalTaskTrack.notionSync.invoke("sync"));
+    assert.equal(rotated.status, "synced");
+    assert.equal(refreshes, 2, "the bound connection can refresh after the initial rotation");
+    assert.doesNotMatch(JSON.stringify(rotated), /fixture-token|fixture-secret|fixture-refresh|refreshToken/);
+    assert.deepEqual(await windows(), priorWindows);
+    fixture.setHook(null);
     assert.deepEqual(run.errors, []);
     await run.close();
     run = null;
@@ -391,6 +531,7 @@ const { createNotionApi } = require("../app/main/notion-sync/api.cjs");
     await fs.rm(profile, { recursive: true, force: true });
     await api.close();
   }
+  process.env.LOOP_NOTION_TEST_OAUTH = "1"; // Also exercise the legacy relay provider.
   for (const mode of ["oauth", "token"]) {
     const isolated = notionFixture();
     const isolatedApi = await isolated.start();

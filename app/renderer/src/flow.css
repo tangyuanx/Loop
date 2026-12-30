@@ -2,9 +2,20 @@
 .flow-row>.collapse,.flow-row>.node-status { margin-top:7px; }
 .flow-row>.node-badge { margin-top:9px; }
 .flow-row>.node-add { margin-top:6px; flex-shrink:0; }
-.flow-row>.node-title { white-space:normal; overflow-wrap:anywhere; height:auto; line-height:1.65; padding-block:9px; }
+.flow-row>.node-title { white-space:normal; overflow-wrap:anywhere; height:auto; line-height:var(--flow-title-line,22px); padding-block:3px; }
 .flow-row.adding { align-items:center; }
-.flow-tree { min-width:max(100%,calc(320px + var(--flow-depth,0) * 35px)); }
+.flow-tree { min-width:0; }
+/* Replace the legacy child-drop outline and duplicate label with the live guide. */
+body .flow-row[data-drop="inside"] { background:transparent; outline:none; }
+body .flow-row[data-drop="inside"]::after { content:none; }
+body .flow-node-drop-guide {
+  max-width:min(360px,calc(100vw - 24px));
+  overflow-wrap:anywhere;
+  font-size:var(--type-12);
+}
+body .flow-node-drop-guide:is([data-placement="before"],[data-placement="after"],[data-placement="inside"]) {
+  border-inline-start:3px solid var(--accent-position);
+}
 .flow-toolbar .flow-tools { display:flex; align-items:center; gap:8px; }
 .flow-tools .text-button { font-size:inherit; min-height:28px; }
 .flow-tools .icon-button { width:28px; height:28px; }

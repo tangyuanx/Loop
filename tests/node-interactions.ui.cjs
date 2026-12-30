@@ -106,9 +106,23 @@ const { openFlowOptions } = require('./workbench-helpers.cjs');
     assert.equal((await tree()).find(n => n.id === 'd').title, '步骤 D 已改名');
     assert.equal(await page.evaluate(() => state.selectedNodeId), 'a', 'blur save retains the clicked action');
 
+    // A row double-click outside the title starts a conclusion, never a rename.
+    await row('a').locator('.node-gutter-zone').dblclick({ delay: 60 });
+    const conclusion = row('a').locator('[data-shell-node-conclusion]');
+    await conclusion.waitFor();
+    assert.equal(await conclusion.evaluate(el => el === document.activeElement), true);
+    assert.equal(await rename.count(), 0);
+    await page.keyboard.press('Escape');
+    await conclusion.waitFor({ state: 'detached' });
+
     // Long-pressing the title moves a whole subtree into a collapsed parent.
     const selected = await page.evaluate(() => state.selectedNodeId);
-    await begin('a'); await target('b', 'inside');
+    await begin('a');
+    for (const placement of ['before', 'after', 'inside']) {
+      await target('b', placement);
+      assert.equal(await row('b').getAttribute('data-drop'), placement);
+      assert.equal(await page.locator('.flow-node-drop-guide').getAttribute('data-placement'), placement);
+    }
     assert.match(await page.locator('.flow-node-drop-guide').innerText(), /步骤 B.*第 2 层/);
     assert.equal(await row('b').getAttribute('data-drop'), 'inside');
     await drop();

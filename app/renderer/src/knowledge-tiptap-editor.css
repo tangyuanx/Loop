@@ -32,7 +32,11 @@
 .kn-tiptap-content.ProseMirror-hideselection { caret-color: transparent; }
 .kn-tiptap-content.ProseMirror-hideselection *::selection { background: transparent; }
 
-.kn-tiptap-content > :first-child { margin-top: 0; }
+/* Keep top-level blocks in sync in reading and editing modes. Nested list
+ * paragraphs and table cells own their spacing separately. */
+.kn-tiptap-host :is(.kn-tiptap-content, .kn-rendered) > :is(p, ul, ol) { margin-block: 8px; }
+.kn-tiptap-host :is(.kn-tiptap-content, .kn-rendered) > h2 { margin-block: 26px 8px; }
+.kn-tiptap-host :is(.kn-tiptap-content, .kn-rendered) > :first-child { margin-top: 0; }
 .kn-tiptap-content p { margin: .55em 0; }
 .kn-tiptap-content :is(h1, h2, h3, h4, h5, h6) {
   margin: 1.25em 0 .55em;
@@ -43,7 +47,8 @@
 .kn-tiptap-content h2 { font-size: 1.5em; }
 .kn-tiptap-content h3 { font-size: 1.25em; }
 .kn-tiptap-content :is(ul, ol) { margin-block: .5em; padding-inline-start: 1.8em; }
-.kn-tiptap-content li > p { margin: .2em 0; }
+.kn-tiptap-host .kn-tiptap-content li > p,
+.kn-tiptap-host .kn-tiptap-content li[data-type="taskItem"] > div > p { margin: .2em 0; }
 .kn-tiptap-content blockquote {
   margin: .8em 0;
   padding-inline-start: 1em;
@@ -129,7 +134,7 @@
 .kn-tiptap-content .tableWrapper,
 .kn-tiptap-reading-table {
   max-width: 100%;
-  margin-block: .9em;
+  margin-block: 12px;
   overflow-x: auto;
 }
 .kn-tiptap-content .tableWrapper {

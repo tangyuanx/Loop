@@ -213,7 +213,7 @@ const recurrenceFrequencyLabels = {
   yearly: "每年",
 };
 const deadlineReminderMinuteValues = new Set([0, 5, 15, 30, 60, 120, 1440, 2880, 10080]);
-const defaultDeadlineReminderMinutes = 60;
+const defaultDeadlineReminderMinutes = 30;
 const deadlineReminderLabels = {
   none: "不提醒",
   0: "截止时",
@@ -4352,6 +4352,7 @@ function renderContextMenu() {
       <button type="button" role="menuitem" data-action="edit-node-conclusion" data-task-id="${escAttr(menu.taskId)}" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("edit")}<span>${shellNodeConclusionValue(node).trim() ? "编辑结论" : "添加结论"}</span></button>
       <button type="button" role="menuitem" aria-haspopup="dialog" data-action="share-node" data-task-id="${escAttr(menu.taskId)}" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("share")}<span>分享此节点…</span></button>
       <button type="button" role="menuitem" data-action="copy-node-markdown" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("note")}<span>复制为 Markdown</span></button>
+      ${shellNodeMoveActions(task, node.id)}
       ${shellNodeClosureActions(task, node)}
       <hr role="separator" />
       <button type="button" role="menuitem" aria-haspopup="dialog" class="danger" data-action="delete-node" data-task-id="${escAttr(menu.taskId)}" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("trash")}<span>删除节点…</span></button>
@@ -6949,8 +6950,8 @@ function flowNodeDropPlacement(targetRow, clientY) {
   const ratio = bounds.height > 0 ? (clientY - bounds.top) / bounds.height : 0.5;
   // Favor the common operation (sibling reordering). The deliberately smaller
   // middle band is the only place that changes hierarchy.
-  if (ratio < 0.36) return "before";
-  if (ratio > 0.64) return "after";
+  if (ratio < 0.4) return "before";
+  if (ratio > 0.6) return "after";
   return "inside";
 }
 
@@ -6959,7 +6960,7 @@ function flowNodeDropFeedback(targetRow, placement) {
   const targetTitle = targetRow?.querySelector?.(".flow-title-input")?.value?.trim()
     || targetRow?.querySelector?.(".node-title")?.textContent?.trim() || "未命名节点";
   if (placement === "inside") return `成为「${targetTitle}」的子级 · 第 ${targetDepth + 2} 层`;
-  return `同级排序，不改变层级 · 放到「${targetTitle}」${placement === "before" ? "之前" : "之后"} · 第 ${targetDepth + 1} 层`;
+  return `与目标同级 · 放到「${targetTitle}」${placement === "before" ? "之前" : "之后"} · 第 ${targetDepth + 1} 层`;
 }
 
 function ensureFlowNodeDropGuide() {
@@ -7087,7 +7088,7 @@ function activateFlowNodePointerDrag() {
   state.contextMenu = null;
   syncContextMenuRoot();
   updateFlowNodeDropGuide(
-    "上下区域：同级排序 · 中间区域：设为子级",
+    "上方前插 · 正中设为子级 · 下方后插",
     "hint",
     flowNodeDragState.lastX,
     flowNodeDragState.lastY,
@@ -7130,6 +7131,8 @@ function updateFlowNodePointerDrag(event) {
     flowNodeDragState.root = true;
     viewport.classList.add("node-drag-over-root");
     updateFlowNodeDropGuide("移到顶层末尾 · 第 1 层", "root", event.clientX, event.clientY);
+  } else {
+    updateFlowNodeDropGuide("移回处理流选择位置", "invalid", event.clientX, event.clientY);
   }
 }
 
@@ -7190,7 +7193,7 @@ function bindFlowNodeDragAndDrop() {
         && !event.target.closest?.(`.flow-pathbar, .flow-search, .flow-navigation-menu, .workspace-navigation, .task-quick-divider,
           .task-unified-split-divider, .task-unified-tabbar, [data-action="exit-flow-reveal"],
           [data-action="toggle-settings"], [data-notion-action="settings"], [data-notion-action="side"],
-          [data-action="next-flow-pending"], [data-resource-action], [data-resource-workbench], .resource-menu`)) {
+          [data-action="next-flow-pending"], [data-action="show-next-actions"], [data-next-id], [data-action="toggle-next-action"], [data-resource-action], [data-resource-workbench], .resource-menu`)) {
       const row = event.target.closest?.(".flow-row[data-node-id]");
       // Clear the selection in place so the destination still receives this click.
       if (row?.dataset.nodeId !== state.selectedNodeId || row?.dataset.taskId !== state.activeTaskId) {
@@ -7198,13 +7201,19 @@ function bindFlowNodeDragAndDrop() {
       }
     }
     if (!event.detail) { flowNodeLastTitleClick = null; return; }
-    let title = event.target.closest?.(".node-title, .node-conclusion-text");
-    let field = title?.matches('.node-conclusion-text') ? 'summary' : 'title';
-    if (event.target.closest?.(".nnote-fold, .nnote-bar, .node-conclusion-text a, [data-flow-table-line]")) { flowNodeLastTitleClick = null; return; }
+    // Title text renames. The conclusion and the row's unused surface edit
+    // the conclusion. Controls, links and table cells own their own gestures.
+    const heading = event.target.closest?.('.node-title[data-action="select-flow-node"]');
+    if (!heading && event.target.closest?.("button, input, textarea, select, a, [contenteditable], .nnote-bar, [data-flow-table-line]")) {
+      flowNodeLastTitleClick = null;
+      return;
+    }
+    let title = heading || event.target.closest?.(".flow-row[data-node-id]");
+    let field = heading ? "title" : "summary";
     if (resumingDoubleClick && (!title || field !== previous.field
       || title.dataset.nodeId !== previous.nodeId || title.dataset.taskId !== previous.taskId)) {
       field = previous.field;
-      title = [...document.querySelectorAll(field === 'summary' ? '.node-conclusion-text' : '.node-title')].find((item) =>
+      title = [...document.querySelectorAll(field === 'summary' ? '.flow-row[data-node-id]' : '.node-title')].find((item) =>
         item.dataset.nodeId === previous.nodeId && item.dataset.taskId === previous.taskId);
     }
     if (!title) { flowNodeLastTitleClick = null; return; }
@@ -9253,6 +9262,10 @@ async function action(data, event = null) {
   if (["toggle-task-done", "calendar-complete-task", "force-task-done"].includes(data.action)) {
     let trigger = event?.currentTarget?.closest?.("[data-action]") || event?.target?.closest?.("[data-action]");
     const calendar = data.action === "calendar-complete-task";
+    if (trigger?.closest?.("[data-task-menu]")) {
+      trigger = shellTaskMenuTrigger();
+      shellCloseTaskMenu();
+    }
     if (state.contextMenu?.kind === "task") {
       trigger = document.querySelector(`[data-complete-source="list"][data-task-id="${CSS.escape(data.taskId)}"]`) || taskContextMenuReturnFocus;
     }

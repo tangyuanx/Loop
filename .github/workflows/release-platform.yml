@@ -77,7 +77,13 @@ jobs:
         env:
           LOOP_UI_TEST_HIDDEN: '1'
           LOOP_LAYOUT_EVIDENCE: ${{ runner.temp }}/native-evidence/layout
-        run: npm run test:ui:desktop-resource-layout
+        run: node tests/desktop-resource-layout.ui.cjs
+      - name: Verify hidden task and note tabs
+        if: matrix.suite == 'resources'
+        timeout-minutes: 8
+        env:
+          LOOP_UI_TEST_HIDDEN: '1'
+        run: npm run test:ui:task-note-unified
       - name: Verify hidden resource workbench lifecycle
         if: matrix.suite == 'resources'
         timeout-minutes: 10

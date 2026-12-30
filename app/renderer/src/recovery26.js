@@ -719,6 +719,8 @@ async function recovery26CommitDelete() {
   if (pending.mode === "records") {
     const quickIds = shellOpenQuickTasks().map(task => task.id);
     const currentQuick = pending.ids.find(id => quickIds.includes(id));
+    const removedActive = pending.ids.includes(state.activeTaskId) && !r26IsQuick(r26Task(state.activeTaskId))
+      ? state.activeTaskId : "";
     const wasTriagingQuick = currentQuick && (state.quickInboxOpen || state.activeTaskId === currentQuick);
     recovery26Busy = true;
     const outcome = await recovery26Transaction(() => recovery26DeleteRecords(pending.ids));
@@ -730,7 +732,7 @@ async function recovery26CommitDelete() {
     if (recovery26Pending === pending) recovery26Pending = null;
     if (typeof shellBulk !== "undefined" && shellBulk.active) shellBulkStop();
     if (wasTriagingQuick) shellSelectQuickNext(shellQuickNext(quickIds, pending.ids, currentQuick), quickIds);
-    recovery26AfterRemoval(outcome.entries, `${outcome.entries.length} 项已移到最近删除`);
+    recovery26AfterRemoval(outcome.entries, `${outcome.entries.length} 项已移到最近删除`, removedActive);
     return;
   }
   if (pending.mode === "node") {
@@ -775,7 +777,7 @@ function recovery26ShowConfirmError(message) {
 }
 
 /** Close the confirmation, resync the workspace, then report the result. */
-function recovery26AfterRemoval(entries, message) {
+function recovery26AfterRemoval(entries, message, removedActive = "") {
   if (typeof shellCloseOverlay === "function") shellCloseOverlay({ restoreFocus: false });
   state.taskMenuOpen = false;
   state.contextMenu = null;
@@ -785,7 +787,8 @@ function recovery26AfterRemoval(entries, message) {
   }
   render();
   // Undo stays available until dismissed or superseded by another operation.
-  recovery26Receipt(message, entries, () => recovery26UndoEntries(entries));
+  const fallback = state.activeTaskId;
+  recovery26Receipt(message, entries, () => recovery26UndoEntries(entries, removedActive, fallback));
 }
 
 // ------------------------------------------------------------
@@ -797,10 +800,14 @@ function recovery26AfterRemoval(entries, message) {
  * validated restore as 最近删除 (including the group rules about members and
  * about content that was moved and later changed), then re-reports the result.
  */
-function recovery26UndoEntries(entries) {
+function recovery26UndoEntries(entries, removedActive, fallback) {
   const ids = (entries || []).map((entry) => entry.id);
   if (!ids.length) return Promise.resolve();
   return recovery26RestoreMany(ids, { restoreMoved: true }).then((results) => {
+    // An explicit switch during or after deletion takes priority over Undo.
+    if (removedActive && state.activeTaskId === fallback && results.every(result => result.ok) && r26Task(removedActive)) {
+      activateRepositoryTask(removedActive);
+    }
     render();
     if (results.some((result) => !result.ok)) {
       recovery26ShowResults(results);

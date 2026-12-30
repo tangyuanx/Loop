@@ -1438,17 +1438,19 @@ function shellNodeClosureActions(task, node) {
       `<button class="button" type="button" role="menuitem" data-resource-action="quick-open" data-key="${escAttr(item.key)}">${shellIcon("note")}<span>${esc(item.title)}</span></button>`).join("") : ""}`;
 }
 
+function shellNodeMoveActions(task, nodeId, includeHierarchy = false) {
+  const { parent, siblings, index } = shellNodeSiblings(task, nodeId);
+  if (index < 0) return "";
+  const moves = [["up", "上移", index === 0], ["down", "下移", index === siblings.length - 1]];
+  if (includeHierarchy) moves.push(["in", "缩进为子节点", index === 0], ["out", "提升为同级节点", !parent]);
+  return moves.map(([direction, label, disabled]) =>
+    `<button class="button" type="button" role="menuitem" data-action="move-node" data-node-id="${escAttr(nodeId)}" data-direction="${direction}" ${disabled ? "disabled" : ""}><span>${label}</span></button>`).join("");
+}
+
 function shellNodeOperations(trigger, nodeId) {
   const task = shellActiveTask();
-  const { parent, siblings, index } = shellNodeSiblings(task, nodeId);
-  const node = siblings[index];
+  const node = findNode(task.nodes, nodeId);
   if (!node) return;
-  const moves = [
-    ["up", "上移", index === 0],
-    ["down", "下移", index === siblings.length - 1],
-    ["in", "缩进为子节点", index === 0],
-    ["out", "提升为同级节点", !parent],
-  ];
   shellMountSurface(
     `<div class="surface-popover flow-view-options" role="menu" aria-label="节点操作" data-light-dismiss>
       <button class="button" type="button" role="menuitem" data-action="edit-node-title" data-node-id="${escAttr(nodeId)}">${shellIcon("edit")}修改标题</button>
@@ -1460,7 +1462,7 @@ function shellNodeOperations(trigger, nodeId) {
       <button class="button" type="button" role="menuitem" data-action="copy-node-markdown" data-node-id="${escAttr(nodeId)}">${shellIcon("note")}复制为 Markdown</button>
       ${shellNodeClosureActions(task, node)}
       <div class="menu-divider"></div>
-      ${moves.map(([value, label, disabled]) => `<button class="button" type="button" role="menuitem" data-action="move-node" data-node-id="${escAttr(nodeId)}" data-direction="${value}" ${disabled ? "disabled" : ""}>${label}</button>`).join("")}
+      ${shellNodeMoveActions(task, nodeId, true)}
       <div class="menu-divider"></div>
       <button class="button danger-action" type="button" role="menuitem" data-action="open-node-delete" data-node-id="${escAttr(nodeId)}">${shellIcon("close")}删除节点…</button>
     </div>`,
@@ -2196,7 +2198,7 @@ function shellOpenQuickMerge(task, trigger) {
     returnFocus,
     body: `<div class="bak-scope">${shellIcon("bolt")}<span data-qm-source title="${escAttr(text)}">${esc(text)}</span></div>
       <div class="qm-mode"><span>归入方式</span><div class="set-seg" role="group" aria-label="归入方式">
-        <button type="button" class="on" data-qm-mode="node" aria-pressed="true">作为处理流节点</button>
+        <button type="button" class="on" data-qm-mode="node" aria-pressed="true">逐行作为处理流节点</button>
         <button type="button" data-qm-mode="note" aria-pressed="false">作为知识笔记</button>
       </div></div>
       <div class="list-modal-field qm-search">${shellIcon("search")}<input id="qmSearch" placeholder="搜索目标任务" aria-label="搜索目标任务" autocomplete="off"></div>
@@ -2282,11 +2284,10 @@ function shellOpenQuickMerge(task, trigger) {
     let noteId = "";
     const outcome = await workTransaction(() => {
       if (mode === "node") {
-        const siblings = parentNode ? parentNode.children : target.nodes;
-        const node = makeNode(target.id, parentNode?.id || null, siblings.length + 1);
-        node.title = body;
-        siblings.push(node);
-        nodeId = node.id;
+        const nodes = body.split(/\r\n?|\n/).map(line => line.trim()).filter(Boolean)
+          .map(title => ({ ...makeNode(target.id, null, 1), title }));
+        if (!workAppend(target, parentNode?.id, nodes)) return { ok: false, message: "归入位置已改变，请重新选择" };
+        nodeId = nodes[0].id;
       } else {
         noteId = shellLinkQuickKnowledge(target, body);
       }
@@ -3366,7 +3367,9 @@ async function shellAction(data, event) {
       saveFlowTemplate(workTarget(data.taskId), data.nodeId);
       return true;
     case "use-flow-template":
-      useFlowTemplate(task);
+      if (data.nodeId && (task?.id !== data.taskId || !findNode(task.nodes, data.nodeId))) return true;
+      closeContextMenu();
+      useFlowTemplate(task, data.nodeId);
       return true;
     case "undo-work-action":
       await undoWorkAction();
@@ -3383,7 +3386,7 @@ async function shellAction(data, event) {
       return true;
     case "show-next-actions":
       openNextActions(data.taskId, trigger);
-      return true;
+      return "local";
     case "close-light-float":
       closeLightFloat();
       return true;
@@ -3630,8 +3633,10 @@ async function shellAction(data, event) {
         }
         closeContextMenu();
         shellCloseOverlay({ restoreFocus: false });
+        shellSelectFlowNode(node.id);
         render();
         shellFocusFlowNode(node.id);
+        return "local";
       } else {
         shellFinishNodeConclusionEdit(true);
         closeContextMenu();
@@ -3670,11 +3675,13 @@ async function shellAction(data, event) {
       if (event?.target?.closest?.('.flow-view-options')) shellCloseOverlay();
       return false;
     case "toggle-nav": {
+      releaseTaskComparisonPanes();
       const sideHidden = document.querySelector(".navigation")?.inert ?? state.navCollapsed;
       shellSetNavCollapsed(!sideHidden);
       return true;
     }
     case "toggle-task-list": {
+      releaseTaskComparisonPanes();
       const listHidden = document.querySelector(".task-list-pane")?.inert ?? state.taskListCollapsed;
       if (typeof resourceListCollapsedAutomatically !== "undefined") resourceListCollapsedAutomatically = false;
       shellSetTaskListCollapsed(!listHidden);
@@ -3818,6 +3825,7 @@ async function shellAction(data, event) {
       const { parent, siblings, index } = shellNodeSiblings(task, data.nodeId);
       if (index < 0) return true;
       const direction = data.direction;
+      if (state.contextMenu?.kind === "node") closeContextMenu();
       const target = direction === "down" ? siblings[index + 1] : direction === "out" ? parent : siblings[index - 1];
       if (!target) return true;
       const placement = { up: "before", down: "after", in: "inside", out: "after" }[direction];

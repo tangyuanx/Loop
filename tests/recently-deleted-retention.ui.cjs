@@ -10,6 +10,17 @@ const archivedTask = (id, title, days) => ({
 });
 
 (async () => {
+  const fresh = await launchRepository(null, "fresh-retention");
+  try {
+    await fresh.page.waitForFunction(() => recentlyDeletedRetentionDays !== null);
+    assert.deepEqual(await fresh.page.evaluate(() => [recentlyDeletedRetentionDays, shellCreateDraftFresh().reminder]), [30, "30"]);
+    await fresh.page.locator('[data-action="toggle-settings"]').first().click();
+    await fresh.page.locator('[data-action="set-settings-page"][data-page="data"]').click();
+    assert.equal(await fresh.page.locator('.set-choice[data-key="recently-deleted-retention"] span').innerText(), "30 天");
+    assert.deepEqual(fresh.errors, []);
+  } finally {
+    await fresh.close();
+  }
   const run = await launchRepository({
     tasks: [task("active", { title: "当前任务" })],
     recentlyDeleted: [
