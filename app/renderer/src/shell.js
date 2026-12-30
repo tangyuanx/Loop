@@ -582,9 +582,7 @@ function shellTodayRowAction(task, section, at) {
 function taskCompletionButton(task, source) {
   const done = task.status === "done";
   const heading = source === "heading";
-  // The list's invisible overlay cannot receive clicks outside a task row.
-  const hitArea = heading ? ' style="position:relative;opacity:1;pointer-events:auto"' : "";
-  return `<button class="task-complete${heading ? " ws-title-complete" : ""}"${hitArea} type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}：${escAttr(task.title)}" aria-pressed="${done}" ${taskCompletionAttributes(task, source)}><span class="task-check-ring">${shellIcon("check")}</span></button>`;
+  return `<button class="task-complete${heading ? " ws-title-complete" : ""}" type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}：${escAttr(task.title)}" aria-pressed="${done}" ${taskCompletionAttributes(task, source)}><span class="task-check-ring">${shellIcon("check")}</span></button>`;
 }
 
 function renderShellTaskRow(task, displayOrder, section = "", at) {
