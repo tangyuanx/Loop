@@ -4,6 +4,9 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {launchRepository, resizeRepositoryWindow, task} = require('./electron-ui-helpers.cjs');
 const {minimizeTaskInfo,openFlowOptions} = require('./workbench-helpers.cjs');
+// A visible macOS window is constrained by the hosted desktop's work area.
+// Keep the real BrowserWindow off screen so both exact layouts fit.
+if (process.platform === 'darwin') process.env.LOOP_UI_TEST_HIDDEN = '1';
 const longTitle = '已完成的长标题：保留父子关系、配置字段、解析过程和验证结果。'.repeat(7);
 const oldNote = '旧浮窗中的完整记录。\n\n第二段证据与验证过程必须保留。';
 const longText = ('完整结论、分析证据和验证结果。'.repeat(8) + '\n').repeat(5);
@@ -45,6 +48,7 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     await page.locator('.flow-scroll').waitFor();
     for (const [width, height, inset] of [[1440, 900, 32], [1024, 680, 16]]) {
       const size = await resizeRepositoryWindow(app, page, width, height);
+      assert.deepEqual(size.nativeSize, [width, height]);
       assert.deepEqual(size.viewport, [width, height]);
       await page.mouse.move(5, 5);
       await settle();
