@@ -38,8 +38,14 @@ const node = (id, status, conclusion, children = []) => ({ id, title: id, status
     const legacy = [(await model('legacy-blocked')).status, (await model('legacy-later')).status];
     const desktopRead = await page.evaluate(async () => (await personalTaskTrack.storage.read()).tasks[0].nodes.map(n => n.status));
     assert.deepEqual(desktopRead, ['todo', 'todo', 'todo', ...legacy], 'desktop and renderer agree on node status');
-    assert.match(await checkbox('one').getAttribute('aria-label'), /未完成，切换为已完成$/);
+    assert.match(await checkbox('one').getAttribute('aria-label'), /未完成，切换为待确认$/);
+    assert.equal(await checkbox('one').getAttribute('title'), '未完成 · 点击切换为待确认');
     const child = await model('child');
+    await checkbox('one').click();
+    await row('one').locator('.node-status.review').waitFor();
+    assert.equal((await model('one')).completedAt, '');
+    assert.match(await checkbox('one').getAttribute('aria-label'), /待确认，切换为已完成$/);
+    assert.deepEqual(await model('child'), child);
     await checkbox('one').click(); await settle();
     await row('one').locator('.node-status.done').waitFor();
     assert.equal((await model('one')).status, 'done');
@@ -59,6 +65,8 @@ const node = (id, status, conclusion, children = []) => ({ id, title: id, status
     await row('one').locator('.node-status.todo').waitFor();
     assert.equal((await model('one')).status, 'todo');
     assert.equal((await model('one')).completedAt, '');
+    await checkbox('one').press('Enter');
+    await row('one').locator('.node-status.review').waitFor();
     await checkbox('one').press('Enter'); await settle();
     await row('one').locator('.node-status.done').waitFor();
     assert.equal((await model('one')).status, 'done');
@@ -108,6 +116,8 @@ const node = (id, status, conclusion, children = []) => ({ id, title: id, status
     await page.evaluate(() => updateNodeNoteDraft('task', 'one', '切换完成前的记录'));
     await (await openFlowOptions(page)).getByRole('button',{name:'待处理'}).click();
     await checkbox('one').click(); await settle();
+    await row('one').locator('.node-status.review').waitFor();
+    await checkbox('one').click();
     await row('one').waitFor({ state: 'detached' });
     assert.equal(await row('one').count(), 0);
     assert.equal((await model('one')).note, '切换完成前的记录');
@@ -123,6 +133,6 @@ const node = (id, status, conclusion, children = []) => ({ id, title: id, status
     assert.equal((await model('one')).note, '切换完成前的记录');
     assert.equal((await model('legacy-later')).conclusion, '保留稍后节点的结论。');
     assert.deepEqual(errors, []);
-    console.log('PASS: pointer/keyboard completion toggle, direct review from the status menu, children/task tags, conclusion editor (light/dark, large type), record flush and restart.');
+    console.log('PASS: pointer/keyboard three-state cycle, direct review from the status menu, children/task tags, conclusion editor (light/dark, large type), record flush and restart.');
   } finally { await run.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -661,7 +661,7 @@ async function applyNotionWorkspace() {
     flushNodeNoteDrafts({ persist: true });
     if (!await flushSave()) return;
     const fingerprint = lastWrittenPayloadFingerprint;
-    const data = await desktopStorage.read();
+    const data = LoopNodeStates.migrateDuplicateBuiltInStates(await desktopStorage.read());
     if (!data?.tasks || pendingPayload || saveInFlight || nodeNoteDrafts.size || focusIsEditing()
       || fingerprint !== lastWrittenPayloadFingerprint || taskShareCommitBusy) return;
     const watches = new Set(knowledgeAllDocuments().filter(item => item.knowledgeNote?.filePath).map(item => item.knowledgeNote.noteId || item.id));

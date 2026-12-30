@@ -104,7 +104,7 @@ const { openFlowOptions } = require('./workbench-helpers.cjs');
           folded: rows.filter(row => row.querySelector('.is-folded') && row.getBoundingClientRect().top >= bar.top).map(row => {
             const button = row.querySelector('.is-folded'), box = button.getBoundingClientRect(), bounds = row.getBoundingClientRect();
             return box.top >= Math.max(bar.top, bounds.top) && box.bottom <= bounds.bottom &&
-              box.left >= bounds.left && box.right <= bounds.right &&
+              box.left >= bar.left && box.right <= bounds.left &&
               getComputedStyle(button.querySelector('svg')).transform !== 'none';
           }),
         };

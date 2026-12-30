@@ -43,7 +43,42 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
   const shot=async name=>{if(process.env.LOOP_REVIEW_OUTPUT){await fs.mkdir(process.env.LOOP_REVIEW_OUTPUT,{recursive:true});await page.screenshot({path:path.join(process.env.LOOP_REVIEW_OUTPUT,name+'.png')});}};
   try {
     await page.locator('.flow-scroll').waitFor();
-    await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(1280,900));
+    for (const [width, height] of [[1440, 900], [1024, 680]]) {
+      const size = await resizeRepositoryWindow(app, page, width, height);
+      assert.deepEqual(size.viewport, [width, height]);
+      await page.mouse.move(5, 5);
+      await settle();
+      const layout = await page.locator('.flow-pane').evaluate(pane => {
+        const scroll = pane.querySelector('.flow-scroll');
+        const start = scroll.getBoundingClientRect().left;
+        const rect = (id, part) => pane.querySelector(`.flow-row[data-node-id="${id}"] ${part}`).getBoundingClientRect();
+        const x = (id, part) => rect(id, part).left - start;
+        const guide = getComputedStyle(pane.querySelector('.flow-children'), '::before');
+        const empty = rect('blank', '.collapse.empty');
+        const ring = rect('parent', '.st-dot');
+        return {
+          width: pane.clientWidth, overflow: scroll.scrollWidth - scroll.clientWidth,
+          parent: x('parent', '.node-status'), leaf: x('blank', '.node-status'),
+          indent: x('complete', '.node-status') - x('parent', '.node-status'),
+          title: x('parent', '.node-title'), conclusion: x('parent', '.flow-conclusion'),
+          add: pane.querySelector('.add-node').getBoundingClientRect().left - start,
+          collapse: x('parent', '.collapse'), empty: [empty.width, empty.height],
+          grips: ['parent', 'blank'].map(id => x(id, '.node-gutter-zone')),
+          ring: [ring.width, ring.height], guide: [guide.left, guide.borderLeftWidth, guide.borderLeftColor],
+        };
+      });
+      console.log('Flow geometry', width, layout);
+      assert.equal(layout.overflow, 0);
+      assert.equal(layout.indent, layout.width <= 440 ? 12 : layout.width <= 600 ? 16 : 20);
+      assert.deepEqual([layout.parent, layout.leaf, layout.add, layout.title, layout.conclusion], [32, 32, 32, 56, 56]);
+      assert.deepEqual(layout.ring, [14, 14]);
+      assert.equal(layout.collapse, 13);
+      assert.deepEqual(layout.empty, [0, 0]);
+      assert.deepEqual(layout.grips, [1, 13]);
+      assert.deepEqual(layout.guide.slice(0, 2), ['9px', '1px']);
+      assert.notEqual(layout.guide[2], 'rgba(0, 0, 0, 0)');
+    }
+    await resizeRepositoryWindow(app, page, 1280, 900);
     await minimizeTaskInfo(page);
     // Neither canceling nor saving a new node displays the removed teaching toast.
     await page.locator('.add-node').click();await page.locator('[data-shell-node-draft]').press('Escape');
@@ -61,7 +96,7 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
     assert.equal(await page.getByText(conclusionHint,{exact:true}).count(),0);
     assert.equal(await page.locator('.flow-row .node-add,.flow-node-actions,.flow-column-head,.conclusion-expand').count(),0);
     assert.equal(await row('blank').locator('.node-conclusion-text').count(),0);
-    // Quick activation switches completion without changing children.
+    // Both input methods preserve descendants throughout the three-state cycle.
     const children = (await model('parent')).children;
     const status = row('parent').locator('.node-status');
     const expectStatus = async (id, expected) => {
@@ -69,10 +104,14 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
       assert.equal((await model(id)).status, expected);
     };
     await status.click();
+    await expectStatus('parent', 'review');
+    await status.click();
     await expectStatus('parent', 'done');
     await status.click();
     await expectStatus('parent', 'todo');
     assert.equal(await page.locator('.status-menu').count(), 0);
+    await status.press('Space');
+    await expectStatus('parent', 'review');
     await status.press('Space');
     await expectStatus('parent', 'done');
     await status.press('Space');

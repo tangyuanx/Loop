@@ -221,7 +221,7 @@ function openNextActions(taskId, trigger) {
 }
 
 function workNodeMenu(task, node) {
-  const item = (action, label, icon) => `<button type="button" class="button" role="menuitem" data-action="${action}" data-node-id="${escAttr(node.id)}" data-task-id="${escAttr(task.id)}">${shellIcon(icon)}<span>${label}</span></button>`;
+  const item = (action, label, icon) => `<button type="button" role="menuitem" data-action="${action}" data-node-id="${escAttr(node.id)}" data-task-id="${escAttr(task.id)}">${shellIcon(icon)}<span>${label}</span></button>`;
   return item("use-flow-template", "插入下级模板…", "indent")
     + item("save-flow-template", "保存分支为模板…", "note") + item("transfer-node", "移动到其他任务…", "folder") + (!node.linkedTaskId ? item("promote-node", "升级为独立任务…", "plus") : "");
 }

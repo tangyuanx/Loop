@@ -918,6 +918,10 @@ body .node-status-chip {
   --node-status-fill: color-mix(in srgb, var(--node-status-color) 26%, var(--canvas));
   --node-status-ink: color-mix(in srgb, var(--node-status-color) 30%, var(--text));
 }
+body .status-option.review .node-status-chip {
+  background: var(--status-review-soft);
+  color: var(--status-review-ink);
+}
 body .status-menu { max-height: calc(100dvh - 24px); overflow-y: auto; }
 body :is(.status-option, .node-state-row) .node-status-chip {
   min-width: 0; max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
@@ -942,9 +946,9 @@ body :is(.status-option, .node-state-row) .node-status-chip {
 body .flow-pane { container: processing-flow / inline-size; }
 body .flow-scroll:has(.flow-pathbar:not([hidden])) .flow-outline { padding-bottom: 40px; }
 body .flow-outline {
-  --flow-indent: 18px;
+  --flow-indent: 20px;
   --flow-deep-indent: 12px;
-  --flow-title-start: 42px;
+  --flow-title-start: 24px;
   --flow-title-line: calc(22px * var(--ui-scale));
   min-width: 0;
 }
@@ -1013,7 +1017,7 @@ body .flow-node-main {
   min-width: 0;
   display: flex;
   align-items: start;
-  gap: 4px;
+  gap: 6px;
   margin-left: var(--node-offset);
   padding: 0;
 }
@@ -1028,32 +1032,38 @@ body .flow-row.selected .flow-row-actions { opacity: 1; pointer-events: auto; }
 body .flow-row:has(.node-title-input, .flow-conclusion.editing) .flow-row-actions { visibility: hidden; }
 body .flow-row-actions .icon-button { width: 22px; height: 22px; padding: 3px; }
 body .flow-row-actions svg { width: 14px; height: 14px; }
+/* Keep the full tree gutter inside the scrollport, including split panes. */
+body .flow-pane > .flow-scroll { padding-left: 32px; }
 body .node-gutter-zone {
   position: absolute;
-  right: calc(100% + 2px);
-  top: 4px;
-  width: 29px;
+  left: -19px;
+  top: calc((var(--row) - 22px) / 2);
+  width: 16px;
   height: 22px;
+  display: grid;
+  place-items: center;
   cursor: grab;
+}
+body .flow-row.is-parent .node-gutter-zone {
+  left: -31px;
+  width: 12px;
 }
 body .node-gutter-zone .flow-grip {
   position: absolute;
-  right: 2px;
-  top: 4px;
   display: flex;
   opacity: 0;
   pointer-events: none;
   color: var(--workspace-faint);
 }
-body .flow-grip svg { width: 14px; height: 14px; }
+body .flow-grip svg { width: 12px; height: 12px; }
 body .node-gutter-zone:hover .flow-grip { opacity: 1; }
 body .flow-row .node-gutter-zone:hover .node-gutter { opacity: 0; }
 body .flow-toolbar .flow-tools .flow-toolbar-add { display: inline-flex; align-items: center; gap: 4px; width: auto; white-space: nowrap; }
 body .compact-menu-label { margin: 6px 6px 3px; color: var(--workspace-muted); font-size: 11.5px; }
 body .node-gutter {
   display: block;
-  text-align: right;
-  padding-right: 2px;
+  max-width: 100%;
+  overflow: hidden;
   opacity: 0;
   transition: opacity 120ms ease;
   font-family: var(--font-mono);
@@ -1065,9 +1075,9 @@ body .node-gutter {
   white-space: nowrap;
   user-select: none;
 }
-body .node-gutter.is-compact {
-  letter-spacing: -0.04em;
-}
+/* Longer paths remain in the gutter tooltip. */
+body .node-gutter.is-compact { display: none; }
+body .flow-row:is(:hover, .selected) .node-gutter.is-compact + .flow-grip { opacity: 1; }
 body .node-collapsed-count {
   margin-left: auto;
   flex-shrink: 0;
@@ -1108,14 +1118,25 @@ body .node-status-tag:hover { background: var(--hover); }
 
 /* Collapse chevron & Status glyph */
 body .flow-row .collapse {
-  flex: 0 0 16px;
+  position: absolute;
+  left: -19px;
+  top: calc((var(--row) - 18px) / 2);
   width: 16px;
   height: 18px;
-  margin: calc((var(--row) - 18px) / 2) 0 0;
+  margin: 0;
+  opacity: .48;
   padding: 0;
   border-radius: 4px;
   color: var(--workspace-faint, var(--workspace-muted));
 }
+body .flow-row .collapse.empty {
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+body .flow-row:hover .collapse,
+body .flow-row .collapse:is(.is-folded, :focus-visible) { opacity: 1; }
 body .flow-row .collapse svg { transition: transform 140ms ease; }
 body .flow-row .collapse.is-folded {
   color: var(--workspace-secondary, var(--text));
@@ -1145,8 +1166,8 @@ body .flow-row .node-status {
   background: transparent;
 }
 body .flow-row .node-status .st-dot {
-  width: 13px;
-  height: 13px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
   display: inline-grid;
   place-items: center;
@@ -1369,22 +1390,21 @@ body .flow-source-preview {
 }
 body .flow-source-preview span { opacity: .48; }
 
-/* Whisper-clean vertical indent rails aligned directly beneath parent chevron (zero jagged L-stubs) */
+/* Each branch follows the center of its parent status slot. */
 body .flow-children { position: relative; margin: 0; padding-left: 0; border-left: 0; }
 body .flow-children .flow-row { margin-left: 0; }
 body .flow-children::before {
   content: "";
   position: absolute;
-  z-index: 1;
   pointer-events: none;
-  left: calc(8px + var(--node-offset));
+  left: calc(9px + var(--node-offset));
   top: 2px;
   bottom: 8px;
-  border-left: 1px solid transparent;
+  border-left: 1px solid color-mix(in srgb, var(--workspace-line) 78%, transparent);
   transition: border-color 120ms ease;
 }
 body .flow-item:has(.flow-row:is(.selected, :hover)) > .flow-branch > .flow-children::before {
-  border-left-color: var(--workspace-line);
+  border-left-color: var(--workspace-line-strong);
 }
 body .flow-children > .flow-item::before,
 body .flow-children > .flow-item:last-child::after {
@@ -1393,11 +1413,11 @@ body .flow-children > .flow-item:last-child::after {
 body .flow-children > .flow-hidden-parent::before { display: none; }
 body .flow-branch { display: grid; grid-template-rows: 1fr; }
 body .flow-branch[data-expanded="false"] { grid-template-rows: 0fr; }
-body .flow-branch > .flow-children { overflow: hidden; min-height: 0; }
+body .flow-branch > .flow-children { overflow-y: clip; min-width: 0; min-height: 0; }
 
 /* Quiet Outliner "+ 添加节点" Trigger */
 body .flow-pane > .flow-scroll .add-node {
-  margin: 8px 0 0 8px;
+  margin: 8px 0 0;
   min-height: 28px;
   height: 28px;
   padding: 2px 8px 2px 0;
@@ -1488,7 +1508,7 @@ body .flow-status-history .task-history-item span { overflow-wrap: anywhere; }
 body .flow-status-history .task-history-item b { font-weight: 500; }
 body .flow-status-history p { color: var(--secondary); font-size: var(--type-11); line-height: 1.7; }
 
-@container processing-flow (max-width: 500px) {
+@container processing-flow (max-width: 600px) {
   body .flow-outline { --flow-indent: 16px; --flow-deep-indent: 6px; }
 }
 
@@ -1528,16 +1548,38 @@ body .node-context-menu .context-menu-title {
 }
 body .node-context-menu .context-menu-title svg { width: 13px; height: 13px; flex-shrink: 0; }
 body .node-context-menu .context-menu-title span { overflow: hidden; text-overflow: ellipsis; }
-body .node-context-menu button {
-  min-height: 32px;
+body .node-context-menu button,
+body .node-context-menu button.button {
+  min-height: 30px;
+  height: auto;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-weight: 400;
+  justify-content: flex-start;
   padding: 5px 10px;
   gap: 9px;
   border-radius: 5px;
   font-size: var(--type-12);
 }
+body .flow-view-options[role="menu"] > button:is([role="menuitem"], [role="menuitemcheckbox"]) {
+  min-height: 32px;
+  padding: 7px 4px;
+  justify-content: flex-start;
+  font-size: var(--type-12);
+  font-weight: 500;
+}
+body [data-direction="up"] > .node-move-icon { transform: rotate(-90deg); }
+body [data-direction="down"] > .node-move-icon { transform: rotate(90deg); }
+body [data-direction="out"] > .node-move-icon { transform: rotate(180deg); }
 body .node-context-menu button > svg { width: 14px; height: 14px; color: var(--secondary); }
 body .node-context-menu button:is(:hover, :focus-visible) { background: var(--hover); color: var(--text); }
-body .node-context-menu .danger { color: var(--status-danger); }
+body .context-menu.node-context-menu[role="menu"] button:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--focus-line);
+}
+body .node-context-menu button.danger { color: var(--status-danger); }
 body .node-context-menu .danger > svg { color: inherit; }
 body .node-context-menu .danger:hover { background: var(--status-danger-soft); }
 body .node-context-menu hr { margin: 4px 6px; border-color: var(--border-subtle); }

@@ -4773,7 +4773,7 @@ test("processing flow matches the compact reference tree and opens details only 
   assert.match(result.tree, /flow-status-badge status-todo"[^>]*data-action="cycle-node-status"[^>]*>todo</);
   assert.doesNotMatch(result.tree, /flow-status-badge status-(?:later|blocked)/);
   assert.match(result.tree, /flow-status-badge status-done"[^>]*data-action="cycle-node-status"[^>]*>done</);
-  assert.deepEqual(result.cycleStatuses, ["done", "todo", "done", "todo"]);
+  assert.deepEqual(result.cycleStatuses, ["review", "done", "todo", "review"]);
   assert.match(result.tree, /class="flow-tree-rail/);
   assert.match(result.tree, /class="flow-tree-elbow"/);
   assert.match(result.tree, /data-flow-select data-task-id="flow_reference" data-node-id="root_todo"/);
@@ -7939,6 +7939,28 @@ test('a failed import rollback cannot resume autosave into a partially restored 
   assert.match(h.evaluate('transferStatus.textContent'), /暂停写入.*safe\/backup/);
   h.evaluate('save()'); await h.evaluate('flushSave()');
   assert.equal(writes, 0);
+});
+
+test('desktop and browser startup migrate legacy review aliases before filtering their definitions', async () => {
+  const legacy = {
+    nodeStates: [{ id: 'custom_red', name: ' 待确认 ', color: '#b6402e' }],
+    tasks: [{ id: 'task', nodes: [{ id: 'node', status: 'custom_red' }] }],
+    recentlyDeleted: [{ kind: 'node', id: 'archived', record: { id: 'deleted', status: 'custom_red' } }],
+  };
+  const desktop = await rendererHarness({ storage: { read: async () => legacy } });
+  const browser = await rendererHarness();
+  browser.evaluate(`
+    const legacy = ${JSON.stringify(legacy)};
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(legacy.tasks));
+    localStorage.setItem('loop-node-states-v1', JSON.stringify(legacy.nodeStates));
+    localStorage.setItem(RECENTLY_DELETED_KEY, JSON.stringify(legacy.recentlyDeleted));
+  `);
+  for (const harness of [desktop, browser]) {
+    const data = await harness.evaluate('loadAppData()');
+    assert.equal(data.nodeStates.length, 0);
+    assert.equal(data.tasks[0].nodes[0].status, 'review');
+    assert.equal(data.recentlyDeleted[0].record.status, 'review');
+  }
 });
 
 test("browser saves and reloads versioned guide preferences using the existing workspace cache", async () => {
