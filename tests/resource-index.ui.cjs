@@ -56,7 +56,7 @@ async function run() {
     assert.deepEqual(await typography('.list-heading h2'), ['13px', '600']);
     assert.equal((await typography('.flow-row.done.is-parent .node-title'))[1], '400');
     assert.equal((await page.locator('.flow-row.done.is-parent .node-title').first().boundingBox()).height, 28);
-    assert.equal(await page.locator('.task-material-row').boundingBox(), null);
+    assert.equal(await page.locator('.brief21-docked.is-folded .task-material-row [data-resource-action="quick-open"]').innerText(), '资料标题');
     const materials = page.locator('.brief-h .brief-materials');
     assert.equal(await materials.innerText(), '资料 1');
     assert.deepEqual(await page.locator('.pdock > button').evaluateAll(buttons =>
@@ -168,6 +168,12 @@ async function run() {
     await page.keyboard.press('Escape');
     await control('new-tab').click();
     await page.waitForFunction(() => resourceWorkbenchNote() && resourceWorkbenchNote().id !== 'doc');
+    await page.waitForFunction(() => document.activeElement.matches('.kn-tiptap-content'));
+    await page.keyboard.insertText('第一行正文');
+    await page.keyboard.press('Enter');
+    await page.keyboard.insertText('第二行正文');
+    await page.waitForFunction(() => resourceWorkbenchNote().notes.includes('第二行正文'));
+    assert.equal(await page.locator('[data-resource-title]').inputValue(), '未命名');
     await toggle();
     const noteCount = () => page.evaluate(() => state.knowledgeDocuments.length);
     const count = await noteCount();

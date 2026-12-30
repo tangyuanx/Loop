@@ -520,6 +520,7 @@ test("topbar keeps the task path and history while the task heading owns its ope
   assert.doesNotMatch(topbar, /data-action="(?:share-task|open-task-menu|toggle-theme|toggle-task-done|toggle-settings)"|preview-date|resource-capsule/);
   assert.match(topbar, /class="breadcrumb"[\s\S]*data-action="workspace-back"[\s\S]*data-action="workspace-forward"/);
   const heading = harness.evaluate("renderShellWorkspaceHead(shellActiveTask(), [])");
+  assert.match(heading, /class="task-complete ws-title-complete"[^>]*data-complete-source="heading"[\s\S]*<h1 class="task-title"/);
   assert.match(heading, /data-action="open-task-menu"[^>]*><svg[^>]*><use href="[^"]+#more-horizontal"/);
   assert.match(harness.evaluate("renderShellTaskMenu(shellActiveTask())"), /data-action="share-task" data-task-id="header-task"/);
   const navigation = harness.evaluate("renderShellNavigation()");
@@ -6339,7 +6340,7 @@ test("optional deadlines normalize consistently and invalid values stay unset", 
   assert.equal(normalized[1].deadlineAt, "");
   assert.equal(normalized[2].deadlineAt, "");
   assert.equal(normalized[0].deadlineReminderMinutes, 30);
-  assert.equal(normalized[1].deadlineReminderMinutes, 60);
+  assert.equal(normalized[1].deadlineReminderMinutes, 30);
   assert.equal(normalized[2].deadlineReminderMinutes, null);
 
   const harness = await rendererHarness();
@@ -6535,7 +6536,7 @@ test("deadline picker follows the documented date-first and time-save flow", asy
   assert.match(result.popover, /data-action="deadline-picker-today"/);
   assert.match(result.popover, /role="listbox"/);
   assert.match(result.popover, /role="option"/);
-  assert.equal(result.reminderMinutes, 60);
+  assert.equal(result.reminderMinutes, 30);
   assert.match(result.popover, /data-deadline-reminder/);
   assert.match(result.popover, /提前 1 小时/);
 });
@@ -7031,7 +7032,7 @@ test("processing-flow nodes move across parents, levels, and sibling positions w
       rootAppendMove,
       rootSiblingMove,
       a1Expanded: findNode(task.nodes, "a1").collapsed === false,
-      placements: [10, 35, 36, 50, 64, 65, 90].map((clientY) => flowNodeDropPlacement({ getBoundingClientRect: () => ({ top: 0, height: 100 }) }, clientY)),
+      placements: [10, 39, 40, 50, 60, 61, 90].map((clientY) => flowNodeDropPlacement({ getBoundingClientRect: () => ({ top: 0, height: 100 }) }, clientY)),
       feedback: ["before", "inside", "after"].map((placement) => flowNodeDropFeedback({
         closest: () => ({ dataset: { flowDepth: "2" } }),
         querySelector: () => ({ value: "目标节点" })
@@ -7051,9 +7052,9 @@ test("processing-flow nodes move across parents, levels, and sibling positions w
   assert.equal(result.a1Expanded, true);
   assert.deepEqual(result.placements, ["before", "before", "inside", "inside", "inside", "after", "after"]);
   assert.deepEqual(result.feedback, [
-    "同级排序，不改变层级 · 放到「目标节点」之前 · 第 3 层",
+    "与目标同级 · 放到「目标节点」之前 · 第 3 层",
     "成为「目标节点」的子级 · 第 4 层",
-    "同级排序，不改变层级 · 放到「目标节点」之后 · 第 3 层",
+    "与目标同级 · 放到「目标节点」之后 · 第 3 层",
   ]);
   assert.deepEqual(result.nodes, [
     { id: "a", parentId: null, type: "step", order: 1, children: [{ id: "a2", parentId: "a", type: "subtask", order: 1, children: [] }] },
@@ -7083,7 +7084,7 @@ test("processing-flow nodes move across parents, levels, and sibling positions w
   assert.match(app, /function finishFlowNodePointerDrag\(/);
   assert.match(app, /suppressFlowNodeClickUntil = Date\.now\(\) \+ 450/);
   assert.match(app, /function flowNodeDropPlacement\(/);
-  assert.match(app, /同级排序，不改变层级/);
+  assert.match(app, /与目标同级/);
   assert.match(app, /成为「\$\{targetTitle\}」的子级/);
   assert.match(app, /移到顶层末尾 · 第 1 层/);
   assert.match(styles, /touch-action:none/);
@@ -7969,13 +7970,13 @@ test('interaction preferences migrate from legacy cache but restored workspace v
   const h = await rendererHarness({storage:{read:async()=>stored,write:async data=>writes.push(data)}});
   h.evaluate(`localStorage.setItem('loop.interaction28',JSON.stringify({continuous:false,follow:false})); localStorage.setItem('loop-work-rhythm-v1:enabled','1')`);
   const legacy = await h.evaluate('loadAppData()');
-  assert.deepEqual(JSON.parse(JSON.stringify(legacy.uiPreferences)), {continuous:false,follow:false,workNavigationEnabled:true,nodeConclusionHintSeen:false,knowledgeAutoSpacing:false,knowledgeShowFilename:false,knowledgeDefaultSaveDir:"",briefSerif:false,deadlineReminders:true,deadlineReminderLead:60,newTaskGroup:""});
+  assert.deepEqual(JSON.parse(JSON.stringify(legacy.uiPreferences)), {continuous:false,follow:false,workNavigationEnabled:true,nodeConclusionHintSeen:false,knowledgeAutoSpacing:false,knowledgeShowFilename:false,knowledgeDefaultSaveDir:"",briefSerif:false,deadlineReminders:true,deadlineReminderLead:30,newTaskGroup:""});
   stored = {tasks:[],uiPreferences:{continuous:true,follow:true,workNavigationEnabled:false,knowledgeDefaultSaveDir:"/notes"}};
   const restored = await h.evaluate('loadAppData()');
-  assert.deepEqual(JSON.parse(JSON.stringify(restored.uiPreferences)), {...stored.uiPreferences,nodeConclusionHintSeen:false,knowledgeAutoSpacing:false,knowledgeShowFilename:false,briefSerif:false,deadlineReminders:true,deadlineReminderLead:60,newTaskGroup:""});
+  assert.deepEqual(JSON.parse(JSON.stringify(restored.uiPreferences)), {...stored.uiPreferences,nodeConclusionHintSeen:false,knowledgeAutoSpacing:false,knowledgeShowFilename:false,briefSerif:false,deadlineReminders:true,deadlineReminderLead:30,newTaskGroup:""});
   h.evaluate(`state.uiPreferences = normalizeUiPreferences({continuous:true,follow:true,workNavigationEnabled:false,knowledgeDefaultSaveDir:"/notes"}); LoopUiPreferences.update({follow:false,knowledgeAutoSpacing:true})`);
   await h.evaluate('flushSave()');
-  assert.deepEqual(JSON.parse(JSON.stringify(writes[0].uiPreferences)), {continuous:true,follow:false,workNavigationEnabled:false,nodeConclusionHintSeen:false,knowledgeAutoSpacing:true,knowledgeShowFilename:false,knowledgeDefaultSaveDir:"/notes",briefSerif:false,deadlineReminders:true,deadlineReminderLead:60,newTaskGroup:""});
+  assert.deepEqual(JSON.parse(JSON.stringify(writes[0].uiPreferences)), {continuous:true,follow:false,workNavigationEnabled:false,nodeConclusionHintSeen:false,knowledgeAutoSpacing:true,knowledgeShowFilename:false,knowledgeDefaultSaveDir:"/notes",briefSerif:false,deadlineReminders:true,deadlineReminderLead:30,newTaskGroup:""});
 });
 
 test('changing default task range within settings keeps the current settings page visible', async () => {

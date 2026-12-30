@@ -30,7 +30,12 @@ const records = [
   };
   const menu = async () => { await button('open-combined-filter').click(); await page.locator('.filter-menu').waitFor(); };
   const choose = async (kind, value) => { await menu(); await page.locator(`.filter-menu [data-action="set-list-${kind}"][data-value="${value}"]`).click(); };
-  const startAndPick = async id => { await bulk('start').click(); await row(id).locator('.bulk-check').click(); };
+  const startAndPick = async id => {
+    // A previous Undo updates the model before its guarded disk write settles.
+    await page.waitForFunction(() => !shellBulkSaving);
+    await bulk('start').click();
+    await row(id).locator('.bulk-check').click();
+  };
   const more = async action => { await bulk('more').click(); await bulk(action).click(); };
   const evidence = process.env.LOOP_TASK_PORT_EVIDENCE;
   const shot = async (name, selector) => {
@@ -125,7 +130,7 @@ const records = [
       assert.equal(Math.round((await bulk('more').boundingBox()).width), 28);
       await bulk('complete').click();
       assert.equal(await page.locator('.bulk-rev-list .ok').innerText(), '处理流与结论检查通过');
-      assert.deepEqual(await page.locator('.bulk-rev-list .warn').allTextContents(), [`保留 ${theme === 'light' ? 1 : 2} 个未完成节点的进度`, '未写结论（选填）']);
+      assert.deepEqual(await page.locator('.bulk-rev-list .warn').allTextContents(), [`保留 ${theme === 'light' ? 1 : 3} 个未完成节点的进度`, '未写结论（选填）']);
       assert.equal(Math.round((await page.locator('.bulk-review').boundingBox()).width), 460);
       await shot(`batch-review-${theme}`, '.bulk-review');
       await bulk('confirm-complete').click();
@@ -203,8 +208,8 @@ const records = [
       if (await page.locator('.quick-merge-modal').count()) await search.press('Escape');
       await button('view-quick-merge').click();
       if (theme === 'light') {
-        assert.deepEqual(await page.evaluate(() => [state.taskPane, shellActiveTask().nodes.at(-1).title, shellActiveTask().nodes.at(-1).parentId, state.selectedNodeId]),
-          ['flow', '归入节点\n保留第二行', null, await page.evaluate(() => shellActiveTask().nodes.at(-1).id)]);
+        assert.deepEqual(await page.evaluate(() => [state.taskPane, shellActiveTask().nodes.slice(-2).map(node => [node.title, node.parentId]), state.selectedNodeId]),
+          ['flow', [['归入节点', null], ['保留第二行', null]], await page.evaluate(() => shellActiveTask().nodes.at(-2).id)]);
       } else {
         assert.equal(await page.evaluate(() => state.taskPane), 'notes');
         assert.ok(await page.evaluate(() => {
@@ -267,7 +272,7 @@ const records = [
     await page.waitForFunction(id => state.recentlyDeleted.some(entry => entry.objectId === id), removedId);
     assert.equal(await page.evaluate(() => flushSave()), true);
     await page.reload();
-    await page.waitForFunction(() => state.tasks.some(task => task.id === 'review' && task.nodes.length === 2));
+    await page.waitForFunction(() => state.tasks.some(task => task.id === 'review' && task.nodes.length === 3));
     assert.equal(await page.evaluate(() => state.knowledgeDocuments.some(note => note.creatorTaskId === 'review' && note.notes.includes('保留正文和实时字数'))), true);
     assert.deepEqual(run.errors, []);
     console.log('PASS: list sorting/filters, batch selection/preflight/deadline/archive, both quick merge modes, IME, neutral focus and restart in real Electron.');

@@ -4,7 +4,7 @@ const path = require("node:path");
 const { fileDigest, writeDurableJson } = require("./data-continuity.cjs");
 const { IMAGE_ASSETS_DIR, isImageFileName, storedImageNames, syncDirectory } = require("./image-store.cjs");
 const { readKnowledgeRecovery } = require("./recovery.cjs");
-const { DATA_VERSION, dataFilePath, normalizeRecentlyDeleted, readTaskData } = require("./storage.cjs");
+const { DATA_FILE, DATA_VERSION, WORKSPACE_FILE, dataFilePath, normalizeRecentlyDeleted, readTaskData } = require("./storage.cjs");
 const { ASSET_DIRECTORY, localPath } = require("./task-share-assets.cjs");
 
 const RETENTION_FILE = "recently-deleted-retention.json";
@@ -135,6 +135,12 @@ async function removeVerifiedAsset(root, key) {
 
 function createRecentlyDeletedRetention(userDataPath, { now = () => new Date() } = {}) {
   const policyPath = path.join(userDataPath, RETENTION_FILE);
+  // Snapshot before the renderer can save the first task. Existing workspaces
+  // without a policy used permanent retention, including their old archives.
+  const freshProfile = fs.readdir(userDataPath).then(names => !names.some(name =>
+    name === DATA_FILE || name === WORKSPACE_FILE ||
+    name === RETENTION_FILE || LEGACY_RECOVERY.test(name) || name === "knowledge-note-recovery.json"
+    || name === IMAGE_ASSETS_DIR || name === ASSET_DIRECTORY), () => false);
   // A freshly staged image may be in use before its draft metadata reaches disk.
   const stagedImages = new Set();
   const rememberStagedImage = name => stagedImages.add(name);
@@ -144,8 +150,11 @@ function createRecentlyDeletedRetention(userDataPath, { now = () => new Date() }
     try {
       raw = await fs.readFile(policyPath, "utf8");
     } catch (error) {
-      if (error.code === "ENOENT") return { days: 0, pendingAssets: [] };
-      throw error;
+      if (error.code !== "ENOENT") throw error;
+      if (!await freshProfile) return { days: 0, pendingAssets: [] };
+      const initial = { days: 30, pendingAssets: [] };
+      await writeDurableJson(policyPath, initial);
+      return initial;
     }
     const policy = JSON.parse(raw);
     if (!RETENTION_DAYS.has(policy?.days) || !Array.isArray(policy.pendingAssets)

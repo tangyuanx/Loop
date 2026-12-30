@@ -820,7 +820,11 @@
 
   renderShellTaskMenu = function manage24TaskMenu(task) {
     const isLight = task.kind === "light";
+    const blocker = taskCompletionKind(task);
     return `<div class="popover" data-task-menu role="menu" aria-label="任务操作">
+      <button type="button" role="menuitem" data-action="toggle-task-done" data-task-id="${manage24Attr(task.id)}">${shellIcon(task.status === "done" ? "history" : "done")}<span>${task.status === "done" ? "恢复任务" : "完成任务"}</span></button>
+      ${blocker ? `<button type="button" role="menuitem" data-action="force-task-done" data-task-id="${manage24Attr(task.id)}">${shellIcon("done")}<span>直接完成${blocker === "pending-nodes" ? "（含未完成节点）" : "（无结论）"}</span></button>` : ""}
+      <div class="menu-divider"></div>
       <button type="button" role="menuitem" data-action="toggle-task-focus">${shellIcon("expandRecord")}<span>${state.taskFocus ? "退出专注模式" : "专注模式"}</span><span class="menu-shortcut">⌘⇧F</span></button>
       ${isLight
         ? `<button type="button" role="menuitem" data-action="upgrade-light-task">${shellIcon("arrow")}<span>升级为复杂事项</span></button>`
@@ -1177,6 +1181,7 @@
     // and the panel's target decides where retained content lands.
     if (typeof recovery26DeleteGroup === "function") {
       const surface = manage24Node("#manage24-delete-group");
+      const removedActive = draft.remove && undo.items.some(item => item.id === state.activeTaskId) ? state.activeTaskId : "";
       manage24DeleteBusy = true;
       if (surface) surface.inert = true;
       const outcome = await recovery26Transaction(() => recovery26DeleteGroup(draft.groupId, {
@@ -1194,7 +1199,7 @@
       render();
       recovery26AfterRemoval(outcome.entries, draft.remove
         ? "分组及内容已移到最近删除"
-        : undo.items.length ? "分组已删除，内容移至「未分组」" : "已删除空分组");
+        : undo.items.length ? "分组已删除，内容移至「未分组」" : "已删除空分组", removedActive);
       return;
     }
 

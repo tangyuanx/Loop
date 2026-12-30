@@ -207,8 +207,10 @@ function openNextActions(taskId, trigger) {
   if (!task) return;
   const nodes = LoopTaskClosure.nextActions(task);
   if (nodes.length < 2) return workReveal(task, nodes[0]?.id);
-  workDialog({ title: "选择下一步", icon: "arrow", trigger,
-    body: nodes.map(node => `<button type="button" class="work-choice" data-next-id="${escAttr(node.id)}">${esc(workPath(task, node))}</button>`).join(""),
+  const selected = task.id === state.activeTaskId && nodes.find(node => node.id === state.selectedNodeId);
+  const current = selected || nodes.at(-1);
+  workDialog({ title: "选择下一步", icon: "arrow", trigger, focus: '[aria-current="true"]',
+    body: nodes.map(node => `<button type="button" class="work-choice" aria-current="${node === current}" data-next-id="${escAttr(node.id)}">${esc(workPath(task, node))}</button>`).join(""),
     bind(dialog) {
       dialog.addEventListener("click", event => {
         const id = event.target.closest("[data-next-id]")?.dataset.nextId;
@@ -220,7 +222,8 @@ function openNextActions(taskId, trigger) {
 
 function workNodeMenu(task, node) {
   const item = (action, label, icon) => `<button type="button" class="button" role="menuitem" data-action="${action}" data-node-id="${escAttr(node.id)}" data-task-id="${escAttr(task.id)}">${shellIcon(icon)}<span>${label}</span></button>`;
-  return item("save-flow-template", "保存分支为模板…", "note") + item("transfer-node", "移动到其他任务…", "folder") + (!node.linkedTaskId ? item("promote-node", "升级为独立任务…", "plus") : "");
+  return item("use-flow-template", "插入下级模板…", "indent")
+    + item("save-flow-template", "保存分支为模板…", "note") + item("transfer-node", "移动到其他任务…", "folder") + (!node.linkedTaskId ? item("promote-node", "升级为独立任务…", "plus") : "");
 }
 
 function transferWorkNode(source, nodeId, promote) {

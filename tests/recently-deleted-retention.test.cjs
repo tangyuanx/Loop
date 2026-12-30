@@ -36,7 +36,19 @@ async function workspace(t) {
   return root;
 }
 
-test("cleanup is opt-in and preserves unknown dates and prerequisites for retained nodes", async t => {
+test("new profiles keep 30 days across the first save, explicit policies always win", async t => {
+  const root = await workspace(t);
+  const first = createRecentlyDeletedRetention(root, { now });
+  await writeTaskData(root, { tasks: [] });
+  assert.deepEqual(await first.status(), { days: 30 });
+  assert.deepEqual(await createRecentlyDeletedRetention(root).status(), { days: 30 });
+  for (const days of [90, 0, 7]) {
+    await first.setDays(days);
+    assert.deepEqual(await createRecentlyDeletedRetention(root).status(), { days });
+  }
+});
+
+test("legacy cleanup stays opt-in and preserves unknown dates and prerequisites for retained nodes", async t => {
   const root = await workspace(t);
   const outsideNote = path.join(root, "user-note.md");
   await fs.writeFile(outsideNote, "Source notes");

@@ -78,7 +78,7 @@ function brief21FoldedPreview(task) {
   return `<button class="brief-preview" type="button" data-brief-preview-field="${field}" title="展开任务简报">${field === "conclusion" ? "<b>结论</b>" : ""}${esc(line)}</button>`;
 }
 
-renderShellBrief = function brief21Brief(task, { dock = false, materialCount = 0 } = {}) {
+renderShellBrief = function brief21Brief(task, { dock = false, materials = [] } = {}) {
   const fields = shellBriefFields(task);
   const rows = fields.map(({ field, label, placeholder, value }) => `
     <div class="brief-row" data-brief-field="${field}" data-brief-filled="${value.trim() ? "1" : "0"}">
@@ -96,9 +96,10 @@ ${esc(value)}</textarea></div>
     <div class="brief-h">
       <button id="brief21-flow-toggle" class="brief21-toggle" type="button" data-brief21-toggle aria-expanded="${Boolean(open)}" aria-controls="${rowsId}">${shellIcon("down")}<span>任务简报</span></button>
       ${open ? "" : brief21FoldedPreview(task)}
-      ${renderTaskPropertyDock(task, materialCount)}
+      ${renderTaskPropertyDock(task, materials.length)}
     </div>
     <div class="brief-rows" id="${rowsId}" ${open ? "" : "hidden"}>${rows}</div>
+    ${renderTaskMaterials(task, materials)}
   </section>`;
 };
 

@@ -239,8 +239,15 @@ async function run() {
     await split.waitFor({ state: "detached" });
     assert.equal(await selectedTab.innerText(), "联调记录最终版");
     await openMore();
-    assert.ok(await menuCompare.isDisabled());
-    await page.keyboard.press("Escape");
+    assert.ok(await menuCompare.isEnabled());
+    await menuCompare.click();
+    await split.waitFor();
+    assert.equal(await page.locator(".app.sidebar-hidden.list-collapsed").count(), 1);
+    assert.ok((await split.locator(".task-unified-split-flow").boundingBox()).width >= 360);
+    assert.ok((await split.locator(".task-unified-split-kb").boundingBox()).width >= 480);
+    await exitCompare.click();
+    await split.waitFor({ state: "detached" });
+    assert.equal(await page.locator(".app.sidebar-hidden").count(), 0, "the temporary collapse preserves the sidebar preference");
     await resizeRepositoryWindow(app, page, 1280, 820);
 
     // 7. Close tab (×) NEVER unlinks note from task

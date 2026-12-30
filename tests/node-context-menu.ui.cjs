@@ -28,7 +28,7 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
       await page.waitForSelector('.node-context-menu');
       assert.deepEqual(await page.locator('.node-context-menu button').evaluateAll(buttons => buttons.map(button => button.dataset.action)), [
         'add-sibling-node', 'add-child-node', 'rename-context-node', 'open-node-status', 'edit-node-conclusion',
-        'share-node', 'copy-node-markdown', 'save-flow-template', 'transfer-node', 'promote-node', 'toggle-next-action', 'collect-node-knowledge', 'delete-node',
+        'share-node', 'copy-node-markdown', 'move-node', 'move-node', 'use-flow-template', 'save-flow-template', 'transfer-node', 'promote-node', 'toggle-next-action', 'collect-node-knowledge', 'delete-node',
       ]);
     };
     const nameDraft = async text => {
@@ -61,6 +61,17 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('.node-context-menu').count(), 0);
     assert.equal(await page.evaluate(() => document.activeElement.dataset.nodeId), 'n35');
+
+    await open('n35');
+    await page.getByRole('menuitem', { name: '上移', exact: true }).click();
+    assert.equal((await tree())[34].id, 'n35');
+    await open('n35');
+    await page.getByRole('menuitem', { name: '下移', exact: true }).click();
+    assert.equal((await tree())[35].id, 'n35');
+    await open('child');
+    assert.equal(await page.getByRole('menuitem', { name: '上移', exact: true }).isDisabled(), true);
+    assert.equal(await page.getByRole('menuitem', { name: '下移', exact: true }).isDisabled(), true);
+    await page.keyboard.press('Escape');
 
     // A sibling is inserted after the target, before its next sibling.
     await open('n35');

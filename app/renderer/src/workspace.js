@@ -258,7 +258,7 @@ function renderShellNodeTitle(task, node, selected = node.id === state.selectedN
   if (shellNodeRenameDraft?.taskId === task.id && shellNodeRenameDraft.nodeId === node.id) {
     return `<textarea class="node-title-input node-title-rename" data-shell-node-rename="1" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" rows="1" aria-label="修改节点标题" autocomplete="off">${esc(shellNodeRenameDraft.value)}</textarea>`;
   }
-  return `<button class="node-title" type="button" data-action="select-flow-node" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" title="${escAttr(node.title)}" aria-pressed="${selected}">${esc(node.title)}</button>`;
+  return `<button class="node-title" type="button" data-action="select-flow-node" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" title="${escAttr(node.title)}" aria-description="双击修改标题" aria-pressed="${selected}">${esc(node.title)}</button>`;
 }
 
 function shellConclusionKey(taskId, nodeId) {
@@ -1560,7 +1560,7 @@ function renderTaskPropertyDock(task, materialCount) {
   const schedule = [due && `截止 ${due}`, cycle && `循环 ${recurrenceSummaryLabel(task.recurrence)}`].filter(Boolean).join(" · ");
   const context = blocked ? LoopTaskClosure.blockedContext(task) : "";
   const marks = [blocked && "卡住", later && "稍后"].filter(Boolean).join(" · ");
-  const marksValue = esc(marks) + (context ? `<span class="pd-context"> · ${esc(context)}</span>` : "");
+  const marksValue = esc(marks) + (context && task.kind === "light" ? `<span class="pd-context"> · ${esc(context)}</span>` : "");
   const slot = (key, icon, value, tone, title) => {
     const action = key === "today" ? "toggle-dock-today" : `open-dock-${key}`;
     const expanded = typeof shellOverlay === "function" && shellOverlay()?.querySelector(".prop-pop")?.dataset.mode === key;
@@ -1595,12 +1595,12 @@ function renderShellWorkspaceHead(task, materials) {
   return `<header class="ws-task-head work-head">
     ${exampleBanner}
     <div class="ws-title-row">
+      ${taskCompletionButton(task, "heading")}
       ${renderShellTaskTitle(task)}
       ${task.promotedFrom ? workTaskLink(task.promotedFrom.taskId, task.promotedFrom.nodeId) : ""}
       ${renderShellTaskActions(task)}
     </div>
-    ${renderShellBrief(task, { dock: true, materialCount: materials.length })}
-    ${renderTaskMaterials(task, materials)}
+    ${renderShellBrief(task, { dock: true, materials })}
   </header>`;
 }
 
