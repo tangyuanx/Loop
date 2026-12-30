@@ -237,9 +237,11 @@ function renderTaskMaterialAdd(task, empty = false) {
 }
 
 function renderTaskMaterials(task, items) {
-  if (!items.length) return "";
+  const context = task.tags?.blocked && task.status !== "done" && LoopTaskClosure.blockedContext(task);
+  if (!items.length && !context) return "";
   const quickKey = resourceQuickItem(task, items)?.key;
-  return `<div class="task-material-row" role="group" aria-label="任务关联资料">
+  return `<div class="task-material-row" role="group" aria-label="${context ? "跟进与关联资料" : "任务关联资料"}">
+    ${context ? `<button type="button" class="day-wrap pd-context" data-action="day-follow" data-task-id="${escAttr(task.id)}" title="调整跟进">${esc(context)}</button>` : ""}
     ${items.map(item => {
       const key = escAttr(item.key);
       const title = escAttr(item.title);
@@ -249,7 +251,7 @@ function renderTaskMaterials(task, items) {
         <button type="button" data-resource-action="task-unlink" data-key="${key}" aria-label="解除关联 ${title}" title="解除关联（保留原资料）">${shellIcon("close")}</button>
       </span>`;
     }).join("")}
-    ${renderTaskMaterialAdd(task)}
+    ${items.length ? renderTaskMaterialAdd(task) : ""}
   </div>`;
 }
 
@@ -1178,7 +1180,7 @@ function toggleResourceFavorite(key) {
   (star || viewer || document.querySelector('[data-resource-action="index-task-filter"]'))?.focus({ preventScroll: true });
 }
 
-async function createWorkbenchNote(title, { markdown = "", owner, sourceNode, saveDirectory } = {}) {
+async function createWorkbenchNote(title, { markdown = "", owner, sourceNode, saveDirectory, focusBody = false } = {}) {
   if (dataProtectionMessage || dataTransferInProgress || taskShareCommitBusy) {
     shellToast("工作区暂时无法写入。");
     return null;
@@ -1203,6 +1205,8 @@ async function createWorkbenchNote(title, { markdown = "", owner, sourceNode, sa
   } else {
     openResourceWorkbench(key);
     requestAnimationFrame(() => {
+      if (resourceWorkbenchNote()?.id !== note.id) return;
+      if (focusBody) return knowledgeCurrentEntry(note.id)?.focusEditingSurface?.();
       const field = document.querySelector(`[data-resource-title="${CSS.escape(note.id)}"]`);
       field?.focus({ preventScroll: true });
       if (!title) field?.select();
@@ -1742,9 +1746,7 @@ function showResourceNoteMenu(button, key) {
       ...(desc?.local && desc.kind === "markdown" && resourceDrafts.get(key)?.unlocked && !desc.mixedLineEndings
         ? [item("file-source", resourceModes.get(key) === "source" ? "返回正文排版" : "切换 Markdown 源码")] : []),
       ...(inTaskCanvas ? [
-        tt.splitWithFlow || taskComparisonRange(document.querySelector(".workspace")?.clientWidth)
-          ? item("task-toggle-split", tt.splitWithFlow ? "退出对照处理流" : "对照处理流")
-          : resourceMenuItem("task-toggle-split", "对照处理流（请加宽窗口）", key, 'disabled title="加宽窗口或收起侧栏后可用"'),
+        item("task-toggle-split", tt.splitWithFlow ? "退出对照处理流" : "对照处理流"),
         item(other ? "task-close-dual" : "task-open-dual", other ? "合并双文档为单栏" : "与另一份资料左右对照"),
       ] : [
         item(other ? "exit-dual" : "split", other ? "合并为单栏视图" : "开启左右双栏对照"),
@@ -1913,18 +1915,25 @@ function taskComparisonRange(width) {
   return min <= max ? { min, max } : null;
 }
 
+// An explicit pane toggle supersedes the temporary narrow-window layout.
+function releaseTaskComparisonPanes() {
+  const origin = taskComparisonOrigins.get(taskUnifiedCanvasState());
+  if (origin) origin.compact = false;
+}
+
 function toggleTaskComparison(task, { resized = false } = {}) {
   const tt = taskUnifiedTabState(task);
   if (!tt.splitWithFlow) {
     if (tt.activeKey === "flow") return;
-    if (!taskComparisonRange(document.querySelector(".workspace")?.clientWidth)) {
-      shellToast("对照需要更多空间，请加宽窗口或收起侧栏。");
+    const compact = !taskComparisonRange(document.querySelector(".workspace")?.clientWidth);
+    if (compact && !taskComparisonRange(document.querySelector(".app")?.clientWidth)) {
+      shellToast("对照需要更多空间，请加宽窗口。");
       document.querySelector('.task-unified-workbench [data-resource-action="note-menu"]')?.focus({ preventScroll: true });
       return;
     }
     const note = resourceNote(tt.activeKey);
     taskComparisonOrigins.set(tt, {
-      key: tt.activeKey, dualKey: tt.dualKey, nodeId: state.selectedNodeId,
+      compact, key: tt.activeKey, dualKey: tt.dualKey, nodeId: state.selectedNodeId,
       editor: note && knowledgeCurrentEntry(note.id)?.captureNavigationState?.(),
       updatedAt: note?.updatedAt,
     });
@@ -2209,7 +2218,7 @@ async function resourceClick(command, button) {
       break;
     }
     case "new-tab":
-      if (resourceIndexVisible()) createWorkbenchNote();
+      if (resourceIndexVisible()) createWorkbenchNote("", { focusBody: true });
       else {
         resourceWorkbench.companion = "";
         resourceWorkOmni = "";

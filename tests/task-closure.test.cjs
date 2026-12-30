@@ -25,6 +25,23 @@ function task(extra = {}) {
     ] }], ...extra };
 }
 
+test('wrap-up reschedules only due follow-ups without changing the original deadline, time or reason', () => {
+  const day = '2026-12-16';
+  const owner = task({ ...context, tags: { blocked: true, today: true }, deadlineAt: stamp, blockedFollowUpTime: '15:30' });
+  for (const due of ['2026-12-15', day, '2026-12-25']) {
+    const before = { ...owner, blockedFollowUpAt: due };
+    const after = { ...before, ...closure.wrapFields(before, 'date', followUp, day) };
+    assert.equal(after.plannedDate, followUp);
+    assert.equal(after.blockedFollowUpAt, due <= day ? followUp : due);
+    assert.equal(after.blockedFollowUpTime, '15:30');
+    assert.equal(after.blockedReason, context.blockedReason);
+    assert.equal(after.deadlineAt, stamp);
+    assert.equal(closure.followDue(after, day), false);
+    assert.equal(before.tags.today, true);
+    assert.equal(after.tags.today, false);
+  }
+});
+
 test('next actions support multiple unfinished nodes and is cleared on completion or subtree removal', () => {
   const owner = task();
   const [child, done] = owner.nodes[0].children;

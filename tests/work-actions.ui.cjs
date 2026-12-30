@@ -8,7 +8,8 @@ const data = {
   tasks: [
     task('source', { nodes: [node('branch', [node('child')]), node('remain')], nextActionNodeIds: ['child', 'remain'] }),
     task('target', { nodes: [node('parent')] }),
-    task('quick', { captureSource: 'today-widget', notes: 'first\n- [ ] second\nthird' }),
+    task('quick', { captureSource: 'today-widget', notes: 'first\n\n- [ ] second\n  \nthird' }),
+    task('other'),
   ],
 };
 
@@ -37,6 +38,64 @@ const data = {
       await action(name).click();
     };
     const read = id => page.evaluate(id => state.tasks.find(item => item.id === id), id);
+    await page.locator('.task-select[data-task-id=source]').click();
+    const heading = page.locator('.ws-title-row .ws-title-complete');
+    assert.equal(await heading.getAttribute('data-complete-kind'), 'pending-nodes');
+    await heading.click();
+    await page.locator('.journey17-ready [data-journey17="force"]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.journey17-ready').waitFor({ state: 'detached' });
+    const undoCompletion = async () => {
+      await page.locator('[data-journey17="undo"]').click();
+      await page.waitForFunction(() => state.tasks.find(task => task.id === 'source').status === 'active');
+      await page.locator('.task-select[data-task-id=source]').click();
+    };
+    await heading.click({ delay: 550 });
+    await page.waitForFunction(() => state.tasks.find(task => task.id === 'source').status === 'done');
+    await undoCompletion();
+    const more = page.locator('.ws-title-row [data-action=open-task-menu]');
+    await more.click();
+    await page.locator('[data-task-menu] [data-action=force-task-done]').click();
+    await undoCompletion();
+
+    await more.click();
+    await page.locator('[data-task-menu] [data-action=delete-task]').click();
+    const commitDelete = page.locator('[data-recovery26=commit-delete]');
+    await commitDelete.waitFor();
+    assert.ok(await read('source'), 'deletion requires confirmation');
+    await commitDelete.click();
+    await page.waitForFunction(() => state.activeTaskId === 'target');
+    await page.locator('[data-recovery26=undo]').click();
+    await page.waitForFunction(() => state.activeTaskId === 'source');
+    assert.equal((await read('source')).nodes[0].children[0].id, 'child');
+
+    await more.click();
+    await page.locator('[data-task-menu] [data-action=delete-task]').click();
+    await commitDelete.click();
+    await page.locator('[data-recovery26=undo]').waitFor();
+    await page.locator('.task-select[data-task-id=other]').click();
+    await page.locator('[data-recovery26=undo]').click();
+    await page.waitForFunction(() => state.tasks.some(task => task.id === 'source') && !Recovery26Persisting);
+    assert.equal(await page.evaluate(() => state.activeTaskId), 'other', 'undo respects a later explicit selection');
+
+    const inbox = page.locator('.list-filter .quick-inbox-button');
+    assert.equal(await inbox.getAttribute('aria-label'), '速记 1');
+    await inbox.click();
+    const quickRow = page.locator('.qrow[data-task-id=quick]');
+    await quickRow.hover();
+    await quickRow.locator('[data-action=quick-merge]').click();
+    const merge = page.locator('#quick-merge-form');
+    await merge.locator('[data-qm-tid=target]').click();
+    await merge.locator('[name=parentId]').selectOption('parent');
+    await merge.locator('[type=submit]').click();
+    await merge.waitFor({ state: 'detached' });
+    assert.deepEqual((await read('target')).nodes[0].children.map(child => [child.title, child.order, child.parentId]),
+      [['first', 1, 'parent'], ['- [ ] second', 2, 'parent'], ['third', 3, 'parent']]);
+    assert.equal(await inbox.getAttribute('aria-label'), '速记 0');
+    await undo();
+    assert.equal((await read('target')).nodes[0].children.length, 0);
+    assert.equal((await read('quick')).notes, data.tasks[2].notes);
+    assert.equal(await inbox.getAttribute('aria-label'), '速记 1');
     await page.locator('.task-select[data-task-id=source]').click();
     await menu('transfer-node');
     await pick('target', 'target');

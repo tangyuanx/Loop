@@ -29,6 +29,7 @@ const evidence = path.resolve(process.env.LOOP_WORKBENCH_EVIDENCE || ".local-rev
 const original = "\ufeff# 本地文件\r\n\r\nLOCAL_WORKBENCH_PRIVATE_4091\r\n";
 const flowTask = task("workbench-task", {
   title: "交付处理流",
+  tags: { blocked: true }, blockedReason: "等交付清单", blockedFollowUpAt: "2026-11-30", blockedFollowUpTime: "16:30",
   description: "处理流简报在对照阅读中保持展开。",
   nodes: [{ id: "first-node", title: "核对项目资料", note: "真实节点草稿", status: "todo", children: [] }],
 });
@@ -554,6 +555,7 @@ async function run() {
     assert.equal(await page.locator('[data-task-row="workbench-completed"] .task-item-title').innerText(), completedTask.title);
     await page.evaluate(() => shellNavigateFlowNode(shellActiveTask(), "first-node"));
     await page.getByText("核对项目资料", { exact: true }).first().waitFor();
+    assert.match(await page.locator('.brief21-docked.is-folded .pd-context').innerText(), /等交付清单.*跟进 2026-11-30 16:30/);
     await click("task-add");
     await page.locator(`.resource-add-results [data-key="${webKey}"]`).click();
     await page.locator(".task-unified-workbench").waitFor();
@@ -673,9 +675,10 @@ async function run() {
       await click("file-lock");
       await page.locator(".resource-local-editor .kn-reading").filter({ visible: true }).waitFor();
       await page.locator('.navigation [data-value="active"]').click();
-      if (await page.locator('.brief-materials').isVisible()) await page.locator('.brief-materials').click();
-      if (await page.locator(`[data-resource-action="quick-open"][data-key="${webKey}"]:visible`).count()) {
-        await page.locator(`[data-resource-action="quick-open"][data-key="${webKey}"]:visible`).click();
+      const linked = page.locator(`.task-material-row [data-resource-action="quick-open"][data-key="${webKey}"]`);
+      if (await linked.isVisible()) {
+        assert.equal(await linked.innerText(), await page.evaluate(key => resourceDescriptor(key).title, webKey));
+        await linked.click();
       } else if (await page.locator(`.task-unified-tabbar [role="tab"][data-key="${webKey}"]`).count()) {
         await page.locator(`.task-unified-tabbar [role="tab"][data-key="${webKey}"]`).click();
       }

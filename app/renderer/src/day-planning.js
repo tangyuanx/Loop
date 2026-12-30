@@ -46,8 +46,15 @@ async function foldDayFocus() {
   workReceipt(result, dayPlan().folded ? "已折叠今日重点" : "已展开今日重点");
 }
 
+function dayVisibleTasks() {
+  if (!shellShowsTodayList()) return [];
+  const { focus, folded, overdue, follow, dueToday, planned } = shellTodaySections(filteredTasks(), loopTodayKey());
+  return [...(folded ? [] : focus), ...overdue, ...follow, ...dueToday, ...planned];
+}
+
 function openDayFocus(trigger) {
-  const tasks = dayOpenTasks();
+  // Keep filtered-out candidates available, without displacing the rows being read.
+  const tasks = [...new Set([...dayVisibleTasks(), ...dayOpenTasks().sort(compareTaskListRows)])];
   const byId = new Map(tasks.map(task => [task.id, task]));
   const plan = dayPlan();
   let selected = plan.focus.filter(id => byId.has(id));
@@ -118,7 +125,7 @@ function dayOffset(offset) {
 }
 
 function dayShortcuts() {
-  const dates = [["明天", 1], ["3 天后", 3], ["下周一", 8 - (loopNow().getDay() || 7)]];
+  const dates = [["今天", 0], ["明天", 1], ["下周一", 8 - (loopNow().getDay() || 7)]];
   return `<div class="day-shortcuts">${dates.map(([label, offset]) =>
     `<button type="button" class="text-button" data-follow-date="${dayOffset(offset)}">${label}</button>`).join("")}
     <button type="button" class="text-button" data-follow-date="">清空日期</button></div>`;
@@ -187,8 +194,10 @@ function openDayFollow(task, trigger) {
 function openDayWrap(trigger) {
   const day = loopTodayKey();
   const tasks = dayOpenTasks();
-  const stamp = task => JSON.stringify([task.status, task.tags, task.deadlineAt, task.plannedDate, task.blockedFollowUpAt]);
+  const stamp = task => JSON.stringify([task.status, task.tags, task.deadlineAt, task.plannedDate, task.blockedFollowUpAt, task.blockedFollowUpTime]);
   const before = tasks.map(stamp);
+  const fieldsFor = (task, select, field) => LoopTaskClosure.wrapFields(task, select.value,
+    select.value === "tomorrow" ? dayOffset(1) : field.value, day);
   const modes = [["keep", "保持今日"], ["tomorrow", "明天继续"], ["wait", "等待跟进"], ["remove", "移出今日"], ["date", "调整日期"]];
   workDialog({ title: "今日收尾", icon: "sun", trigger, confirm: "确认收尾",
     body: `<strong aria-live="polite"></strong><div class="day-choices">${tasks.map((task, index) =>
@@ -207,9 +216,7 @@ function openDayWrap(trigger) {
           field.required = select.value === "date";
           if (field.required && !field.value) button.disabled = true;
           const task = tasks[index];
-          if (select.value === "keep" || todayDeadlineSection(task, day) || isRecurringTaskDue(task)
-            || (!field.hidden && field.value && field.value <= day)
-            || (select.value !== "wait" && LoopTaskClosure.followDue(task, day))) remaining++;
+          if (select.value === "keep" || isTaskInTodayList({ ...task, ...fieldsFor(task, select, field) })) remaining++;
         });
         form.querySelector("strong").textContent = `共 ${tasks.length} 项 · 今日剩余 ${remaining} 项`;
       }
@@ -219,20 +226,36 @@ function openDayWrap(trigger) {
     submit(form) {
       if (day !== loopTodayKey() || tasks.some((task, i) => !state.tasks.includes(task) || stamp(task) !== before[i])) return;
       return workTransaction(() => {
+        const plan = dayPlan(day);
+        const deferred = new Set();
+        const active = shellActiveTask();
+        const selected = state.selectedNodeId;
         form.querySelectorAll("[data-wrap]").forEach((select, index) => {
-          const task = tasks[index];
-          const date = select.closest(".day-wrap-item").querySelector("input").value;
           if (select.value === "keep") return;
-          task.tags.today = false;
-          task.plannedDate = select.value === "tomorrow" ? dayOffset(1) : select.value === "date" ? date : "";
-          if (select.value === "wait") {
-            task.tags.blocked = true;
-            task.blockedFollowUpAt = date;
-            task.blockedFollowUpTime = "";
-          }
-          task.updatedAt = now();
+          const task = tasks[index];
+          const field = select.closest(".day-wrap-item").querySelector("input");
+          Object.assign(task, fieldsFor(task, select, field), { updatedAt: now() });
+          if (task.plannedDate > day || select.value === "remove" ||
+              (select.value === "wait" && !LoopTaskClosure.followDue(task, day))) deferred.add(task.id);
         });
-        return { ok: true, message: "已保存今日收尾", reveal: () => render() };
+        plan.focus = plan.focus.filter(id => !deferred.has(id));
+        let fallback;
+        return { ok: true, message: "已保存今日收尾",
+          reveal() {
+            if (shellShowsTodayList() && deferred.has(active?.id) && !isTaskInTodayList(active)) {
+              fallback = dayVisibleTasks()[0]?.id || "";
+              state.activeTaskId = fallback;
+              state.selectedNodeId = "";
+            }
+            render();
+          },
+          restore() {
+            if (fallback !== undefined && state.activeTaskId === fallback && shellShowsTodayList()) {
+              state.activeTaskId = active.id;
+              state.selectedNodeId = selected;
+            }
+            render();
+          } };
       });
     },
   });
@@ -274,7 +297,7 @@ function templatePreview(template) {
   return `<ol class="flow-template-tree">${rows(template.nodes, 0)}</ol>`;
 }
 
-function useFlowTemplate(preferred) {
+function useFlowTemplate(preferred, parentId = "") {
   const templates = state.taskTemplates.slice();
   const first = templates[0];
   shellCloseOverlay({ restoreFocus: false });
@@ -292,6 +315,10 @@ function useFlowTemplate(preferred) {
       const { template, notes, refs, mode, title, target } = form.elements;
       if (preferred && workTarget(preferred.id)) target.value = preferred.id;
       workBindDestination(form);
+      if (parentId) {
+        mode.value = "insert";
+        form.elements.parent.value = parentId;
+      }
       const update = () => {
         const selected = templates.find(item => item.id === template.value);
         if (selected !== preview) {

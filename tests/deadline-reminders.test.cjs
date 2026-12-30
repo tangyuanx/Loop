@@ -16,6 +16,16 @@ const {
   reminderStateFilePath,
 } = require("../app/main/deadline-reminders.cjs");
 
+test("new task reminder lead is 30 minutes and explicit preferences and task overrides survive", () => {
+  const { normalizeTaskData } = require("../app/main/storage.cjs");
+  for (const lead of [undefined, 15, 30, 60]) {
+    const data = normalizeTaskData({ uiPreferences: { deadlineReminderLead: lead },
+      tasks: [null, 0, 60, 120].map((minutes, i) => ({ id: String(i), deadlineReminderMinutes: minutes })) });
+    assert.equal(data.uiPreferences.deadlineReminderLead, lead ?? 30);
+    assert.deepEqual(data.tasks.map(task => task.deadlineReminderMinutes), [null, 0, 60, 120]);
+  }
+});
+
 class FakeNotification extends EventEmitter {
   static instances = [];
   static failNext = false;

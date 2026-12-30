@@ -35,8 +35,21 @@ const data = {
     const follow = () => page.evaluate(() => state.tasks.find(item => item.id === 'follow'));
     await clock(today);
     await page.locator('[data-setting-button=task-filter][data-value=today]').first().click();
+    // Deliberately put a due item behind the other tasks in model order.
+    await page.evaluate(day => {
+      Object.assign(state.tasks.find(task => task.id === 'item-4'), {
+        tags: { blocked: true }, blockedFollowUpAt: day, blockedFollowUpTime: '12:30',
+        blockedReason: '等待回执', deadlineAt: '2026-11-27T16:30:00',
+      });
+      clearFilteredTasksCache();
+      render();
+    }, today);
+    const visible = await page.locator('.today-list-section [data-task-row]').evaluateAll(rows => rows.map(row => row.dataset.taskRow));
     await action('day-focus').click();
+    await form.locator('[data-id="item-2"] [data-pick]').click();
     await form.locator('[data-all]').click();
+    assert.deepEqual(await form.locator('.day-choice').evaluateAll(rows => rows.map(row => row.dataset.id)),
+      ['item-2', ...visible.filter(id => id !== 'item-2')]);
     assert.equal(await form.locator('[data-pick][aria-pressed=true]').count(), 168);
     const first = form.locator('[data-pick]').first();
     await first.press('End');
@@ -47,6 +60,21 @@ const data = {
     await form.waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(() => dayPlan().focus[1]), 'item-166');
     assert.equal(await page.locator('[data-task-row=follow]').count(), 1);
+    await page.locator('[data-task-row="item-4"] .task-select').click();
+    await action('day-wrap').click();
+    await form.locator('[data-wrap][aria-label="item-4"]').selectOption('tomorrow');
+    assert.match(await form.locator('strong').innerText(), /今日剩余 167 项/);
+    await submit();
+    assert.equal(await page.locator('[data-task-row="item-4"]').count(), 0);
+    assert.deepEqual(await page.evaluate(() => {
+      const task = state.tasks.find(t => t.id === 'item-4');
+      return [dayPlan().focus.length, dayPlan().focus.includes(task.id), state.activeTaskId !== task.id,
+        task.plannedDate, task.blockedFollowUpAt, task.blockedFollowUpTime];
+    }), [167, false, true, '2026-11-27', '2026-11-27', '12:30']);
+    await undo();
+    assert.deepEqual(await page.evaluate(() => [dayPlan().focus.length, state.activeTaskId, shellActiveTask().blockedFollowUpAt]),
+      [168, 'item-4', today]);
+    await page.locator('[data-task-row="follow"] .task-select').click();
     await action('day-fold').click();
     await page.locator('[data-action=day-fold][aria-expanded=false]').waitFor();
     assert.equal(await page.locator('[data-task-row=follow]').count(), 1);
@@ -60,7 +88,11 @@ const data = {
     assert.equal(await page.evaluate(() => dayPlan().focus.length), 0);
     await undo();
     assert.equal(await page.evaluate(() => dayPlan().focus.length), 168);
-    await action('day-follow').click();
+    await page.locator('[data-task-row="follow"] [data-action="day-follow"]').click();
+    assert.deepEqual(await form.locator('[data-follow-date]').allTextContents(), ['今天', '明天', '下周一', '清空日期']);
+    await form.locator('[data-follow-date=""]').click();
+    await form.locator('[data-follow-date="2026-11-26"]').click();
+    assert.equal(await form.locator('[name=blockedFollowUpAt]').inputValue(), today);
     await form.locator('[data-follow-date="2026-11-27"]').click();
     await submit();
     assert.equal((await follow()).blockedFollowUpAt, '2026-11-27');
@@ -77,7 +109,7 @@ const data = {
     assert.equal(await page.locator('[data-task-row="item-0"]').count(), 0);
     await undo();
     assert.equal(await page.locator('[data-task-row="item-0"]').count(), 1);
-    await action('day-follow').click();
+    await page.locator('[data-task-row="follow"] [data-action="day-follow"]').click();
     await form.locator('[value=resume]').click();
     await page.waitForFunction(() => state.selectedNodeId === 'root');
     await page.locator('.flow-row[data-node-id=root] .flow-node-main').hover();
@@ -85,6 +117,15 @@ const data = {
     await action('save-flow-template').click();
     await form.locator('[name=notes]').check();
     await submit();
+    await page.locator('.node-title[data-node-id=root]').click({ button: 'right' });
+    await page.locator('.node-context-menu [data-action=use-flow-template]').click();
+    assert.equal(await form.locator('[name=mode]').inputValue(), 'insert');
+    assert.equal(await form.locator('[name=parent]').inputValue(), 'root');
+    await submit();
+    assert.equal((await follow()).nodes[0].children.at(-1).parentId, 'root');
+    assert.equal((await follow()).nodes[0].children.length, 2);
+    await undo();
+    assert.equal((await follow()).nodes[0].children.length, 1);
     await action('open-flow-options').click();
     await action('use-flow-template').click();
     await form.locator('[name=mode]').selectOption('insert');

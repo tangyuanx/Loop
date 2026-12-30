@@ -432,9 +432,11 @@ function shellSetTaskListCollapsed(collapsed, { persist = true } = {}) {
 // The initial grid and subsequent pane toggles must agree before any layout read.
 function shellPaneVisibility() {
   const route = shellRoute();
-  const noteCanvas = typeof isTaskUnifiedNoteCanvas === "function" && isTaskUnifiedNoteCanvas();
-  const autoHideSide = route === "settings";
-  const autoHideList = !shellIsWide() && (noteCanvas ? resourceNoteListOwnerId !== state.activeTaskId : state.taskPane === "history");
+  const canvas = typeof taskUnifiedCanvasState === "function" && taskUnifiedCanvasState();
+  const noteCanvas = Boolean(canvas);
+  const compact = canvas?.splitWithFlow && taskComparisonOrigins.get(canvas)?.compact;
+  const autoHideSide = route === "settings" || Boolean(compact);
+  const autoHideList = compact || !shellIsWide() && (noteCanvas ? resourceNoteListOwnerId !== state.activeTaskId : state.taskPane === "history");
   const sidebarClosed = state.navCollapsed === true || autoHideSide;
   const listClosed = state.taskListCollapsed === true || autoHideList;
   return { sidebarClosed, listClosed, noteCanvas };
@@ -577,6 +579,14 @@ function shellTodayRowAction(task, section, at) {
   return "";
 }
 
+function taskCompletionButton(task, source) {
+  const done = task.status === "done";
+  const heading = source === "heading";
+  // The list's invisible overlay cannot receive clicks outside a task row.
+  const hitArea = heading ? ' style="position:relative;opacity:1;pointer-events:auto"' : "";
+  return `<button class="task-complete${heading ? " ws-title-complete" : ""}"${hitArea} type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}：${escAttr(task.title)}" aria-pressed="${done}" ${taskCompletionAttributes(task, source)}><span class="task-check-ring">${shellIcon("check")}</span></button>`;
+}
+
 function renderShellTaskRow(task, displayOrder, section = "", at) {
   const selected = task.id === (state.lightFloatId || state.activeTaskId);
   const done = task.status === "done";
@@ -592,7 +602,7 @@ function renderShellTaskRow(task, displayOrder, section = "", at) {
     <li class="task-item ${batch ? `bulk-row ${picked ? "bulk-selected " : ""}` : ""}${inbox ? "qrow " : ""}${selected ? "selected" : ""} ${done ? "done" : ""} ${note ? "is-note" : ""}${section === "overdue" ? " is-today-overdue" : ""}${quickAction ? " has-row-qact" : ""}" data-task-row="${escAttr(task.id)}" data-task-id="${escAttr(task.id)}" data-context="task" ${batch ? `data-bulk-id="${escAttr(task.id)}"` : `draggable="true" data-task-drag-target="${escAttr(task.id)}"`}>
       ${batch ? `<button type="button" class="bulk-check" role="checkbox" aria-checked="${picked}" aria-label="选择：${escAttr(title)}" data-bulk-id="${escAttr(task.id)}"><span class="bulk-check-box">${shellIcon("check")}</span></button>` : inbox ? "" : `<span class="task-sequence-action">
         <span class="task-sequence" aria-hidden="true">${note ? shellIcon("note") : String(displayOrder).padStart(2, "0")}</span>
-        <button class="task-complete" type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}：${escAttr(task.title)}" aria-pressed="${done}" ${taskCompletionAttributes(task, "list")}><span class="task-check-ring">${shellIcon("check")}</span></button>
+        ${taskCompletionButton(task, "list")}
       </span>`}
       <button class="task-select" type="button" data-task-id="${escAttr(task.id)}" aria-pressed="${selected}" title="${escAttr(task.title)}">
         <span class="task-select-main"><span class="task-item-title">${esc(title)}</span>${time}${shellTaskRowSignals(task)}</span>${shellTaskRowMeta(task)}
@@ -706,11 +716,12 @@ function renderShellTodayStrip() {
   return "";
 }
 
-function renderShellListFilter(todaySections) {
+function renderShellListFilter(todaySections, count) {
   if (todaySections) return "";
   const options = shellRoute() === "today" ? [] : [["active", "进行中"], ["all", "全部"], ["done", "已完成"]];
   return `<div class="list-filter">${options.map(([value, text]) => `<button class="filter-tab ${state.taskFilter === value ? "active" : ""}" type="button" data-setting-button="task-filter" data-value="${value}" aria-pressed="${state.taskFilter === value}">${text}</button>`).join("")}
-</div>`;
+    ${shellQuickInboxButton(count)}
+  </div>`;
 }
 
 function shellQuickInboxButton(count) {
@@ -739,6 +750,7 @@ function renderShellTaskList(list) {
   const note = state.captureSourceFilter === "quick";
   const at = loopNow();
   const todaySections = shellRoute() === "today" ? shellTodaySections(list, localDateKey(at)) : null;
+  const quickCount = state.tasks.filter(task => shellTaskIsNote(task) && task.status !== "done").length;
   const chips = shellListFilterChips();
   const searching = Boolean(state.searchOpen || state.query.trim());
   return `
@@ -763,13 +775,13 @@ function renderShellTaskList(list) {
           <button class="icon-button" type="button" data-action="add-task" aria-label="新建${note ? "速记" : "任务"}" title="新建${note ? "速记" : "任务"}">${shellIcon("plus")}</button>
         </div>
       </div>
-      ${renderShellListFilter(todaySections)}
+      ${renderShellListFilter(todaySections, quickCount)}
       ${renderShellFilterChips(chips)}
       ${renderShellScopeChip()}
       <div id="task-results" class="tasks-scroll" data-context="task-list">${renderShellQuickInbox()}${renderShellTaskRows(list, shellShowsTodayList() ? todaySections : null, at)}</div>
       ${shellBulk.active
         ? `<footer class="list-foot bulk-dock batch" aria-label="批量操作">${shellBulkFooter()}</footer>`
-        : `<footer class="list-foot">${todaySections && state.tasks.some(t => shellTaskIsNote(t) && t.status !== "done") && !state.query.trim() && state.captureSourceFilter !== "quick" ? shellQuickInboxButton(state.tasks.filter(t => shellTaskIsNote(t) && t.status !== "done").length) : ""}${shellBulkFooter()}</footer>`}
+        : `<footer class="list-foot">${todaySections && quickCount && !state.query.trim() && state.captureSourceFilter !== "quick" ? shellQuickInboxButton(quickCount) : ""}${shellBulkFooter()}</footer>`}
     </aside>`;
 }
 
