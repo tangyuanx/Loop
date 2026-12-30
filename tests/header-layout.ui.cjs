@@ -129,21 +129,24 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
     }
     for (const theme of ['light', 'dark']) {
       for (const [width, inset] of [[1440, 32], [1024, 16]]) {
-        await resizeRepositoryWindow(app, page, width, 780);
+        await resizeRepositoryWindow(app, page, width, width === 1024 ? 680 : 780);
         for (const [id, scope] of [['main', '.ws-task-head'], ['other', '.ws-task-head'], ['light', '.lt-float-sheet'], ['quick', '.note-ws']]) {
           await page.evaluate(({ theme, id }) => {
             Object.assign(state, { theme, taskPane: 'flow', taskFilter: 'all', lightFloatId: '', activeTaskId: id });
             render();
           }, { theme, id });
           await wb.assertNoWorkbenchCompletion(page, scope);
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
           if (scope === '.ws-task-head') {
             assert.equal(await page.locator('.workspace').getAttribute('data-task-id'), id);
             assert.equal(await page.evaluate(() => shellActiveTask().status), id === 'main' ? 'active' : 'done');
             const offsets = await page.evaluate(() => {
               const left = s => document.querySelector(s).getBoundingClientRect().left;
-              return ['.ws-title-row .task-title', '.brief', '.pane-tabs'].map(s => left(s) - left('.workspace'));
+              const selectors = ['.ws-title-row .task-title', '.brief', '.pane-tabs'];
+              if (state.activeTaskId === 'main') selectors.push('.flow-tree > .flow-item > .flow-row .st-dot', '.add-node');
+              return selectors.map(s => left(s) - left('.workspace'));
             });
-            assert.deepEqual(offsets, [inset, inset, inset]);
+            assert.deepEqual(offsets, Array(id === 'main' ? 5 : 3).fill(inset));
           }
         }
       }

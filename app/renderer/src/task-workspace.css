@@ -1000,8 +1000,9 @@ body .flow-row.selected .flow-row-actions { opacity: 1; pointer-events: auto; }
 body .flow-row:has(.node-title-input, .flow-conclusion.editing) .flow-row-actions { visibility: hidden; }
 body .flow-row-actions .icon-button { width: 22px; height: 22px; padding: 3px; }
 body .flow-row-actions svg { width: 14px; height: 14px; }
-/* Keep the full tree gutter inside the scrollport, including split panes. */
-body .flow-pane > .flow-scroll { padding-left: 32px; }
+/* The standalone comparison pane needs the full tree gutter. The task
+ * workspace inherits its reading inset from the heading and brief. */
+body .task-unified-split-flow-body .flow-scroll { padding-left: 32px; }
 body .node-gutter-zone {
   position: absolute;
   left: -19px;
@@ -1124,7 +1125,7 @@ body .node-status-slot {
 body .flow-row .node-status {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   width: 18px;
   height: 23px;
   min-width: 0;
@@ -1358,14 +1359,14 @@ body .flow-source-preview {
 }
 body .flow-source-preview span { opacity: .48; }
 
-/* Each branch follows the center of its parent status slot. */
+/* Each branch follows the center of its parent's 14px status ring. */
 body .flow-children { position: relative; margin: 0; padding-left: 0; border-left: 0; }
 body .flow-children .flow-row { margin-left: 0; }
 body .flow-children::before {
   content: "";
   position: absolute;
   pointer-events: none;
-  left: calc(9px + var(--node-offset));
+  left: calc(7px + var(--node-offset));
   top: 2px;
   bottom: 8px;
   border-left: 1px solid color-mix(in srgb, var(--workspace-line) 78%, transparent);
@@ -1961,6 +1962,17 @@ body :is(.flow-scroll, .node-record-window .record-editor, .article-pane) {
 @media (max-width: 1180px) {
   body .app:has(.work-head) { --task-work-inset: 16px; }
   body .ws-task-head { padding-top: 14px; }
+  /* Only one control fits to the left of the status ring. Keep the
+   * disclosure there and give parent rows a separate trailing drag grip. */
+  body .task-work-main .flow-row .collapse,
+  body .task-work-main .node-gutter-zone { left: -16px; }
+  body .task-work-main .flow-row.is-parent .node-gutter-zone {
+    position: relative;
+    inset: auto;
+    order: 1;
+    flex: none;
+    margin-top: calc((var(--row) - 22px) / 2);
+  }
 }
 @media (max-width: 1100px) {
   body .task-info-card { right: 12px; }

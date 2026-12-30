@@ -43,7 +43,7 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
   const shot=async name=>{if(process.env.LOOP_REVIEW_OUTPUT){await fs.mkdir(process.env.LOOP_REVIEW_OUTPUT,{recursive:true});await page.screenshot({path:path.join(process.env.LOOP_REVIEW_OUTPUT,name+'.png')});}};
   try {
     await page.locator('.flow-scroll').waitFor();
-    for (const [width, height] of [[1440, 900], [1024, 680]]) {
+    for (const [width, height, inset] of [[1440, 900, 32], [1024, 680, 16]]) {
       const size = await resizeRepositoryWindow(app, page, width, height);
       assert.deepEqual(size.viewport, [width, height]);
       await page.mouse.move(5, 5);
@@ -56,26 +56,42 @@ const conclusionHint = '可在节点右侧添加结论，双击结论可修改�
         const guide = getComputedStyle(pane.querySelector('.flow-children'), '::before');
         const empty = rect('blank', '.collapse.empty');
         const ring = rect('parent', '.st-dot');
+        const grip = rect('parent', '.node-gutter-zone');
+        const actions = rect('parent', '.flow-row-actions');
         return {
           width: pane.clientWidth, overflow: scroll.scrollWidth - scroll.clientWidth,
+          pageOverflow: document.documentElement.scrollWidth - innerWidth,
           parent: x('parent', '.node-status'), leaf: x('blank', '.node-status'),
+          ringLefts: ['parent', 'blank'].map(id => x(id, '.st-dot')),
           indent: x('complete', '.node-status') - x('parent', '.node-status'),
           title: x('parent', '.node-title'), conclusion: x('parent', '.flow-conclusion'),
           add: pane.querySelector('.add-node').getBoundingClientRect().left - start,
           collapse: x('parent', '.collapse'), empty: [empty.width, empty.height],
           grips: ['parent', 'blank'].map(id => x(id, '.node-gutter-zone')),
+          trailingGrip: grip.left >= actions.right && grip.right <= start + scroll.clientWidth,
           ring: [ring.width, ring.height], guide: [guide.left, guide.borderLeftWidth, guide.borderLeftColor],
         };
       });
       console.log('Flow geometry', width, layout);
       assert.equal(layout.overflow, 0);
+      assert.equal(layout.pageOverflow, 0);
       assert.equal(layout.indent, layout.width <= 440 ? 12 : layout.width <= 600 ? 16 : 20);
-      assert.deepEqual([layout.parent, layout.leaf, layout.add, layout.title, layout.conclusion], [32, 32, 32, 56, 56]);
+      assert.deepEqual([layout.parent, layout.leaf, layout.add, layout.title, layout.conclusion], [inset, inset, inset, inset + 24, inset + 24]);
+      assert.deepEqual(layout.ringLefts, [inset, inset]);
       assert.deepEqual(layout.ring, [14, 14]);
-      assert.equal(layout.collapse, 13);
+      assert.equal(layout.collapse, inset === 32 ? 13 : 0);
       assert.deepEqual(layout.empty, [0, 0]);
-      assert.deepEqual(layout.grips, [1, 13]);
-      assert.deepEqual(layout.guide.slice(0, 2), ['9px', '1px']);
+      if (inset === 32) assert.deepEqual(layout.grips, [1, 13]);
+      else {
+        assert.equal(layout.grips[1], 0);
+        assert.ok(layout.trailingGrip);
+        await row('parent').locator('.node-gutter-zone').hover();
+        await row('parent').locator('button.collapse').click();
+        await row('complete').waitFor({ state: 'hidden' });
+        await row('parent').locator('button.collapse').click();
+        await row('complete').waitFor();
+      }
+      assert.deepEqual(layout.guide.slice(0, 2), [layout.ring[0] / 2 + 'px', '1px']);
       assert.notEqual(layout.guide[2], 'rgba(0, 0, 0, 0)');
     }
     await resizeRepositoryWindow(app, page, 1280, 900);

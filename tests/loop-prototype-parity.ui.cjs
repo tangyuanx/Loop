@@ -110,7 +110,8 @@ async function toolbarGeometry(pane) {
       const left = document.querySelector('.workspace').getBoundingClientRect().left;
       const offset = selector => Math.round(document.querySelector(selector).getBoundingClientRect().left - left);
       const title = document.querySelector('.ws-title-row .task-title');
-      return { offsets: ['.ws-title-row .task-title', '.brief', '.pane-tabs', '.flow-pathbar .fp-crumbs > :first-child', '.add-node'].map(offset),
+      return { offsets: ['.ws-title-row .task-title', '.brief', '.pane-tabs', '.flow-pathbar .fp-crumbs > :first-child',
+        '.flow-tree > .flow-item > .flow-row .st-dot', '.add-node'].map(offset),
         titleHeight: title.getBoundingClientRect().height, line: parseFloat(getComputedStyle(title).lineHeight),
         completionButtons: document.querySelectorAll('.ws-task-head [data-action="toggle-task-done"]').length };
     });
@@ -118,8 +119,8 @@ async function toolbarGeometry(pane) {
     assert.ok(axes.titleHeight > axes.line);
     assert.equal(axes.completionButtons, 0);
     await wb.assertNoWorkbenchCompletion(page);
-    // At 1024px the workspace uses a 16px inset, with 4px and 8px for the path and add controls.
-    assert.deepEqual(axes.offsets, [16, 16, 16, 20, 24]);
+    // Only the breadcrumb has internal padding, the ring and add button share the reading inset.
+    assert.deepEqual(axes.offsets, [16, 16, 16, 20, 16, 16]);
     await shot('1024-flow-axis');
     const history = await wb.openTaskHistory(page);
     await fitViewport();
