@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const {launchRepository, task} = require('./electron-ui-helpers.cjs');
+const {launchRepository, resizeRepositoryWindow, task} = require('./electron-ui-helpers.cjs');
 const evidence = path.resolve(process.env.LOOP_HEADER_QA_DIR || '.local-review/header-layout-20261030/ui');
 const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 
@@ -9,7 +9,9 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
   await fs.mkdir(evidence, {recursive: true});
   const run = await launchRepository({activeTaskId:'main', taskGroups:[{id:'work', title:'项目工作', order:1}], tasks:[
     task('main', {title:'任务布局验证',groupId:'work',description:'保持背景和已有记录。',nodes:[{id:'node',title:'继续当前处理节点',note:'节点原始记录',children:[]}],notes:'# 项目笔记\n\n保留编辑历史。'}),
-    task('other', {title:'另一项任务',order:2}),
+    task('other', {title:'另一项任务',order:2,status:'done',conclusion:'已复核'}),
+    task('light', {title:'轻事项',order:3,kind:'light'}),
+    task('quick', {title:'速记',order:4,captureSource:'today-widget',notes:'速记正文'}),
   ]}, 'header-layout');
   const {page, app, errors} = run;
   await page.emulateMedia({reducedMotion:'reduce'});
@@ -49,7 +51,8 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
       assert.equal(await page.locator('.breadcrumb .shell-route-name').count(),0);
       // A task with a linked note uses the tab strip. The read-only group path
       // belongs to the task without linked resources.
-      await page.locator('.task-unified-tabbar .task-flow-tab [aria-selected="true"]').click();
+      await page.locator('.task-unified-tabbar .task-flow-tab [role="tab"][aria-selected="true"]').click();
+      assert.equal(await page.locator('#overlay .surface-popover').count(),0);
       await page.locator('.task-select[data-task-id="other"]').click();
       await page.locator('.shell-task-path').click();assert.equal(await page.locator('#overlay .surface-popover').count(),0);
       await page.locator('.task-select[data-task-id="main"]').click();
@@ -124,12 +127,34 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
       await page.locator('.topbar-back-btn').click();
       await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/app/renderer/index.html')).setSize(1280,820));
     }
+    for (const theme of ['light', 'dark']) {
+      for (const [width, inset] of [[1440, 32], [1024, 16]]) {
+        await resizeRepositoryWindow(app, page, width, 780);
+        for (const [id, scope] of [['main', '.ws-task-head'], ['other', '.ws-task-head'], ['light', '.lt-float-sheet'], ['quick', '.note-ws']]) {
+          await page.evaluate(({ theme, id }) => {
+            Object.assign(state, { theme, taskPane: 'flow', taskFilter: 'all', lightFloatId: '', activeTaskId: id });
+            render();
+          }, { theme, id });
+          await wb.assertNoWorkbenchCompletion(page, scope);
+          if (scope === '.ws-task-head') {
+            assert.equal(await page.locator('.workspace').getAttribute('data-task-id'), id);
+            assert.equal(await page.evaluate(() => shellActiveTask().status), id === 'main' ? 'active' : 'done');
+            const offsets = await page.evaluate(() => {
+              const left = s => document.querySelector(s).getBoundingClientRect().left;
+              return ['.ws-title-row .task-title', '.brief', '.pane-tabs'].map(s => left(s) - left('.workspace'));
+            });
+            assert.deepEqual(offsets, [inset, inset, inset]);
+          }
+        }
+      }
+    }
+    await page.evaluate(() => { state.activeTaskId='main'; render(); });
     assert.deepEqual(errors,[]);
     await page.evaluate(()=>{flushNodeNoteDrafts({persist:true});return flushSave();});
     await page.reload();await page.locator('.navigation').waitFor();await wb.openLegacyTaskNotes(page);
     if (!await page.locator('[data-brief21-key="main:description"]').isVisible())await toggleInfo();
     assert.equal(await page.locator('[data-brief21-key="main:description"]').inputValue(),'背景修改-dark');
-    console.log('Header layout passed: readonly path, editable title, one settings entry, no header completion, update footer, column alignment, details editing/collapse, editor identity/undo, light/dark, long title, minimum window and saved restart.');
+    console.log('Header layout passed: active task tab, editable title, one settings entry, no header completion, update footer, column alignment, details editing/collapse, editor identity/undo, light/dark, long title, minimum window and saved restart.');
   } catch (error) {
     console.error({errors,ui:await page.evaluate(()=>({selected:state.activeTaskId,overlay:document.querySelector('#overlay')?.innerHTML.slice(0,1600),active:document.activeElement?.outerHTML.slice(0,1200)}))});
     await page.screenshot({path:path.join(evidence,'failure.png')});

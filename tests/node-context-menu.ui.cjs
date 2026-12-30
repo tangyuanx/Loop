@@ -223,7 +223,7 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
     await expectCancelled();
 
     await page.locator('.add-node').click();
-    await page.evaluate(() => { state.taskPane = 'history'; render(); });
+    await page.evaluate(() => { state.activeTaskId = null; render(); state.activeTaskId = "task"; render(); });
     assert.equal(await page.evaluate(() => state.focusNodeTitleId), '');
     assert.deepEqual(await tree(), nodes, 'keyboard/programmatic navigation cannot leave an empty node');
     await page.evaluate(() => { state.taskPane = 'flow'; render(); });

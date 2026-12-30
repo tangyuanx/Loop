@@ -1,3 +1,4 @@
+const { assertNoWorkbenchCompletion } = require('./workbench-helpers.cjs');
 const assert = require('node:assert/strict');
 const { launchRepository, resizeRepositoryWindow, task } = require('./electron-ui-helpers.cjs');
 process.env.LOOP_UI_TEST_HIDDEN = '1';
@@ -39,9 +40,10 @@ const data = {
     };
     const read = id => page.evaluate(id => state.tasks.find(item => item.id === id), id);
     await page.locator('.task-select[data-task-id=source]').click();
-    const heading = page.locator('.ws-title-row .ws-title-complete');
-    assert.equal(await heading.getAttribute('data-complete-kind'), 'pending-nodes');
-    await heading.click();
+    await assertNoWorkbenchCompletion(page);
+    const completion = page.locator('.task-item.selected [data-complete-source="list"]');
+    assert.equal(await completion.getAttribute('data-complete-kind'), 'pending-nodes');
+    await completion.click();
     await page.locator('.journey17-ready [data-journey17="force"]').waitFor();
     await page.keyboard.press('Escape');
     await page.locator('.journey17-ready').waitFor({ state: 'detached' });
@@ -50,7 +52,7 @@ const data = {
       await page.waitForFunction(() => state.tasks.find(task => task.id === 'source').status === 'active');
       await page.locator('.task-select[data-task-id=source]').click();
     };
-    await heading.click({ delay: 550 });
+    await completion.click({ delay: 550 });
     await page.waitForFunction(() => state.tasks.find(task => task.id === 'source').status === 'done');
     await undoCompletion();
     const more = page.locator('.ws-title-row [data-action=open-task-menu]');

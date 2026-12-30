@@ -37,9 +37,18 @@ records.push({ id: "beta-created", taskId: beta.id, targetId: beta.id, targetKin
     });
     const click = selector => page.locator(selector).evaluate(el => el.click());
     const row = id => `[data-activity-event="${id}"]`;
-    const selected = () => page.locator('[data-activity-event][aria-pressed="true"]').getAttribute("data-activity-event");
-    const version = text => page.locator(".task-activity-detail pre").getByText(text, { exact: true }).waitFor();
-    const switchPane = pane => click(`.pane-tabs [data-action="switch-task-pane"][data-pane="${pane}"]`);
+    const open = async () => {
+      await click('.ws-task-head [data-action="open-task-menu"]');
+      await click('[data-task-menu] [data-action="show-task-history"]');
+      await page.locator("#overlay .task-history-popover [data-activity-event]").first().waitFor();
+    };
+    const close = async () => {
+      await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      await page.locator(".task-history-popover").waitFor({ state: "detached" });
+      assert.equal(await page.evaluate(() => document.activeElement.dataset.action), "open-task-menu");
+    };
+    const toggle = id => click(row(id) + " button.history-entry");
+    const value = (id, text) => page.locator(row(id) + " .history-values").getByText(text, { exact: true }).waitFor();
     const pending = id => app.evaluate((_electron, id) => globalThis.historyPending.has(id), id);
     const release = async (id, fail = false) => {
       await page.waitForFunction(async id => (await window.personalTaskTrack.taskHistory.read("alpha")).events.some(item => item.id === id), id);
@@ -52,88 +61,76 @@ records.push({ id: "beta-created", taskId: beta.id, targetId: beta.id, targetKin
         else gate.resolve();
       }, { id, fail });
     };
-    await switchPane("history");
-    await version("记录正文 44");
-    assert.deepEqual(await app.evaluate(() => globalThis.historyRequests), [[alpha.id, "event-44"]]);
+    await open();
+    assert.deepEqual(await app.evaluate(() => globalThis.historyRequests), [], "opening only fetches summaries");
     const pageOne = await page.evaluate(() => window.personalTaskTrack.taskHistory.read("alpha"));
     assert.equal(pageOne.events.length, 40);
     assert.ok(!JSON.stringify(pageOne).includes("记录正文"));
     assert.ok(!JSON.stringify(pageOne).includes("上一版"));
-
+    await toggle("event-44");
+    await value("event-44", "记录正文 44");
+    await value("event-44", "上一版 44");
     await page.evaluate(() => {
-      globalThis.firstRows = [...document.querySelectorAll("[data-activity-event]")];
-      globalThis.firstDays = [...document.querySelectorAll(".task-activity-day")];
+      globalThis.firstRows = [...document.querySelectorAll("[data-activity-event], .task-history-popover h3")];
     });
     await click("[data-task-activity-more]");
     await page.locator(row("event-0")).waitFor();
     assert.equal(await page.locator("[data-activity-event]").count(), 45);
-    assert.equal(await page.evaluate(() =>
-      [...firstRows, ...firstDays].every(item => item.isConnected)), true);
+    assert.equal(await page.evaluate(() => firstRows.every(item => item.isConnected)), true);
+    await value("event-44", "记录正文 44");
+    await toggle("event-44");
+    await toggle("event-44");
     assert.deepEqual(await app.evaluate(() => globalThis.historyRequests), [[alpha.id, "event-44"]]);
 
-    await page.evaluate(() => {
-      globalThis.activityMutations = [];
-      globalThis.activityListObserver = new MutationObserver(records => {
-        activityMutations.push(...records.map(record => [record.type, record.target.dataset.activityEvent]));
-      });
-      activityListObserver.observe(document.querySelector("[data-task-activity-events]"),
-        { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-pressed"] });
-      const sidebar = document.querySelector(".task-activity-sidebar");
-      sidebar.scrollTop = 60;
-      globalThis.listTop = sidebar.scrollTop;
-    });
-    await click(row("event-40"));
+    const scroll = page.locator(".history-scroll");
+    const top = await scroll.evaluate(el => el.scrollTop = 60);
+    await toggle("event-40");
     await page.getByText("正在读取变更…", { exact: true }).waitFor();
-    await click(row("event-39"));
+    await toggle("event-40");
+    await toggle("event-39");
     await release("event-39");
-    await version("记录正文 39");
+    await value("event-39", "记录正文 39");
     await release("event-40");
-    const mutations = await page.evaluate(() => {
-      activityListObserver.disconnect();
-      return activityMutations;
-    });
-    assert.deepEqual(mutations, [
-      ["attributes", "event-44"], ["attributes", "event-40"], ["attributes", "event-40"], ["attributes", "event-39"],
-    ]);
-    assert.equal(await selected(), "event-39");
-    assert.equal(await page.evaluate(() => document.querySelector(".task-activity-sidebar").scrollTop === listTop), true);
-    assert.equal(await page.locator(row("event-39")).evaluate(el => el === document.activeElement), true);
-    await version("记录正文 39");
+    await page.locator(row("event-40") + " [data-loaded]").waitFor({ state: "attached" });
+    assert.equal(await page.locator(row("event-40") + " .history-values").isVisible(), false);
+    assert.equal(await scroll.evaluate(el => el.scrollTop), top, "stale details do not move the reader");
+    await value("event-39", "记录正文 39");
+    await toggle("event-40");
+    await value("event-40", "上一版 40");
 
-    await click('[data-activity-filter="node"]');
-    assert.equal(await selected(), "event-39");
-    assert.equal(await page.locator(row("event-39")).evaluate(el => firstRows.includes(el)), true);
-    assert.equal(await page.locator("[data-activity-event]").count(), 22);
-    await page.locator(row("event-39")).evaluate(el =>
-      el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true })));
-    assert.equal(await selected(), "event-37");
-    assert.equal(await page.locator(row("event-37")).evaluate(el => el === document.activeElement), true);
+    await toggle("event-37");
     await release("event-37", true);
     await page.getByText("未能读取变更", { exact: true }).waitFor();
     await click("[data-activity-retry]");
     await release("event-37");
-    await version("记录正文 37");
+    await value("event-37", "记录正文 37");
+    assert.equal(await page.locator("[data-activity-retry]").count(), 0);
 
-    await click(row("event-35"));
+    await toggle("event-35");
+    await close();
     await click('.task-select[data-task-id="beta"]');
-    await page.getByText("此事件没有字段变更", { exact: true }).waitFor();
+    await open();
+    await page.locator(row("beta-created")).getByText("任务已创建", { exact: true }).waitFor();
     await release("event-35");
-    assert.equal(await selected(), "beta-created");
-    assert.equal(await page.locator(".hist-head h3").textContent(), "任务已创建");
+    assert.deepEqual(await page.locator("[data-activity-event]").evaluateAll(rows => rows.map(row => row.dataset.activityEvent)), ["beta-created"]);
+    await close();
     await click('.task-select[data-task-id="alpha"]');
-    await version("记录正文 44");
-    await click(row("event-35"));
-    await switchPane("flow");
+    await open();
+    assert.equal(await page.locator('.history-entry[aria-expanded="true"]').count(), 0);
+    await toggle("event-35");
+    await close();
     await release("event-35");
     assert.equal(await page.locator("[data-task-activity]").count(), 0);
-    await switchPane("history");
-    await version("记录正文 44");
+    await open();
+    await toggle("event-44");
+    await value("event-44", "记录正文 44");
+    await close();
 
     assert.equal(await page.evaluate(() => document.hasFocus()), false);
     assert.equal(await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows().every(window => !window.isVisible() && !window.isFocused())), true);
     assert.deepEqual(run.errors, []);
-    console.log("Task history selection passed: summaries, row reuse, focus, filtering, keyboard, retry, and stale responses.");
+    console.log("Task history selection passed: summaries, row reuse, inline details, focus, retry and stale responses.");
   } finally {
     await run.close();
   }

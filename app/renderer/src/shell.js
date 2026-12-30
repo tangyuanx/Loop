@@ -455,7 +455,7 @@ function shellPaneVisibility() {
   const noteCanvas = Boolean(canvas);
   const compact = canvas?.splitWithFlow && taskComparisonOrigins.get(canvas)?.compact;
   const autoHideSide = route === "settings" || Boolean(compact);
-  const autoHideList = compact || !shellIsWide() && (noteCanvas ? resourceNoteListOwnerId !== state.activeTaskId : state.taskPane === "history");
+  const autoHideList = compact || !shellIsWide() && noteCanvas && resourceNoteListOwnerId !== state.activeTaskId;
   const sidebarClosed = state.navCollapsed === true || autoHideSide;
   const listClosed = state.taskListCollapsed === true || autoHideList;
   return { sidebarClosed, listClosed, noteCanvas };
@@ -598,10 +598,9 @@ function shellTodayRowAction(task, section, at) {
   return "";
 }
 
-function taskCompletionButton(task, source) {
+function taskCompletionButton(task) {
   const done = task.status === "done";
-  const heading = source === "heading";
-  return `<button class="task-complete${heading ? " ws-title-complete" : ""}" type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}：${escAttr(task.title)}" aria-pressed="${done}" ${taskCompletionAttributes(task, source)}><span class="task-check-ring">${shellIcon("check")}</span></button>`;
+  return `<button class="task-complete" type="button" data-action="toggle-task-done" data-task-id="${escAttr(task.id)}" aria-label="${done ? "恢复任务" : "完成任务"}：${escAttr(task.title)}" aria-pressed="${done}" ${taskCompletionAttributes(task, "list")}><span class="task-check-ring">${shellIcon("check")}</span></button>`;
 }
 
 function renderShellTaskRow(task, displayOrder, section = "", at) {
@@ -619,7 +618,7 @@ function renderShellTaskRow(task, displayOrder, section = "", at) {
     <li class="task-item ${batch ? `bulk-row ${picked ? "bulk-selected " : ""}` : ""}${inbox ? "qrow " : ""}${selected ? "selected" : ""} ${done ? "done" : ""} ${note ? "is-note" : ""}${section === "overdue" ? " is-today-overdue" : ""}${quickAction ? " has-row-qact" : ""}" data-task-row="${escAttr(task.id)}" data-task-id="${escAttr(task.id)}" data-context="task" ${batch ? `data-bulk-id="${escAttr(task.id)}"` : `draggable="true" data-task-drag-target="${escAttr(task.id)}"`}>
       ${batch ? `<button type="button" class="bulk-check" role="checkbox" aria-checked="${picked}" aria-label="选择：${escAttr(title)}" data-bulk-id="${escAttr(task.id)}"><span class="bulk-check-box">${shellIcon("check")}</span></button>` : inbox ? "" : `<span class="task-sequence-action">
         <span class="task-sequence" aria-hidden="true">${note ? shellIcon("note") : String(displayOrder).padStart(2, "0")}</span>
-        ${taskCompletionButton(task, "list")}
+        ${taskCompletionButton(task)}
       </span>`}
       <button class="task-select" type="button" data-task-id="${escAttr(task.id)}" aria-pressed="${selected}" title="${escAttr(task.title)}">
         <span class="task-select-main"><span class="task-item-title">${esc(title)}</span>${time}${shellTaskRowSignals(task)}</span>${shellTaskRowMeta(task)}

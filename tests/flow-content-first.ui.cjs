@@ -1,3 +1,4 @@
+const { assertNoWorkbenchCompletion } = require('./workbench-helpers.cjs');
 // The production Electron window stays hidden from creation through exit.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
@@ -346,7 +347,7 @@ const data = {
 
     await setMode('全部');
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    assert.equal(await page.locator('.ws-task-head .ws-title-complete[data-action="toggle-task-done"]').count(), 1);
+    await assertNoWorkbenchCompletion(page);
     const complete = page.locator('.task-item.selected [data-complete-source="list"]');
     await complete.click();
     await page.locator('.journey17-ready [data-journey17="node"]').first().click();

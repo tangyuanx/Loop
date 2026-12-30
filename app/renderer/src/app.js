@@ -287,7 +287,6 @@ let state = {
   focusLightMemoId: "",
   selectedNodeId: "",
   flowFocusBranchNodeId: "",
-  taskActivityCompareMode: "prev",
   recordDraft: "",
   query: "",
   taskFilter: "active",
@@ -2753,11 +2752,11 @@ function render() {
   const locatingFlowNode = shellLocatingFlowNode;
   clearFilteredTasksCache();
   if (typeof shellBulkPrune === "function") shellBulkPrune();
+  if (state.taskPane === "history") state.taskPane = "flow";
   resolveLightFloatSelection();
   if (typeof shellBeforeRender === "function") shellBeforeRender();
   reconcileWorkNavigationRuntime();
   const task = activeTask();
-  const retainedActivity = state.taskPane === "history" ? document.querySelector("[data-task-activity]") : null;
   const committingNodeDraft = document.querySelector("[data-shell-node-draft][data-committing]");
   const lightEditor = document.activeElement?.matches?.(".lt-float-title, .lt-memo-textarea")
     ? document.activeElement : null;
@@ -2870,9 +2869,6 @@ function render() {
     }
   }
   if (state.trashOpen && typeof recovery26RestoreView === "function") recovery26RestoreView(trashFocus);
-  if (retainedActivity && !retainedActivity.isConnected && retainedActivity.taskActivityRecord === task) {
-    document.querySelector("[data-task-activity]")?.replaceWith(retainedActivity);
-  }
   // Preserve the shared pane controls across content-only redraws.
   if (regionReuse.get("workspace") !== "reused") {
     const tabs = document.querySelector(".workspace .pane-tabs");
@@ -3639,7 +3635,7 @@ function renderTaskPage(task) {
           }
           </section>
           ${selectedNode ? renderNodeDetailPage(task.id, selectedNode) : ""}
-        </section>` : state.taskPane === "notes" ? renderTaskKnowledge(task) : renderTaskHistory(task)}
+        </section>` : renderTaskKnowledge(task)}
       </section>
     </div>
   `;
@@ -3649,7 +3645,6 @@ function renderTaskPaneTabs(task) {
   const tabs = [
     ["flow", "处理流"],
     ["notes", "知识笔记"],
-    ["history", "历史处理"],
   ];
   return `
     <nav class="task-pane-tabs" aria-label="任务内容">
@@ -3719,27 +3714,6 @@ function renderTaskKnowledge(task) {
           <span>支持 Markdown、表格、代码块与图片</span>
         </div>
       </section>
-    </section>
-  `;
-}
-
-function renderTaskHistory(task) {
-  const events = flatten(task.nodes)
-    .filter((node) => node.updatedAt)
-    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  return `
-    <section class="task-history-pane">
-      <div class="task-history-list">
-        ${
-          events.length
-            ? events
-                .map(
-                  (node) => `<article class="task-history-item"><time>${formatShort(node.updatedAt)}</time><span>${esc(node.title || "未命名节点")}</span><b>${esc(nodeStatusText(node.status))}</b></article>`,
-                )
-                .join("")
-            : `<div class="task-history-empty">暂无记录</div>`
-        }
-      </div>
     </section>
   `;
 }
@@ -4327,6 +4301,7 @@ function renderContextMenu() {
         <button type="button" role="menuitemcheckbox" aria-checked="${tags.later}" data-action="toggle-task-tag" data-task-id="${escAttr(menu.taskId)}" data-tag="later">${shellIcon("later")}<span>${tags.later ? "取消稍后" : "标记稍后"}</span>${tags.later ? shellIcon("check", "context-menu-check") : ""}</button>
         <button type="button" role="menuitemcheckbox" aria-checked="${tags.blocked}" data-action="toggle-task-tag" data-task-id="${escAttr(menu.taskId)}" data-tag="blocked">${shellIcon("blocked")}<span>${tags.blocked ? "取消卡住" : "标记卡住"}</span>${tags.blocked ? shellIcon("check", "context-menu-check") : ""}</button>
         <hr role="separator" />
+        <button type="button" role="menuitem" aria-haspopup="menu" data-manage24="task-move-menu" data-task-id="${escAttr(task.id)}">${shellIcon("folder")}<span>移动到分组…</span>${shellIcon("chevron", "context-menu-check")}</button>
         ${!shellTaskIsNote(task) ? `<button type="button" role="menuitem" data-action="share-task" data-task-id="${escAttr(menu.taskId)}">${shellIcon("share")}<span>分享／导出任务…</span></button>${renderSaveTaskTemplateAction(task, true)}` : ""}
         <button type="button" role="menuitem" class="danger" data-action="delete-task" data-task-id="${escAttr(menu.taskId)}">${shellIcon("close")}<span>删除任务…</span></button>
       </div>
@@ -8238,7 +8213,6 @@ function unicodeLength(value) {
 
 function currentPageName() {
   if (state.taskPane === "notes") return "Knowledge Notes";
-  if (state.taskPane === "history") return "Task History";
   return "Task Flow";
 }
 
@@ -9475,7 +9449,7 @@ async function action(data, event = null) {
   }
   if (data.action === "set-markdown-mode") state.markdownMode = data.mode === "preview" ? "preview" : "edit";
   if (data.action === "switch-task-pane") {
-    state.taskPane = ["flow", "notes", "history"].includes(data.pane) ? data.pane : "flow";
+    state.taskPane = data.pane === "notes" ? "notes" : "flow";
     if (state.taskPane !== "flow") {
       state.selectedNodeId = "";
       state.recordDraft = "";

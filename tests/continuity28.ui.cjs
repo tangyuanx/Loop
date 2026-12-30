@@ -26,6 +26,19 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
       await frames();
     });
     const choose = async pane => { await page.evaluate(p => p === "notes" ? action({action:"switch-task-pane",pane:p}) : document.querySelector(`.pane-tab[data-pane="${p}"]`).click(), pane); await settle(); };
+    const checkHistory = async () => {
+      const before = await geometry();
+      // Avoid Playwright scrolling the offscreen task header into view.
+      await page.locator('.ws-task-head [data-action="open-task-menu"]').evaluate(button => button.click());
+      await page.locator('[data-task-menu] [data-action="show-task-history"]').evaluate(button => button.click());
+      const dialog = page.getByRole('dialog', { name: '处理历史' });
+      await dialog.locator('[data-activity-event="summary-59"]').waitFor();
+      assert.equal(await dialog.locator('[data-activity-event^="summary-"]').count(), 60);
+      await page.evaluate(() => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      await dialog.waitFor({ state: 'detached' });
+      await settle();
+      assert.deepEqual(await geometry(), before);
+    };
     const nodeSelect = async id => {
       await page.locator(`.node-title[data-node-id="${id}"]`).evaluate(el => el.click());
       await settle();
@@ -46,15 +59,13 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
     await choose('notes'); await page.waitForSelector('.cm-content');
     await page.evaluate(() => { window.__continuityEditor = document.querySelector('.cm-content'); document.querySelector('.knowledge-body').scrollTop = 440; });
     const noteTop = await page.locator('.knowledge-body').evaluate(el => el.scrollTop);
-    await choose('history');
-    assert.equal(await page.locator('.task-activity-sidebar [data-activity-event]').count(), 60);
+    await checkHistory();
     await choose('flow'); assert.equal(await page.locator('[data-processing-flow-scroll]').evaluate(el => el.scrollTop), savedFlow);
     assert.deepEqual(await geometry(), start, 'the same final layout must be retained');
     await choose('notes'); assert.equal(await page.evaluate(() => document.querySelector('.cm-content') === window.__continuityEditor), true, 'retains the actual editor instance/DOM');
     assert.equal(await page.locator('.knowledge-body').evaluate(el => el.scrollTop), noteTop);
-    await choose('history');
-    assert.equal(await page.locator('.task-activity-sidebar [data-activity-event]').count(), 60);
-    await choose('notes'); await choose('flow'); await choose('history'); await choose('flow'); // Six directions through the real renderer.
+    await checkHistory();
+    await choose('flow'); await checkHistory();
     // Node selection must share the task's flow viewport, even on first open.
     // Opening the record can resize the flow; only actual boundaries may clamp it.
     await page.evaluate(() => { document.querySelector('[data-processing-flow-scroll]').scrollTop = 2200; });
@@ -88,9 +99,9 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
     // frozen Demo. Verify the current real layout returns exactly after each
     // pane round trip, retaining the existing editor and viewport assertions.
     const layoutRoundTrips = [];
-    for (const pane of ['flow', 'notes', 'history']) {
+    for (const pane of ['flow', 'notes']) {
       await choose(pane); const before = await geometry();
-      await choose(pane === 'flow' ? 'history' : 'flow');
+      await choose(pane === 'flow' ? 'notes' : 'flow');
       await choose(pane); const after = await geometry();
       assert.deepEqual(after, before, `current ${pane} geometry survives a round trip`);
       layoutRoundTrips.push({ pane, before, after });
@@ -98,6 +109,6 @@ const { launchRepository } = require('./electron-ui-helpers.cjs');
     assert.equal(await page.evaluate(() => document.hasFocus()), false);
     assert.equal(await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows().every(window => !window.isVisible() && !window.isFocused())), true);
-    console.log(JSON.stringify({ passed: true, scenes: ['six pane directions', 'long-flow and note scroll', 'legacy history rows', 'actual editor retained', 'detail Escape focus', 'group uniqueness', 'final geometry retained', 'no synthetic pointer arm'], identity, savedFlow, noteTop, layoutRoundTrips }, null, 2));
+    console.log(JSON.stringify({ passed: true, scenes: ['flow and notes with history popover', 'long-flow and note scroll', 'legacy history rows', 'actual editor retained', 'detail Escape focus', 'group uniqueness', 'final geometry retained', 'no synthetic pointer arm'], identity, savedFlow, noteTop, layoutRoundTrips }, null, 2));
   } finally { await run?.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

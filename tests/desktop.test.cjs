@@ -520,7 +520,21 @@ test("topbar keeps the task path and history while the task heading owns its ope
   assert.doesNotMatch(topbar, /data-action="(?:share-task|open-task-menu|toggle-theme|toggle-task-done|toggle-settings)"|preview-date|resource-capsule/);
   assert.match(topbar, /class="breadcrumb"[\s\S]*data-action="workspace-back"[\s\S]*data-action="workspace-forward"/);
   const heading = harness.evaluate("renderShellWorkspaceHead(shellActiveTask(), [])");
-  assert.match(heading, /class="task-complete ws-title-complete"[^>]*data-complete-source="heading"[\s\S]*<h1 class="task-title"/);
+  const forbidden = /ws-title-complete|ws-complete-check|data-action=["']toggle-task-done["']|data-complete-source/;
+  for (const status of ["active", "done"]) {
+    harness.evaluate(`state.tasks[0].status = "${status}"`);
+    const head = harness.evaluate("renderShellWorkspaceHead(shellActiveTask(), [])");
+    assert.match(head, /class="ws-task-head [^"]*"[\s\S]*class="ws-title-row">\s*<h1 class="task-title"/);
+    assert.doesNotMatch(head, forbidden);
+    const light = harness.evaluate('lightFloatMarkup({ ...shellActiveTask(), kind: "light" })');
+    assert.match(light, /class="lt-float-title-row"/);
+    assert.doesNotMatch(light, forbidden);
+    const quick = harness.evaluate('renderShellQuickWorkspace({ ...shellActiveTask(), captureSource: "today-widget" })');
+    assert.match(quick, /class="note-ws"/);
+    assert.doesNotMatch(quick, forbidden);
+    assert.match(harness.evaluate("renderShellTaskRow(shellActiveTask(), 1)"), /data-complete-source="list"/);
+  }
+  harness.evaluate('state.tasks[0].status = "active"');
   assert.match(heading, /data-action="open-task-menu"[^>]*><svg[^>]*><use href="[^"]+#more-horizontal"/);
   assert.match(harness.evaluate("renderShellTaskMenu(shellActiveTask())"), /data-action="share-task" data-task-id="header-task"/);
   const navigation = harness.evaluate("renderShellNavigation()");
@@ -5926,7 +5940,8 @@ test("task context menu preserves the working task and record draft without rebu
   assert.match(result.markup, /取消手动加入今日/);
   assert.match(result.markup, /aria-checked="true"[^>]*data-tag="later"/);
   assert.match(result.markup, /aria-checked="false"[^>]*data-tag="blocked"/);
-  assert.equal((result.markup.match(/<button /g) || []).length, 7);
+  assert.equal((result.markup.match(/<button /g) || []).length, 8);
+  assert.match(result.markup, /aria-haspopup="menu" data-manage24="task-move-menu" data-task-id="other"[^>]*>.*移动到分组…/);
   assert.match(result.markup, /data-action="share-task" data-task-id="other"/);
   assert.match(result.markup, /data-action="save-task-template" data-task-id="other"/);
   assert.match(result.markup, /data-action="delete-task"/);
