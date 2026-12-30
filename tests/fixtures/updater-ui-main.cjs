@@ -24,13 +24,18 @@ updates.checkForUpdates = async () => {
     throw Object.assign(new Error("offline"), { code: "ENOTFOUND" });
   }
   checkedVersion = fixture.releaseVersion;
+  if (!checkedVersion) {
+    updates.emit("update-not-available");
+    return;
+  }
   updates.emit("update-available", { version: checkedVersion, releaseDate: releases[0].published_at, files: [{ size: 30_000_000 }] });
 };
-updates.downloadUpdate = () => {
+updates.downloadUpdate = (token) => {
   fixture.downloads++;
   fixture.downloadVersion = checkedVersion;
   updates.emit("download-progress", { percent: 37, transferred: 11_100_000, total: 30_000_000, bytesPerSecond: 1_000_000 });
   return new Promise((resolve) => {
+    token.onCancel(() => { fixture.cancelled = true; resolve([]); });
     fixture.finishDownload = () => { updates.emit("update-downloaded", { version: checkedVersion }); resolve([]); };
   });
 };
@@ -41,6 +46,7 @@ updater.createUpdateController = (options) => {
     startupDelayMs: 2 ** 31 - 1, // The test starts the automatic check after observing idle.
     app: { isPackaged: true, getVersion: () => "0.1.220", getPath: (...args) => app.getPath(...args) },
     platform: "win32", autoUpdater: updates,
+    openReleasePage: async url => { fixture.openedRelease = url; },
     fetchReleaseNotes: async () => ({ ok: true, json: async () => releases }),
     prepareInstall: async () => { fixture.preparations++; return options.prepareInstall(); },
   });

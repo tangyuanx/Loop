@@ -47,7 +47,13 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
       const surfaces=await page.evaluate(()=>['.navigation','.task-list-pane','.workspace'].map(selector=>getComputedStyle(document.querySelector(selector)).backgroundColor));
       assert.equal(new Set(surfaces).size,3,'navigation, list and task have distinct surfaces');
       assert.equal(await page.locator('.breadcrumb .shell-route-name').count(),0);
+      // A task with a linked note uses the tab strip. The read-only group path
+      // belongs to the task without linked resources.
+      await page.locator('.task-unified-tabbar .task-flow-tab [aria-selected="true"]').click();
+      await page.locator('.task-select[data-task-id="other"]').click();
       await page.locator('.shell-task-path').click();assert.equal(await page.locator('#overlay .surface-popover').count(),0);
+      await page.locator('.task-select[data-task-id="main"]').click();
+      await page.locator('.workspace[data-task-id="main"]').waitFor();
       const headingBefore=await box('.ws-task-head .task-title'), buttonBefore=await box('.ws-task-head .title-edit');
       await page.locator('.ws-task-head [data-action="edit-task-title"]').click();
       const title=page.locator('#manage24-title');await title.waitFor();

@@ -4525,7 +4525,7 @@ test("production Today widget uses its dedicated frontend and a sandboxed Electr
   assert.match(shellSource2, /function refreshShellBrandUpdate\(\)/);
   assert.match(actionsSource2, /function shellUpdatePanelBody\(\)/);
   assert.match(actionsSource2, /function shellRefreshUpdatePanel\(\)/);
-  assert.match(actionsSource2, /class="surface-popover utility-popover" aria-label="软件更新"/);
+  assert.match(actionsSource2, /class="surface-popover utility-popover upd-surface" aria-label="软件更新"/);
   assert.match(bridgeSource, /\.brand-update-slot \{\s*display: contents;/);
   // ---- Phase18 · 时间与任务状态 (frozen Demo loop-time-phase18.js) ----
   // one shared clock drives every time-based decision
