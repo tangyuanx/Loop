@@ -1,3 +1,4 @@
+const { assertNoWorkbenchCompletion, openTaskHistory } = require('./workbench-helpers.cjs');
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
@@ -137,11 +138,14 @@ async function run() {
     const selectedTab = page.locator('.task-unified-tabbar [role="tab"][aria-selected="true"]');
     await selectedTab.press("Home");
     assert.equal(await selectedTab.innerText(), mainTask.title);
-    await page.locator('.pane-tab[data-pane="history"]').click();
-    await page.locator('.pane-tab[data-pane="history"][aria-pressed="true"]').waitFor();
+    const history = await openTaskHistory(page);
+    assert.equal(await selectedTab.innerText(), mainTask.title);
+    assert.equal(await page.evaluate(() => state.taskPane), 'flow');
+    await page.keyboard.press("Escape");
+    await history.waitFor({ state: "detached" });
     await selectedTab.click();
-    await page.locator('.pane-tab[data-pane="flow"][aria-pressed="true"]').waitFor();
-    await page.locator('.pane-tab[data-pane="history"]').click();
+    await selectedTab.press("ArrowRight");
+    await page.locator(".task-unified-workbench").waitFor();
     await page.keyboard.press("ControlOrMeta+1");
     await page.locator('.pane-tab[data-pane="flow"][aria-pressed="true"]').waitFor();
     await page.keyboard.press("ControlOrMeta+Shift+F");
@@ -218,6 +222,7 @@ async function run() {
     await openMore();
     await menuCompare.click();
     await split.waitFor();
+    await assertNoWorkbenchCompletion(page, '.task-unified-split-head');
     assert.equal(await page.locator(".app.sidebar-hidden").count(), 0);
     assert.equal(await page.locator(".app.list-collapsed").count(), 1);
     assert.equal(await page.locator(".task-unified-split-flow").isVisible(), true);

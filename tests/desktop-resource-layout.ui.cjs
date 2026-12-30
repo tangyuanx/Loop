@@ -1,3 +1,4 @@
+const { assertNoWorkbenchCompletion } = require('./workbench-helpers.cjs');
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const http = require("node:http");
@@ -69,22 +70,18 @@ async function geometry(page) {
 }
 
 async function checkTaskHeader(page) {
+  await assertNoWorkbenchCompletion(page);
   const header = await page.locator(".ws-task-head").evaluate(head => {
-    const button = head.querySelector(".ws-title-complete");
-    const box = button.getBoundingClientRect();
     const title = head.querySelector(".task-title");
     const text = title.querySelector(".title-edit > span").getBoundingClientRect();
     const line = parseFloat(getComputedStyle(title).lineHeight);
-    const x = box.left + box.width / 2, y = box.top + box.height / 2;
     const row = head.querySelector(".task-material-row");
     const chips = [...row.querySelectorAll(".task-material-chip")];
     const ellipsis = el => el.scrollWidth > el.clientWidth && el.clientWidth > 0 &&
       getComputedStyle(el).textOverflow === "ellipsis" && getComputedStyle(el).overflowX === "hidden";
     return {
-      wrappedTitle: text.height > line, gap: title.getBoundingClientRect().left - box.right,
-      firstLineOffset: y - (text.top + line / 2), width: box.width, height: box.height,
-      hits: [[0, 0], [-8, 0], [8, 0], [0, -8], [0, 8]].every(([dx, dy]) =>
-        document.elementFromPoint(x + dx, y + dy)?.closest("button") === button),
+      wrappedTitle: text.height > line,
+      aligned: title.getBoundingClientRect().left === head.querySelector(".brief").getBoundingClientRect().left,
       overflow: [head, head.querySelector(".brief-h"), row].map(el => el.scrollWidth - el.clientWidth),
       contextEllipsis: ellipsis(row.querySelector(":scope > .pd-context")),
       chips: chips.length, namesEllipsized: chips.every(chip => ellipsis(chip.querySelector("button > span"))),
@@ -92,9 +89,7 @@ async function checkTaskHeader(page) {
     };
   });
   const details = JSON.stringify(header);
-  assert.ok(header.wrappedTitle && Math.abs(header.firstLineOffset) <= 1, details);
-  assert.ok(header.gap >= 8 && header.gap <= 10, details);
-  assert.ok(header.width >= 20 && header.height >= 20 && header.hits, details);
+  assert.ok(header.wrappedTitle && header.aligned, details);
   assert.ok(header.overflow.every(delta => delta <= 0), details);
   assert.equal(header.chips, linkedNotes.length);
   assert.ok(header.contextEllipsis && header.namesEllipsized && header.lines > 1, details);

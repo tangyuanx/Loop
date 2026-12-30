@@ -1971,7 +1971,6 @@ function shellOpenFlowOptions(trigger, task) {
   const options = [["all", "全部"], ["pending", "待处理"], ["review", "仅待确认"]];
   const surface = shellMountSurface(`<section class="surface-popover flow-view-options" role="dialog" aria-label="处理流视图" data-light-dismiss>
     ${options.map(([value, label]) => `<button type="button" data-action="set-flow-mode" data-value="${value}" aria-pressed="${mode === value}">${label}${mode === value ? shellIcon("check", "flow-option-check") : ""}</button>`).join("")}
-    <button type="button" data-action="open-flow-status-history">节点状态记录</button>
     <button type="button" data-action="save-flow-template" data-task-id="${escAttr(task.id)}">保存整树为模板</button>
     <button type="button" data-action="use-flow-template">使用模板…</button>
   </section>`, trigger, 148);
@@ -3060,6 +3059,109 @@ function shellCloseTaskMenu({ restoreFocus = false } = {}) {
   if (restoreFocus) trigger?.focus({ preventScroll: true });
 }
 
+function shellOpenTaskHistoryPopover(task, trigger) {
+  if (!task) return;
+  const pane = shellMountSurface(`<section class="surface-popover task-history-popover" role="dialog" aria-modal="true"
+      aria-label="处理历史" data-task-activity="${escAttr(task.id)}">
+    ${shellSurfaceHeader("处理历史")}
+    <div class="history-scroll">
+      <div data-task-activity-events></div>
+      <p data-task-activity-status role="status"></p>
+      <button type="button" data-task-activity-more hidden>加载更早记录</button>
+    </div>
+  </section>`, trigger, Math.min(440, innerWidth - 32), { alignRight: true });
+  if (!pane) return;
+  pane.style.removeProperty("width");
+  const bridge = window.personalTaskTrack?.taskHistory;
+  const events = pane.querySelector("[data-task-activity-events]");
+  const status = pane.querySelector("[data-task-activity-status]");
+  const more = pane.querySelector("[data-task-activity-more]");
+  const today = loopTodayKey();
+  const previousDay = loopNow();
+  previousDay.setDate(previousDay.getDate() - 1);
+  const yesterday = localDateKey(previousDay);
+  let cursor = null;
+  let saved = true;
+
+  function append(event) {
+    const date = event.legacy ? null : safeDate(event.at);
+    const day = date ? localDateKey(date) : "简报编辑摘要";
+    let list = events.lastElementChild;
+    if (list?.dataset.day !== day) {
+      const title = day === today ? "今天" : day === yesterday ? "昨天" : day;
+      events.insertAdjacentHTML("beforeend", `<h3>${esc(title)}</h3><ol data-day="${escAttr(day)}"></ol>`);
+      list = events.lastElementChild;
+    }
+    list.insertAdjacentHTML("beforeend", renderTaskActivityRow(event, date ? shellTimeLabel(date) : event.at));
+  }
+
+  async function load() {
+    if (more.hasAttribute("aria-busy")) return;
+    more.setAttribute("aria-busy", "true");
+    status.textContent = "正在读取历史…";
+    try {
+      if (!cursor) saved = await flushSave();
+      if (!pane.isConnected) return;
+      const result = await bridge.read(task.id, cursor);
+      if (!pane.isConnected) return;
+      const previous = events.lastElementChild?.lastElementChild;
+      const focusNext = document.activeElement === more;
+      result.events.forEach(append);
+      cursor = result.beforeId;
+      // Legacy summaries have relative timestamps and no event IDs or detail.
+      if (!cursor) (task.history || []).forEach(([at, title], index) =>
+        append({ id: `summary-${index}`, legacy: true, at, title }));
+      status.textContent = !saved ? "显示已保存的记录，当前修改尚未写入" : events.childElementCount ? "" : "暂无记录";
+      more.hidden = !cursor;
+      more.textContent = "加载更早记录";
+      if (focusNext) {
+        const next = previous ? previous.nextElementSibling || previous.parentElement.nextElementSibling : events.firstElementChild;
+        const target = next?.querySelector("button") || next || pane.querySelector('[data-action="close-dialog"]');
+        if (!target.matches("button")) target.tabIndex = -1;
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: "nearest" });
+      }
+    } catch {
+      if (!pane.isConnected) return;
+      status.textContent = "未能读取历史记录";
+      more.textContent = "重试";
+      more.hidden = false;
+    } finally {
+      more.removeAttribute("aria-busy");
+    }
+  }
+
+  // Page summaries contain field names and status IDs only. Fetch full text
+  // on demand, retaining expanded rows and their scroll position across pages.
+  events.addEventListener("click", async event => {
+    const button = event.target.closest("button.history-entry, [data-activity-retry]");
+    if (!button) return;
+    const row = button.closest("[data-activity-event]");
+    const toggle = row.querySelector(".history-entry");
+    const detail = row.querySelector(".history-values");
+    const expand = button !== toggle || detail.hidden;
+    toggle.setAttribute("aria-expanded", String(expand));
+    detail.hidden = !expand;
+    if (!expand || detail.dataset.loaded || detail.hasAttribute("aria-busy")) return;
+    if (button !== toggle) toggle.focus({ preventScroll: true });
+    detail.setAttribute("aria-busy", "true");
+    detail.textContent = "正在读取变更…";
+    try {
+      const record = await bridge.event(task.id, row.dataset.activityEvent);
+      if (!row.isConnected) return;
+      if (!record?.changes?.length || record.id !== row.dataset.activityEvent) throw new Error("历史记录已无法读取");
+      detail.innerHTML = renderTaskActivityValues(record);
+      detail.dataset.loaded = "true";
+    } catch {
+      if (row.isConnected) detail.innerHTML = '<span role="status">未能读取变更</span><button type="button" data-activity-retry>重试</button>';
+    } finally {
+      detail.removeAttribute("aria-busy");
+    }
+  });
+  more.addEventListener("click", load);
+  void load();
+}
+
 // ------------------------------------------------------------
 // Dispatcher
 // ------------------------------------------------------------
@@ -3440,14 +3542,11 @@ async function shellAction(data, event) {
       } catch { shellToast("无法写入剪贴板"); }
       return true;
     }
-    case "undo-task-activity":
-      await shellUndoTaskActivity();
-      return true;
     case "show-task-history":
+    case "open-flow-status-history":
       shellCloseTaskMenu();
-      state.taskPane = "history";
-      exitNodeDetail();
-      return true;
+      shellOpenTaskHistoryPopover(task, shellTaskMenuTrigger());
+      return "local";
     case "toggle-task-focus":
       toggleTaskFocusMode();
       return true;
@@ -3834,17 +3933,8 @@ async function shellAction(data, event) {
       return true;
     }
     case "open-flow-options":
-      if (shellOverlay()?.querySelector('.flow-status-history')) {
-        shellCloseOverlay();
-        return true;
-      }
       shellOpenFlowOptions(trigger, task);
       return true;
-    case "open-flow-status-history": {
-      const options = document.querySelector('.flow-tools [data-action="open-flow-options"]');
-      if (options && task) shellMountSurface(`<section class="surface-popover flow-status-history" role="dialog" aria-label="节点状态记录">${shellSurfaceHeader('节点状态记录')}<p>按最近更新显示节点当前状态。</p>${renderTaskHistory(task)}</section>`, options, 420);
-      return true;
-    }
     case "open-flow-locator":
       shellFlowLocator(trigger);
       return true;
@@ -4796,8 +4886,8 @@ function shellCancelNodeDraft({ renderView = true, restoreFocus = false, previou
         if (collapse) collapse.outerHTML = '<span class="collapse empty" aria-hidden="true"></span>';
       }
       const nodes = shellNodeList(task);
-      const count = document.querySelector('[data-pane="flow"] .pane-count');
-      if (count) count.textContent = nodes.length ? `${shellCountDoneNodes(task)}/${nodes.length}` : "0";
+      const count = document.querySelector(".pane-tabs .pane-count");
+      if (count) count.textContent = `${shellCountDoneNodes(task)}/${nodes.length}`;
       const progress = document.querySelector(".flow-progress");
       if (progress) progress.textContent = `${shellCountDoneNodes(task)} / ${nodes.length} 已完成`;
       document.querySelector(".flow-outline")?.style.setProperty("--flow-depth", shellFlowDepth(task.nodes || []));

@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const { launchRepository, task, resizeRepositoryWindow, captureHiddenPage } = require('./electron-ui-helpers.cjs');
+const { assertNoWorkbenchCompletion } = require('./workbench-helpers.cjs');
 
 process.env.LOOP_UI_TEST_HIDDEN = '1';
 
@@ -121,7 +122,7 @@ async function checkFocus(page, selector) {
     assert.deepEqual(await dimensions(), original);
     assert.equal(await page.locator('.workspace').getAttribute('data-task-id'), 'legacy');
     assert.equal(await row('a').getAttribute('aria-pressed'), 'true');
-    assert.equal(await page.locator('.ws-complete-check, [data-complete-source="detail"]').count(), 0);
+    await assertNoWorkbenchCompletion(page, '.lt-float-sheet');
     const axes = await sheet().evaluate(el => ['.lt-float-title', '.lt-memo-textarea']
       .map(selector => {
         const field = el.querySelector(selector);
@@ -195,7 +196,10 @@ async function checkFocus(page, selector) {
     await assertAnchor('toggle-task-group-select', '#manage24-move-form');
     await page.locator('[data-manage24-target="other"]').click();
     await page.locator('#manage24-move-form button[type=submit]').click();
-    await page.waitForFunction(() => state.tasks.find(t => t.id === 'b').groupId === 'other');
+    await page.waitForFunction(() => state.activeGroupId === 'other' && lightFloatTask()?.groupId === 'other');
+    assert.equal(await row('b').getAttribute('aria-pressed'), 'true');
+    await sheet().waitFor();
+    await page.keyboard.press('Escape');
     await sheet().waitFor({ state: 'hidden' });
     await page.evaluate(() => { state.activeGroupId = 'group_all'; state.activeTaskId = 'legacy'; render(); });
     await row('b').click();

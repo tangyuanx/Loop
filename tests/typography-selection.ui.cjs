@@ -1,3 +1,4 @@
+const { assertNoWorkbenchCompletion } = require('./workbench-helpers.cjs');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -80,7 +81,7 @@ async function verifySelection(page, dpr, theme) {
       assert.ok(Math.abs(label.size - 12 / 1.08) < .002);
     } else assert.ok(label.size >= 12, `${dpr}x: ${JSON.stringify(label)}`);
   }
-  assert.equal(await page.locator('.ws-complete-check').count(), 0);
+  await assertNoWorkbenchCompletion(page);
   assert.equal(await page.locator('.task-item.selected .task-complete').isVisible(), true);
   assert.equal(await page.locator('.flow-row.is-parent .node-title').evaluate(el => getComputedStyle(el).fontWeight), '460');
   assert.equal(await page.locator('.workspace .pane-tab.active').evaluate(el => getComputedStyle(el).fontWeight), '600');
@@ -155,7 +156,7 @@ async function verifyDesktop(dpr) {
       assert.equal(baseline.density, 'high');
       assert.match(baseline.font, /TaskTrack English Times.*TaskTrack Chinese Heiti/);
       assert.equal(baseline.marker, 'none');
-      assert.equal(await page.locator('.ws-complete-check').count(), 0);
+      await assertNoWorkbenchCompletion(page);
       await screenshot(cdp, 'mac-retina');
     }
     if (!windows) await page.evaluate(() => { document.documentElement.dataset.os = 'windows'; });
@@ -179,13 +180,11 @@ async function verifyDesktop(dpr) {
         return [style.fontSize, style.lineHeight];
       };
       return {
-        // The completion button starts the heading on the same axis as the brief and tabs.
-        offsets: ['.ws-title-row .ws-title-complete', '.brief', '.pane-tabs'].map(q => box(q).left - box('.workspace').left),
-        titleGap: box('.ws-title-row .task-title').left - box('.ws-title-row .ws-title-complete').right,
+        offsets: ['.ws-title-row .task-title', '.brief', '.pane-tabs'].map(q => box(q).left - box('.workspace').left),
         title: type('.ws-title-row .title-edit'), list: type('.task-item-title'), flow: type('.node-title'),
       };
     });
-    assert.deepEqual(metrics, { offsets: [32, 32, 32], titleGap: 9, title: ['20px', '28px'], list: ['13px', '20px'], flow: ['14px', '22px'] });
+    assert.deepEqual(metrics, { offsets: [32, 32, 32], title: ['20px', '28px'], list: ['13px', '20px'], flow: ['14px', '22px'] });
     await renderAt(page, 'light', 'noto', 'arial');
     const customFont = () => page.locator('body').evaluate(element => getComputedStyle(element).fontFamily);
     assert.match(await customFont(), /TaskTrack English Arial.*TaskTrack Chinese Noto/);
