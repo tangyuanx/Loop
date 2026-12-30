@@ -13,6 +13,7 @@
 
 const SHELL_STATUS_HINTS = {
   todo: "等待继续推进",
+  review: "等待确认或外部反馈",
   done: "本步骤已完成",
 };
 
@@ -1432,10 +1433,10 @@ function shellNodeSiblings(task, nodeId) {
 function shellNodeClosureActions(task, node) {
   const attrs = `data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}"`;
   const selected = LoopTaskClosure.marked(task, node);
-  return `${workNodeMenu(task, node)}${node.status === "done" ? "" : `<button class="button" type="button" role="menuitemcheckbox" aria-checked="${selected}" data-action="toggle-next-action" ${attrs}>${shellIcon("arrow")}<span>${selected ? "取消下一步行动" : "设为下一步行动"}</span></button>`}
-    <button class="button" type="button" role="menuitem" data-action="collect-node-knowledge" ${attrs}>${shellIcon("note")}<span>整理为知识笔记</span></button>
+  return `${workNodeMenu(task, node)}${node.status === "done" ? "" : `<button type="button" role="menuitemcheckbox" aria-checked="${selected}" data-action="toggle-next-action" ${attrs}>${shellIcon("arrow")}<span>${selected ? "取消下一步行动" : "设为下一步行动"}</span></button>`}
+    <button type="button" role="menuitem" data-action="collect-node-knowledge" ${attrs}>${shellIcon("note")}<span>整理为知识笔记</span></button>
     ${typeof resourceSourceNotes === "function" ? resourceSourceNotes(task.id, node.id).map(item =>
-      `<button class="button" type="button" role="menuitem" data-resource-action="quick-open" data-key="${escAttr(item.key)}">${shellIcon("note")}<span>${esc(item.title)}</span></button>`).join("") : ""}`;
+      `<button type="button" role="menuitem" data-resource-action="quick-open" data-key="${escAttr(item.key)}">${shellIcon("note")}<span>${esc(item.title)}</span></button>`).join("") : ""}`;
 }
 
 function shellNodeMoveActions(task, nodeId, includeHierarchy = false) {
@@ -1444,7 +1445,7 @@ function shellNodeMoveActions(task, nodeId, includeHierarchy = false) {
   const moves = [["up", "上移", index === 0], ["down", "下移", index === siblings.length - 1]];
   if (includeHierarchy) moves.push(["in", "缩进为子节点", index === 0], ["out", "提升为同级节点", !parent]);
   return moves.map(([direction, label, disabled]) =>
-    `<button class="button" type="button" role="menuitem" data-action="move-node" data-node-id="${escAttr(nodeId)}" data-direction="${direction}" ${disabled ? "disabled" : ""}><span>${label}</span></button>`).join("");
+    `<button type="button" role="menuitem" data-action="move-node" data-node-id="${escAttr(nodeId)}" data-direction="${direction}" ${disabled ? "disabled" : ""}>${shellIcon("arrow", "node-move-icon")}<span>${label}</span></button>`).join("");
 }
 
 function shellNodeOperations(trigger, nodeId) {

@@ -48,8 +48,10 @@ test('recent jumps preserve order, deduplicate and remove invalid entries within
   assert.deepEqual(normalizeRecentJumps(JSON.parse(JSON.stringify(result))), result);
 });
 
-test('the quick status action completes every pending status and reopens completed nodes', () => {
-  for (const status of ['todo', 'review', 'custom-waiting']) assert.equal(quickNodeStatus(status), 'done');
+test('quick status cycles through review and completes custom states directly', () => {
+  assert.equal(quickNodeStatus('todo'), 'review');
+  assert.equal(quickNodeStatus('review'), 'done');
+  assert.equal(quickNodeStatus('custom_waiting'), 'done');
   assert.equal(quickNodeStatus('done'), 'todo');
 });
 
@@ -75,4 +77,46 @@ test('flow search includes titles, records and conclusions in collapsed and comp
     ['parent', undefined, 1, false], ['leaf', 'parent', 2, true], ['record', undefined, 1, true],
   ]);
   assert.equal(parent.collapsed, true);
+});
+
+test('legacy review states migrate before normalization, including archived subtrees and activity', () => {
+  const { normalizeTaskData } = require('../app/main/storage.cjs');
+  const { migrateDuplicateBuiltInStates, normalizeDefinitions } = require('../app/renderer/src/node-states.js');
+  const keep = { id: 'custom_keep', name: '待确认日期', color: '#b6402e' };
+  const nodeStates = [keep, { id: 'custom_red', name: '待确认', color: '#b6402e' },
+    { id: 'custom_alt', name: ' 待确认 ', color: '#81735e' }];
+  assert.deepEqual(normalizeDefinitions([...nodeStates, { id: 'custom_a', name: ' 未完成' },
+    { id: 'custom_b', name: '已完成 ' }]), [keep]);
+  const branch = { id: 'parent', status: 'custom_red', collapsed: true, children: [
+    { id: 'child', status: 'custom_alt', note: '留存记录', children: [{ id: 'leaf', status: keep.id }] },
+  ] };
+  const task = { id: 'task', status: 'active', nodes: [branch] };
+  const data = {
+    tasks: [task], nodeStates,
+    recentlyDeleted: [
+      { id: 'a', kind: 'node', record: branch },
+      { id: 'b', kind: 'task', record: task },
+      { id: 'c', kind: 'group', members: [{ record: task }] },
+      { id: 'd', kind: 'quick', record: task },
+    ],
+    taskActivity: [{ id: 'event', targetKind: 'node', targetId: 'child', taskId: 'task', at: '2026-10-01', kind: 'changed',
+      changes: [{ field: 'status', before: 'custom_alt', after: { id: 'custom_red', title: '待确认' } },
+        { field: 'note', before: 'custom_red', after: '留存记录' }] }],
+  };
+  const original = structuredClone(data);
+  const migrated = migrateDuplicateBuiltInStates(data);
+  assert.equal(migrateDuplicateBuiltInStates(migrated), migrated);
+  const saved = normalizeTaskData(data);
+  assert.deepEqual(data, original);
+  assert.deepEqual(saved.nodeStates, [keep]);
+  const [node, archived, group, quick] = saved.recentlyDeleted;
+  for (const root of [saved.tasks[0].nodes[0], node.record, archived.record.nodes[0], group.members[0].record.nodes[0], quick.record.nodes[0]]) {
+    assert.equal(root.status, 'review');
+    assert.equal(root.collapsed, true);
+    assert.equal(root.children[0].status, 'review');
+    assert.equal(root.children[0].note, '留存记录');
+    assert.equal(root.children[0].children[0].status, keep.id);
+  }
+  const review = { id: 'review', title: '待确认' };
+  assert.deepEqual(saved.taskActivity[0].changes, [{ field: 'status', before: review, after: review }, data.taskActivity[0].changes[1]]);
 });

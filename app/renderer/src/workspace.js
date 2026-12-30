@@ -210,7 +210,7 @@ function shellNodeStatusLabel(status) {
 
 function shellNodeStatusStyle(status) {
   const custom = state.nodeStates.find(item => item.id === status);
-  const color = custom?.color || (status === "done" ? "#378252" : "#747d88");
+  const color = custom?.color || (status === "done" ? "#378252" : status === "review" ? "#c0a23a" : "#747d88");
   return `style="--node-status-color:${escAttr(color)}"`;
 }
 
@@ -373,12 +373,12 @@ function renderShellFlowNode(task, node, depth = 0, path = "") {
   const sourceNoteBadge = sourceNotes.length
     ? `<button class="node-kn-badge" type="button" data-resource-action="quick-open" data-key="${escAttr(sourceNotes[0].key)}" title="${escAttr(`打开关联笔记：${sourceNotes[0].title}${sourceNotes.length > 1 ? ` 等 ${sourceNotes.length} 篇` : ""}`)}">${shellIcon("note")}<span>${esc(sourceNotes[0].title)}</span>${sourceNotes.length > 1 ? `<small>+${sourceNotes.length - 1}</small>` : ""}</button>`
     : "";
-  const gutterText = shellFormatNodePath(path);
-  const gutterCompact = gutterText !== path;
+  // Show only numbers that fit the 12px parent or 16px leaf gutter.
+  const gutterCompact = path.length > (hasChildren ? 1 : 2);
   const body = `<div class="flow-row ${statusClass} ${hasChildren ? "is-parent" : ""} ${selected ? "selected" : ""} ${shellFlowTransition?.taskId === task.id && shellFlowTransition.nodeId === node.id ? "is-completing" : ""} ${shellExpandedTitles.has(key) ? "expanded-title" : ""}" data-context="node" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(node.id)}" data-flow-drag-source data-flow-drag-target>
     <div class="flow-node-main">
       <span class="node-gutter-zone" title="拖动调整节点位置（层级 ${escAttr(path)}）" aria-hidden="true">
-        <span class="node-gutter${gutterCompact ? " is-compact" : ""}">${esc(gutterText)}</span>
+        <span class="node-gutter${gutterCompact ? " is-compact" : ""}">${esc(path)}</span>
         <span class="flow-grip">${shellIcon("grip")}</span>
       </span>
       ${hasChildren && !shellReviewOnly && !shellPendingFlow
@@ -481,7 +481,7 @@ function renderShellFlow(task, { unifiedScroll = false } = {}) {
       ? `<span role="status">完成检查 · 剩 ${pendingCount} 项</span><button type="button" data-action="next-flow-pending">下一项</button><button type="button" data-action="return-flow-completion">返回完成检查</button>`
       : `<span role="status">待处理已清零</span>${task.conclusion.trim() ? '<button type="button" data-action="finish-flow-task">完成任务</button>' : ""}<button type="button" data-action="return-flow-completion">查看完成检查</button>`) : "",
     parent && parent.status !== "done" && !pendingCount && !revealTarget
-      ? `<span role="status">「${esc(parent.title)}」的子项已完成</span><button type="button" data-action="cycle-node-status" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(parent.id)}">完成父节点</button><button type="button" data-action="dismiss-flow-parent" aria-label="忽略提示">${shellIcon("close")}</button>` : "",
+      ? `<span role="status">「${esc(parent.title)}」的子项已完成</span><button type="button" data-action="set-node-status" data-status="done" data-task-id="${escAttr(task.id)}" data-node-id="${escAttr(parent.id)}">完成父节点</button><button type="button" data-action="dismiss-flow-parent" aria-label="忽略提示">${shellIcon("close")}</button>` : "",
   ].filter(Boolean).join("");
   const searchOpen = shellFlowSearchTaskId === task.id;
   const canFold = branches.length && !scopeLocked && mode !== "review";

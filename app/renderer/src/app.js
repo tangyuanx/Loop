@@ -1960,7 +1960,7 @@ async function moveKnowledgeTask(taskId, { targetDirectory = "" } = {}) {
 async function loadAppData() {
   if (desktopStorage?.read) {
     try {
-      const stored = await desktopStorage.read();
+      const stored = LoopNodeStates.migrateDuplicateBuiltInStates(await desktopStorage.read());
       if (stored?.workspaceProtection) return protectWorkspaceAtStartup(stored.workspaceProtection);
       taskShareRevision = stored?.shareRevision ?? 0;
       localSavedAt = stored ? Date.parse(stored.updatedAt) || 0 : 0;
@@ -2014,7 +2014,11 @@ async function loadAppData() {
     }
   }
 
-  const tasks = loadBrowserTasks();
+  const { tasks, nodeStates, recentlyDeleted } = LoopNodeStates.migrateDuplicateBuiltInStates({
+    tasks: loadBrowserTasks(),
+    nodeStates: workspaceReadLocal("loop-node-states-v1"),
+    recentlyDeleted: loadBrowserRecentlyDeleted(),
+  });
   const taskGroups = loadBrowserTaskGroups(tasks);
   const typography = loadBrowserTypography();
   const preferences = loadBrowserPreferences();
@@ -2033,13 +2037,13 @@ async function loadAppData() {
       ? normalizeActiveGroupId(localStorage.getItem(ACTIVE_GROUP_KEY), taskGroups)
       : ALL_TASKS_GROUP_ID,
     flowWidths: loadBrowserFlowWidths(),
-    nodeStates: (()=>{try{return LoopNodeStates.normalizeDefinitions(JSON.parse(localStorage.getItem('loop-node-states-v1')||'[]'));}catch{return [];}})(),
+    nodeStates: LoopNodeStates.normalizeDefinitions(nodeStates),
     sidebarWidth: loadBrowserSidebarWidth(),
     detailHeight: loadBrowserDetailHeight(),
     attachments: loadBrowserAttachments(),
     installationId: loadBrowserInstallationId(),
     workNavigation: loadBrowserWorkNavigation(taskGroups),
-    recentlyDeleted: loadBrowserRecentlyDeleted(),
+    recentlyDeleted,
     uiPreferences: loadBrowserUiPreferences(),
     theme: loadBrowserTheme(),
     ...typography,
@@ -4352,7 +4356,9 @@ function renderContextMenu() {
       <button type="button" role="menuitem" data-action="edit-node-conclusion" data-task-id="${escAttr(menu.taskId)}" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("edit")}<span>${shellNodeConclusionValue(node).trim() ? "编辑结论" : "添加结论"}</span></button>
       <button type="button" role="menuitem" aria-haspopup="dialog" data-action="share-node" data-task-id="${escAttr(menu.taskId)}" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("share")}<span>分享此节点…</span></button>
       <button type="button" role="menuitem" data-action="copy-node-markdown" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("note")}<span>复制为 Markdown</span></button>
+      <hr role="separator" />
       ${shellNodeMoveActions(task, node.id)}
+      <hr role="separator" />
       ${shellNodeClosureActions(task, node)}
       <hr role="separator" />
       <button type="button" role="menuitem" aria-haspopup="dialog" class="danger" data-action="delete-node" data-task-id="${escAttr(menu.taskId)}" data-node-id="${escAttr(menu.nodeId)}">${shellIcon("trash")}<span>删除节点…</span></button>
@@ -10939,7 +10945,7 @@ function markNodeStatus(taskId, nodeId, status) {
 }
 
 function nodeStatusSequence() {
-  return ["todo", "done", "review"];
+  return ["todo", "review", "done"];
 }
 
 function nextNodeStatus(status) {

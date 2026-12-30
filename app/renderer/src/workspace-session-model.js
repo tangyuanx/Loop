@@ -91,7 +91,7 @@
     return matches;
   }
 
-  const quickNodeStatus = status => status === "done" ? "todo" : "done";
+  const quickNodeStatus = status => status === "todo" ? "review" : status === "done" ? "todo" : "done";
 
   function nextPendingNode(orderedNodes, completedId) {
     const index = orderedNodes.findIndex(node => node.id === completedId);

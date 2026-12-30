@@ -228,7 +228,7 @@ function validateTaskDataStructure(data) {
 }
 
 function normalizeTaskData(data) {
-  const safeData = migrateKnowledgeTaskData(data);
+  const safeData = nodeStates.migrateDuplicateBuiltInStates(migrateKnowledgeTaskData(data));
   const tasks = normalizeTasks(safeData.tasks, safeData.knowledgeDocuments);
   const taskGroups = normalizeTaskGroups(safeData.taskGroups, tasks);
   const legacyFonts = migrateLegacyFont(safeData.font);
