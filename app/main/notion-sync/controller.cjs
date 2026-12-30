@@ -3,7 +3,7 @@ const { randomUUID } = require("node:crypto");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { createNotionApi, checkPageScope, pageId, title } = require("./api.cjs");
-const { createOAuth } = require("./oauth.cjs");
+const { createOAuth, createDirectOAuth, validateOAuthApp, DEFAULT_REDIRECT_URI } = require("./oauth.cjs");
 const { createRemote, keyFor } = require("./remote.cjs");
 const { collect, digest } = require("./model.cjs");
 const { synchronize, previewSync, countPending, pendingSummary, containsDeviceLink } = require("./engine.cjs");
@@ -17,6 +17,7 @@ const defaults = { hours: 12, startup: true, quit: true };
 const transient = new Set(["NOTION_NETWORK", "NOTION_RATE_LIMITED", "NOTION_REMOTE_CHANGED"]);
 const paused = new Set(["NOTION_REQUEST_BLOCKED", "NOTION_RESUME_REQUIRED", "NOTION_BATCH_STALE", "NOTION_CREATE_RETRY",
   "NOTION_STORAGE_FULL", "NOTION_FORBIDDEN", "NOTION_NOT_FOUND", "NOTION_BINDING_MISMATCH", "NOTION_SCOPE_REQUIRED", "NOTION_LOCAL_LINK", "NOTION_ENCRYPTION_UNAVAILABLE"]);
+const needsReauthorization = new Set(["NOTION_UNAUTHORIZED", "NOTION_OAUTH_APP_INVALID", "NOTION_OAUTH_DENIED", "NOTION_OAUTH_UNAVAILABLE"]);
 const recoveryActions = new Set(["verify", "receive", "resume", "replan"]);
 
 function normalizePreferences(value) {
@@ -32,10 +33,21 @@ function pageSummary(result) {
 
 function createNotionController({
   directory, safeStorage, oauthOrigin, openExternal, store, normalize, notify, createSnapshot, apiOptions = {},
+  oauthApp, authorizeInWindow, authorizeInBrowser,
   canWrite = () => true, onPull = () => {}, now = Date.now, onTimer = setTimeout, offTimer = clearTimeout,
 }) {
   const vault = createVault(directory, safeStorage);
-  const oauth = createOAuth(oauthOrigin, { fetch: apiOptions.fetch, openExternal });
+  const relay = createOAuth(oauthOrigin, { fetch: apiOptions.fetch, openExternal });
+  let directApp = null;
+  let oauthAppError = "";
+  let authorizationError = "";
+  function directOAuth() {
+    if (!directApp) throw syncError(oauthAppError || "NOTION_OAUTH_APP_INVALID");
+    return createDirectOAuth({ ...directApp, fetch: apiOptions.fetch, base: apiOptions.base, authorizeInWindow, authorizeInBrowser });
+  }
+  function useRelay() {
+    return !directApp && !oauthAppError && Boolean(oauthOrigin);
+  }
   const preferencesPath = path.join(directory, "preferences.json");
   const attempts = createAttemptLog(directory);
   let preferences = defaults;
@@ -69,13 +81,36 @@ function createNotionController({
 
   function ledgerPath(parent = connection.parent.id) { return path.join(directory, parent, "ledger.json"); }
   function conflictsPath(parent = connection?.parent.id) { return path.join(directory, parent || "local", "conflicts"); }
-  function api(credential, signal, onWait) { return createNotionApi(credential.accessToken, { ...apiOptions, signal, onWait }); }
+  function api(credential, signal, onWait) {
+    const client = () => createNotionApi(credential.accessToken, { ...apiOptions, signal, onWait });
+    let current = client();
+    // Bound sync retries the operation through its ledger. A draft can expire
+    // during selection or preview too, but must stay entirely in memory.
+    if (credential.method !== "oauth" || credential === connection) return current;
+    const generation = authGeneration;
+    const withRefresh = method => async (...args) => {
+      try { return await current[method](...args); }
+      catch (error) {
+        if (error.code !== "NOTION_UNAUTHORIZED") throw error;
+        const next = await refreshCredential(credential, signal);
+        if (generation !== authGeneration || signal?.aborted) throw syncError("NOTION_INTERRUPTED");
+        Object.assign(credential, next);
+        current = client();
+        return current[method](...args);
+      }
+    };
+    return { request: withRefresh("request"), list: withRefresh("list") };
+  }
   function snapshot() {
     return { preferences, status, problem, receipt, due, retryAt, waitingUntil, pendingCount, latestAttempt, conflictCount, hasConflicts,
       recovery: connection ? { operations: Object.keys(stageLedger?.operations || {}).length + Number(Boolean(stageLedger?.databaseCreateAt)),
         receiving: Boolean(stageLedger?.pendingApply), batch: stageLedger?.batch?.count || 0 } : null,
       busy: changing || Boolean(running),
-      encryption: vault.available(), oauth: Boolean(oauthOrigin), protected: !canWrite(),
+      encryption: vault.available(), oauth: true, protected: !canWrite(),
+      oauthConfigured: Boolean(directApp || useRelay()), oauthMode: useRelay() ? "relay" : "direct",
+      oauthApp: { clientId: directApp?.clientId || "", redirectUri: directApp?.redirectUri || DEFAULT_REDIRECT_URI,
+        managed: Boolean(oauthApp), error: oauthAppError },
+      authorizationError, authorizationTransport: authorizing?.transport,
       authorization: draft ? { method: draft.method, workspace: draft.workspace, pages: draft.pages } : null,
       preview: proposal?.public || null,
       authorizing: Boolean(authorizing),
@@ -142,6 +177,13 @@ function createNotionController({
   }
 
   async function init() {
+    // A damaged OAuth app must not disable an unrelated internal-token connection.
+    try {
+      const config = oauthApp || await vault.oauthApp.read();
+      if (config) directApp = validateOAuthApp(config);
+    } catch (error) {
+      oauthAppError = commandError(error);
+    }
     try {
       preferences = normalizePreferences(await readJson(preferencesPath, defaults));
       connection = await vault.read();
@@ -182,13 +224,21 @@ function createNotionController({
     return ancestorTitle ? { ...summary, ancestorTitle } : summary;
   }
 
-  async function refresh(current, signal) {
+  async function refreshCredential(current, signal) {
     if (current.method !== "oauth" || !current.refreshToken) throw syncError("NOTION_UNAUTHORIZED");
-    const next = await oauth.refresh(current.refreshToken, signal);
+    // Legacy credentials have no mode. Keep their refresh tokens on the relay,
+    // even if a direct application was subsequently configured on this device.
+    const direct = current.oauthMode === "direct";
+    if (direct && (!directApp || current.clientId !== directApp.clientId)) throw syncError("NOTION_OAUTH_APP_INVALID");
+    const next = await (direct ? directOAuth() : relay).refresh(current.refreshToken, signal);
     if (!next?.accessToken || !next?.refreshToken || current.workspaceId !== next.workspaceId || current.botId !== next.botId) {
       throw syncError("NOTION_UNAUTHORIZED");
     }
-    connection = { ...current, ...next };
+    return { ...current, ...next };
+  }
+
+  async function refresh(current, signal) {
+    connection = await refreshCredential(current, signal);
     credentialNeedsPersist = true;
     await vault.write(connection);
     credentialNeedsPersist = false;
@@ -266,7 +316,7 @@ function createNotionController({
         retryAt = retry ? now() + Math.max(error.retryAfterMs || 0, Math.min(60_000 * 2 ** (retry - 1), 30 * 60_000)) : null;
         const current = await store.read().catch(() => null);
         pendingCount = current ? countPending(current, stageLedger) : null;
-        setStatus(code === "NOTION_UNAUTHORIZED" ? "expired" : code === "NOTION_INTERRUPTED" ? "pending" : "error",
+        setStatus(needsReauthorization.has(code) ? "expired" : code === "NOTION_INTERRUPTED" ? "pending" : "error",
           code === "NOTION_INTERRUPTED" ? "" : code);
       } finally {
         waitingUntil = null;
@@ -300,52 +350,68 @@ function createNotionController({
     }
   }
 
-  async function beginOAuth() {
-    return transaction(async () => {
-      await vault.requireEncryption();
-      if (!connection) problem = "";
-      cancelAuthorization();
-      const abort = new AbortController();
-      authorizing = abort;
-      try {
-        const session = await oauth.begin(abort.signal);
-        void pollOAuth(session, abort);
-      } catch (error) {
-        authorizing = null;
-        throw error;
-      }
+  async function saveOAuthApp(payload) {
+    await transaction(async () => {
+      if (oauthApp || authorizing || draft) throw syncError("NOTION_REQUEST_INVALID");
+      const next = validateOAuthApp(payload);
+      await vault.oauthApp.write(next);
+      directApp = next;
+      oauthAppError = "";
+      authorizationError = "";
     });
   }
-  async function pollOAuth(session, abort) {
+
+  function beginOAuth(payload) {
+    checkChange();
+    const transport = useRelay() ? "browser" : payload?.transport ?? "window";
+    if (!["browser", "window"].includes(transport)) throw syncError("NOTION_REQUEST_INVALID");
+    if (authorizing?.transport === transport) return;
+    cancelAuthorization();
+    const request = { transport, controller: new AbortController() };
+    authorizing = request;
+    emit();
+    void completeOAuth(request);
+  }
+
+  async function pollRelay(signal) {
+    const session = await relay.begin(signal);
+    const deadline = now() + 10 * 60_000;
+    while (now() < deadline) {
+      await delay(2500, undefined, { signal });
+      const result = await relay.result(session, signal);
+      if (result) return { ...result, oauthMode: "relay" };
+    }
+    throw syncError("NOTION_OAUTH_EXPIRED");
+  }
+
+  async function completeOAuth(request) {
+    const { signal } = request.controller;
     try {
-      const deadline = now() + 10 * 60_000;
-      while (now() < deadline) {
-        await delay(2500, undefined, { signal: abort.signal });
-        const result = await oauth.result(session, abort.signal);
-        if (!result) continue;
-        const credential = { ...result, method: "oauth" };
-        if (!credential.accessToken || !credential.refreshToken || !credential.workspaceId || !credential.botId) {
-          throw syncError("NOTION_INVALID_RESPONSE");
-        }
-        const pages = await api(credential, abort.signal).list("/search", {
-          filter: { value: "page", property: "object" },
-        });
-        abort.signal.throwIfAborted();
-        draft = { ...credential, pages: pages.filter(item => item.object === "page" && !item.in_trash).map(pageSummary) };
-        return;
+      await vault.requireEncryption();
+      signal.throwIfAborted();
+      const result = useRelay() ? await pollRelay(signal) : await directOAuth().begin(signal, request.transport);
+      signal.throwIfAborted();
+      const credential = { ...result, method: "oauth" };
+      if (!credential.accessToken || !credential.refreshToken || !credential.workspaceId || !credential.botId) {
+        throw syncError("NOTION_INVALID_RESPONSE");
       }
-      throw syncError("NOTION_OAUTH_EXPIRED");
+      const pages = await api(credential, signal).list("/search", { filter: { value: "page", property: "object" } });
+      signal.throwIfAborted();
+      draft = { ...credential, pages: pages.filter(item => item.object === "page" && !item.in_trash && !item.archived).map(pageSummary) };
     } catch (error) {
-      if (!abort.signal.aborted) problem = commandError(error);
+      if (!signal.aborted) authorizationError = commandError(error);
     } finally {
-      if (authorizing === abort) authorizing = null;
-      emit();
+      if (authorizing === request) {
+        authorizing = null;
+        emit();
+      }
     }
   }
 
   function cancelAuthorization() {
     authGeneration++;
-    authorizing?.abort();
+    authorizing?.controller.abort();
+    authorizationError = "";
     previewRequest?.abort();
     authorizing = null;
     draft = null;
@@ -522,8 +588,7 @@ function createNotionController({
       quitting = true;
       offTimer(timer);
       clearTimeout(countTimer);
-      authorizing?.abort();
-      previewRequest?.abort();
+      cancelAuthorization();
       if (!preferences.hours || !preferences.quit || !canWrite()) {
         running?.abort.abort();
         return;
@@ -561,7 +626,8 @@ function createNotionController({
             setStatus("pending");
           });
         }
-        else if (action === "beginOAuth") await beginOAuth();
+        else if (action === "saveOAuthApp") await saveOAuthApp(payload);
+        else if (action === "beginOAuth") beginOAuth(payload);
         else if (action === "cancelAuthorization") {
           cancelAuthorization();
           emit();

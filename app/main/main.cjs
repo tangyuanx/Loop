@@ -25,6 +25,8 @@ const { BugReportClientError, createBugReportClient } = require("./bug-report-cl
 const { dataFilePath, normalizeTaskData, readTaskData, verifyTaskWorkspace, writeTaskData } = require("./storage.cjs");
 const { createNotionController } = require("./notion-sync/controller.cjs");
 const { oauthOrigin } = require("./notion-sync/oauth.cjs");
+const { authorizeInWindow } = require("./notion-sync/oauth-window.cjs");
+const { authorizeInBrowser } = require("./notion-sync/oauth-loopback.cjs");
 const { assetSourcePaths, createKnowledgePathGate, deniedPathResult } = require("./knowledge-access.cjs");
 const dataMaintenance = require("./data-maintenance.cjs");
 const { registerTaskShare } = require("./task-share-service.cjs");
@@ -1045,7 +1047,13 @@ function registerNotionSync(userDataPath) {
   const fixture = hiddenUiTest && /^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(process.env.LOOP_NOTION_TEST_API || "")
     ? require("../../tests/fixtures/notion-safe-storage.cjs") : null;
   const fixtureOrigin = fixture && process.env.LOOP_NOTION_TEST_OAUTH === "1" ? "https://notion-fixture.invalid" : "";
-  const origin = fixtureOrigin || oauthOrigin(app.isPackaged ? settings.notionOAuthOrigin : process.env.LOOP_NOTION_OAUTH_ORIGIN || settings.notionOAuthOrigin);
+  const origin = fixture ? fixtureOrigin : oauthOrigin(app.isPackaged ? settings.notionOAuthOrigin
+    : process.env.LOOP_NOTION_OAUTH_ORIGIN || settings.notionOAuthOrigin);
+  // Never send inherited production credentials to the hidden loopback fixture.
+  const clientId = process.env.LOOP_NOTION_OAUTH_CLIENT_ID || settings.notionOAuthClientId;
+  const clientSecret = process.env.LOOP_NOTION_OAUTH_CLIENT_SECRET || settings.notionOAuthClientSecret;
+  const redirectUri = process.env.LOOP_NOTION_OAUTH_REDIRECT_URI || settings.notionOAuthRedirectUri;
+  const openExternal = url => hiddenUiTest ? Promise.resolve() : shell.openExternal(url);
   const fetchNotion = (url, options) => net.fetch(fixtureOrigin && url.startsWith(fixtureOrigin + "/oauth/notion/")
     ? process.env.LOOP_NOTION_TEST_API + new URL(url).pathname : url, options);
   const send = (channel, payload) => {
@@ -1055,7 +1063,14 @@ function registerNotionSync(userDataPath) {
     directory: path.join(userDataPath, "notion-sync"),
     safeStorage: fixture || safeStorage,
     oauthOrigin: origin,
-    openExternal: url => hiddenUiTest ? Promise.resolve() : shell.openExternal(url),
+    openExternal,
+    oauthApp: !fixture && clientId && clientSecret ? { clientId, clientSecret, redirectUri } : null,
+    authorizeInWindow: options => authorizeInWindow({ ...options, BrowserWindow, parent: mainWindow, hidden: hiddenUiTest }),
+    authorizeInBrowser: options => authorizeInBrowser({ ...options, openExternal, focus: () => {
+      if (hiddenUiTest || !mainWindow || mainWindow.isDestroyed()) return;
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    } }),
     store: taskStore,
     createSnapshot: () => automaticBackupController.createManual(),
     normalize: normalizeTaskData,

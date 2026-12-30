@@ -15,7 +15,12 @@ const notionErrors = {
   NOTION_UNAUTHORIZED: "请恢复原工作区与目标页面的授权。待同步更改已保留。",
   NOTION_FORBIDDEN: "请在 Notion 中为集成启用读取、插入和修改内容的权限。",
   NOTION_NOT_FOUND: "无法访问目标页面或同步记录。请确认集成仍有权限，再重试。",
-  NOTION_OAUTH_UNAVAILABLE: "此版本尚未配置 Notion 授权服务。可以使用内部集成令牌。",
+  NOTION_OAUTH_UNAVAILABLE: "原授权服务不可用。请配置 OAuth 应用后重新登录，或使用内部集成令牌。",
+  NOTION_OAUTH_CANCELLED: "已取消 Notion 授权。可重新登录或改用系统浏览器。",
+  NOTION_OAUTH_PORT_BUSY: "本机回调端口已被占用。请在 Loop 内登录，或更换端口并更新 Notion 中登记的回调地址。",
+  NOTION_OAUTH_APP_INVALID: "请检查 Client ID、Client Secret 和回调地址。地址需使用 http://127.0.0.1 加端口和路径，并与 Notion 登记的一致。",
+  NOTION_OAUTH_BROWSER_REQUIRED: "当前登录方式需要在系统浏览器中完成。请改用系统浏览器登录。",
+  NOTION_INVALID_RESPONSE: "无法验证 Notion 返回的信息。请重试。",
   NOTION_OAUTH_DENIED: "授权未完成。请重新连接。",
   NOTION_OAUTH_EXPIRED: "授权请求已过期。请重新连接。",
   NOTION_PREVIEW_EXPIRED: "预览已过期。请返回并重新选择目标页面。",
@@ -133,7 +138,7 @@ function notionAccount() {
     <div class="l notion-account-id">
       <div><b>${esc(connection?.account || "Notion 账号")}</b><span class="notion-state" data-notion-state="${status}">${esc(notionLabel())}</span></div>
       <span>${connection ? `${connection.method === "token" ? "内部集成令牌" : "OAuth"} · 工作区 ${esc(connection.workspace)} · ${esc(connection.parent.title)}`
-      : "连接后可同步任务、分组与知识笔记。"}</span>
+      : "连接后先预览任务、分组与知识笔记的变更，确认后开始同步。"}</span>
     </div>
     <div class="notion-actions">${connection
       ? notionButton("open", "在 Notion 中打开") + notionButton("disconnect", "断开", "ghost", busy || locked)
@@ -414,19 +419,20 @@ async function receiveNotionHandoff(button, handoff) {
 
 function openNotionConnect(reconnect = false, opener = null) {
   notionActionError = "";
-  notionAuthMode = notionStatus.oauth && notionStatus.connection?.method !== "token" ? "oauth" : "token";
+  notionAuthMode = notionStatus.connection?.method !== "token" ? "oauth" : "token";
   document.querySelector("#notion-popover")?.hidePopover();
   shellKnowledgeDialog(reconnect ? "重新连接 Notion" : "连接 Notion", `
     <form class="notion-form" data-notion-dialog data-reconnect="${reconnect}">
       <div class="notion-actions" data-notion-modes aria-label="连接方式">
-        ${notionButton("mode-oauth", "Notion 授权", "", !notionStatus.oauth)}
+        ${notionButton("mode-oauth", "Notion 授权")}
         ${notionButton("mode-token", "内部集成令牌")}
       </div>
-      ${!notionStatus.oauth ? `<p class="set-inline-status" data-notion-oauth-unavailable>${notionMessage("NOTION_OAUTH_UNAVAILABLE")}</p>` : ""}
       ${reconnect && notionStatus.connection ? `<p>原绑定 · ${esc(notionStatus.connection.workspace)} · ${esc(notionStatus.connection.parent.title)}</p>` : ""}
       <div data-notion-fields></div>
       <p class="set-inline-status err" data-notion-auth-issue role="status"></p>
-      <div class="notion-actions"><button type="button" class="button" data-action="close-dialog">取消</button>
+      <div class="notion-actions">
+        <button type="button" class="button" data-notion-action="browser-login">改用系统浏览器登录</button>
+        <button type="button" class="button" data-action="close-dialog">取消</button>
         <button type="button" hidden class="button" data-notion-action="change-target">更改目标</button>
         <button type="submit" class="button primary" data-notion-submit></button></div>
     </form>`, "", 518, opener?.closest("[data-notion-account]")
@@ -484,6 +490,71 @@ function notionProtectedPreview(preview) {
     <div class="notion-actions">${rows.join("")}</div>${preview.protectedGroups.some(group => group.key) ? "<p>定位会退出本次连接，不会上传内容。</p>" : ""}`;
 }
 
+function notionOAuthFields(waiting, reconnect) {
+  const { oauthApp, oauthConfigured, oauthMode, authorizationTransport } = notionStatus;
+  if (waiting) return authorizationTransport === "browser"
+    ? '<p role="status">请在系统浏览器中完成 Notion 授权，然后返回 Loop。</p>'
+    : '<p role="status">正在 Loop 内完成 Notion 授权…</p><p>如果 Google 或 Apple 登录受限，可改用系统浏览器。</p>';
+  const guide = (oauthMode === "relay" ? "将在系统浏览器中授权。" : "") + (reconnect
+    ? "请重新授权原工作区和父页面。恢复连接后将立即同步。"
+    : "只授权一个私有父页面。首次同步先预览，确认后才会写入。");
+  const config = oauthApp?.managed
+    ? "<p>OAuth 应用由当前环境提供。</p>"
+    : `<details class="notion-oauth-app" ${oauthConfigured ? "" : "open"}>
+        <summary>${oauthApp?.clientId ? "修改 OAuth 应用配置" : "配置 Notion OAuth 应用"}</summary>
+        <div class="notion-oauth-fields">
+          <p>在 Notion 开发者门户创建 OAuth 应用，登记下方回调地址。凭据仅在本机加密保存。</p>
+          <label for="notion-client-id">Client ID</label>
+          <input class="field" id="notion-client-id" name="clientId" autocomplete="off" spellcheck="false" value="${escAttr(oauthApp?.clientId || "")}">
+          <label for="notion-client-secret">Client Secret</label>
+          <input class="field" id="notion-client-secret" name="clientSecret" type="password" autocomplete="off" spellcheck="false"
+            placeholder="${oauthApp?.clientId ? "已加密保存，修改配置时请重新输入" : "输入应用密钥"}">
+          <label for="notion-redirect-uri">回调地址</label>
+          <div class="notion-oauth-redirect">
+            <input class="field" id="notion-redirect-uri" name="redirectUri" autocomplete="off" spellcheck="false" value="${escAttr(oauthApp?.redirectUri || "")}">
+            ${notionButton("copy-redirect", "复制")}
+          </div>
+          <div class="notion-actions"><span role="status" data-notion-config-status></span>${notionButton("save-app", "保存配置")}</div>
+        </div>
+      </details>`;
+  return `<p>${guide}</p>${config}`;
+}
+
+async function startNotionLogin(form, transport) {
+  if (notionStatus.busy || form.getAttribute("aria-busy") === "true") return;
+  const config = form.querySelector(".notion-oauth-app");
+  if (config && (!notionStatus.oauthConfigured || form.elements.clientSecret.value
+      || form.elements.clientId.value !== notionStatus.oauthApp.clientId
+      || form.elements.redirectUri.value !== notionStatus.oauthApp.redirectUri)) {
+    config.open = true;
+    config.querySelector("[data-notion-config-status]").textContent = "请先填写并保存应用配置。";
+    const empty = [...config.querySelectorAll("input")].find(input => !input.value.trim());
+    (empty || config.querySelector('[data-notion-action="save-app"]')).focus();
+    return;
+  }
+  await notionCommand("beginOAuth", { transport });
+}
+
+async function saveNotionOAuthApp(form) {
+  if (form.getAttribute("aria-busy") === "true") return;
+  const { clientId, clientSecret, redirectUri } = form.elements;
+  form.setAttribute("aria-busy", "true");
+  refreshNotionAuthorization();
+  const result = await notionCommand("saveOAuthApp", {
+    clientId: clientId.value, clientSecret: clientSecret.value, redirectUri: redirectUri.value,
+  });
+  form.removeAttribute("aria-busy");
+  refreshNotionAuthorization();
+  if (!result.actionError && form.isConnected) {
+    clientSecret.value = "";
+    form.elements.clientId.value = result.oauthApp.clientId;
+    form.elements.redirectUri.value = result.oauthApp.redirectUri;
+    form.querySelector(".notion-oauth-app").open = false;
+    form.querySelector("[data-notion-auth-issue]").textContent = "配置已加密保存，可以登录 Notion。";
+    form.querySelector("[data-notion-submit]").focus();
+  }
+}
+
 function refreshNotionAuthorization() {
   const form = document.querySelector("[data-notion-dialog]");
   if (!form) return;
@@ -493,32 +564,36 @@ function refreshNotionAuthorization() {
   const waiting = notionAuthMode === "oauth" && notionStatus.authorizing;
   const preview = notionStatus.preview;
   const busy = form.getAttribute("aria-busy") === "true";
-  form.querySelector("[data-notion-modes]").hidden = !notionStatus.oauth || Boolean(preview);
-  const unavailable = form.querySelector("[data-notion-oauth-unavailable]");
-  if (unavailable) unavailable.hidden = Boolean(preview);
+  form.querySelector("[data-notion-modes]").hidden = Boolean(preview);
+  const browser = form.querySelector('[data-notion-action="browser-login"]');
+  browser.hidden = Boolean(preview || authorized || notionAuthMode !== "oauth" || notionStatus.oauthMode === "relay"
+    || notionStatus.authorizationTransport === "browser");
+  browser.disabled = busy || notionStatus.busy;
   const change = form.querySelector('[data-notion-action="change-target"]');
   change.hidden = !preview;
   change.disabled = busy || notionStatus.busy;
   for (const button of form.querySelectorAll('[data-notion-action^="mode-"]')) {
     button.setAttribute("aria-pressed", button.dataset.notionAction === "mode-" + notionAuthMode);
-    button.disabled = busy || notionStatus.busy || (button.dataset.notionAction === "mode-oauth" && !notionStatus.oauth);
+    button.disabled = busy || notionStatus.busy;
   }
-  const parent = reconnect ? "" : `<label for="notion-parent">目标父页面</label>
+  const parent = reconnect ? "<p>恢复连接会核对原工作区和父页面，并立即同步待处理的改动。</p>"
+    : `<label for="notion-parent">目标父页面</label>
     ${authorized?.pages?.length ? `<select id="notion-parent-picker" class="field" aria-label="已授权页面"><option value="">选择页面或输入链接</option>
       ${authorized.pages.map(page => `<option value="${escAttr(page.id)}">${esc(page.title)}</option>`).join("")}</select>` : ""}
-    <input id="notion-parent" class="field" name="parent" autocomplete="off" placeholder="Notion 页面链接或 ID" required>`;
+    <input id="notion-parent" class="field" name="parent" autocomplete="off" placeholder="Notion 页面链接或 ID" required>
+    <p>下一步只读预览，暂不绑定或写入。确认后才会同步到这个页面。</p>`;
   const content = notionAuthMode === "token"
     ? tokenReady ? `<p>已验证内部集成令牌。</p>${parent}`
       : `<p>建议为 Loop 单独创建内部集成，只连接一个私有父页面，授予读取、插入和更新内容权限。令牌由本机系统加密保存。</p>
       <label for="notion-token">Internal Integration Token</label>
       <input id="notion-token" class="field" name="token" type="password" autocomplete="off" spellcheck="false" required>${parent}`
-    : authorized ? `<p>工作区 ${esc(authorized.workspace || "Notion")}</p>${parent}`
-      : waiting ? "<p role='status'>请在浏览器完成 Notion 授权，然后返回 Loop。</p>"
-        : "<p>在浏览器选择工作区并授权目标页面，然后返回 Loop。</p>";
+    : authorized ? `<p>已授权 · ${esc(authorized.workspace || "Notion")}${reconnect ? "" : " · 尚未绑定"}</p>${parent}`
+      : notionOAuthFields(waiting, reconnect);
   const fields = form.querySelector("[data-notion-fields]");
   const markup = preview ? `
     <section class="notion-preview" aria-labelledby="notion-preview-title" data-notion-preview="${escAttr(preview.id)}">
       <h3 id="notion-preview-title" tabindex="-1">首次同步预览</h3>
+      <p>当前为只读预览。点击「确认并开始同步」后，Loop 才会绑定父页面并双向写入。</p>
       <dl><dt>工作区</dt><dd>${esc(preview.workspace || "Notion")}</dd>
         <dt>目标父页面</dt><dd>${esc(preview.parent.title)} <small>· ${esc(preview.parent.id.slice(-8))}</small>
           ${preview.parent.ancestorId ? `<small>上级页面 · ${esc(preview.parent.ancestorTitle || preview.parent.ancestorId.slice(-8))}</small>` : ""}</dd>
@@ -527,26 +602,42 @@ function refreshNotionAuthorization() {
         <dt>其中</dt><dd>删除 ${preview.deletions} 项 · 恢复 ${preview.restores} 项</dd>
         ${preview.protectedCount && !preview.localLinks ? "" : `<dt>本机链接</dt><dd>检测到 ${preview.localLinks} 处疑似本机引用</dd>`}</dl>
       ${notionProtectedPreview(preview)}
+      <label class="notion-backup"><input type="checkbox" name="backup"> 同步前创建本机保护快照（不含外部文件）</label>
       ${localNotionHistoryNotice(preview)}
       <p>将同步全部任务、速记、处理树、分组、今日重点、日程时段、模板、节点状态、历史、回收站及笔记原文。请先升级其他设备，旧版无法读取新版批次。有目标页访问权限的人可能看到这些内容。</p>
       <p>请核对专页及子页面的共享范围。Loop 无法列出全部授权。附件与绑定路径留在本机，正文中的相对链接会上传。</p>
-      <label class="notion-backup"><input type="checkbox" name="backup"> 同步前创建本机保护快照（不含外部文件）</label>
     </section>` : content;
   if (fields.notionMarkup !== markup) {
     const backup = form.elements.backup?.checked;
     updateNotionMarkup(fields, markup);
     if (preview && backup) form.elements.backup.checked = true;
   }
+  for (const control of form.querySelectorAll(".notion-oauth-fields input, .notion-oauth-fields button")) {
+    control.disabled = busy || notionStatus.busy;
+  }
   if (preview) form.elements.backup.disabled = busy || notionStatus.busy;
   const submit = form.querySelector("[data-notion-submit]");
   submit.disabled = Boolean(notionStatus.busy || waiting || busy || preview?.protectedCount);
   submit.textContent = busy ? "正在核对…" : preview ? "确认并开始同步" : notionAuthMode === "token" || authorized
-    ? reconnect ? "恢复连接" : "预览首次同步" : waiting ? "等待授权…" : "在浏览器授权";
-  form.querySelector("[data-notion-auth-issue]").textContent = notionMessage(notionActionError || notionStatus.problem);
+    ? reconnect ? "恢复连接并同步" : "预览首次同步" : waiting ? "等待授权…" : "登录 Notion";
+  const issue = form.querySelector("[data-notion-auth-issue]");
+  const error = notionActionError || (notionAuthMode === "oauth" && !authorized &&
+    (notionStatus.authorizationError || notionStatus.oauthApp?.error));
+  issue.classList.toggle("err", Boolean(error));
+  issue.textContent = error === "NOTION_NETWORK" && notionStatus.authorizationError
+    ? "无法连接 Notion，请检查网络后重新登录。" : notionMessage(error);
+  if (error === "NOTION_OAUTH_APP_INVALID" && form.querySelector(".notion-oauth-app")) {
+    form.querySelector(".notion-oauth-app").open = true;
+  }
+  if (waiting) form.dataset.waiting = "true";
+  else if (form.dataset.waiting) {
+    delete form.dataset.waiting;
+    (form.querySelector("#notion-parent-picker, #notion-parent") || submit).focus({ preventScroll: true });
+  }
 }
 
 function closeNotionAuthorization() {
-  if (notionStatus.busy || notionStatus.authorizing || notionStatus.authorization || notionStatus.preview) void notionCommand("cancelAuthorization");
+  void notionCommand("cancelAuthorization");
 }
 
 async function notionCommand(action, payload) {
@@ -800,7 +891,19 @@ function bindNotionUI() {
       else openNotionConnect(false, button);
     } else if (action === "settings") openNotionSettings();
     else if (action === "connect" || action === "reconnect") openNotionConnect(action === "reconnect", button);
-    else if (action === "mode-token" || action === "mode-oauth") {
+    else if (action === "browser-login") await startNotionLogin(button.form, "browser");
+    else if (action === "save-app") await saveNotionOAuthApp(button.form);
+    else if (action === "copy-redirect") {
+      const field = button.form.elements.redirectUri;
+      const hint = button.form.querySelector("[data-notion-config-status]");
+      try {
+        await navigator.clipboard.writeText(field.value.trim());
+        hint.textContent = "已复制，请粘贴到 Notion 的回调地址。";
+      } catch {
+        field.select();
+        hint.textContent = "已选中回调地址，请手动复制。";
+      }
+    } else if (action === "mode-token" || action === "mode-oauth") {
       notionAuthMode = action.slice(5);
       await notionCommand("cancelAuthorization");
       refreshNotionAuthorization();
@@ -933,7 +1036,7 @@ function bindNotionUI() {
     if (!form.reportValidity() || form.querySelector("[data-notion-submit]").disabled) return;
     const input = form.elements.token;
     const payload = { parent: form.elements.parent?.value, reconnect: form.dataset.reconnect === "true" };
-    let action = "beginOAuth";
+    let action;
     if (notionStatus.preview) {
       action = "confirmBinding";
       payload.id = notionStatus.preview.id;
@@ -945,6 +1048,7 @@ function bindNotionUI() {
         input.value = "";
       }
     } else if (notionStatus.authorization) action = "finishOAuth";
+    else return startNotionLogin(form, "window");
     form.querySelector("[data-notion-submit]").disabled = true;
     form.setAttribute("aria-busy", "true");
     refreshNotionAuthorization();
@@ -954,11 +1058,12 @@ function bindNotionUI() {
       refreshNotionAuthorization();
       return;
     }
+    if (!form.isConnected) return;
     const result = await notionCommand(action, payload);
     form.removeAttribute("aria-busy");
     refreshNotionAuthorization();
     if (result.preview) form.querySelector("#notion-preview-title")?.focus({ preventScroll: true });
-    if (action !== "beginOAuth" && !result.actionError && result.connection) {
+    if (form.isConnected && !result.actionError && result.connection) {
       shellCloseOverlay();
       if (notionWorkspacePending) await applyNotionWorkspace();
     }

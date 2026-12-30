@@ -38,3 +38,23 @@
 .prefs-update-detail footer { display:flex; gap:10px; justify-content:flex-end; margin-top:15px; }
 @keyframes prefs-spin { to { transform:rotate(360deg); } }
 @media(prefers-reduced-motion:reduce) { .prefs-switch::after { transition:none; } .prefs-busy-icon { animation:none; } }
+
+/* Notion authorization shares the dialog's neutral field and focus styles. */
+.notion-form .notion-oauth-app { min-width: 0; border-block: 1px solid var(--line); }
+.notion-oauth-app summary { padding-block: 8px; cursor: pointer; color: var(--text); }
+.notion-oauth-app summary:focus-visible { outline: none; box-shadow: inset 0 -1px var(--focus-line-strong); }
+.notion-oauth-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  max-height: 46vh;
+  overflow: auto;
+  padding-bottom: 10px;
+}
+.notion-oauth-redirect { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.notion-oauth-fields .field { min-width: 0; }
+.notion-oauth-fields .notion-actions { justify-content: space-between; }
+.notion-oauth-fields [role="status"] { font-size: var(--type-12); color: var(--muted); }
+.notion-form [data-notion-action="browser-login"] { margin-inline-end: auto; }
+.notion-form [data-notion-auth-issue]:empty { display: none; }
+.notion-form [data-notion-auth-issue] { overflow-wrap: anywhere; }
