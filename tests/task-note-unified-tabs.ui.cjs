@@ -212,6 +212,8 @@ async function run() {
     const menuCompare = page.locator('.resource-menu [data-resource-action="task-toggle-split"]');
     const openMore = () => page.locator('.task-unified-workbench [data-resource-action="note-menu"]').click();
     const split = page.locator(".task-unified-split");
+    const settle = () => page.evaluate(() => new Promise(resolve =>
+      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
     assert.equal(await exitCompare.count(), 0);
     await openMore();
     await menuCompare.click();
@@ -243,8 +245,17 @@ async function run() {
     await menuCompare.click();
     await split.waitFor();
     assert.equal(await page.locator(".app.sidebar-hidden.list-collapsed").count(), 1);
-    assert.ok((await split.locator(".task-unified-split-flow").boundingBox()).width >= 360);
-    assert.ok((await split.locator(".task-unified-split-kb").boundingBox()).width >= 480);
+    // The first frame still holds the wide-window ratio until ResizeObserver
+    // clamps it to the available width. Measure both panes in the same layout.
+    await settle();
+    const widths = await split.evaluate(el => ({
+      split: el.clientWidth,
+      flow: el.querySelector(".task-unified-split-flow").getBoundingClientRect().width,
+      note: el.querySelector(".task-unified-split-kb").getBoundingClientRect().width,
+    }));
+    console.log("Narrow comparison widths", widths);
+    assert.ok(widths.flow >= 360, JSON.stringify(widths));
+    assert.ok(widths.note >= 480, JSON.stringify(widths));
     await exitCompare.click();
     await split.waitFor({ state: "detached" });
     assert.equal(await page.locator(".app.sidebar-hidden").count(), 0, "the temporary collapse preserves the sidebar preference");
@@ -292,8 +303,6 @@ async function run() {
     await page.locator('.navigation [data-value="today"]').click();
     await page.locator('[data-task-row="overflow"] .task-select').click();
     const strip = page.getByRole("tablist", { name: "任务与资料页签" });
-    const settle = () => page.evaluate(() => new Promise(resolve =>
-      requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve)))));
     const checkSelected = async expected => {
       await settle();
       assert.equal(await selectedTab.innerText(), expected);
