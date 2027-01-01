@@ -584,15 +584,28 @@ html[data-os="windows"][data-brief-sans] .workspace .brief21-input {
   letter-spacing: .01em;
 }
 body .brief21-docked .brief-rows {
-  /* Three 28px rows at rest. Each field can wrap once without pushing
-     the conclusion below a shared scrollport. Longer fields scroll locally. */
-  margin-right: -7px;
-  padding: 4px 7px 2px 0;
+  /* Calm editorial brief surface with clear conclusion anchor. */
+  margin: 8px 0 2px;
+  padding: 10px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--workspace-line);
+  background: color-mix(in srgb, var(--surface-navigation) 62%, var(--workspace-canvas));
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
 }
-body[data-brief21-enabled] .brief21-docked .brief-row { padding-block: 0; }
+:root[data-theme="dark"] body .brief21-docked .brief-rows {
+  background: rgba(255, 255, 255, 0.026);
+}
+body[data-brief21-enabled] .brief21-docked .brief-row { padding-block: 2px; }
+body[data-brief21-enabled] .brief21-docked .brief-row:last-child {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--workspace-line-strong);
+}
+body[data-brief21-enabled] .brief21-docked .brief-row:last-child label {
+  color: var(--workspace-secondary);
+}
 body[data-brief21-enabled] .brief21-docked .brief21-input {
   width: 100%;
   margin-inline: 0;
@@ -964,7 +977,7 @@ body:has(.workspace-toast .workspace-feedback) .flow-pane:has(.flow-float-dock) 
 /* One 22px line and 3px of breathing room on each side, also while editing. */
 body .flow-tree { --row: calc(var(--flow-title-line) + 6px); display: block; }
 body .flow-tree > .flow-item + .flow-item {
-  margin-top: 8px;
+  margin-top: 14px;
   padding-top: 0;
   border: 0;
 }
@@ -1185,7 +1198,7 @@ body .workspace .flow-row :is(.node-title, .node-title-input) {
   overflow-wrap: anywhere;
   color: var(--text);
 }
-body .flow-row.is-parent :is(.node-title, .node-title-input) { font-weight: 500; }
+body .flow-row.is-parent :is(.node-title, .node-title-input) { font-weight: 560; }
 html[data-os="windows"] .flow-row :is(.node-title, .node-title-input) { letter-spacing: .01em; }
 html[data-os="windows"] .flow-row.is-parent:not(.done) :is(.node-title, .node-title-input) {
   --dense-label-weight: 460;
@@ -1210,20 +1223,54 @@ body :is(.flow-title-column, .flow-title-edit) {
 body .flow-conclusion {
   position: relative;
   min-width: 0;
-  max-width: 760px;
-  margin: 0 0 4px calc(var(--flow-title-start) + var(--node-offset));
-  padding: 0 0 2px;
+  max-width: 720px;
+  margin: 3px 0 10px calc(var(--flow-title-start) + var(--node-offset));
+  padding: 7px 12px 8px 12px;
   border: 0;
+  border-left: 2px solid var(--workspace-line-strong);
+  border-radius: 0 7px 7px 0;
+  background: color-mix(in srgb, var(--surface-navigation) 68%, var(--workspace-canvas));
   color: var(--workspace-secondary);
   font-size: calc(13px * var(--ui-scale));
   line-height: var(--flow-title-line);
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+:root[data-theme="dark"] body .flow-conclusion {
+  background: rgba(255, 255, 255, 0.028);
+}
+body .flow-row.review .flow-conclusion:not(.is-placeholder) {
+  border-left-color: color-mix(in srgb, var(--status-review-border) 58%, var(--workspace-line-strong));
+}
+body .flow-row.done .flow-conclusion:not(.is-placeholder) {
+  opacity: 0.78;
+  margin-top: 1px;
+  margin-bottom: 8px;
+  padding: 2px 10px 2px 11px;
+  border-left: 1.5px solid color-mix(in srgb, var(--status-done) 38%, var(--workspace-line-strong));
+  border-radius: 0 4px 4px 0;
+  background: transparent;
+}
+:root[data-theme="dark"] body .flow-row.done .flow-conclusion:not(.is-placeholder) {
+  background: transparent;
+}
+body .flow-row.done .flow-conclusion:not(.is-placeholder):hover { opacity: 1; }
+body .flow-conclusion.editing {
+  border-left-color: var(--in-border-focus);
+  background: var(--in-bg-focus);
+  box-shadow: inset 0 0 0 1px var(--workspace-line);
 }
 body .flow-conclusion.is-empty { display: none; }
 body .flow-conclusion.is-placeholder {
   display: block;
-  width: min(760px, calc(100% - var(--flow-title-start) - var(--node-offset)));
+  width: min(720px, calc(100% - var(--flow-title-start) - var(--node-offset)));
+  margin: 2px 0 8px calc(var(--flow-title-start) + var(--node-offset));
+  padding: 4px 10px 4px 12px;
+  border: 0;
+  border-left: 1.5px dashed var(--workspace-line-strong);
+  border-radius: 0 5px 5px 0;
+  background: transparent;
   font: inherit;
-  font-size: calc(13px * var(--ui-scale));
+  font-size: calc(12.5px * var(--ui-scale));
   line-height: var(--flow-title-line);
   color: var(--workspace-muted);
   text-align: start;
@@ -1286,12 +1333,20 @@ body .flow-row.done.expanded-title .node-title { white-space: pre-wrap; overflow
 body .nnote-fold {
   display: flex;
   align-items: center;
-  width: min(760px, calc(100% - var(--flow-title-start) - var(--node-offset)));
-  border-radius: 4px;
-  color: var(--workspace-muted);
+  width: min(720px, calc(100% - var(--flow-title-start) - var(--node-offset)));
+  margin: 1px 0 7px calc(var(--flow-title-start) + var(--node-offset));
+  padding: 1px 8px 1px 10px;
+  border: 0;
+  border-left: 1.5px solid var(--workspace-line-strong);
+  border-radius: 0 4px 4px 0;
+  background: transparent;
+  font-size: calc(12px * var(--ui-scale));
+  line-height: 20px;
+  color: var(--workspace-faint, var(--workspace-muted));
   text-align: left;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-body .nnote-fold:is(:hover, :focus-visible) { background: var(--hover); color: var(--workspace-secondary); }
+body .nnote-fold:is(:hover, :focus-visible) { background: var(--hover); color: var(--workspace-secondary); border-left-color: var(--workspace-muted); }
 body .nf-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body .nnote-bar {
   position: absolute;

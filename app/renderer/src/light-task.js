@@ -456,11 +456,6 @@ function bindLightFloatGestures(sheet, position, signal) {
 function lightFloatMarkup(task) {
   const id = escAttr(task.id);
   const done = shellTaskDone(task);
-  const linkedItems = typeof resourceTaskItems === "function" ? resourceTaskItems(task) : [];
-  const matRow = `<div class="lt-mat-row" role="group" aria-label="轻事项关联资料">
-    ${linkedItems.map(item => `<button type="button" class="lt-mat-pill" data-resource-action="light-open" data-task-id="${id}" data-key="${escAttr(item.key)}" title="打开：${escAttr(item.title)}">${resourceKindIcon(item)}<span>${esc(item.title)}</span></button>`).join("")}
-    <button type="button" class="lt-mat-add" data-resource-action="task-add" data-task-id="${id}" aria-haspopup="dialog" title="新建或关联笔记与资料">${shellIcon("plus")}<span>${linkedItems.length ? "关联" : "关联笔记"}</span></button>
-  </div>`;
   return `<div class="lt-float-head">
     <button type="button" class="lt-grp-btn" data-action="toggle-task-group-select" data-task-id="${id}" title="切换所属分组">
       ${shellIcon("folder")}<span>${esc(shellGroupTitle(task.groupId))}</span>${shellIcon("down")}
@@ -476,10 +471,8 @@ function lightFloatMarkup(task) {
     </div>
     <textarea rows="5" class="lt-memo-textarea" aria-label="轻事项备注" placeholder="记下备注、链接或随手想法…"></textarea>
   </div>
-  ${matRow}
   <div class="lt-float-foot">
-    <span class="lt-foot-meta"><span>${done ? "✓ 已完成 · " : ""}轻事项</span><span>保留备注，开启处理流与关联笔记</span></span>
-    <button type="button" class="text-button" data-action="organize-text" data-task-id="${id}">整理</button>
+    <span class="lt-foot-meta"><span>${done ? "✓ 已完成 · " : ""}轻事项</span><span>保留备注，开启处理流与知识笔记</span></span>
     <button type="button" class="lt-upgrade-pill" data-action="upgrade-light-task">${shellIcon("panel")}升级为复杂事项${shellIcon("arrow", "lt-up-arr")}</button>
   </div>`;
 }

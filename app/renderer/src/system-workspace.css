@@ -1344,18 +1344,55 @@ body .upd-surface .update-release-notes {
 .tr-batch-acts .set-btn { height: 24px; padding: 0 8px; font-size: 11.5px; }
 .tr-wrap .ws-empty { padding: 72px 24px; }
 body .dialog:is(.settings-backup-modal, .recovery26-confirm.compact-modal) {
-  width: min(420px, calc(100vw - 40px)); border: 0; border-radius: 12px; background: var(--pop); color: var(--ink);
-  box-shadow: var(--shadow-pop); padding: 16px 20px;
+  width: min(440px, calc(100vw - 40px)); border: 0; border-radius: 12px; background: var(--pop); color: var(--ink);
+  box-shadow: var(--shadow-pop); padding: 16px 18px 14px;
 }
-body .dialog:is(.settings-backup-modal, .recovery26-confirm.compact-modal) footer { display: flex; justify-content: end; gap: 8px; }
-.settings-backup-modal .prefs-backup-fields { display: grid; gap: 8px; min-width: 0; font-size: 12.5px; }
+body .dialog:is(.settings-backup-modal, .recovery26-confirm.compact-modal) .dialog-head {
+  margin-bottom: 12px;
+}
+body .dialog:is(.settings-backup-modal, .recovery26-confirm.compact-modal) .dialog-head h2 {
+  font-size: 14.5px; font-weight: 600;
+}
+body .dialog:is(.settings-backup-modal, .recovery26-confirm.compact-modal) footer {
+  display: flex; justify-content: flex-end; align-items: center; gap: 8px;
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
+}
+body .dialog:is(.settings-backup-modal, .recovery26-confirm.compact-modal) footer .set-btn {
+  height: 30px; min-height: 30px; padding: 0 13px; border-radius: 7px; font-size: 12.5px;
+}
+.settings-backup-modal .prefs-backup-fields { display: flex; flex-direction: column; gap: 11px; min-width: 0; font-size: 12.5px; }
 .settings-backup-modal .prefs-backup-fields p { margin: 0; }
+.settings-backup-modal .bak-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.settings-backup-modal .bak-field > label {
+  margin: 0; font-size: 12px; font-weight: 500; color: var(--muted); line-height: 1.35;
+}
 [data-reduced-settings-motion="true"] :is(.set[data-current-settings], .tr-wrap, .settings-backup-modal) * { transition-duration: .001ms; animation-duration: .001ms; }
 @media (prefers-reduced-motion: reduce) {
   :is(.set[data-current-settings], .tr-wrap, .settings-backup-modal) * { transition-duration: .001ms; animation-duration: .001ms; }
 }
 .settings-backup-modal .bak-scope { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--field); color: var(--ink-2); line-height: 1.55; }
-.settings-backup-modal .pw-row { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 9px; }
+.settings-backup-modal .bak-scope svg { flex: none; margin-top: 2px; color: var(--muted); }
+.settings-backup-modal .pw-row { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 5px 0 10px; }
+body .dialog.settings-backup-modal .pw-row > input,
+body[data-foundation-enabled] .dialog.settings-backup-modal .pw-row > input,
+body[data-controls22-enabled] .dialog.settings-backup-modal .pw-row > input.control22-field {
+  flex: 1 1 auto; min-width: 0; width: 100%; height: 100%; min-height: 0;
+  padding: 0; margin: 0; border: 0; border-radius: 0;
+  background: transparent; box-shadow: none; outline: none;
+  font-size: 13px; color: var(--ink);
+}
+body .dialog.settings-backup-modal .pw-row > input:is(:hover, :focus, :focus-visible),
+body[data-controls22-enabled] .dialog.settings-backup-modal .pw-row > input.control22-field:is(:hover, :focus, :focus-visible) {
+  border: 0; background: transparent; box-shadow: none; outline: none;
+}
+.settings-backup-modal .pw-toggle {
+  flex: none; height: 24px; min-height: 24px; padding: 0 8px;
+  border: 0; border-radius: 5px; background: transparent; box-shadow: none;
+  color: var(--muted); font-size: 11.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.settings-backup-modal .pw-toggle:hover { background: var(--hover); color: var(--ink); }
+.settings-backup-modal .pw-toggle:focus-visible { outline: 0; box-shadow: 0 0 0 1.5px var(--in-border-focus); }
 body[data-controls22-enabled] .help14-form .help14-field :is(input,select,textarea) {
   border: 0;
   border-radius: 7px;

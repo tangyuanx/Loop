@@ -277,20 +277,12 @@ async function run() {
     }, { taskId: mainTask.id, noteId });
     assert.equal(stillLinked, true, "closing task tab never unlinks note from task");
 
-    // 8. Light task linked note strip + one-click return chip
+    // 8. Light task stays lightweight: no linked-note strip and no organize action
     await page.locator(`[data-task-row="${lightItem.id}"] .task-select`).click();
-    const ltMatRow = page.locator(".lt-mat-row");
-    await ltMatRow.waitFor();
-    const ltPill = ltMatRow.locator(".lt-mat-pill").first();
-    assert.match(await ltPill.innerText(), /鉴权时序草稿/);
-    await ltPill.click();
-    await page.locator(".light-return-chip").waitFor();
-    await page.locator(".light-return-chip").click();
-    await ltMatRow.waitFor();
-    await ltMatRow.locator(".lt-mat-add").click();
-    await pop.locator(`[data-resource-action="task-attach"][data-key="note:${noteId}"]`).click();
-    await page.locator(".light-return-chip").click();
-    await ltMatRow.getByText("联调记录最终版", { exact: true }).waitFor();
+    const ltSheet = page.locator(".lt-float-sheet");
+    await ltSheet.waitFor();
+    assert.equal(await ltSheet.locator(".lt-mat-row").count(), 0, "light task sheet omits note attachment strip");
+    assert.equal(await ltSheet.locator('[data-action="organize-text"]').count(), 0, "light task sheet omits organize action");
 
     // 9. Dark theme neutral input focus check (zero green border)
     await page.evaluate(() => { state.theme = "dark"; render(); });

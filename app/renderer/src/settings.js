@@ -413,10 +413,14 @@ function shellOpenEncryptedBackup(returnFocus = '[data-action="open-encrypted-ba
   if (!desktopDataBackup || dataBackupOperation.busy || dataTransferInProgress || dataProtectionMessage) return;
   shellKnowledgeDialog("导出加密备份", `<form id="encrypted-backup-fields" class="prefs-backup-fields" novalidate>
     <p class="bak-scope">${shellIcon("lock", "i sm")}<span>加密备份包含任务、处理历史、笔记与附件。恢复时需要相同密码，Loop 不会保存该密码。</span></p>
-    <label for="backup-export-password">备份密码</label>
-    <div class="field pw-row"><input id="backup-export-password" type="password" name="password" autocomplete="new-password" placeholder="至少 6 位" required aria-describedby="backup-export-validation"><button class="set-btn ghost" type="button" data-password-visibility aria-pressed="false">显示</button></div>
-    <label for="backup-export-confirmation">再次输入</label>
-    <div class="field pw-row"><input id="backup-export-confirmation" type="password" name="confirmation" autocomplete="new-password" required aria-describedby="backup-export-validation"></div>
+    <div class="bak-field">
+      <label for="backup-export-password">备份密码</label>
+      <div class="field pw-row"><input id="backup-export-password" type="password" name="password" autocomplete="new-password" placeholder="至少 6 位" required aria-describedby="backup-export-validation"><button class="pw-toggle" type="button" data-password-visibility aria-pressed="false">显示</button></div>
+    </div>
+    <div class="bak-field">
+      <label for="backup-export-confirmation">再次输入</label>
+      <div class="field pw-row"><input id="backup-export-confirmation" type="password" name="confirmation" autocomplete="new-password" placeholder="再次输入确认密码" required aria-describedby="backup-export-validation"></div>
+    </div>
     <p id="backup-export-validation" class="set-inline-status" role="status" data-backup-validation></p><p class="set-inline-status" role="status" data-backup-status="export"></p></form>`,
     '<button type="button" class="set-btn ghost" data-action="close-dialog">取消</button><button type="submit" form="encrypted-backup-fields" class="set-btn primary" disabled>导出</button>', 420, returnFocus);
   const form = document.querySelector("#encrypted-backup-fields");
@@ -473,8 +477,10 @@ function shellOpenBackupRestore() {
   if (!desktopDataBackup || dataBackupOperation.busy || dataTransferInProgress) return;
   shellKnowledgeDialog("从备份恢复", `<form id="backup-restore-fields" class="prefs-backup-fields">
     <p class="bak-scope">${shellIcon("lock", "i sm")}<span>恢复将替换当前工作区。执行前会自动为当前数据创建一份保护备份。</span></p>
-    <label for="backup-import-password">解锁密码</label>
-    <div class="field pw-row"><input id="backup-import-password" type="password" name="password" placeholder="仅加密备份需要" autocomplete="off"><button class="set-btn ghost" type="button" data-password-visibility aria-pressed="false">显示</button></div>
+    <div class="bak-field">
+      <label for="backup-import-password">解锁密码</label>
+      <div class="field pw-row"><input id="backup-import-password" type="password" name="password" placeholder="仅加密备份需要" autocomplete="off"><button class="pw-toggle" type="button" data-password-visibility aria-pressed="false">显示</button></div>
+    </div>
     <p class="set-inline-status" role="status" data-backup-status="restore"></p></form>`,
     '<button type="button" class="set-btn ghost" data-action="close-dialog">取消</button><button type="submit" form="backup-restore-fields" class="set-btn primary">选择备份文件…</button>', 420, '[data-action="open-backup-restore"]');
   const form = document.querySelector("#backup-restore-fields");
