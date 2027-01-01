@@ -85,7 +85,7 @@ const LoopFeatureGuides = (() => {
       || document.hidden || composingTarget?.isConnected || isEditableTarget(document.activeElement)
       || state.taskFocus || document.body.classList.contains("wb-focus")
       || state.contextMenu || state.taskMenuOpen || state.knowledgeDraftPrompt
-      || state.feedbackOpen || state.focusNodeTitleId || shellOverlayIsOpen()
+      || state.feedbackOpen || state.focusNodeTitleId || shellOverlayIsOpen() || window.LoopOnboarding?.isOpen?.()
       || pendingTaskCompletions.size || dataTransferInProgress || taskShareCommitBusy || dataProtectionMessage
       || widgetOverlapsGuide() || document.querySelector(inlinePopovers);
   }

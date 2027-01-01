@@ -287,6 +287,7 @@ function normalizeTaskData(data) {
       newTaskGroup: typeof safeData.uiPreferences.newTaskGroup === "string" ? safeData.uiPreferences.newTaskGroup.slice(0, 128) : "",
       ...(Array.isArray(safeData.uiPreferences.dismissedExampleBanners)
         ? { dismissedExampleBanners: safeData.uiPreferences.dismissedExampleBanners.filter(id => typeof id === "string") } : {}),
+      ...(safeData.uiPreferences.firstLaunchSetupDone === true ? { firstLaunchSetupDone: true } : {}),
     } : null,
     workNavigation: workNavigationModel.normalizeWorkNavigation(safeData.workNavigation, {
       groupIds: taskGroups.map((group) => group.id),

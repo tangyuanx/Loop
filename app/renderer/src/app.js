@@ -1092,7 +1092,8 @@ function normalizeUiPreferences(value) {
     deadlineReminderLead: [15, 30, 60].includes(value?.deadlineReminderLead) ? value.deadlineReminderLead : defaultDeadlineReminderMinutes,
     newTaskGroup: typeof value?.newTaskGroup === "string" ? value.newTaskGroup.slice(0, 128) : "",
     ...(Array.isArray(value?.dismissedExampleBanners)
-      ? { dismissedExampleBanners: value.dismissedExampleBanners.filter(id => typeof id === "string") } : {}) };
+      ? { dismissedExampleBanners: value.dismissedExampleBanners.filter(id => typeof id === "string") } : {}),
+    ...(value?.firstLaunchSetupDone === true ? { firstLaunchSetupDone: true } : {}) };
 }
 
 function loadBrowserUiPreferences() {
@@ -11997,6 +11998,7 @@ async function bootstrap() {
   startRecurringSchedule();
   startRecentlyDeletedRetention();
   if (typeof bindNotionUI === "function") bindNotionUI();
+  window.LoopOnboarding?.maybeAutoOpen?.(data.hasWorkspace);
 }
 
 window.addEventListener("blur", () => {

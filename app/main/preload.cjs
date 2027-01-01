@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld("personalTaskTrack", {
   platform: process.platform,
   appVersion: ipcRenderer.sendSync("app:version"),
   environment: ipcRenderer.sendSync("app:environment"),
+  onboardingPolicy: ipcRenderer.sendSync("app:onboarding-policy"),
   loginStartup: enabled => ipcRenderer.invoke("app:login-startup", enabled),
   openLogs: () => ipcRenderer.invoke("app:open-logs"),
   storage: {

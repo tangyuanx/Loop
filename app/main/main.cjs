@@ -601,6 +601,11 @@ function registerStorageHandlers() {
       architecture: process.arch,
     };
   });
+  ipcMain.on("app:onboarding-policy", (event) => {
+    event.returnValue = {
+      autoOpen: !hiddenUiTest || process.env.LOOP_TEST_ONBOARDING === "1",
+    };
+  });
   ipcMain.handle("task-data:read", () => workspaceProtection
     ? { workspaceProtection }
     : taskStore.readForRenderer());

@@ -5264,7 +5264,7 @@ test("the frozen Demo baseline is the renderer stylesheet authority", async () =
   // follows those layers in main and floating windows without changing them.
   const linked = [...index.matchAll(/<link[^>]+href="\.\/src\/([^"?]+)/g)].map((match) => match[1]);
   const order = ["shell.css", "vendor/milkdown-editor.css", "knowledge.css", "fonts.css", "settings.css", "typography.css", "refinement.css", "flow.css", "shell-refinement.css", "help.css", "work.css", "task-entry.css", "journey.css", "time.css", "desktop.css", "scale.css", "brief21.css", "controls22.css", "notebook23.css", "management24.css", "window25.css", "bridge.css", "recovery26.css", "manual27.css"];
-  assert.deepEqual(linked, [...order, "vendor/knowledge-editor.css", "knowledge-editor.css", "type-readability.css", "workbench.css", "repository.css", "task-workspace.css", "knowledge-workspace.css", "temporal-workspace.css", "system-workspace.css", "foundation.css"], "preserve the frozen Demo order, then load feature geometry and the shared foundation last");
+  assert.deepEqual(linked, [...order, "vendor/knowledge-editor.css", "knowledge-editor.css", "type-readability.css", "workbench.css", "repository.css", "task-workspace.css", "knowledge-workspace.css", "temporal-workspace.css", "system-workspace.css", "onboarding.css", "foundation.css"], "preserve the frozen Demo order, then load feature geometry and the shared foundation last");
   const scripts = [...index.matchAll(/<script[^>]+src="\.\/src\/([^"?]+)/g)].map((match) => match[1]);
   const phase24Script = scripts.indexOf("management24.js");
   assert.ok(phase24Script > scripts.indexOf("knowledge-workspace.js"), "phase24 must load after the knowledge workspace");

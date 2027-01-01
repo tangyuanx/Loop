@@ -657,6 +657,7 @@ function shellSettingsHelp() {
     ${shellSettingsGroup("guide", "使用指南与示例", `
       ${globalThis.LoopManual27?.entry() || ""}
       ${LoopFeatureGuides.helpEntries()}
+      ${shellSettingsAction("首次启动设置向导", "重新调整外观、今日浮窗、笔记位置与起步方式", "重新打开向导", 'data-action="open-onboarding"', { icon: "settings" })}
       ${shellSettingsAction("经典示例任务（#127）", "载入「排查搜索结果回退」完整排障案例（20 节点 · 4 篇知识笔记），可随时编辑或删除", "载入示例任务", 'data-action="load-classic-example"', { icon: "plus" })}`)}
     ${shellSettingsGroup("feedback", "问题反馈（Issue 草稿）", `<form class="fb" data-issue-draft novalidate>
       <div class="row2">

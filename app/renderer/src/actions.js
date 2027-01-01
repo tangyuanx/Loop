@@ -4324,6 +4324,9 @@ async function shellAction(data, event) {
       shellOpenSnapshotRestore(snapshotId, selector);
       return "local";
     }
+    case "open-onboarding":
+      window.LoopOnboarding?.open?.({ replay: true });
+      return "local";
     case "load-classic-example":
       if (window.personalTaskTrack?.taskShare?.importDefaultExample) {
         await importDefaultExampleTaskFromApp();
