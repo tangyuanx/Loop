@@ -67,7 +67,9 @@ async function test(id,fn){try{await fn();results.push({id,status:'PASS'});}catc
    assert.equal(await input.isVisible(),false);assert.equal(await page.locator('[data-kn-action=find]').getAttribute('aria-expanded'),'false');
    await mode('source');assert.equal(await input.isVisible(),false);await openFind();assert.equal(await page.locator('[data-kn-action=find]').getAttribute('aria-expanded'),'true');
    await page.locator(sourceEditor).waitFor();
-   await input.fill('测试');assert.equal(await count.innerText(),'1/4');assert.ok(await page.locator(`${sourceEditor} .cm-searchMatch`).count()>=3);assert.equal(await page.locator('[role=dialog]').count(),0);
+   await input.fill('测试');assert.equal(await count.innerText(),'1/4');assert.ok(await page.locator(`${sourceEditor} .cm-searchMatch`).count()>=3);
+   // The closed setup wizard keeps a hidden dialog host in the document.
+   assert.equal(await page.locator('[role=dialog]:visible').count(),0, 'find stays inline');
    assert.equal(await input.evaluate(el=>el===document.activeElement),true);
    await input.press('Enter');assert.equal(await count.innerText(),'2/4');
    assert.equal(await page.locator('.kn-find [name=next]').evaluate(el=>el===document.activeElement),true);

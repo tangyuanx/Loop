@@ -55,7 +55,8 @@ const source=path.resolve(__dirname,'..'),pause=ms=>new Promise(resolve=>setTime
   assert.equal(await page.evaluate(()=>state.knowledgeWorkspace.openIds.length),1);assert.deepEqual(await page.evaluate(()=>state.knowledgeWorkspace.openIds),[firstB]);
   await select('a');await ready('a');await select('b');await ready(firstB);
   await wb.more(page);await page.locator('.wb-more-menu [data-kn-action=new-note]').click();
-  const d1=await current();assert.notEqual(d1,'a');await ready(d1);assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),'');assert.equal(await page.locator('[role=dialog]').count(),0);
+  const d1=await current();assert.notEqual(d1,'a');await ready(d1);assert.equal(await page.evaluate(()=>knowledgeCurrentEntry().getMarkdown()),'');
+  assert.equal(await page.locator('[role=dialog]:visible').count(),0, 'new notes open without a dialog');
   assert.equal(await page.evaluate(()=>state.knowledgeWorkspace.openIds.length),2);await edit('未保存草稿一');
   await page.waitForFunction(()=>document.querySelector('[data-kn-receipt]')?.textContent==='草稿已保留 · 尚未保存为文件');
   assert.equal(await app.evaluate(()=>global.__noteSaves),0);assert.equal(await page.evaluate(()=>knowledgeActiveDocument().knowledgeNote.filePath),null);
