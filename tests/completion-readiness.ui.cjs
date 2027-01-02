@@ -104,7 +104,23 @@ const nodes = [
       const viewport = pane.getBoundingClientRect();
       return row.top >= viewport.top + pane.querySelector('#flowPathbar').offsetHeight - 1 && row.bottom <= viewport.bottom + 1;
     }, {id});
-    await p.waitForTimeout(230);
+    // A visible row can still be moving during Chromium's smooth scroll.
+    // Wait for the branch and scroll to settle, then independently check
+    // that deferred restores do not move the row during the next 230ms.
+    await p.waitForFunction(async id => {
+      const pane = document.querySelector('[data-processing-flow-scroll]');
+      const row = pane.querySelector(`.flow-row[data-node-id="${id}"]`);
+      const moving = () => [...pane.querySelectorAll('.flow-branch')].some(branch =>
+        branch.getAnimations().some(animation => animation.playState === 'running'));
+      if (!row || moving()) return false;
+      const top = pane.scrollTop, y = row.getBoundingClientRect().top;
+      const start = performance.now();
+      do {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        if (!row.isConnected || moving() || pane.scrollTop !== top || row.getBoundingClientRect().top !== y) return false;
+      } while (performance.now() - start < 230);
+      return true;
+    }, id, {timeout: 3000});
     if (screenshot) await shot(screenshot);
     const first = await p.evaluate(readView,id);
     await p.waitForTimeout(230);

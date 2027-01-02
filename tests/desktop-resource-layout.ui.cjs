@@ -586,7 +586,11 @@ async function run() {
         assert.equal(report.metrics[stem + "empty"].materials, null);
         assert.equal(await control("task-add").count(), 1);
         const afterFields = layout => layout.flowTabs.y - layout.briefRows.y - layout.briefRows.height;
-        assert.ok(Math.abs(afterFields(materials) - afterFields(report.metrics[stem + "empty"]) - 33) < 2);
+        // The new brief card already reserves 2px below the fields without
+        // materials. Its margin collapses with the material row's 7px gap.
+        const extraHeight = materials.materials.height + 7 - 2 - 2;
+        assert.ok(Math.abs(afterFields(materials) - afterFields(report.metrics[stem + "empty"]) - extraHeight) < 2,
+          stem + "materials add one row and only the space beyond the empty card margin");
         await selectTask(blockedTask.id);
         await activateBrief();
         for (const mode of ["expanded", "folded"]) {
