@@ -325,6 +325,10 @@ const nodes = [
       assert.equal(await p.locator('[data-brief21-key="empty:conclusion"]').evaluate(el=>el===document.activeElement),true);
       assert.equal(await p.locator('[data-brief21-key="empty:conclusion"]').inputValue(),'');
       assert.equal(await p.evaluate(()=>state.tasks.find(t=>t.id==='other').conclusion),'另一任务的结论');
+
+      // The undo notice lives outside the workspace and reserves 48px below
+      // the flow. Let its exit finish before measuring the next scenario.
+      await p.locator('.workspace-toast .workspace-feedback').waitFor({state:'detached', timeout:8000});
     }
 
     for (const route of ['trashOpen','calendarOpen','reviewOpen','settingsOpen']) {
