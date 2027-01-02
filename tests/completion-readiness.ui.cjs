@@ -104,23 +104,22 @@ const nodes = [
       const viewport = pane.getBoundingClientRect();
       return row.top >= viewport.top + pane.querySelector('#flowPathbar').offsetHeight - 1 && row.bottom <= viewport.bottom + 1;
     }, {id});
-    // A visible row can still be moving during Chromium's smooth scroll.
-    // Wait for the branch and scroll to settle, then independently check
-    // that deferred restores do not move the row during the next 230ms.
-    await p.waitForFunction(async id => {
+    // A fully visible row can still be partway through a smooth scroll.
+    // Poll synchronously. A pending Promise is truthy even on a frame where
+    // the eventual result is false. Only start sampling at the clamped target.
+    await p.waitForFunction(id => {
       const pane = document.querySelector('[data-processing-flow-scroll]');
       const row = pane.querySelector(`.flow-row[data-node-id="${id}"]`);
-      const moving = () => [...pane.querySelectorAll('.flow-branch')].some(branch =>
-        branch.getAnimations().some(animation => animation.playState === 'running'));
-      if (!row || moving()) return false;
-      const top = pane.scrollTop, y = row.getBoundingClientRect().top;
-      const start = performance.now();
-      do {
-        await new Promise(resolve => requestAnimationFrame(resolve));
-        if (!row.isConnected || moving() || pane.scrollTop !== top || row.getBoundingClientRect().top !== y) return false;
-      } while (performance.now() - start < 230);
-      return true;
+      if (!row || [...pane.querySelectorAll('.flow-branch')].some(branch =>
+        branch.getAnimations().some(animation => animation.playState === 'running'))) return false;
+      const line = row.getBoundingClientRect();
+      const viewport = pane.getBoundingClientRect();
+      const pinned = pane.querySelector('#flowPathbar').offsetHeight;
+      const target = pane.scrollTop + (line.top + line.bottom - viewport.top - viewport.bottom - pinned) / 2;
+      const clamped = Math.max(0, Math.min(target, pane.scrollHeight - pane.clientHeight));
+      return Math.abs(pane.scrollTop - clamped) < 1;
     }, id, {timeout: 3000});
+    await p.waitForTimeout(230);
     if (screenshot) await shot(screenshot);
     const first = await p.evaluate(readView,id);
     await p.waitForTimeout(230);
